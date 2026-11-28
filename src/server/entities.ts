@@ -190,6 +190,8 @@ export class Entities {
     this.log = log
   }
 
+  private inboxOf: () => string | null = () => null
+
   /** The deriver's queue: every write puts what it touched there, on its own transaction. The hub wires it. */
   queue: Queue = NO_QUEUE
 
@@ -198,10 +200,22 @@ export class Entities {
     this.foreign = foreign
   }
 
+  /** Attaches where the estate keeps its approvals: the blueprint Access names, or none. */
+  inbox(of: () => string | null): void {
+    this.inboxOf = of
+  }
+
+  /** The estate's approvals blueprint, which an approvals source writes beside what it is registered for (ORY-2004). */
+  approvalsBlueprint(): string | null {
+    return this.inboxOf()
+  }
+
   allowed(source: Source, blueprint: string): boolean {
     // Both sides resolve through former ids: a source registered under an old id may write the renamed blueprint.
     const wanted = this.blueprints.resolve(blueprint)
-    return source.blueprints.includes('*') || source.blueprints.some((b) => this.blueprints.resolve(b) === wanted)
+    if (source.blueprints.includes('*') || source.blueprints.some((b) => this.blueprints.resolve(b) === wanted)) return true
+    const inbox = source.approvals ? this.inboxOf() : null
+    return !!inbox && this.blueprints.resolve(inbox) === wanted
   }
 
   canDelete(source: Source, blueprint: string): boolean {

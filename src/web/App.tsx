@@ -253,7 +253,7 @@ function Account({ compact = false }: { compact?: boolean }) {
       {menu && (
         <Popover anchor={menu} onClose={() => setMenu(null)} width={220} menu label="Your account" className="py-1">
           {own && <MenuItem onClick={() => (navigate({ page: 'entity', blueprint: own.blueprint, key: own.key }, { start: true }), setMenu(null))}>Your page</MenuItem>}
-          {person && <MenuItem onClick={() => (setKeys(true), setMenu(null))}>API keys</MenuItem>}
+          {person && <MenuItem onClick={() => (setKeys(true), setMenu(null))}>Your agents</MenuItem>}
           {person && me.data?.notifications && <MenuItem onClick={() => (window.open(me.data.notifications, '_blank', 'noopener'), setMenu(null))}>Notifications</MenuItem>}
           {greets && <MenuItem onClick={() => (askFor('tour'), setMenu(null))}>Take the tour</MenuItem>}
           {greets && <MenuItem onClick={() => (askFor('notes'), setMenu(null))}>What’s new</MenuItem>}

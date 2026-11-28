@@ -1631,11 +1631,17 @@ never restate it.
   nothing more. What anyone else may do is a role given in the hub. Never
   map a claim to a permission, and never give the admin role in the hub.
 - Only a person is ever restricted. An admin, a machine access token, and a
-  source see everything. A personal token is its person's agent (ORY-2002):
-  the identity is the person's, with the token's name on `identity.agent`,
-  so their rules and view judge it; every row it writes carries
-  `detail.agent`, and every run it asks keeps `agent`. It never decides a
-  run or a schedule (`counts` in `actions.ts`, `decide` in `schedules.ts`).
+  source see everything. An agent is its own row acting for one person
+  (ORY-2002, ORY-2003; `agents.ts`): a personal key is made for one, and a
+  token the issuer signed for an app is one at `/mcp` alone, by its client
+  (`issuerAgent`). The identity is the person's, with the agent's label on
+  `identity.agent` and its id on `identity.agentId`, so their rules and view
+  judge it; every row it writes carries `detail.agent` and `detail.agentId`,
+  and every run it asks keeps `agent`. A person lists and disconnects their
+  agents under `/v1/me/agents`, and nothing else ends one. It never decides a
+  run or a schedule (`counts` in `actions.ts`, `decide` in `schedules.ts`),
+  and never runs an action `reservedForPeople` says only a person runs: the
+  gate in `visibility.ts` closes it, and the ask refuses it.
   Whether its person decides what it asks, as someone who did not ask, is
   the deployment's `AGENT_PERSON_DECIDES`, read in `asked` and nowhere else.
 - A view in preview does not exist to a caller it is not open to. Its
@@ -1787,6 +1793,13 @@ never restate it.
   (`requester_decides`): the person may then decide it as anyone the
   approvers let in, is told it waits as one of its deciders, and the
   decision records `requesterDecided`. Their agent never decides it.
+- A member offers its approvals with one grant, `approvals` on its source
+  (ORY-2004): it writes the approvals blueprint Access names beside what it is
+  registered for (`allowed` in `entities.ts`, and its snapshot covers it in
+  `runs.ts`), and declares actions there alone. `asMember` in `actions.ts` is
+  the one place such an action is opened to its records' `approvers`
+  (`APPROVERS_ACCESS`), kept for people, and kept off the Self-service page;
+  never let a member's offer say who runs one.
 - A tool is an action with a `tool` block, and its command runs with a
   runner's key. So only an admin's save, git, or a source the runner's
   `serves.sources` names may define or change one, and a runner runs a tool

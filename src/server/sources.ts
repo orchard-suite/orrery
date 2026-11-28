@@ -1,9 +1,10 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
-import type { TokenIssued, TokenSummary } from '../shared/api.ts'
+import type { AgentSummary, TokenIssued, TokenSummary } from '../shared/api.ts'
 import { filterSchema, tiersSchema } from '../shared/action-spec.ts'
 import { ACTS_FOR, EDITION_BLUEPRINT, REPORT_BLUEPRINT, RUNNER_BLUEPRINT, SAFE_PATH_BLUEPRINT, SCHEDULE_BLUEPRINT, SOURCE_BLUEPRINT, SOURCE_CLASSES, parseDuration, type GracePolicy, type Source, type SourceClass, type StatusLevel } from '../shared/model.ts'
-import { record } from './activity.ts'
+import { actingAs, record } from './activity.ts'
+import { agentById, agentLabel, createAgent, disconnectAgent, disconnectOwnedBy, issuerAgent, listAgents, touchAgent, type AgentRow } from './agents.ts'
 import type { Db } from './db.ts'
 import { NO_QUEUE, type Queue } from './derive.ts'
 import type { Logger } from './log.ts'
@@ -25,6 +26,7 @@ export const sourceSpecSchema = z.object({
   actions: z.boolean().default(false),
   scorecards: z.boolean().default(false),
   watches: z.boolean().default(false),
+  approvals: z.boolean().default(false),
   // Which tools a runner runs. Null takes the rule away.
   serves: z
     .object({
@@ -143,7 +145,7 @@ export class Sources {
 
   /**
    * Registers or changes a source. A spec that leaves out `actsFor`,
-   * `actions`, `scorecards`, `watches`, or `serves` keeps what the source had, so a save that does
+   * `actions`, `scorecards`, `watches`, `approvals`, or `serves` keeps what the source had, so a save that does
    * not know of them never clears what an admin set.
    */
   async save(id: string, input: unknown, gitToken?: string | null): Promise<Source> {
@@ -151,7 +153,7 @@ export class Sources {
     const existing = this.cache.get(id)
     const was = existing && sourceSpecSchema.safeParse(existing.spec).data
     const given = input && typeof input === 'object' ? (input as Record<string, unknown>) : {}
-    const parsed = sourceSpecSchema.safeParse({ ...given, actsFor: 'actsFor' in given ? given.actsFor : (was?.actsFor ?? null), actions: 'actions' in given ? given.actions : (was?.actions ?? false), scorecards: 'scorecards' in given ? given.scorecards : (was?.scorecards ?? false), watches: 'watches' in given ? given.watches : (was?.watches ?? false), serves: 'serves' in given ? given.serves : was?.serves })
+    const parsed = sourceSpecSchema.safeParse({ ...given, actsFor: 'actsFor' in given ? given.actsFor : (was?.actsFor ?? null), actions: 'actions' in given ? given.actions : (was?.actions ?? false), scorecards: 'scorecards' in given ? given.scorecards : (was?.scorecards ?? false), watches: 'watches' in given ? given.watches : (was?.watches ?? false), approvals: 'approvals' in given ? given.approvals : (was?.approvals ?? false), serves: 'serves' in given ? given.serves : was?.serves })
     if (!parsed.success) throw new SourceError(`Invalid source: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`)
     const spec = parsed.data
     if (spec.serves == null) delete spec.serves
@@ -169,7 +171,7 @@ export class Sources {
     )
     const row = res.rows[0]!
     this.cache.set(id, row)
-    const grants = { ...(spec.actsFor !== (was?.actsFor ?? null) ? { actsFor: spec.actsFor } : {}), ...(spec.actions !== (was?.actions ?? false) ? { actions: spec.actions } : {}), ...(spec.scorecards !== (was?.scorecards ?? false) ? { scorecards: spec.scorecards } : {}), ...(spec.watches !== (was?.watches ?? false) ? { watches: spec.watches } : {}), ...(stable(spec.serves ?? null) !== stable(was?.serves ?? null) ? { serves: spec.serves ?? null } : {}) }
+    const grants = { ...(spec.actsFor !== (was?.actsFor ?? null) ? { actsFor: spec.actsFor } : {}), ...(spec.actions !== (was?.actions ?? false) ? { actions: spec.actions } : {}), ...(spec.scorecards !== (was?.scorecards ?? false) ? { scorecards: spec.scorecards } : {}), ...(spec.watches !== (was?.watches ?? false) ? { watches: spec.watches } : {}), ...(spec.approvals !== (was?.approvals ?? false) ? { approvals: spec.approvals } : {}), ...(stable(spec.serves ?? null) !== stable(was?.serves ?? null) ? { serves: spec.serves ?? null } : {}) }
     if (!existing || stable(was ?? existing.spec) !== stable(spec) || sealed !== existing.git_token) await record(this.db, 'source.changed', null, id, null, { created: !existing, class: spec.class, ...grants })
     this.log.info('source saved', { source: id, class: spec.class, created: !existing, ...grants })
     return this.toSource(row)
@@ -399,6 +401,7 @@ export class Sources {
       actions: row.spec.actions ?? false,
       scorecards: row.spec.scorecards ?? false,
       watches: row.spec.watches ?? false,
+      approvals: row.spec.approvals ?? false,
       ...(row.spec.serves ? { serves: row.spec.serves } : {}),
       ...(row.width !== null && row.width !== undefined ? { width: row.width } : {}),
       writes: this.writes.of(row.id),
@@ -439,16 +442,18 @@ export class Sources {
    * checked that it exists. A personal token belongs to `owner`, a person's
    * address, and acts as that person.
    */
-  async issueToken(kind: TokenKind, name: string, opts: { role?: string; source?: string; owner?: string }): Promise<TokenIssued> {
+  async issueToken(kind: TokenKind, name: string, opts: { role?: string; source?: string; owner?: string; host?: string | null }): Promise<TokenIssued> {
     if (kind === 'source' && !opts.source) throw new SourceError('a source token needs a source')
     if (kind === 'source' && !this.cache.has(opts.source!)) throw new SourceError(`Unknown source "${opts.source}"`, 404)
     if (kind === 'access' && !opts.role) throw new SourceError('an access token needs a role')
     if (kind === 'personal' && !opts.owner) throw new SourceError('a personal token needs the person it belongs to')
     const id = randomBytes(6).toString('hex')
     const token = newToken(kind)
-    await this.db.query('INSERT INTO tokens (id, kind, name, hash, role, source, owner) VALUES ($1,$2,$3,$4,$5,$6,$7)', [id, kind, name, hashToken(token), opts.role ?? null, opts.source ?? null, opts.owner ?? null])
-    this.log.info('token issued', { id, kind, name, role: opts.role, source: opts.source, owner: opts.owner })
-    return { id, name, kind, token }
+    // A personal key is made for one agent of its person, named as the key (ORY-2003).
+    const agent = kind === 'personal' ? await createAgent(this.db, { owner: opts.owner!, name, client: 'key', host: opts.host ?? null, via: 'key' }) : null
+    await this.db.query('INSERT INTO tokens (id, kind, name, hash, role, source, owner, agent) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)', [id, kind, name, hashToken(token), opts.role ?? null, opts.source ?? null, opts.owner ?? null, agent?.id ?? null])
+    this.log.info('token issued', { id, kind, name, role: opts.role, source: opts.source, owner: opts.owner, agent: agent?.id })
+    return { id, name, kind, token, ...(agent ? { agent: agent.id } : {}) }
   }
 
   /** Every token, or only the personal ones of one person. */
@@ -457,11 +462,13 @@ export class Sources {
     return rows.rows.map(toSummary)
   }
 
-  /** With `owner`, only a token that person holds is revoked. */
-  async revokeToken(id: string, owner?: string): Promise<{ name: string; kind: TokenKind }> {
-    const res = owner ? await this.db.query<{ name: string; kind: TokenKind }>('DELETE FROM tokens WHERE id = $1 AND owner = $2 RETURNING name, kind', [id, owner]) : await this.db.query<{ name: string; kind: TokenKind }>('DELETE FROM tokens WHERE id = $1 RETURNING name, kind', [id])
+  /** With `owner`, only a token that person holds is revoked. A personal key's agent goes with it: one key, one agent. */
+  async revokeToken(id: string, owner?: string): Promise<{ name: string; kind: TokenKind; agent: string | null }> {
+    const res = owner ? await this.db.query<{ name: string; kind: TokenKind; agent: string | null }>('DELETE FROM tokens WHERE id = $1 AND owner = $2 RETURNING name, kind, agent', [id, owner]) : await this.db.query<{ name: string; kind: TokenKind; agent: string | null }>('DELETE FROM tokens WHERE id = $1 RETURNING name, kind, agent', [id])
     if (!res.rowCount) throw new SourceError(`Unknown token "${id}"`, 404)
-    this.log.info('token revoked', { id, owner })
+    const { agent } = res.rows[0]!
+    if (agent) await disconnectAgent(this.db, agent)
+    this.log.info('token revoked', { id, owner, agent })
     return res.rows[0]!
   }
 
@@ -474,10 +481,43 @@ export class Sources {
     return { id, name: res.rows[0]!.name, kind: 'personal', token }
   }
 
+  // Agents (ORY-2003) ---------------------------------------------------------
+
+  /** An agent by its id, while it is not disconnected. */
+  async agentOf(id: string): Promise<AgentRow | null> {
+    const agent = await agentById(this.db, id)
+    return agent && !agent.revoked_at ? agent : null
+  }
+
+  /** The agent of a person and an issuer's client, made the first time it calls; refused when it was disconnected after the token was signed. */
+  async issuerAgent(owner: string, client: string, name: string, issuedAt: Date | null): Promise<{ agent: AgentRow; made: boolean } | { refused: 'disconnected' }> {
+    const found = await issuerAgent(this.db, owner, client, name, issuedAt)
+    if ('refused' in found) return found
+    if (found.made) {
+      this.log.info('agent connected', { agent: found.agent.id, owner, client })
+      await actingAs({ kind: 'user', name: owner, agent: agentLabel(found.agent), agentId: found.agent.id }, () => record(this.db, 'agent.connected', null, null, owner, { name: found.agent.name, client, via: 'issuer' }))
+    } else await touchAgent(this.db, found.agent)
+    return found
+  }
+
+  /** The agents acting for a person, each with its keys. */
+  async agents(owner: string): Promise<AgentSummary[]> {
+    return listAgents(this.db, owner)
+  }
+
+  /** Disconnects one of a person's agents: its keys stop working and what the issuer signed for it before now is refused. */
+  async disconnectAgent(id: string, owner: string): Promise<AgentRow> {
+    const agent = await disconnectAgent(this.db, id, owner)
+    if (!agent) throw new SourceError(`Unknown agent "${id}"`, 404)
+    this.log.info('agent disconnected', { agent: id, owner, via: agent.via })
+    return agent
+  }
+
   /** A person's tokens go with them. */
   async revokeOwnedBy(owner: string): Promise<number> {
     const res = await this.db.query('DELETE FROM tokens WHERE owner = $1', [owner])
-    if (res.rowCount) this.log.info('personal tokens revoked with their person', { owner, count: res.rowCount })
+    const agents = await disconnectOwnedBy(this.db, owner)
+    if (res.rowCount || agents) this.log.info('personal tokens and agents revoked with their person', { owner, count: res.rowCount, agents })
     return res.rowCount ?? 0
   }
 
@@ -502,12 +542,13 @@ interface TokenRow {
   role: string | null
   source: string | null
   owner: string | null
+  agent: string | null
   created_at: Date
   last_used_at: Date | null
 }
 
 function toSummary(r: TokenRow): TokenSummary {
-  return { id: r.id, kind: r.kind, name: r.name, role: r.role, source: r.source, owner: r.owner, createdAt: r.created_at.toISOString(), lastUsedAt: r.last_used_at?.toISOString() ?? null }
+  return { id: r.id, kind: r.kind, name: r.name, role: r.role, source: r.source, owner: r.owner, agent: r.agent, createdAt: r.created_at.toISOString(), lastUsedAt: r.last_used_at?.toISOString() ?? null }
 }
 
 const PREFIX: Record<TokenKind, string> = { source: 'src', access: 'acc', personal: 'usr' }

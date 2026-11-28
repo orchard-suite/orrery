@@ -54,7 +54,7 @@ With no --command it asks for a personal key without showing it (or reads one
 line from standard input), asks the hub who the key is, and keeps it in the
 system keychain: the macOS keychain, the Secret Service where secret-tool is
 installed, otherwise a file only you can read. Make a key in the hub's web
-app, under your name, API keys. The key is never printed.
+app, under your name, Your agents. The key is never printed.
 
 With --command it keeps no key: it remembers a command of yours that prints a
 token each time one is needed, such as a vault read. A hub that takes its

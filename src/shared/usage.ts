@@ -45,6 +45,8 @@ export const CHANGE_EVENTS: Record<ChangeKind, string | null> = {
   'token.issued': 'Token Issued',
   'token.revoked': 'Token Revoked',
   'token.rotated': 'Token Rotated',
+  'agent.connected': 'Agent Connected',
+  'agent.disconnected': 'Agent Disconnected',
   'access.changed': 'Access Rule Changed',
   'access.reviewed': 'Access Reviewed',
   'preview.changed': 'Preview Changed',

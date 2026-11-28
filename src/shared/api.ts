@@ -613,6 +613,8 @@ export interface TokenIssued {
   kind: TokenKind
   /** Shown once. The hub stores only a hash. */
   token: string
+  /** For a personal token: the agent it is made for (ORY-2003). */
+  agent?: string
 }
 
 export interface TokenSummary {
@@ -623,8 +625,32 @@ export interface TokenSummary {
   source: string | null
   /** The person a personal token belongs to. */
   owner: string | null
+  /** For a personal token: the agent it belongs to (ORY-2003). */
+  agent?: string | null
   createdAt: string
   lastUsedAt: string | null
+}
+
+export interface AgentsResponse {
+  agents: AgentSummary[]
+}
+
+/**
+ * An agent acting for one person (ORY-2003): the name it goes by, the client it came through, and the machine or
+ * runtime it runs on. `via` says how it signs in: a personal key the person made, or a token the issuer signed for
+ * its client, sent to the agent door. It reads as `label`, the way Vantage reads it.
+ */
+export interface AgentSummary {
+  id: string
+  name: string
+  client: string
+  host: string | null
+  label: string
+  via: 'key' | 'issuer'
+  createdAt: string
+  lastUsedAt: string | null
+  /** Its keys, for one that signs in with a key. */
+  keys: { id: string; name: string; createdAt: string; lastUsedAt: string | null }[]
 }
 
 /**

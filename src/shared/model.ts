@@ -859,6 +859,12 @@ export interface Source {
   scorecards: boolean
   /** The source may post the watch's verdict on the changes this hub stated, as the estate's watch does. Set by an admin. */
   watches: boolean
+  /**
+   * The source is a member that offers its approvals (ORY-2004): it writes records into the estate's approvals
+   * blueprint, whichever one Access names, and declares the row actions that decide them there, which the hub opens
+   * to each record's approvers and keeps for people. Set by an admin.
+   */
+  approvals: boolean
   /** For a runner: the tools it lends its identity to. Set by an admin. Without it, the runner runs no tool. */
   serves?: RunnerServes
   /** For a runner: how many jobs it runs at once, as it last said when it asked for work. */
@@ -960,6 +966,8 @@ export const CHANGE_KINDS = [
   'token.issued',
   'token.revoked',
   'token.rotated',
+  'agent.connected',
+  'agent.disconnected',
   'access.changed',
   'access.reviewed',
   'preview.changed',
@@ -1039,6 +1047,7 @@ const CATEGORY_OF: Record<string, ActivityCategory> = {
   source: 'sources',
   secret: 'secrets',
   token: 'access',
+  agent: 'access',
   user: 'access',
   role: 'access',
   access: 'access',
@@ -1240,12 +1249,20 @@ export interface Identity {
   /** The personal token a person is calling with. A personal token cannot make tokens. */
   token?: string
   /**
-   * Set for a personal token: the agent holding it, by the token's name (ORY-2002). The identity is its person's,
-   * so the rules, the view, and what it may do are theirs; the agent is who asks, and it never decides a run.
+   * Set for an agent acting for its person (ORY-2002, ORY-2003): how it reads, "<name> on <host>". The identity is
+   * its person's, so the rules, the view, and what it may do are theirs; the agent is who asks, it never decides a
+   * run, and it never runs an action reserved for people.
    */
   agent?: string
+  /** The agent's own id, beside its label: one row a person lists and disconnects. */
+  agentId?: string
   /** Set while an admin views the hub as this person: the identity is theirs, and this names the admin who is really calling. */
   viewAs?: { by: string }
+}
+
+/** Whether only a person runs an action (ORY-2003): it says so, or it decides a run or a schedule. */
+export function reservedForPeople(action: Pick<Action, 'people' | 'backend'>): boolean {
+  return action.people === true || action.backend.type === 'decide'
 }
 
 export function can(identity: Pick<Identity, 'admin' | 'permissions'> | undefined | null, permission: Permission): boolean {
@@ -1684,6 +1701,12 @@ export interface Action {
   sections?: ActionSection[]
   /** The form asks one section at a time, as steps. It needs `sections`. */
   walk?: boolean
+  /**
+   * Only a person runs it, signed in: an agent acting for its person is refused it wherever it would ask, and is
+   * never offered it (ORY-2003). An action that decides something is reserved so whether or not it says this:
+   * `reservedForPeople`.
+   */
+  people?: true
   access?: ActionAccess
   /**
    * Makes the action a tool: a command an agent calls and gets the answer

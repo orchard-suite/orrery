@@ -1,7 +1,7 @@
 import { focusManager, keepPreviousData, useMutation, useMutationState, useQueries, useQuery, useQueryClient, type InvalidateQueryFilters, type QueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo } from 'react'
 import type { ColumnStandard } from '../shared/columns.ts'
-import type { ChangeSetApproval, ChangeSetResponse, ChangeSetSummary, ChangeSetsResponse, ActionInsights, DatasetsResponse, ReportsResponse, ActionSchedule, MyApprovals, ScheduleHistory, ScheduleRequest, SchedulesResponse, QueryAudiencesResponse, QueryResult, QuerySpec, SaveQueryRequest, SavedQueriesResponse, SavedQuery, ActionBatchResponse, ActionBatchSummary, ActionBatchesResponse, BatchAgainRequest, BatchApproval, BatchPreview, BatchRefusal, BatchRequest, Budgets, AccessSettingsResponse, ActionReport, ActionRunsResponse, ActionTargetsResponse, ActionsLayout, ActionsResponse, Alert, AlertRule, AssignedCheckView, BlueprintsResponse, BulkEditResponse, ChangesResponse, EntitiesResponse, LoadResponse, EntityPageResponse, EntityPatch, MineResponse, PinsOrderRequest, PinsResponse, StarResponse, StarsResponse, EntityQuery, IconsResponse, CatalogLayout, CatalogLayoutPatch, GridLayout, GridLayoutPatch, ImportReport, ModelLayout, ModelPlaceRequest, ModelPlacement, ModelTemplate, RolesResponse, RulesResponse, Scorecard, ScorecardResults, ScorecardTrend, ServerEvent, SourceDetailResponse, StreamHello, SourcesResponse, TokenIssued, TokenSummary, UsersResponse, WallResponse, WhoAmIResponse, SummaryResponse, GroundIndexResponse, GroundItemResponse, GroundResponse, MapIndexResponse, MapResponse, PreviewName, Previews, PreviewsResponse, WalkResponse, WalkStep, WalkStepRequest, MyPerson } from '../shared/api.ts'
+import type { ChangeSetApproval, ChangeSetResponse, ChangeSetSummary, ChangeSetsResponse, ActionInsights, DatasetsResponse, ReportsResponse, ActionSchedule, MyApprovals, ScheduleHistory, ScheduleRequest, SchedulesResponse, QueryAudiencesResponse, QueryResult, QuerySpec, SaveQueryRequest, SavedQueriesResponse, SavedQuery, ActionBatchResponse, ActionBatchSummary, ActionBatchesResponse, BatchAgainRequest, BatchApproval, BatchPreview, BatchRefusal, BatchRequest, Budgets, AccessSettingsResponse, ActionReport, ActionRunsResponse, ActionTargetsResponse, ActionsLayout, ActionsResponse, Alert, AlertRule, AssignedCheckView, BlueprintsResponse, BulkEditResponse, ChangesResponse, EntitiesResponse, LoadResponse, EntityPageResponse, EntityPatch, MineResponse, PinsOrderRequest, PinsResponse, StarResponse, StarsResponse, EntityQuery, IconsResponse, CatalogLayout, CatalogLayoutPatch, GridLayout, GridLayoutPatch, ImportReport, ModelLayout, ModelPlaceRequest, ModelPlacement, ModelTemplate, RolesResponse, RulesResponse, Scorecard, ScorecardResults, ScorecardTrend, ServerEvent, SourceDetailResponse, StreamHello, SourcesResponse, AgentsResponse, TokenIssued, TokenSummary, UsersResponse, WallResponse, WhoAmIResponse, SummaryResponse, GroundIndexResponse, GroundItemResponse, GroundResponse, MapIndexResponse, MapResponse, PreviewName, Previews, PreviewsResponse, WalkResponse, WalkStep, WalkStepRequest, MyPerson } from '../shared/api.ts'
 import { TARGET_PAGE_MAX } from '../shared/api.ts'
 import type { LayoutIssue } from '../shared/report.ts'
 import { blueprintNamer, can, datasetBlueprint, entityId, parseEntityId, type AccessRule, type Action, type BlueprintNamer, type ActionRun, type Blueprint, type Entity, type EntityRef, type Filter, type Permission, type PersonSetting, type Pin, type RoleDef, type Run, type User, SOURCE_STANDING, REPORT_BLUEPRINT } from '../shared/model.ts'
@@ -105,6 +105,7 @@ export const keys = {
   actionBatch: (id: string) => ['action-batch', id] as const,
   changeSet: (id: string) => ['change-set', id] as const,
   myTokens: ['me', 'tokens'] as const,
+  myAgents: ['me', 'agents'] as const,
   pins: ['pins'] as const,
   starsTable: ['stars-table'] as const,
   stars: ['stars'] as const,
@@ -595,14 +596,20 @@ export function useRevokeToken() {
 }
 
 export const useMyTokens = (enabled: boolean) => useQuery({ queryKey: keys.myTokens, queryFn: () => call<{ tokens: TokenSummary[] }>('/v1/me/tokens'), enabled })
+/** The agents acting for the person (ORY-2003): by key or by a sign-in through the issuer. */
+export const useMyAgents = (enabled: boolean) => useQuery({ queryKey: keys.myAgents, queryFn: () => call<AgentsResponse>('/v1/me/agents'), enabled })
 
 export function useMyTokenActions() {
   const client = useQueryClient()
-  const done = () => void client.invalidateQueries({ queryKey: keys.myTokens })
+  const done = () => {
+    void client.invalidateQueries({ queryKey: keys.myTokens })
+    void client.invalidateQueries({ queryKey: keys.myAgents })
+  }
   return {
-    issue: useMutation({ mutationFn: (name: string) => call<TokenIssued>('/v1/me/tokens', { method: 'POST', body: JSON.stringify({ name }) }), onSuccess: done }),
+    issue: useMutation({ mutationFn: (made: { name: string; host?: string }) => call<TokenIssued>('/v1/me/tokens', { method: 'POST', body: JSON.stringify(made) }), onSuccess: done }),
     rotate: useMutation({ mutationFn: (id: string) => call<TokenIssued>(`/v1/me/tokens/${enc(id)}/rotate`, { method: 'POST' }), onSuccess: done }),
     revoke: useMutation({ mutationFn: (id: string) => call(`/v1/me/tokens/${enc(id)}`, { method: 'DELETE' }), onSuccess: done }),
+    disconnect: useMutation({ mutationFn: (id: string) => call(`/v1/me/agents/${enc(id)}`, { method: 'DELETE' }), onSuccess: done }),
   }
 }
 

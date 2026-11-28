@@ -255,6 +255,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
     if (event.type === 'schedules' || event.type === 'actions') scheduleRecords.soon()
   })
   await approvals.load()
+  entities.inbox(() => approvals.setting()?.blueprint ?? null)
   if (approvals.setting()) await sources.ensureBuiltins([approvals.setting()!.blueprint])
   const safePaths = new SafePaths({ db, entities, blueprints, reader, sources, events, log: createLogger('safe-paths') })
   const verdicts = new Verdicts({ db, actions, safePaths, log: createLogger('verdicts') })

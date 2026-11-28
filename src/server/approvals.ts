@@ -364,7 +364,8 @@ export class Approvals {
     if (!person || !key) return { blueprint: bp.id, waiting: 0 }
     const filter = { and: [{ field: 'decision', op: 'eq' as const, value: 'pending' }, { relation: 'approvers', target: `${person.blueprint}:${key}` }] }
     if (view.refusedQuery(bp.id, filter)) return { blueprint: bp.id, waiting: 0 }
-    const { total } = await this.deps.reader.list({ blueprint: bp.id, filter, limit: 0, view })
+    // A record its system no longer holds is missing until it is let go: it waits for nobody.
+    const { total } = await this.deps.reader.list({ blueprint: bp.id, states: ['active'], filter, limit: 0, view })
     return { blueprint: bp.id, waiting: total }
   }
 

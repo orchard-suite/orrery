@@ -1639,14 +1639,29 @@ this way without waiting for anyone to send the run back.
 
 ### Who asks
 
-A run a person's agent asks for, with a personal token its person made for
-it, is the person's run (`by`) and the agent's ask (`agent`, the token's
-name). The run page says `Asked by the agent <name> for <person>`, its log
-says `requested by <name>, the agent of <person>`, and every activity row the
-agent writes carries `detail.agent`, so Annals records the agent as the
-actor, for its person. The agent sees and may run what its person may, and it
-never decides a run or a schedule: its person, or someone else, decides it
-signed in.
+An agent is its own principal acting for one person, as in Vantage
+(ORY-2003). It signs in with a personal key its person made for it, or
+through the issuer, as an app that calls `/mcp` with a token signed for its
+person. Either way the hub keeps one agent: its name, the client it came
+through, and the machine it runs on, read as `<name> on <host>`.
+
+A run an agent asks for is the person's run (`by`) and the agent's ask
+(`agent`). The run page says `Asked by the agent <name> for <person>`, its
+log says `requested by <name>, the agent of <person>`, and every activity row
+the agent writes carries `detail.agent` and `detail.agentId`, so Annals
+records the agent as the actor, for its person. The agent sees and may run
+what its person may, and it never decides a run or a schedule: its person,
+or someone else, decides it signed in.
+
+A person lists their agents under their name, **Your agents**
+(`GET /v1/me/agents`), and disconnects one there
+(`DELETE /v1/me/agents/{id}`): its keys stop working at once, and a token
+the issuer signed for it before then is refused.
+
+`people: true` reserves an action for a person: an agent is never offered
+it, and is refused it wherever it would ask, with 403 and `reserved for
+people`. An action with the `decide` backend, and every action an approvals
+source declares, is reserved so without saying it.
 
 Whether the person decides what their own agent asks is the deployment's
 (`AGENT_PERSON_DECIDES`). With `true`, they are not its asker: they may give
@@ -2280,6 +2295,45 @@ or schedule would be: someone who may not decide it gets a failed run that
 says why, and the run or schedule is left as it was. A record of another
 system's is decided by an action of that system's, which is a row action
 too: `listed: false`.
+
+#### A member's approvals
+
+A member of the suite that holds approvals of its own, such as Vantage's
+steward items, offers them to the inbox with one grant (ORY-2004). An admin
+gives its source `approvals: true` (`PUT /v1/sources/{id}`). From then on the
+member:
+
+- writes its records into the approvals blueprint Access names, beside the
+  blueprints its source is registered for, with its own `source`, `kind`,
+  `reason`, and `url`, and `requester` and `approvers` keyed as the person
+  blueprint keys people. Its snapshot owns them: a record it no longer sends
+  goes missing and waits for nobody;
+- declares row actions on that blueprint, and on no other unless its source
+  also holds `actions`. The hub opens each to the people its record names in
+  `approvers` (a rule `{ where: { relation: approvers, target: "@me" } }`,
+  unless an admin set other access), marks it `people: true`, and keeps it
+  off the Self-service page. The member's own offer never says who runs it.
+
+The member's action calls its decide endpoint with `onBehalf`, so pressing
+Approve or Decline on a record calls the member as the person who pressed,
+and the member decides by its own rules. The run's answer is the outcome, and
+the member's next push moves the record. Someone the record does not name is
+refused as on anything the action does not run on, and their agent is
+refused it.
+
+What an estate configures, once:
+
+- The approvals blueprint under Access, with `decision`, and the relations
+  `requester` and `approvers` to the person blueprint. Without `approvers`
+  the member's actions are refused at the save: nobody could run them.
+- The member's source, registered for the member's own kinds, with the
+  `approvals` grant, and a source token the member keeps as its push setting.
+- A delegate in `AUTH_DELEGATES` for the member's decide address, with the
+  scope the member takes, such as
+  `{"vantage": {"scope": "api://vantage/.default", "urls": ["https://vantage.example.com/api/v1/approvals/decide"]}}`,
+  and the hub's app given that delegated permission at the issuer. The member
+  names the same delegate in its own setting (Vantage: `CATALOG_PUSH`'s
+  `approvals.delegate`), so its actions say `onBehalf: <delegate>`.
 
 ### Keeping runs
 
