@@ -10,7 +10,7 @@
     "personal_key": {
       "type": "string",
       "title": "Orrery personal key",
-      "description": "Make one on your Orrery hub: open the menu under your name in the top bar, then API keys. Kept in your system's secure store.",
+      "description": "Make one on your Orrery hub: open the menu under your name in the top bar, then Your agents, and make a key for this agent. Kept in your system's secure store.",
       "sensitive": true,
       "required": false
     }

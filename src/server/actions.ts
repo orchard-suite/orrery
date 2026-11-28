@@ -12,7 +12,7 @@ import { isAsked, workedOut } from '../shared/asked.ts'
 import { changeInput, countError, INPUT_KINDS, inputEmpty, listOf, twiceIn, withoutAttached } from '../shared/input-kinds.ts'
 import type { ChangeGrant, ChangeReason, ChangeRouting, ChangeStatement } from '../shared/change.ts'
 import { changes, editsList, heldList, runChanges } from '../shared/list-change.ts'
-import { ACTION_ICON, JOB_CEILING, RESERVED_PREFIX, SCHEDULE_BLUEPRINT, namesSelf, TOOL_TIERS, actionTargets, can, entityId, isFinished, narrowingInputs, parseDuration, retryWait, type BatchWidth, parseEntityId, entityIdFor, inputPicks, type Action, type ActionBackend, type Home, type ActionInputDef, type ActionRun, type ActionRunState, type HeldFor, type AccessGrant, type Approval, type ApprovalPart, type RouteAsks, owedOf, owedWords, type ActionOrigin, type ActionStats, type ActionRule, type ActionTool, type ActionView, type Entity, type EntityRef, type Filter, type Identity, type InputUnique, type Outcome, type Source, type ToolTier, type WroteBack } from '../shared/model.ts'
+import { ACTION_ICON, reservedForPeople, type ActionAccess, JOB_CEILING, RESERVED_PREFIX, SCHEDULE_BLUEPRINT, namesSelf, TOOL_TIERS, actionTargets, can, entityId, isFinished, narrowingInputs, parseDuration, retryWait, type BatchWidth, parseEntityId, entityIdFor, inputPicks, type Action, type ActionBackend, type Home, type ActionInputDef, type ActionRun, type ActionRunState, type HeldFor, type AccessGrant, type Approval, type ApprovalPart, type RouteAsks, owedOf, owedWords, type ActionOrigin, type ActionStats, type ActionRule, type ActionTool, type ActionView, type Entity, type EntityRef, type Filter, type Identity, type InputUnique, type Outcome, type Source, type ToolTier, type WroteBack } from '../shared/model.ts'
 import { OUTPUTS_MAX, isImageOutput, readLines, type OutputValue, type RunLine, type RunStep } from '../shared/run-marks.ts'
 import { pathsOf, render, scopeEntity, type Scope } from '../shared/template.ts'
 import { record } from './activity.ts'
@@ -133,6 +133,8 @@ function narrowFilter(def: ActionInputDef, value: unknown): Filter | null {
 }
 
 /** How strict an approval is, least first: of two rules that let a person in, the least strict stands. */
+/** Who runs an approvals source's actions unless an admin says otherwise: whoever the record names among its approvers (ORY-2004). */
+const APPROVERS_ACCESS: ActionAccess = { rules: [{ where: { relation: 'approvers', target: '@me' } }] }
 const STRICT = new Map<Target['approval'], number>([[false, 0], ['self', 1], [true, 2]])
 
 /** The most a tool's output holds on its run: what it prints past this is dropped, and the run says so. */
@@ -790,6 +792,7 @@ export class Actions {
       if (refused) throw new ActionError(`refreshes: ${refused}`, 403)
     }
     const existing = this.get(spec.id)
+    if (origin.kind === 'source') this.asMember(spec, origin.source, existing)
     if (origin.kind !== 'hub' && (existing?.origin.kind === 'hub' || spec.id.startsWith(RESERVED_PREFIX))) {
       this.deps.log.warn('action refused: the id is one of the hub\'s own', { action: spec.id, origin: origin.kind })
       throw new ActionError(`Action "${spec.id}" is one of the hub's own: ids starting ${RESERVED_PREFIX} are kept by the hub. Define another beside it`, 409)
@@ -811,6 +814,35 @@ export class Actions {
     }
     this.deps.log.info('action saved', { action: spec.id, origin: origin.kind, backend: spec.backend.type, inputs: Object.keys(spec.inputs).length })
     return this.get(spec.id)!
+  }
+
+  /**
+   * What a source may declare, and what the hub says of an approvals source's actions (ORY-2004). A source with the
+   * `actions` grant declares any action. One with `approvals` alone declares only actions on the estate's approvals
+   * blueprint. An action an approvals source declares there is opened by the hub to the people the record names in
+   * `approvers`, unless an admin set its access, is reserved for people, and is never listed: the member's offer never
+   * says who runs it.
+   */
+  private asMember(spec: Omit<Action, 'origin' | 'updatedAt'>, source: string, existing: Action | undefined): void {
+    const from = this.deps.sources.get(source)
+    const inbox = this.deps.entities.approvalsBlueprint()
+    const targets = actionTargets(spec)
+    const onInbox = !!inbox && targets.length > 0 && targets.every((b) => this.deps.blueprints.resolve(b) === this.deps.blueprints.resolve(inbox))
+    if (!from?.actions && !(from?.approvals && onInbox)) {
+      this.deps.log.warn('action refused: the source may declare actions only on the approvals blueprint', { action: spec.id, source, inbox })
+      throw new ActionError(inbox ? `A source with the approvals grant declares actions on the approvals blueprint "${inbox}" alone` : 'A source with the approvals grant declares actions on the approvals blueprint, and Access names none', 403)
+    }
+    if (!from?.approvals || !onInbox) return
+    const bp = this.deps.blueprints.get(inbox!)
+    const person = this.deps.person()
+    if (!person || bp?.relations.approvers?.target !== person) {
+      this.deps.log.warn('approvals action refused: the approvals blueprint names no approvers to open it to', { action: spec.id, source, inbox, person })
+      throw new ActionError(`The approvals blueprint "${inbox}" has no "approvers" relation to the person blueprint${person ? ` "${person}"` : ''}, so nobody could run "${spec.id}": declare one under Access`, 409)
+    }
+    spec.access = existing?.access ?? APPROVERS_ACCESS
+    spec.people = true
+    spec.listed = false
+    this.deps.log.info('approvals action opened to its records\' approvers, for people alone', { action: spec.id, source, inbox, access: existing?.access ? 'kept as an admin set it' : 'the approvers' })
   }
 
   /** `by` is who removes it: git removes what it defined, a source only what it put, and a person anything git did not define. */
@@ -1070,6 +1102,11 @@ export class Actions {
       await record(this.deps.db, 'access.refused', firstTarget(action), null, identity.name, { action: id, reason: 'only its tool starts it' }, new Date(), 'refused')
       this.deps.log.warn('action refused: it has no form, and only its tool starts it', { action: id, by: identity.name })
       throw new ActionError(`Action "${id}" has no form: only its tool starts it`, 403)
+    }
+    if (identity.agent && reservedForPeople(action)) {
+      await record(this.deps.db, 'access.refused', firstTarget(action), null, identity.name, { action: id, reason: 'only a person runs it' }, new Date(), 'refused')
+      this.deps.log.warn('action refused: only a person runs it, and an agent asked', { action: id, by: identity.name, agent: identity.agent })
+      throw new ActionError(`Action "${id}" is reserved for people: an agent never runs it. ${identity.name} runs it, signed in`, 403)
     }
     if (!(await this.deps.mayRun(identity, action))) {
       await record(this.deps.db, 'access.refused', firstTarget(action), null, identity.name, { action: id, reason: 'the action does not name them', ...(through ? { via: through } : {}) }, new Date(), 'refused')

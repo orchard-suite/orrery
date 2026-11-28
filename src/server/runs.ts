@@ -195,7 +195,9 @@ export class Runs {
       if (row.mode === 'snapshot' && row.write_mode === 'upsert') {
         const blueprintFilter = source.blueprints.includes('*') ? '' : 'AND blueprint = ANY($3)'
         const params: unknown[] = [source.id, row.scope]
-        if (blueprintFilter) params.push(source.blueprints)
+        // An approvals source writes the estate's approvals blueprint beside its own (ORY-2004), so its snapshot covers it too.
+        const inbox = source.approvals ? this.entities.approvalsBlueprint() : null
+        if (blueprintFilter) params.push(inbox ? [...source.blueprints, inbox] : source.blueprints)
         const inScope = `owner = $1 AND scope = $2 AND state IN ('active','missing') ${blueprintFilter}`
         const owned = Number((await client.query<{ n: string }>(`SELECT count(*)::text AS n FROM entities WHERE ${inScope}`, params)).rows[0]!.n)
         // What the run did not see: no batch of it noted the entity.

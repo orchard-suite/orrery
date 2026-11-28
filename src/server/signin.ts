@@ -11,6 +11,10 @@ import { fetchTimed } from './metrics.ts'
 export interface SignedIn {
   email: string
   groups: string[]
+  /** For an access token: the app the issuer signed it for (`azp`, or `appid`), its display name when the token says one, and when it was signed. */
+  client?: string
+  clientName?: string
+  issuedAt?: Date
 }
 
 export class SignInError extends Error {}
@@ -50,7 +54,9 @@ export function idTokenVerifier(issuer: string, audience: string, keys?: JWTVeri
       const { payload, person } = await read(token, 'access token')
       // An ID token carries no scope, so it never passes here: only a token the issuer gave an app to call the hub does.
       if (!scopesOf(payload).includes(scope)) throw new SignInError(`access token refused: it does not carry the ${scope} scope`)
-      return person
+      const client = [payload.azp, payload.appid].find((v): v is string => typeof v === 'string' && !!v.trim())
+      const name = payload.app_displayname
+      return { ...person, ...(client ? { client } : {}), ...(typeof name === 'string' && name.trim() ? { clientName: name.trim() } : {}), ...(typeof payload.iat === 'number' ? { issuedAt: new Date(payload.iat * 1000) } : {}) }
     }
   }
   return verifier

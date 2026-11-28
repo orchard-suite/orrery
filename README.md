@@ -1008,11 +1008,19 @@ was, by tool.
 Agents authenticate with a bearer token on the ingest host. There are two
 kinds:
 
-- A **personal key** acts as the person who made it. Anyone who signs in
-  makes their own from their name in the top bar, **API keys**, and can
-  rotate or delete it there. An agent holding one sees only what that person
-  sees, may do what their roles allow, and what it changes is recorded as
-  theirs. A personal key cannot make, rotate, or delete keys.
+- A **personal key** is made for one agent of the person who made it
+  (ORY-2003). Anyone who signs in makes one from their name in the top bar,
+  **Your agents**, names the agent and the machine it runs on, and can rotate
+  the key or disconnect the agent there. The agent sees only what that person
+  sees and may do what their roles allow. What it does is recorded as the
+  agent, for its person: `<name> on <host>`, as Vantage reads one. It never
+  decides a run, and never runs an action reserved for people. A personal key
+  cannot make, rotate, or delete keys.
+- An app that signs a person in through the issuer and calls `/mcp` with the
+  token is that person's agent too, named by the app, made the first time it
+  calls, and listed and disconnected in the same place. Disconnected, every
+  token the issuer signed for it before then is refused; a new sign-in is a
+  new agent. The same token on the API is the person through an app.
 - An **access token** is for a machine. It is bound to a role, reads
   everything, and may do what its role allows. It is issued on the Sources
   page.
@@ -1061,7 +1069,7 @@ It needs the hub and your personal key:
   differs from an app's `ORRERY_URL` on purpose, so an app run from the same
   shell never writes to a hub as a person.
 - The personal key, the plugin's `personal_key` setting. Make one on the hub
-  from the menu under your name in the top bar, API keys. Claude Code asks for it when you turn the plugin on from
+  from the menu under your name in the top bar, Your agents. Claude Code asks for it when you turn the plugin on from
   `/plugin`; to set or change it later, run
   `/plugin configure orrery@<marketplace>` in Claude Code. It is kept in the
   system's secure store (the macOS keychain), never in a settings file. From
@@ -1388,7 +1396,7 @@ issue it a token from the Sources page, then point a pusher at
 | `DISPATCH_EVERY_SECONDS` | `5` | How often runs are told to dispatch, and change events sent to it |
 | `DISPATCH_APPROVERS_GROUP` | (none) | A group on the desk that hears of a run waiting for approval when no rule names who decides it, or more than twenty people are named. Unset, such a run is for nobody by name |
 | `DISPATCH_REMIND_HOURS` | `24` | How long a run waits for approval before its deciders are told once more. `0` never reminds |
-| `AGENT_PERSON_DECIDES` | `false` | `true` lets a person decide a run their own agent asked for with their personal token, as someone who did not ask: the action's own approval and what its route asks. `false`, the agent and its person are one asker, and someone else decides. An agent never decides a run either way (docs/actions.md, Who asks) |
+| `AGENT_PERSON_DECIDES` | `false` | `true` lets a person decide a run their own agent asked for, with a key or through the issuer, as someone who did not ask: the action's own approval and what its route asks. `false`, the agent and its person are one asker, and someone else decides. An agent never decides a run either way (docs/actions.md, Who asks) |
 | `JUDGE_URL`, `JUDGE_TOKEN` | (none) | The estate's judge ([Trellis](https://github.com/orchard-suite/trellis)) at its machine door, and a token it issued for the hub. With both, a run of an action with `judge: true` sends its change statement to `POST <JUDGE_URL>/v1/judge` with `Authorization: Bearer <JUDGE_TOKEN>` before it is queued, and waits at most three seconds for the answer. With either unset the judge is off, as Annals and dispatch are without their tokens: the hub still starts, says so in its log, and every such run goes to people. Down, slow, refusing the token (401, 403), or answering what is not a route, the run goes to people too (docs/actions.md, Approval by the judge) |
 | `DISPATCH_PUBLIC_URL` | (none) | The desk's address for people. With it, the profile menu links each person to the page where they choose how they are told |
 | `CLIENT_ADDRESS_HEADER` | `x-real-ip` | The one header the hub reads a caller's address from, for telemetry and for an action's `by.address` (docs/actions.md, Where the caller is). The ingress must write the caller's real address into it over whatever the caller sent, and strip anything a caller could forge; no other header is read. `none` trusts no header |

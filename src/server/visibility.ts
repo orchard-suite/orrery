@@ -7,7 +7,7 @@
 import { timed } from './metrics.ts'
 import { fieldOf, parsePath, scorecardsIn, splitMirror } from '../shared/filter.ts'
 import { templateReads } from '../shared/action-spec.ts'
-import { actionTargets, checksOf, addressKey, entityId, isDerived, ICON_FIELD, namesSelf, SELF_ROLE, TITLE_FIELD, inheritCases, inheritPaths, inputPicks, ownsPaths, type AccessGrant, type OwnsPath, type ActionRule, type RelationRule, type AccessRule, type Action, type ActionRun, type Blueprint, type Change, type Entity, type EntityDetail, type EntityRef, type FieldDef, type FieldProvenance, type Filter, type Finding, type Identity, type PersonSetting, type PersonShown, type RelatedRef, type RelationEnd } from '../shared/model.ts'
+import { actionTargets, reservedForPeople, checksOf, addressKey, entityId, isDerived, ICON_FIELD, namesSelf, SELF_ROLE, TITLE_FIELD, inheritCases, inheritPaths, inputPicks, ownsPaths, type AccessGrant, type OwnsPath, type ActionRule, type RelationRule, type AccessRule, type Action, type ActionRun, type Blueprint, type Change, type Entity, type EntityDetail, type EntityRef, type FieldDef, type FieldProvenance, type Filter, type Finding, type Identity, type PersonSetting, type PersonShown, type RelatedRef, type RelationEnd } from '../shared/model.ts'
 import type { Alert, AssignedCheckView, ColumnDistribution, Scorecard } from '../shared/api.ts'
 import { actionGrants, actionGrantLists, audienceGrants, blueprintGrants, classFor, editCovers, editRulesFor, EMPTY_POLICY, ownedCounts, type EditRule, fieldRule, normalizePolicy, opensToOwners, policyGrants, policyProblems, resolveRule, withCurrentIds, type AccessPolicy, type ClassOwned, type PolicyState } from '../shared/policy.ts'
 import { partFilters, partsOf } from '../shared/scorecard.ts'
@@ -752,6 +752,11 @@ export class Visibility {
    * action's home, where `access.home` asks for it, opens it like a grant.
    */
   async gate(identity: Identity, action: Action): Promise<ActionGate> {
+    // An agent never runs what only a person runs, whatever its person may (ORY-2003): it is closed to it everywhere.
+    if (identity.agent && reservedForPeople(action)) {
+      this.log.debug('action closed to an agent: only a person runs it', { action: action.id, by: identity.name, agent: identity.agent })
+      return { open: false, rules: [] }
+    }
     if (identity.admin || action.access?.everyone) return { open: true, rules: [] }
     const own = actionGrants(this.effective, action.access)
     const rules = action.access?.rules ?? []

@@ -146,6 +146,8 @@ export const actionSchema = z.object({
   sections: z.array(z.object({ title: z.string().min(1), description: z.string().optional(), inputs: z.array(z.string().regex(NAME)) })).optional(),
   /** true: the form is walked one section at a time. */
   walk: z.boolean().optional(),
+  /** true: only a person runs it, signed in; an agent is refused it (ORY-2003). */
+  people: z.literal(true).optional(),
   access: z.object({ everyone: z.boolean().optional(), grants: z.array(grantSchema).optional(), audiences: z.array(z.string().min(1)).optional(), home: ownsSchema.optional(), rules: z.array(ruleSchema).optional(), tiers: tiersSchema.optional() }).optional(),
   /** Makes the action a tool: called by an agent, answered in the call. */
   tool: z.object({ tier: z.enum(TOOL_TIERS), from: z.string().refine((id) => !!parseEntityId(id), 'a tool is declared from an entity id, as blueprint:key').optional() }).optional(),

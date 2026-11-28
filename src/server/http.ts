@@ -38,7 +38,7 @@ import { ConventionError, type Conventions } from './conventions.ts'
 import type { Config } from './config.ts'
 import type { Db } from './db.ts'
 import { blank, WriteError, type Entities, type EntityRow, type WriteInput } from './entities.ts'
-import type { MineFillResponse, Scorecard } from '../shared/api.ts'
+import type { AgentsResponse, MineFillResponse, Scorecard } from '../shared/api.ts'
 import type { Events } from './events.ts'
 import type { Findings } from './findings.ts'
 import type { GitSources } from './git.ts'
@@ -1975,7 +1975,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   const manageSources = allow('sources.manage', 'source.changed', { deep: true })
   app.put('/v1/sources/:id', manageSources, async (c) => {
     const { gitToken, ...spec } = (await c.req.json()) as Record<string, unknown> & { gitToken?: string | null }
-    // What a source acts for, whether it may define actions, put scorecards, or post the watch's verdicts, and which tools a runner serves are set by admins alone; anyone else's save keeps them.
+    // What a source acts for, whether it may define actions, put scorecards, post the watch's verdicts, or offer its approvals, and which tools a runner serves are set by admins alone; anyone else's save keeps them.
     const existing = sources.get(c.req.param('id'))
     if (!c.get('identity').admin) {
       if ('serves' in spec && stableJson(spec.serves ?? null) !== stableJson(existing?.serves ?? null)) throw new AdminOnly('Only an admin says which tools a runner serves')
@@ -1983,6 +1983,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
       if ('actions' in spec && Boolean(spec.actions) !== (existing?.actions ?? false)) throw new AdminOnly('Only an admin lets a source define actions')
       if ('scorecards' in spec && Boolean(spec.scorecards) !== (existing?.scorecards ?? false)) throw new AdminOnly('Only an admin lets a source put scorecards')
       if ('watches' in spec && Boolean(spec.watches) !== (existing?.watches ?? false)) throw new AdminOnly("Only an admin lets a source post the watch's verdicts")
+      if ('approvals' in spec && Boolean(spec.approvals) !== (existing?.approvals ?? false)) throw new AdminOnly('Only an admin lets a source offer its approvals')
     }
     const saved = await sources.save(c.req.param('id'), spec, gitToken)
     await runs.syncSourceEntities(saved.id)
@@ -2073,7 +2074,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   })
   /** A personal token acts as its person, but it never makes or changes tokens: a stolen one cannot outlive its revocation. */
   const noPersonalToken = (c: Context<AppEnv>) => {
-    if (c.get('identity').token) throw new AdminOnly('A personal token cannot issue, rotate, or revoke tokens; sign in to do that')
+    if (c.get('identity').token || c.get('identity').agentId) throw new AdminOnly('An agent cannot issue, rotate, or revoke tokens, or disconnect an agent; sign in to do that')
   }
   app.get('/v1/tokens', allow('tokens.manage'), async (c) => c.json({ tokens: await sources.listTokens() }))
   app.post('/v1/tokens', allow('tokens.manage', 'token.issued'), async (c) => {
@@ -2095,7 +2096,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     return c.json({ ok: true })
   })
 
-  // A person's own tokens: each is an agent of theirs, by its name (ORY-2002). It sees what they see, its activity names it, and it never decides a run.
+  // A person's own tokens: each is made for an agent of theirs (ORY-2002, ORY-2003). It sees what they see, its activity names it, and it never decides a run.
   const mine = (c: Context<AppEnv>) => {
     const id = c.get('identity')
     if (id.kind !== 'user' || (config.AUTH_MODE === 'none' && id.name === 'local')) throw new AdminOnly('Personal tokens are for a person who signs in')
@@ -2105,9 +2106,9 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   app.post('/v1/me/tokens', async (c) => {
     const owner = mine(c)
     noPersonalToken(c)
-    const { name } = z.object({ name: z.string().trim().min(1).max(80) }).parse(await c.req.json())
-    const issued = await sources.issueToken('personal', name, { owner })
-    await record(db, 'token.issued', null, null, null, { token: issued.id, name, kind: 'personal' })
+    const { name, host } = z.object({ name: z.string().trim().min(1).max(80), host: z.string().trim().min(1).max(120).optional() }).parse(await c.req.json())
+    const issued = await sources.issueToken('personal', name, { owner, host: host ?? null })
+    await record(db, 'token.issued', null, null, null, { token: issued.id, name, kind: 'personal', agent: issued.agent })
     return c.json(issued, 201)
   })
   app.post('/v1/me/tokens/:id/rotate', async (c) => {
@@ -2121,7 +2122,17 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const owner = mine(c)
     noPersonalToken(c)
     const revoked = await sources.revokeToken(c.req.param('id'), owner)
-    await record(db, 'token.revoked', null, null, null, { token: c.req.param('id'), name: revoked.name, kind: 'personal' })
+    await record(db, 'token.revoked', null, null, null, { token: c.req.param('id'), name: revoked.name, kind: 'personal', ...(revoked.agent ? { disconnected: revoked.agent } : {}) })
+    return c.json({ ok: true })
+  })
+  // A person's agents (ORY-2003): every agent acting for them, by key or by a sign-in through the issuer, and the
+  // disconnect that ends one at once.
+  app.get('/v1/me/agents', async (c) => c.json({ agents: await sources.agents(mine(c)) } satisfies AgentsResponse))
+  app.delete('/v1/me/agents/:id', async (c) => {
+    const owner = mine(c)
+    noPersonalToken(c)
+    const agent = await sources.disconnectAgent(c.req.param('id'), owner)
+    await record(db, 'agent.disconnected', null, null, null, { disconnected: agent.id, name: agent.name, client: agent.client, via: agent.via })
     return c.json({ ok: true })
   })
 

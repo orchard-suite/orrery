@@ -8,6 +8,7 @@ import type { Context, MiddlewareHandler } from 'hono'
 import { ADMIN_ROLE, PERMISSIONS, PERMISSION_IDS, can, type ChangeKind, type Identity, type Permission, type User } from '../shared/model.ts'
 import type { Access } from './access.ts'
 import { actingAs, record } from './activity.ts'
+import { agentLabel } from './agents.ts'
 import { decodeJwt, decodeProtectedHeader } from 'jose'
 import { askingAs, signInStale } from './behalf.ts'
 import type { Config } from './config.ts'
@@ -111,7 +112,18 @@ export function authenticate(config: Config, sources: Sources, access: Access, l
         }
         const admitted = await admit(c, person)
         if (admitted instanceof Response) return admitted
-        log.info('person acting through an app', { user: admitted.name, path: c.req.path })
+        // At the agent door the app is an agent of its person, by its client (ORY-2003): Vantage draws the same line.
+        if (c.req.path === '/mcp' && person.client) {
+          const found = await sources.issuerAgent(admitted.name, person.client, person.clientName ?? person.client, person.issuedAt ?? null)
+          if ('refused' in found) {
+            log.warn('rejected access token: its agent was disconnected', { user: admitted.name, client: person.client })
+            recordAuth(c.env.surface, 'revoked')
+            return c.json({ error: 'This agent was disconnected. Sign it in again to connect it anew', docs: SPEC }, 401)
+          }
+          admitted.agent = agentLabel(found.agent)
+          admitted.agentId = found.agent.id
+          log.info('agent acting for its person', { user: admitted.name, agent: found.agent.id, client: person.client, made: found.made })
+        } else log.info('person acting through an app', { user: admitted.name, path: c.req.path })
         c.set('identity', admitted)
         // The token that says who they are is also what the hub may trade to call another API as them.
         return askingAs(admitted.name, token, next)
@@ -138,17 +150,22 @@ export function authenticate(config: Config, sources: Sources, access: Access, l
         recordAuth(c.env.surface, 'refused')
         return c.json({ error: 'Unknown token', docs: SPEC }, 401)
       }
-      // A source holds no permission but the one an admin grants it on the source itself: defining actions.
-      if (found.kind === 'source') c.set('identity', { ...nobody, kind: 'source', name: found.name, source: found.source!, permissions: sources.get(found.source!)?.actions ? ['actions.manage'] : [] })
+      // A source holds no permission but the one an admin grants it on the source itself: defining actions, anywhere
+      // with `actions`, or on the approvals blueprint alone with `approvals` (ORY-2004, held in `Actions.save`).
+      if (found.kind === 'source') {
+        const granted = sources.get(found.source!)
+        c.set('identity', { ...nobody, kind: 'source', name: found.name, source: found.source!, permissions: granted?.actions || granted?.approvals ? ['actions.manage'] : [] })
+      }
       else if (found.kind === 'personal') {
-        // A personal token is its person's agent (ORY-2002): their roles and what they may see, with the agent, by the token's name, as who asks.
+        // A personal token is its person's agent (ORY-2002, ORY-2003): their roles and what they may see, with the agent it was made for as who asks.
         const user = access.find(found.owner ?? '')
         if (!user) {
           log.warn('rejected personal token: its person is no longer here', { token: found.id, owner: found.owner })
           recordAuth(c.env.surface, 'revoked')
           return c.json({ error: 'This token belongs to someone who is no longer here', docs: SPEC }, 401)
         }
-        c.set('identity', { kind: 'user', name: user.email, admin: user.admin, roles: user.admin ? [ADMIN_ROLE, ...user.roles] : user.roles, permissions: user.admin ? PERMISSION_IDS : access.permissionsOf(user.roles), token: found.id, agent: found.name })
+        const agent = found.agent ? await sources.agentOf(found.agent) : null
+        c.set('identity', { kind: 'user', name: user.email, admin: user.admin, roles: user.admin ? [ADMIN_ROLE, ...user.roles] : user.roles, permissions: user.admin ? PERMISSION_IDS : access.permissionsOf(user.roles), token: found.id, agent: agent ? agentLabel(agent) : found.name, ...(agent ? { agentId: agent.id } : {}) })
         await access.touch(user.email)
       } else c.set('identity', accessTokenIdentity(found, access))
       recordAuth(c.env.surface, 'ok')
@@ -199,7 +216,7 @@ export function authenticate(config: Config, sources: Sources, access: Access, l
 /** Everything a request records in the activity log is recorded as its caller: while an admin views as someone, the admin. */
 export const acting: MiddlewareHandler<AppEnv> = (c, next) => {
   const id = c.get('identity')
-  return actingAs({ kind: actorKind(id), name: id.kind === 'source' ? id.source! : (id.viewAs?.by ?? id.name), ...(id.agent ? { agent: id.agent } : {}), ...(c.req.path === '/mcp' ? { door: 'mcp' as const } : {}) }, next)
+  return actingAs({ kind: actorKind(id), name: id.kind === 'source' ? id.source! : (id.viewAs?.by ?? id.name), ...(id.agent ? { agent: id.agent, ...(id.agentId ? { agentId: id.agentId } : {}) } : {}), ...(c.req.path === '/mcp' ? { door: 'mcp' as const } : {}) }, next)
 }
 
 /** The kind of actor a caller is recorded as: a run's own job calls with a token, and a caller nobody knows is the hub's own row. */
