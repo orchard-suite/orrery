@@ -242,6 +242,7 @@ interface RunRow {
   held_for: HeldFor | null
   approvers: AccessGrant[] | null
   requested_for: string | null
+  requester_decides: boolean | null
   agent: string | null
   by_address: string | null
   current: Record<string, unknown[]> | null
@@ -366,6 +367,7 @@ export interface JudgedRun {
   judged: JudgedRoute | null
   tiers: ToolTier[]
   requestedFor: string | null
+  requesterDecides: boolean
   approvers: AccessGrant[] | null
   revisedRun: ActionRun | null
   runId: string
@@ -389,7 +391,7 @@ interface Stated {
   routing: ChangeRouting
 }
 
-type Waiting = Pick<ActionRun, 'id' | 'action' | 'entity' | 'by' | 'agent' | 'state' | 'approvedBy' | 'approvalsNeeded' | 'requestedFor' | 'approvers' | 'heldFor' | 'tiers' | 'changeSet' | 'routeAsks'>
+type Waiting = Pick<ActionRun, 'id' | 'action' | 'entity' | 'by' | 'agent' | 'state' | 'approvedBy' | 'approvalsNeeded' | 'requestedFor' | 'requesterDecides' | 'approvers' | 'heldFor' | 'tiers' | 'changeSet' | 'routeAsks'>
 
 /** A URL with the rendered query added to it, each value encoded. A value that rendered to nothing is left out, so an input nobody filled changes nothing. */
 function withQuery(url: string, query: Record<string, unknown>): string {
@@ -1084,11 +1086,11 @@ export class Actions {
    * action's rules: its tier was the check.
    */
   private async ask(action: Action, body: RunActionRequest, identity: Identity, view: View | undefined, how: { through?: string; tool?: boolean; address?: string }): Promise<ActionRun> {
-    const { entity, inputs, kept, listed, differs, tiers, requestedFor, approvers, revisedRun, runId, requestedAt, scope, waits, selfHeld, needed: asks, judged } = await this.judge(action, body, identity, view, how)
+    const { entity, inputs, kept, listed, differs, tiers, requestedFor, requesterDecides, approvers, revisedRun, runId, requestedAt, scope, waits, selfHeld, needed: asks, judged } = await this.judge(action, body, identity, view, how)
     const revises = revisedRun?.id ?? null
     // A run of the line not started yet that asked for exactly this, by the same person, is the answer: asking again does not ask twice.
     const unstarted = action.serial ? await this.inLine(action, entity, inputs, ['awaiting', 'queued']) : []
-    const same = unstarted.find((r) => r.by === identity.name && (r.agent ?? null) === (identity.agent ?? null) && (r.requestedFor ?? null) === requestedFor && stable(r.inputs) === stable(inputs) && stable(r.tiers) === stable(tiers))
+    const same = unstarted.find((r) => r.by === identity.name && (r.agent ?? null) === (identity.agent ?? null) && (r.requestedFor ?? null) === requestedFor && !!r.requesterDecides === requesterDecides && stable(r.inputs) === stable(inputs) && stable(r.tiers) === stable(tiers))
     if (same) {
       this.deps.log.info('action asked again: the run not started yet stands', { action: action.id, run: same.id, by: identity.name, state: same.state })
       return same
@@ -1100,7 +1102,7 @@ export class Actions {
     // Approvers a product named decide it instead, and never its asker.
     const held: HeldFor | null = !waits ? null : selfHeld && !tiers.length && !approvers ? 'self' : 'others'
     const routeAsks = judged?.asks ?? null
-    const waiting: Waiting = { id: runId, action: action.id, entity: entity ? { blueprint: entity.blueprint, key: entity.key } : null, by: identity.name, agent: identity.agent ?? null, state: 'awaiting', approvedBy: [], approvalsNeeded: asks, requestedFor, approvers, heldFor: held, tiers, routeAsks }
+    const waiting: Waiting = { id: runId, action: action.id, entity: entity ? { blueprint: entity.blueprint, key: entity.key } : null, by: identity.name, agent: identity.agent ?? null, state: 'awaiting', approvedBy: [], approvalsNeeded: asks, requestedFor, requesterDecides, approvers, heldFor: held, tiers, routeAsks }
     // What the route asks waits for the people it names, however few of them have signed in yet; the action's own approval must have someone who could give it.
     if (waits && asks > 0) {
       const decider = await this.undecided({ ...waiting, routeAsks: null }, await this.deps.deciding())
@@ -1116,7 +1118,7 @@ export class Actions {
     const stated = await this.statementOf(action, inputs, waits ? waiting : null, judged)
     // The run, the row that says it was asked, and its change events are written together: what was stated is never lost to a run that failed to be written, nor the run to its events.
     await this.deps.db.tx(async (client) => {
-      await client.query('INSERT INTO action_runs (id, action, blueprint, key, inputs, actor, state, log, created_at, tiers, revises, approvals_needed, held_for, approvers, requested_for, by_address, current, statement_digest, routed, route_asks, agent) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)', [
+      await client.query('INSERT INTO action_runs (id, action, blueprint, key, inputs, actor, state, log, created_at, tiers, revises, approvals_needed, held_for, approvers, requested_for, by_address, current, statement_digest, routed, route_asks, agent, requester_decides) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)', [
         runId,
         action.id,
         entity?.blueprint ?? null,
@@ -1138,9 +1140,10 @@ export class Actions {
         stated ? JSON.stringify(stated.routing) : null,
         stated && routeAsks ? JSON.stringify(routeAsks) : null,
         identity.agent ?? null,
+        requesterDecides,
       ])
       // The row says who really called, the tier a tool reached with, and what the run asked to be granted, each only when there is one.
-      const told = { ...(how.through ? { via: how.through } : {}), ...(requestedFor ? { requestedFor } : {}), ...(action.tool ? { tool: action.tool.tier } : {}), ...(tiers.length ? { tiers } : {}), ...(revises ? { revises } : {}), ...(differs.length ? { differs: differs.map((d) => d.input) } : {}), ...(listed.length ? { current: kept } : {}) }
+      const told = { ...(how.through ? { via: how.through } : {}), ...(requestedFor ? { requestedFor } : {}), ...(requesterDecides ? { requesterDecides } : {}), ...(action.tool ? { tool: action.tool.tier } : {}), ...(tiers.length ? { tiers } : {}), ...(revises ? { revises } : {}), ...(differs.length ? { differs: differs.map((d) => d.input) } : {}), ...(listed.length ? { current: kept } : {}) }
       await record(client, 'action.requested', entity, null, identity.name, { action: action.id, run: runId, inputs: withoutAttached(action.inputs, inputs), state, ...told })
       if (stated) await this.recordStated(client, { id: runId, action: action.id, entity }, stated, requestedAt)
     })
@@ -1220,6 +1223,8 @@ export class Actions {
     } else if (asked.length) this.deps.log.debug('action run asks for no tier beyond what its action carries', { action: id, by: identity.name, asked })
     // A product that asks as itself for a person names them as data; naming approvers then asks for their decision.
     const requestedFor = body.requestedFor ?? null
+    // Whether the person it is asked for may decide it: the product's word, and only with requestedFor.
+    const requesterDecides = !!requestedFor && body.requesterDecides === true
     const approvers = body.approvers?.length ? body.approvers : null
     if (requestedFor && approvers && !waits) {
       this.deps.log.info('action run asked for a person names approvers: it waits for them', { action: id, by: identity.name })
@@ -1256,7 +1261,7 @@ export class Actions {
     }
     // The one place whether a run waits is settled: what the action and its rules ask, with the judge's route added for an action that opts in.
     const routed = await this.route(action, inputs, runId, waits, selfHeld)
-    return { action, entity, inputs, kept, listed, differs, ...routed, tiers, requestedFor, approvers, revisedRun, runId, requestedAt, scope }
+    return { action, entity, inputs, kept, listed, differs, ...routed, tiers, requestedFor, requesterDecides, approvers, revisedRun, runId, requestedAt, scope }
   }
 
   /**
@@ -1741,6 +1746,11 @@ export class Actions {
     return run.by === identity.name && !(run.agent && this.deps.agentPersonDecides)
   }
 
+  /** Whether `identity` is the person a product asked the run for. */
+  private forThem(run: Pick<Waiting, 'requestedFor'>, identity: Pick<Identity, 'name'>): boolean {
+    return !!run.requestedFor && run.requestedFor.toLowerCase() === identity.name.toLowerCase()
+  }
+
   private async undecidable(identity: Identity, view: View | undefined, run: Waiting, set?: string): Promise<string | null> {
     const judged = await this.counts(identity, view, run, set)
     return 'why' in judged ? judged.why : null
@@ -1762,8 +1772,8 @@ export class Actions {
     const owed = owedOf(run)
     if ((run.approvedBy ?? []).some((a) => a.by === identity.name)) return { why: `You already approved it; it waits for ${owedWords(owed)}` }
     const action = this.get(run.action)
-    // The person a product asked a run for never decides it, whoever else would.
-    if (run.requestedFor && run.requestedFor.toLowerCase() === identity.name.toLowerCase()) return { why: 'This run was asked for you, and the person it is for never decides it' }
+    // The person a product asked a run for never decides it, whoever else would, unless the product said they may: then they are judged as anyone else.
+    if (this.forThem(run, identity) && !run.requesterDecides) return { why: 'This run was asked for you, and the person it is for never decides it' }
     // A run made as a person is made as whoever approves it, so only someone who could run it here themselves approves it into running as them.
     if (action && madeAsPerson(action) && !((await this.deps.mayRun(identity, action)) && (!run.entity || (await this.targets(identity, view, action, [run.entity])).has(entityId(run.entity))))) return { why: `This run is made as whoever approves it, and only someone who may run "${action.title}" here themselves approves it` }
     const counts: ApprovalPart[] = []
@@ -1970,9 +1980,10 @@ export class Actions {
     }
     const total = need + routeNeed
     const others = voted.names.slice(0, -1).map((n) => n.by)
-    await this.update(id, {}, `approved by ${identity.name}${own ? ', who asked for it' : ''}${counted}${others.length ? `; ${voted.names.length} of ${total}, with ${others.join(', ')}` : ''}${run.tiers.length ? `; granted ${run.tiers.join(', ')}` : ''}${asThem ? `; it runs as ${identity.name}, from their own signed-in approval` : ''}${said}`)
-    await record(this.deps.db, 'action.approved', run.entity, null, identity.name, { action: run.action, run: id, requestedBy: run.by, ...(run.agent ? { requestedByAgent: run.agent } : {}), selfApproved: own, ...(total > 1 ? { approvedBy: voted.names.map((n) => n.by), needed: need } : {}), ...(run.routeAsks ? { routeNeeded: routeNeed } : {}), ...(run.tiers.length ? { tiers: run.tiers } : {}), ...(asThem ? { runsAs: identity.name } : {}), ...bound, ...setOf(run) })
-    this.deps.log.info(own ? 'action run approved by whoever asked for it' : 'action run approved', { run: id, action: run.action, by: identity.name, tiers: run.tiers, needed: need, routeNeeded: routeNeed, runsAs: asThem ? identity.name : null })
+    const theirs = this.forThem(run, identity)
+    await this.update(id, {}, `approved by ${identity.name}${own ? ', who asked for it' : ''}${theirs ? ', the person it was asked for' : ''}${counted}${others.length ? `; ${voted.names.length} of ${total}, with ${others.join(', ')}` : ''}${run.tiers.length ? `; granted ${run.tiers.join(', ')}` : ''}${asThem ? `; it runs as ${identity.name}, from their own signed-in approval` : ''}${said}`)
+    await record(this.deps.db, 'action.approved', run.entity, null, identity.name, { action: run.action, run: id, requestedBy: run.by, ...(run.agent ? { requestedByAgent: run.agent } : {}), selfApproved: own, ...(theirs ? { requesterDecided: true } : {}), ...(total > 1 ? { approvedBy: voted.names.map((n) => n.by), needed: need } : {}), ...(run.routeAsks ? { routeNeeded: routeNeed } : {}), ...(run.tiers.length ? { tiers: run.tiers } : {}), ...(asThem ? { runsAs: identity.name } : {}), ...bound, ...setOf(run) })
+    this.deps.log.info(own ? 'action run approved by whoever asked for it' : theirs ? 'action run approved by the person it was asked for' : 'action run approved', { run: id, action: run.action, by: identity.name, tiers: run.tiers, needed: need, routeNeeded: routeNeed, runsAs: asThem ? identity.name : null })
     if (later) {
       await this.update(id, {}, `its route lets it start no earlier than ${later.toISOString()}: queued until then`)
       this.deps.log.info('approved run waits for the start its route names', { run: id, action: run.action, start: later.toISOString() })
@@ -2011,13 +2022,14 @@ export class Actions {
 
   async decline(id: string, identity: Identity, reason?: string, view?: View, set?: string): Promise<ActionRun> {
     const run = await this.decidable(id, identity, view, set)
-    await this.update(id, { state: 'declined', decided_by: identity.name, decidedAt: new Date(), finishedAt: new Date(), note: reason?.trim() || null }, `declined by ${identity.name}${reason?.trim() ? `: ${reason.trim()}` : ''}`)
-    await record(this.deps.db, 'action.declined', run.entity, null, identity.name, { action: run.action, run: id, requestedBy: run.by, reason: reason ?? null, ...setOf(run) })
+    const theirs = this.forThem(run, identity)
+    await this.update(id, { state: 'declined', decided_by: identity.name, decidedAt: new Date(), finishedAt: new Date(), note: reason?.trim() || null }, `declined by ${identity.name}${theirs ? ', the person it was asked for' : ''}${reason?.trim() ? `: ${reason.trim()}` : ''}`)
+    await record(this.deps.db, 'action.declined', run.entity, null, identity.name, { action: run.action, run: id, requestedBy: run.by, reason: reason ?? null, ...(theirs ? { requesterDecided: true } : {}), ...setOf(run) })
     if (run.statementDigest) {
       await this.recordDecided(this.deps.db, run, run.statementDigest, new Date(), (run.approvedBy ?? []).length + 1, identity.name, 'no')
       await this.endChange(run, 'declined')
     }
-    this.deps.log.info('action run declined', { run: id, action: run.action, by: identity.name })
+    this.deps.log.info(theirs ? 'action run declined by the person it was asked for' : 'action run declined', { run: id, action: run.action, by: identity.name })
     return this.requireRun(id)
   }
 
@@ -3670,6 +3682,7 @@ function toRun(r: RunRow): ActionRun {
     heldFor: r.held_for ?? null,
     approvers: r.approvers ?? null,
     requestedFor: r.requested_for ?? null,
+    requesterDecides: r.requester_decides ?? false,
     agent: r.agent ?? null,
     byAddress: r.by_address ?? null,
     ...(r.current ? { current: r.current } : {}),

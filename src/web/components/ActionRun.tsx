@@ -173,6 +173,7 @@ export function ActionRunPage({ id }: { id: string }) {
                 <>
                   {' '}
                   for <span className="text-ink-100">{r.requestedFor}</span>
+                  {r.requesterDecides && ', who may decide it'}
                 </>
               )}{' '}
               <span title={when(r.createdAt)}>{ago(r.createdAt, now)}</span>

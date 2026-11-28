@@ -197,6 +197,7 @@ const runActionSchema = z.object({
   for: z.string().trim().min(1).max(320).optional(),
   approvers: z.array(grantSchema).min(1).max(20).optional(),
   requestedFor: z.string().trim().min(1).max(320).optional(),
+  requesterDecides: z.boolean().optional(),
 }) satisfies z.ZodType<RunActionRequest, Omit<RunActionRequest, 'inputs'> & { inputs?: Record<string, unknown> }>
 const returnRunSchema = z.object({ note: z.string().trim().min(1, 'Say what to change').max(4000) }) satisfies z.ZodType<ReturnRunRequest>
 const toolCallerSchema = z.object({ person: z.string().trim().min(1).max(320), action: z.string().min(1), entity: entityRefSchema, run: z.string().min(1).optional() }) satisfies z.ZodType<ToolCaller>
@@ -1636,12 +1637,13 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const { for: person, ...body } = runActionSchema.parse(await c.req.json())
     if (person && body.requestedFor) return c.json({ error: 'name for, to ask as the person, or requestedFor, to ask as yourself for them: not both' }, 400)
     // Who decides a run is named only by a product that asks for someone else; a person never picks who approves their own.
+    if (body.requesterDecides !== undefined && !body.requestedFor) return c.json({ error: 'requesterDecides is named only with requestedFor, by a product that asks as itself for a person' }, 400)
     if (body.approvers && !person && !body.requestedFor) return c.json({ error: 'approvers are named only by a product that asks for a person, with for or requestedFor' }, 400)
     if (body.requestedFor) {
       // A product that asks as itself for a person: its own access lets it run the action, and the person is kept on the run as data alone.
       await machineHolds(c, 'actions.ask')
       const requestedFor = access.address(body.requestedFor)
-      log.info('action asked by a product for a person', { actor: actor(c), action: action.id, approvers: body.approvers?.length ?? 0 })
+      log.info('action asked by a product for a person', { actor: actor(c), action: action.id, approvers: body.approvers?.length ?? 0, requesterDecides: body.requesterDecides === true })
       return c.json(await actions.request(action.id, { ...body, requestedFor }, c.get('identity'), await viewOf(c), { via: 'tool' }), 201)
     }
     if (person) {

@@ -1782,7 +1782,11 @@ never restate it.
   A product may instead ask a run as itself for a person (`requestedFor`):
   then its own access is judged, the run is the product's, and the person is
   data on it alone (`requested_for`): never a decider (`undecidable`), never
-  told of it (`reaches` in `notices.ts`), and never added to the hub.
+  told of it (`reaches` in `notices.ts`), and never added to the hub. The
+  one exception is a run the product marks `requesterDecides`
+  (`requester_decides`): the person may then decide it as anyone the
+  approvers let in, is told it waits as one of its deciders, and the
+  decision records `requesterDecided`. Their agent never decides it.
 - A tool is an action with a `tool` block, and its command runs with a
   runner's key. So only an admin's save, git, or a source the runner's
   `serves.sources` names may define or change one, and a runner runs a tool

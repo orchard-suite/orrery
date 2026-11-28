@@ -1944,6 +1944,11 @@ export interface ActionRun {
   /** The person a product asked it for, when the product asked as itself: data on the run, never its asker or a decider. A hub one release back sends none. */
   requestedFor?: string | null
   /**
+   * Whether the person it was asked for (`requestedFor`) may decide it, as one the approvers let in: the product said
+   * so as it asked. Never their agent. A hub one release back sends none, which reads as false.
+   */
+  requesterDecides?: boolean
+  /**
    * The agent that asked for it with its person's token (ORY-2002). The run is its person's (`by`), and the agent
    * asked it: where the hub lets a person decide what their agent asks, they decide it as someone who did not ask.
    * Null for a run a person asked themselves. A hub one release back sends none.

@@ -1302,6 +1302,11 @@ export interface RunActionRequest {
    * token with `actions.ask`, never with `for`. With `approvers`, the run always waits for one of them.
    */
   requestedFor?: string
+  /**
+   * Named only with `requestedFor`: the person the run is for may approve or decline it, when the approvers' grants
+   * (or, with none named, the action's rules) let them in. Never their agent. Unset, they never decide it.
+   */
+  requesterDecides?: boolean
 }
 
 /** What sends a run back to its asker: why, and what to change. */

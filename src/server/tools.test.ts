@@ -495,6 +495,38 @@ describe('a run a product asks as itself for a person', () => {
     await session(`/v1/action-runs/${run.id}/withdraw`, post())
   })
 
+  it('is decided by the person it is for when it says so and the approvers let them in, and the run records it', async () => {
+    const run = await json<ActionRun>(await ask(asDesk, 'lane_program', { entity: api, inputs: { request: 'dee decides her own' }, requestedFor: 'dee@example.org', approvers: architects, requesterDecides: true }))
+    expect(run).toMatchObject({ state: 'awaiting', requestedFor: 'dee@example.org', requesterDecides: true })
+    const held = (await hub.actions.getRun(run.id))!
+    expect(await hub.actions.deciders(held)).toEqual(['dee@example.org'])
+    // Her agent asks and never decides, whatever the run says.
+    const asDee = { kind: 'user' as const, name: 'dee@example.org', admin: false, roles: [], permissions: [] }
+    expect(await hub.actions.mayDecide({ ...asDee, agent: 'helper' }, undefined, held)).toBe(false)
+    const approved = await json<ActionRun>(await dee(`/v1/action-runs/${run.id}/approve`, post({ note: 'Mine, and fine.' })))
+    expect(approved).toMatchObject({ state: 'queued', decidedBy: 'dee@example.org' })
+    expect(approved.log.some((l) => /the person it was asked for/.test(l.message))).toBe(true)
+    expect((await changes('kind=action.approved&actor=dee@example.org'))[0]).toMatchObject({ detail: { run: run.id, requesterDecided: true } })
+    await asDesk(`/v1/action-runs/${run.id}/report`, post({ state: 'succeeded' }))
+  })
+
+  it('lets the person it is for decline it when it says so, and never one the approvers leave out', async () => {
+    const mine = await json<ActionRun>(await ask(asDesk, 'lane_program', { entity: api, inputs: { request: 'dee turns it down' }, requestedFor: 'dee@example.org', approvers: architects, requesterDecides: true }))
+    expect(await json<ActionRun>(await dee(`/v1/action-runs/${mine.id}/decline`, post({ reason: 'Not needed.' })))).toMatchObject({ state: 'declined', decidedBy: 'dee@example.org' })
+    expect((await changes('kind=action.declined&actor=dee@example.org'))[0]).toMatchObject({ detail: { run: mine.id, requesterDecided: true } })
+    // Fay is no architect, so the mark alone lets her decide nothing.
+    const fays = await json<ActionRun>(await ask(asDesk, 'lane_program', { entity: api, inputs: { request: 'fay asks' }, requestedFor: 'fay@example.org', approvers: architects, requesterDecides: true }))
+    const asFay = { kind: 'user' as const, name: 'fay@example.org', admin: false, roles: [], permissions: [] }
+    expect(await hub.actions.mayDecide(asFay, undefined, (await hub.actions.getRun(fays.id))!)).toBe(false)
+    await session(`/v1/action-runs/${fays.id}/withdraw`, post())
+  })
+
+  it('takes requesterDecides only with requestedFor', async () => {
+    const r = await ask(asDesk, 'lane_program', { entity: api, inputs: { request: 'nobody named' }, approvers: architects, requesterDecides: true, for: 'ada@example.org' })
+    expect(r.status).toBe(400)
+    expect((await json(r)).error).toMatch(/requesterDecides/)
+  })
+
   it('waits only when it names approvers or the rule says so', async () => {
     const run = await json<ActionRun>(await ask(asDesk, 'lane_program', { entity: api, inputs: { request: 'a developer ships it' }, requestedFor: 'ada@example.org' }))
     expect(run).toMatchObject({ state: 'queued', by: 'desk', requestedFor: 'ada@example.org', heldFor: null })
