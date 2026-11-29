@@ -90,6 +90,7 @@ blueprints:
       run_results: { type: trend, title: Run results, description: "Each finished run the cluster still holds, oldest first: 1 succeeded, 0 failed. Sent by the pusher." }
       labels: { type: object }
       created_at: { type: datetime }
+      settings: { type: string, title: Settings, overridable: false, description: "The ConfigMap, in the workload's own namespace, that holds the settings people change by hand while it runs, from its orrery/settings annotation. An action that sets a setting writes there and nowhere else." }
       notes: { type: markdown, description: Why this runs and what depends on it. }
     relations:
       namespace: { target: k8s_namespace, many: false, required: true, display: contain, title: Namespace, inverseTitle: Workloads }
@@ -243,6 +244,26 @@ blueprints:
       namespace: { target: k8s_namespace, many: false, required: true, display: contain, title: Namespace, inverseTitle: Volumes }
       workloads: { target: k8s_workload, many: true, title: Mounted by, inverseTitle: Volumes }
       nodes: { target: k8s_node, many: true, title: Replicas on, inverseTitle: Volume replicas }
+
+  - id: sec_key
+    title: Key
+    group: Kubernetes
+    description: >
+      A key the cluster's workloads read from a secret store through the External Secrets Operator: an
+      API key, a token, a password. It names the store and the key, never the value, and the workloads
+      whose pods read a Secret it fills, which a new value cuts until each reads it.
+    icon: key
+    lifecycle: { grace: { runs: 2, duration: 10m } }
+    fields:
+      name: { type: string, overridable: false, description: The key's name in its store. }
+      store: { type: string, overridable: false, description: "Where the store keeps it: a vault's host, a project, or a region and service." }
+      provider: { type: string, overridable: false, description: "The store's provider, as the External Secrets Operator names it, such as azurekv." }
+      rotation: { type: string, overridable: false, description: "How it may be rotated: generate when every ExternalSecret that reads it lists it in its orrery/rotate annotation, which says the estate makes the value itself. Empty: it is not rotated here." }
+      notes: { type: markdown }
+    relations:
+      holders: { target: k8s_workload, many: true, title: Held by, inverseTitle: Keys }
+      namespaces: { target: k8s_namespace, many: true, title: Read in, inverseTitle: Keys }
+      cluster: { target: k8s_cluster, many: false, title: Cluster, inverseTitle: Keys }
 
   - id: sw_deployment
     title: Deployment

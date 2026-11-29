@@ -1,8 +1,8 @@
 # The Go binaries: the k8s pusher, the Entra pusher, the generic CLI, the
 # runner, the access runner (the runner carrying entra-grant), the Azure
 # runner (the runner carrying azure-restart and azure-job-start), the
-# telemetry runner (the runner carrying telemetry-query and annals-read), and
-# the job starter.
+# telemetry runner (the runner carrying telemetry-query and annals-read), the
+# job starter, and kube-action, a job's change to a Kubernetes cluster.
 # Build with
 #   docker build -f go.Dockerfile --target pusher-k8s .
 #   docker build -f go.Dockerfile --target pusher-entra .
@@ -12,6 +12,7 @@
 #   docker build -f go.Dockerfile --target azure-runner .
 #   docker build -f go.Dockerfile --target telemetry-runner .
 #   docker build -f go.Dockerfile --target job-starter .
+#   docker build -f go.Dockerfile --target kube-action .
 # BINARIES says where the programs come from: `build` compiles them here, and
 # `prebuilt` copies them from out/ in the context, compiled beforehand with
 # the same flags. The release compiles beforehand, with Go's cache restored
@@ -34,7 +35,8 @@ RUN CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=${VERSION}" -o /out/p
  && CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=${VERSION}" -o /out/azure-job-start ./cmd/azure-job-start \
  && CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=${VERSION}" -o /out/telemetry-query ./cmd/telemetry-query \
  && CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=${VERSION}" -o /out/annals-read ./cmd/annals-read \
- && CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=${VERSION}" -o /out/job-starter ./cmd/job-starter
+ && CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=${VERSION}" -o /out/job-starter ./cmd/job-starter \
+ && CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=${VERSION}" -o /out/kube-action ./cmd/kube-action
 
 FROM scratch AS prebuilt
 COPY out/ /out/
@@ -94,3 +96,11 @@ ENTRYPOINT ["/runner"]
 FROM base AS job-starter
 COPY --from=binaries /out/job-starter /job-starter
 ENTRYPOINT ["/job-starter"]
+
+# A job that makes one change to a Kubernetes cluster for a job action:
+# restart a workload, set a setting, rotate a key, sync an Argo CD app, or run
+# a CronJob now. It holds kube-action and nothing else; each operation's
+# template gives it the service account whose role holds that operation.
+FROM base AS kube-action
+COPY --from=binaries /out/kube-action /kube-action
+ENTRYPOINT ["/kube-action"]

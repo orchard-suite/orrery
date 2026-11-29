@@ -29,7 +29,9 @@ function record(before: Record<string, unknown>): Entity {
  * checked, with nothing for one that was empty or not asked itself. An input
  * `when` names that is not there reads as unset.
  */
-export function isAsked(def: Pick<ActionInputDef, 'when'>, before: Record<string, unknown>): boolean {
+export function isAsked(def: Pick<ActionInputDef, 'when' | 'states'>, before: Record<string, unknown>): boolean {
+  // A change the hub states is the hub's to write: nobody is asked for it.
+  if (def.states) return false
   if (!def.when) return true
   const reads = whenReads(def.when)
   // A name not among the inputs before it must read as unset, never as what the hub keeps of an entity.

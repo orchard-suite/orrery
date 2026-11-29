@@ -296,6 +296,49 @@ next pass sends them again. So a desk that is down, or does not take the
 route yet, loses nothing, fails no run, and holds up no notice.
 `orrery.dispatch.change_events` counts what the desk answered.
 
+### A change the action states itself
+
+The decision is ORY-5011. A person on a form, or a product asking for one, has no statement to send.
+An action whose own work is the change, such as a restart, says what each
+run does instead, with `states` on its change input. The hub then writes
+the run's statement itself, and nobody is asked for it:
+
+```yaml
+blueprint: key
+inputs:
+  change:
+    type: change
+    title: The change
+    states:
+      effects:
+        - { kind: cuts, path: in-place, undo: partial, each: holders }
+judge: true
+```
+
+Each effect is on the entity the run is on, or, with `each`, on every
+entity that relation of it reaches; one it reaches nothing through states
+nothing. The hub reads the entity as it holds it, never as whoever asks may
+see it, so a relation they cannot read still names what the change touches.
+The statement it writes:
+
+| Part | What it is |
+| --- | --- |
+| `key` | the run's id |
+| `writer` | `orrery`, at the hub's version |
+| `actor` | whoever asks: a person; an agent, or a product asking in a person's name, `on_behalf_of` them; a token for itself, or `on_behalf_of` the person it asks for |
+| `things` | the entity, then each subject |
+| `artifact` | `action-run`, with the digest of the canonical form of the action, the entity, and every other input, so a different ask is a different change |
+| `applier` | `hub`, or `asker` for a `caller` action |
+| `effects` | each effect as stated, its claim `writer` with the action's id as its rule |
+
+The input is never asked: a statement sent for it is dropped, as for any
+input not asked. It has no `required`, `default`, `many`, `when`, or
+`value`, the action runs on a blueprint, and each `each` names a relation
+of every blueprint it runs on; the save is refused otherwise. A statement
+the hub could not write within the contract refuses the run with 409. From
+there the run is routed, judged, decided, and ended exactly as one whose
+statement was sent.
+
 ### Approval by the judge
 
 An action with a `change` input may hand who must look at each run to the
@@ -3358,6 +3401,72 @@ actions:
     access:
       rules:
         - { owns: true }
+```
+
+## Changing a Kubernetes cluster
+
+The decision is ORY-4004. `kube-action` (the image `orrery-kube-action`) is a `job` backend's
+container for the common changes to a running cluster: restart a workload,
+set one of its settings, rotate a key its workloads hold, sync an Argo CD
+application, and run a CronJob's job now. Each is one operation, and each
+operation gets a template of its own in the starter's config, so each runs
+as its own service account whose role holds that operation and nothing
+else. The hub decides who may ask; the role decides what the job can do.
+Each action states its change itself (A change the action states itself,
+above), so a person on a form and a product asking for them are both
+stated, routed, and recorded.
+
+| Operation | Runs on | Arguments | States | Its role |
+| --- | --- | --- | --- | --- |
+| `restart` | a Deployment, StatefulSet, or DaemonSet | `--kind {{ entity.fields.kind }} --name {{ entity.fields.name }} {{ entity.key }}` | `stops`, path `rolling-restart`, undo `yes` | `get`, `patch` on `deployments`, `statefulsets`, `daemonsets` |
+| `set-setting` | a workload with `settings` | as `restart`, with `--config-map {{ entity.fields.settings }} --setting {{ inputs.name }}`, and `SETTING_VALUE` in `env` | `stops`, path `rolling-restart`, undo `yes` | `patch` on `configmaps`, and what `restart` holds |
+| `rotate-key` | a `sec_key` with `rotation: generate` | `--provider {{ entity.fields.provider }} --store {{ entity.fields.store }} --name {{ entity.fields.name }} --cluster <cluster>` | `cuts` on each of its `holders`, path `in-place`, undo `partial` | `list`, `patch` on `externalsecrets` and `get` on them; `list` on `secretstores`, `clustersecretstores`, and the workload kinds; what `restart` holds; and, in the vault, writing that one key |
+| `sync-app` | an Argo CD application | `<namespace>/<name>`, and `ASKED_BY: "{{ by.name }}"` in `env` | the action's choice, such as `stops` on the application | `get`, `patch` on `applications` in Argo CD's namespace |
+| `run-cronjob` | a CronJob | `--name {{ entity.fields.name }} {{ entity.key }}` | the action's choice | `get` on `cronjobs`, `create` on `jobs` |
+
+A workload key is the k8s pusher's, `<cluster>/<namespace>/<name>`. A
+restart patches the pod template's `restartedAt`, as `kubectl rollout
+restart` does, and waits up to `--wait` (10 minutes) until every copy runs
+the new template and is ready. A setting is merged into the ConfigMap the
+workload names in its `orrery/settings` annotation, and the workload is
+restarted to read it. A CronJob's job is the one it would start, owned by
+it, named `<cronjob>-now-<unix seconds>`.
+
+A rotation is held to its statement. It reads its own run, finds the
+key's holders live the way the pusher finds them, and refuses when the two
+differ, before anything is changed, reporting `statement_check: differed`,
+so the run ends `refused`. Otherwise it reports `matched`, writes 32
+random bytes as the key's new value (only Azure Key Vault, as the job's
+workload identity), has every ExternalSecret that reads the key read it
+again (the `force-sync` annotation) and waits until each says so, then
+restarts each holder that runs; a CronJob reads the new value at its next
+run. Only a key every reader lists in its `orrery/rotate` annotation is
+rotated: a key someone else issues, such as a provider's client secret,
+is never replaced by a random one.
+
+Each line the job writes is reported on its run and printed as JSON. It
+exits 0 when the change took, 1 when it failed or was refused, and 2 when
+it was asked wrongly. An example, the restart:
+
+```yaml
+- id: restart_app
+  title: Restart an app
+  blueprint: k8s_workload
+  where: { field: kind, op: in, value: [Deployment, StatefulSet, DaemonSet] }
+  inputs:
+    change:
+      type: change
+      states:
+        effects:
+          - { kind: stops, path: rolling-restart, undo: "yes" }
+  judge: true
+  backend:
+    type: job
+    starter: job-starter
+    template: kube-restart
+    image: ghcr.io/orchard-suite/orrery-kube-action:3.4.0
+    args: [restart, --kind, "{{ entity.fields.kind }}", --name, "{{ entity.fields.name }}", "{{ entity.key }}"]
+  ceiling: 15m
 ```
 
 ## Reading logs and metrics

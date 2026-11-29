@@ -1,6 +1,6 @@
 name: Build
 
-# The release workflow calls this with the new tag. It publishes nine images,
+# The release workflow calls this with the new tag. It publishes ten images,
 # each tagged with the version:
 #   orrery               the hub
 #   orrery-pusher-k8s    the k8s pusher
@@ -13,6 +13,8 @@ name: Build
 #   orrery-telemetry-runner the runner carrying telemetry-query and annals-read,
 #                        for tools that read logs, metrics, and Annals' tables
 #   orrery-job-starter   the starter of one container a run, for job actions
+#   orrery-kube-action   kube-action, the job that makes one change to a
+#                        Kubernetes cluster for a job action
 # to ghcr.io/orchard-suite/<name>. The GitHub Container Registry packages are
 # public, so a cluster pulls them without a secret; pin them by digest.
 # Each image is signed with cosign keyless as this workflow's GitHub identity,

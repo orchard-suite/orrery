@@ -45,6 +45,7 @@ go: ## build the Go binaries into bin/
 	go build -o bin/telemetry-query ./cmd/telemetry-query
 	go build -o bin/annals-read ./cmd/annals-read
 	go build -o bin/job-starter ./cmd/job-starter
+	go build -o bin/kube-action ./cmd/kube-action
 
 docker: ## build every image for linux/amd64
 	docker build --platform linux/amd64 -t orrery .
@@ -56,3 +57,4 @@ docker: ## build every image for linux/amd64
 	docker build --platform linux/amd64 -f go.Dockerfile --target azure-runner -t orrery-azure-runner .
 	docker build --platform linux/amd64 -f go.Dockerfile --target telemetry-runner -t orrery-telemetry-runner .
 	docker build --platform linux/amd64 -f go.Dockerfile --target job-starter -t orrery-job-starter .
+	docker build --platform linux/amd64 -f go.Dockerfile --target kube-action -t orrery-kube-action .

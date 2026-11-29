@@ -1349,10 +1349,31 @@ export interface ActionInputDef extends InputRules {
    * request and takes no value for it from whoever asks.
    */
   value?: string
+  /**
+   * For a `change` input: the hub states the run's change itself, never
+   * whoever asks. Each effect is on the entity the run is on, or, with
+   * `each`, on every entity one of its relations reaches (`stated` in
+   * `change.ts`).
+   */
+  states?: ChangeStating
   /** For a value of text or a number: no active entity of this blueprint may already hold it in this field (`key`, `title`, or a field of the blueprint). Text is compared without regard to case. */
   unique?: InputUnique
   /** For an input that picks an entity: fields of each option shown under its title, at most four. A field the reader may not see is left out. */
   show?: string[]
+}
+
+/** The change an action states for each of its runs: the effects, as the platform kit's contract names them. */
+export interface ChangeStating {
+  effects: StatedEffect[]
+}
+
+/** One effect an action states: its kind, path, and whether it can be undone, on the run's entity or on each one a relation of it reaches. */
+export interface StatedEffect {
+  kind: string
+  path: string
+  undo: 'yes' | 'no' | 'partial'
+  /** A relation of the entity the run is on: the effect is on each entity it reaches, and on nothing when it reaches none. */
+  each?: string
 }
 
 /** Where a `unique` input's value must not be held yet. */

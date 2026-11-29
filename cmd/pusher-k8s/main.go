@@ -45,6 +45,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/orchard-suite/orrery/v3/cmd/internal/secretkeys"
 	"github.com/orchard-suite/orrery/v3/sdk"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -271,6 +272,18 @@ func collect(ctx context.Context, kube kubernetes.Interface, dyn dynamic.Interfa
 	} else {
 		in.LonghornReplicas = replicas.Items
 	}
-	log.Info("collected", "cluster", cluster, "networkPolicies", len(in.NetworkPolicies), "ciliumPolicies", len(in.CiliumPolicies), "claims", len(in.Claims), "longhornReplicas", len(in.LonghornReplicas), "nodes", len(nodes.Items), "namespaces", len(namespaces.Items), "workloads", len(deployments.Items)+len(statefulsets.Items)+len(daemonsets.Items)+len(cronjobs.Items), "jobs", len(in.Jobs), "pods", len(in.Pods), "services", len(services.Items), "ingresses", len(ingresses.Items), "gateways", len(in.Gateways), "httpRoutes", len(in.HTTPRoutes), "argoApps", len(in.ArgoApps))
+	// The External Secrets Operator is optional the same way.
+	for _, r := range []struct {
+		res  schema.GroupVersionResource
+		into *[]unstructured.Unstructured
+	}{{secretkeys.ExternalSecrets, &in.ExternalSecrets}, {secretkeys.SecretStores, &in.SecretStores}, {secretkeys.ClusterSecretStores, &in.ClusterSecretStores}} {
+		list, err := dyn.Resource(r.res).List(ctx, opts)
+		if err != nil {
+			log.Info("no External Secrets objects read", "resource", r.res.Resource, "reason", err.Error())
+			continue
+		}
+		*r.into = list.Items
+	}
+	log.Info("collected", "cluster", cluster, "externalSecrets", len(in.ExternalSecrets), "networkPolicies", len(in.NetworkPolicies), "ciliumPolicies", len(in.CiliumPolicies), "claims", len(in.Claims), "longhornReplicas", len(in.LonghornReplicas), "nodes", len(nodes.Items), "namespaces", len(namespaces.Items), "workloads", len(deployments.Items)+len(statefulsets.Items)+len(daemonsets.Items)+len(cronjobs.Items), "jobs", len(in.Jobs), "pods", len(in.Pods), "services", len(services.Items), "ingresses", len(ingresses.Items), "gateways", len(in.Gateways), "httpRoutes", len(in.HTTPRoutes), "argoApps", len(in.ArgoApps))
 	return in, nil
 }

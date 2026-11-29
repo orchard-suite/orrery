@@ -13,6 +13,8 @@ import { hasTemplate, pathsOf, render } from './template.ts'
 import { ACTION_INPUT_TYPES, DATASET_TYPES, BATCH_MAX, QUORUM_MAX, SCHEDULE_MIN_MS, RETRY_BACKOFF_MAX_MS, RETRY_TRIES_MAX, actionTargets, entityId, FILTER_OPS, inputPicks, isDerived, parseDuration, parseEntityId, REPORT_BLUEPRINT, SHOW_MAX, TOOL_TIERS, type ActionInputDef, type Blueprint, type Entity, type FieldDef, type Filter } from './model.ts'
 
 const NAME = /^[a-z][a-z0-9_]*$/
+/** A name in a change statement: an effect's kind or its path. */
+const SLUG = /^[a-z0-9][a-z0-9._-]*$/
 /** The name of one of a starter's job templates. */
 const TEMPLATE = /^[a-z0-9][a-z0-9_-]*$/
 /** What a field holds for a job template's name to be built from it: a part of a name, and never nothing. */
@@ -51,6 +53,20 @@ const inputSchema = z.object({
   hint: z.string().min(1).optional(),
   when: filterSchema.optional(),
   value: z.string().min(1).optional(),
+  states: z
+    .object({
+      effects: z
+        .array(
+          z.object({
+            kind: z.string().regex(SLUG, 'an effect kind is lowercase letters, digits, ., _ and -'),
+            path: z.string().regex(SLUG, 'a path is lowercase letters, digits, ., _ and -'),
+            undo: z.enum(['yes', 'no', 'partial']),
+            each: z.string().regex(NAME, 'each names a relation of the entity the run is on').optional(),
+          }),
+        )
+        .min(1),
+    })
+    .optional(),
   unique: z.object({ blueprint: z.string().min(1), field: z.string().min(1) }).optional(),
   show: z.array(z.string().min(1)).min(1).max(SHOW_MAX).optional(),
 })
@@ -242,6 +258,17 @@ export function checkAction(input: unknown, blueprints?: Pick<Blueprint, 'id' | 
           }
         } catch (error) {
           issues.push({ path: at('value'), message: `input "${name}": value does not parse: ${error instanceof Error ? error.message : String(error)}` })
+        }
+      }
+    }
+    if (def.states) {
+      if (kind.shows !== 'change') issues.push({ path: at('states'), message: `input "${name}": only a change input states a change` })
+      else {
+        if (!targets.length) issues.push({ path: at('states'), message: `input "${name}": the hub states the change on the entity the run is on, so the action runs on a blueprint` })
+        for (const key of ['required', 'default', 'many', 'when', 'value'] as const) if (def[key] !== undefined) issues.push({ path: at(key), message: `input "${name}": the hub states this change, so it is never asked and has no ${key}` })
+        for (const [i, effect] of def.states.effects.entries()) {
+          if (!effect.each || !byId) continue
+          for (const b of targets) if (byId.get(b) && !byId.get(b)!.relations[effect.each]) issues.push({ path: at('states', 'effects', i, 'each'), message: `input "${name}": ${b} has no relation "${effect.each}"` })
         }
       }
     }

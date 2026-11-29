@@ -53,6 +53,11 @@ type Cluster struct {
 	Claims         []corev1.PersistentVolumeClaim
 	// LonghornReplicas is read only where Longhorn's CRDs exist.
 	LonghornReplicas []unstructured.Unstructured
+	// ExternalSecrets and their stores are read only where the External
+	// Secrets Operator's CRDs exist.
+	ExternalSecrets     []unstructured.Unstructured
+	SecretStores        []unstructured.Unstructured
+	ClusterSecretStores []unstructured.Unstructured
 }
 
 type workload struct {
@@ -63,6 +68,8 @@ type workload struct {
 	selector  labels.Selector
 	// pod template labels, for service matching
 	podLabels labels.Set
+	// the pod template's spec, for the secrets it reads
+	spec corev1.PodSpec
 }
 
 // ingressRunners are the runners every ingress and route health check is
@@ -120,7 +127,8 @@ func Shape(c Cluster, log *slog.Logger) []sdk.Entity {
 	keys := map[string]bool{}
 	var workloads []workload
 	at := map[string]int{} // a workload's place in out, by key
-	add := func(ns, name, kind string, sel labels.Selector, podLabels map[string]string, e sdk.Entity) {
+	add := func(ns, name, kind string, sel labels.Selector, tmpl corev1.PodTemplateSpec, annotations map[string]string, e sdk.Entity) {
+		podLabels := tmpl.Labels
 		key := clusterKey + "/" + ns + "/" + name
 		if keys[key] {
 			key += "." + strings.ToLower(kind)
@@ -132,10 +140,13 @@ func Shape(c Cluster, log *slog.Logger) []sdk.Entity {
 		e.Title = name
 		e.Fields["name"] = name
 		e.Fields["kind"] = kind
+		if cm := annotations[SettingsAnnotation]; cm != "" {
+			e.Fields["settings"] = cm
+		}
 		e.Relations = map[string]any{"namespace": clusterKey + "/" + ns}
 		at[key] = len(out)
 		out = append(out, e)
-		workloads = append(workloads, workload{key: key, namespace: ns, name: name, kind: kind, selector: sel, podLabels: podLabels})
+		workloads = append(workloads, workload{key: key, namespace: ns, name: name, kind: kind, selector: sel, podLabels: podLabels, spec: tmpl.Spec})
 	}
 	for _, d := range c.Deployments {
 		desired := int32(1)
@@ -144,7 +155,7 @@ func Shape(c Cluster, log *slog.Logger) []sdk.Entity {
 		}
 		health, reason := replicaHealth(desired, d.Status.ReadyReplicas)
 		sel, _ := labelSelector(d.Spec.Selector)
-		add(d.Namespace, d.Name, "Deployment", sel, d.Spec.Template.Labels, sdk.Entity{Fields: map[string]any{
+		add(d.Namespace, d.Name, "Deployment", sel, d.Spec.Template, d.Annotations, sdk.Entity{Fields: map[string]any{
 			"images": images(d.Spec.Template.Spec), "replicas": desired, "ready": d.Status.ReadyReplicas, "health": health, "health_reason": reason,
 			"labels": stringMap(d.Labels), "created_at": d.CreationTimestamp.UTC().Format(time.RFC3339),
 		}})
@@ -156,7 +167,7 @@ func Shape(c Cluster, log *slog.Logger) []sdk.Entity {
 		}
 		health, reason := replicaHealth(desired, s.Status.ReadyReplicas)
 		sel, _ := labelSelector(s.Spec.Selector)
-		add(s.Namespace, s.Name, "StatefulSet", sel, s.Spec.Template.Labels, sdk.Entity{Fields: map[string]any{
+		add(s.Namespace, s.Name, "StatefulSet", sel, s.Spec.Template, s.Annotations, sdk.Entity{Fields: map[string]any{
 			"images": images(s.Spec.Template.Spec), "replicas": desired, "ready": s.Status.ReadyReplicas, "health": health, "health_reason": reason,
 			"labels": stringMap(s.Labels), "created_at": s.CreationTimestamp.UTC().Format(time.RFC3339),
 		}})
@@ -164,7 +175,7 @@ func Shape(c Cluster, log *slog.Logger) []sdk.Entity {
 	for _, d := range c.DaemonSets {
 		health, reason := replicaHealth(d.Status.DesiredNumberScheduled, d.Status.NumberReady)
 		sel, _ := labelSelector(d.Spec.Selector)
-		add(d.Namespace, d.Name, "DaemonSet", sel, d.Spec.Template.Labels, sdk.Entity{Fields: map[string]any{
+		add(d.Namespace, d.Name, "DaemonSet", sel, d.Spec.Template, d.Annotations, sdk.Entity{Fields: map[string]any{
 			"images": images(d.Spec.Template.Spec), "replicas": d.Status.DesiredNumberScheduled, "ready": d.Status.NumberReady, "health": health, "health_reason": reason,
 			"labels": stringMap(d.Labels), "created_at": d.CreationTimestamp.UTC().Format(time.RFC3339),
 		}})
@@ -204,7 +215,7 @@ func Shape(c Cluster, log *slog.Logger) []sdk.Entity {
 			lastSuccess = j.Status.LastSuccessfulTime.Time
 		}
 		fields["health"], fields["health_reason"] = runRecord(fields, runsOf[j.Namespace+"/"+j.Name], suspended, lastSuccess)
-		add(j.Namespace, j.Name, "CronJob", nil, j.Spec.JobTemplate.Spec.Template.Labels, sdk.Entity{Fields: fields})
+		add(j.Namespace, j.Name, "CronJob", nil, j.Spec.JobTemplate.Spec.Template, j.Annotations, sdk.Entity{Fields: fields})
 	}
 	for _, j := range c.Jobs {
 		if _, ok := cronOf[j.Namespace+"/"+j.Name]; ok {
@@ -216,7 +227,7 @@ func Shape(c Cluster, log *slog.Logger) []sdk.Entity {
 			"labels": stringMap(j.Labels), "created_at": j.CreationTimestamp.UTC().Format(time.RFC3339),
 		}
 		fields["health"], fields["health_reason"] = runRecord(fields, []run{runOf(j, podsOf[j.Namespace+"/"+j.Name])}, suspended, time.Time{})
-		add(j.Namespace, j.Name, "Job", nil, j.Spec.Template.Labels, sdk.Entity{Fields: fields})
+		add(j.Namespace, j.Name, "Job", nil, j.Spec.Template, j.Annotations, sdk.Entity{Fields: fields})
 	}
 
 	// Services route to the workloads whose pod template their selector matches.
@@ -374,7 +385,8 @@ func Shape(c Cluster, log *slog.Logger) []sdk.Entity {
 			out[at[key]].Relations["node"] = sortedKeys(nodes)
 		}
 	}
-	return append(out, shapeVolumes(c, clusterKey, claimUsers)...)
+	out = append(out, shapeVolumes(c, clusterKey, claimUsers)...)
+	return append(out, shapeKeys(c, clusterKey, workloads)...)
 }
 
 // jobOf is the Job that owns a pod, or "".
@@ -614,6 +626,12 @@ func secondsBetween(from, to string) (float64, bool) {
 // serves is drawn with, such as gitlab. The hub keeps an icon a person picks
 // over it.
 const IconAnnotation = "orrery/icon"
+
+// SettingsAnnotation on a workload names the ConfigMap, in its own namespace,
+// that holds the settings people change by hand while it runs: those its
+// manifests leave out. The workload's `settings` field carries it, and an
+// action that sets a setting writes there and nowhere else.
+const SettingsAnnotation = "orrery/settings"
 
 // iconOf is the icon an object's annotations name, or none.
 func iconOf(annotations map[string]string) string {

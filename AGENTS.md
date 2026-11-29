@@ -415,6 +415,10 @@ never restate it.
     kit's shape in the row's `detail.event`; the Annals forwarder and the
     change event forwarder read it there and nowhere else, and the desk
     hears of a change from those events alone. Never write one for a run that states nothing.
+    A change input with `states` is the hub's own to write: it is never
+    asked (`isAsked` in `src/shared/asked.ts`), and `statedFor` in
+    `actions.ts` writes it once the inputs are in, through `stated` in
+    `change-events.ts`, over the hub's own read of the entity.
     Whether a run waits is settled in one place, `judge` in `actions.ts`,
     which ends in `route`: for an action with `judge: true` it asks the
     estate's judge (`judge.ts`, `POST <JUDGE_URL>/v1/judge` with

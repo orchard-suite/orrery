@@ -1224,6 +1224,18 @@ blueprints are in `cmd/pusher-k8s/blueprints.yaml`. An ingress annotated
 `orrery/icon: <name>`, or a gateway or HTTP route annotated so, is drawn with that icon of the hub's set, such as
 `gitlab`; an icon a person picks in the hub stays over it.
 
+Where the External Secrets Operator runs, the pusher also reads its
+ExternalSecrets and their stores, and puts each key they read as `sec_key`,
+keyed `<cluster>/<store address>/<name>`: the store's provider and address,
+never a value, and the workloads whose pods read a Secret it fills as its
+holders. An ExternalSecret's `orrery/rotate` annotation lists,
+comma-separated, the keys it reads whose values the estate makes itself; a
+key every reader lists carries `rotation: generate`. A workload annotated `orrery/settings: <ConfigMap>`
+names the ConfigMap in its namespace that holds the settings people change
+by hand, as its locked `settings` field. Its role reads `externalsecrets`,
+`secretstores`, and `clustersecretstores` in `external-secrets.io`, beside
+what it read before; without them it pushes no keys.
+
 `cmd/pusher-entra` pushes one Entra tenant, one snapshot per run: each
 enabled enterprise app the tenant owns or an admin added, with a web sign-in,
 as `entra_app` (whether anyone in the tenant may sign in or only those
@@ -1888,14 +1900,15 @@ docker build --platform linux/amd64 -f go.Dockerfile --target access-runner -t o
 docker build --platform linux/amd64 -f go.Dockerfile --target azure-runner -t orrery-azure-runner .
 docker build --platform linux/amd64 -f go.Dockerfile --target telemetry-runner -t orrery-telemetry-runner .
 docker build --platform linux/amd64 -f go.Dockerfile --target job-starter -t orrery-job-starter .
+docker build --platform linux/amd64 -f go.Dockerfile --target kube-action -t orrery-kube-action .
 ```
 
 Each release CI cuts on `main` publishes the hub, the k8s pusher, the Entra
 pusher, the CLI, the runner, the access runner, the Azure runner, the
-telemetry runner, and the job starter images, tagged with the version, to the GitHub Container
+telemetry runner, the job starter, and kube-action images, tagged with the version, to the GitHub Container
 Registry as `ghcr.io/orchard-suite/orrery`, `orrery-pusher-k8s`, `orrery-pusher-entra`,
 `orrery-cli`, `orrery-runner`, `orrery-access-runner`,
-`orrery-azure-runner`, `orrery-telemetry-runner`, and `orrery-job-starter`. A cluster pulls those with no secret; pin them by digest. The
+`orrery-azure-runner`, `orrery-telemetry-runner`, `orrery-job-starter`, and `orrery-kube-action`. A cluster pulls those with no secret; pin them by digest. The
 hub image carries the server's TypeScript source, as it runs, without its tests
 or test fixtures.
 
@@ -2333,7 +2346,8 @@ cmd/azure-job-start starts an Azure Container Apps job, for a runner job
 cmd/telemetry-query reads logs from Loki and metrics from Prometheus, for a runner's tool
 cmd/annals-read  reads a table Annals publishes, for a runner's tool
 cmd/job-starter starts one container for each run of a job action, on Kubernetes or Azure Container Apps
-cmd/internal   workload identity sign-in, the Microsoft Graph client the Entra commands share, and the Container Apps jobs client
+cmd/kube-action makes one change to a Kubernetes cluster, for a job action's container
+cmd/internal   workload identity sign-in, the Microsoft Graph client the Entra commands share, the Container Apps jobs client, and the reading of the keys workloads hold through the External Secrets Operator
 cmd/runner     health check runner
 docs           the modelling guide and the self-service guide
 scripts        vendors the brand icons into the web app

@@ -10,13 +10,13 @@ import type { GridClause, ActionReport, ActionTargetsResponse, RunActionRequest,
 import { checkAction, jobTemplate, narrowedBy, narrowValue, templateReads, unbatchable, type ActionSpec } from '../shared/action-spec.ts'
 import { isAsked, workedOut } from '../shared/asked.ts'
 import { changeInput, countError, INPUT_KINDS, inputEmpty, listOf, twiceIn, withoutAttached } from '../shared/input-kinds.ts'
-import type { ChangeGrant, ChangeReason, ChangeRouting, ChangeStatement } from '../shared/change.ts'
+import { readStatement, type ChangeGrant, type ChangeReason, type ChangeRouting, type ChangeStatement } from '../shared/change.ts'
 import { changes, editsList, heldList, runChanges } from '../shared/list-change.ts'
 import { ACTION_ICON, reservedForPeople, type ActionAccess, JOB_CEILING, RESERVED_PREFIX, SCHEDULE_BLUEPRINT, namesSelf, TOOL_TIERS, actionTargets, can, entityId, isFinished, narrowingInputs, parseDuration, retryWait, type BatchWidth, parseEntityId, entityIdFor, inputPicks, type Action, type ActionBackend, type Home, type ActionInputDef, type ActionRun, type ActionRunState, type HeldFor, type AccessGrant, type Approval, type ApprovalPart, type RouteAsks, owedOf, owedWords, type ActionOrigin, type ActionStats, type ActionRule, type ActionTool, type ActionView, type Entity, type EntityRef, type Filter, type Identity, type InputUnique, type Outcome, type Source, type ToolTier, type WroteBack } from '../shared/model.ts'
 import { OUTPUTS_MAX, isImageOutput, readLines, type OutputValue, type RunLine, type RunStep } from '../shared/run-marks.ts'
 import { pathsOf, render, scopeEntity, type Scope } from '../shared/template.ts'
 import { record } from './activity.ts'
-import { checkOf, decidedEvent, digestOf, endedEvent, outcomeOf, routedEvent, routingOf, statedEvent, type JudgedRoute } from './change-events.ts'
+import { checkOf, decidedEvent, digestOf, endedEvent, outcomeOf, routedEvent, routingOf, stated, statedEvent, type ChangeAsker, type JudgedRoute } from './change-events.ts'
 import type { ChangeJudgeClient } from './judge.ts'
 import { recordActionRun, type RunnerReading } from './metrics.ts'
 import { approvalOf } from './approvals.ts'
@@ -1296,9 +1296,34 @@ export class Actions {
         throw new ActionError(wrong.message, 400, wrong.input)
       }
     }
+    await this.statedFor(action, entity, inputs, runId, { name: identity.name, kind: identity.kind, agent: identity.agent ?? null, through: how.through ?? null, requestedFor })
     // The one place whether a run waits is settled: what the action and its rules ask, with the judge's route added for an action that opts in.
     const routed = await this.route(action, inputs, runId, waits, selfHeld)
     return { action, entity, inputs, kept, listed, differs, ...routed, tiers, requestedFor, requesterDecides, approvers, revisedRun, runId, requestedAt, scope }
+  }
+
+  /**
+   * For an action whose change input `states` its change, writes the run's
+   * statement into that input: on the entity as the hub holds it, never as
+   * whoever asks may see it, so a relation they cannot read still names what
+   * the change touches. It is checked as any statement sent would be.
+   */
+  private async statedFor(action: Action, entity: Entity | null, inputs: Record<string, unknown>, run: string, by: ChangeAsker): Promise<void> {
+    const name = changeInput(action.inputs)
+    const states = name ? action.inputs[name]!.states : undefined
+    if (!name || !states) return
+    if (!entity) throw new ActionError(`Action "${action.id}" states its change on the entity it runs on: say which`)
+    const held = (await this.pick({ blueprint: entity.blueprint, key: entity.key }, undefined)) ?? entity
+    const reached = Object.fromEntries(states.effects.filter((e) => e.each).map((e) => [e.each!, (held.relations[e.each!] ?? []).map((r) => ({ blueprint: r.blueprint, key: r.key }))]))
+    const others = Object.fromEntries(Object.entries(inputs).filter(([n]) => n !== name))
+    const statement = stated({ run, action: action.id, version: this.deps.version, by, applier: action.backend.type === 'caller' ? 'asker' : 'hub', entity: held, reached, inputs: others, states })
+    const checked = readStatement(statement)
+    if (!checked.ok) {
+      this.deps.log.error('the change the hub states for this run breaks the contract', { action: action.id, run, reason: checked.error })
+      throw new ActionError(`Action "${action.id}" cannot state its change: ${checked.error}`, 409, name)
+    }
+    inputs[name] = checked.statement
+    this.deps.log.info('the hub stated the run\'s change', { action: action.id, run, input: name, things: statement.things?.length ?? 0, effects: statement.effects?.length ?? 0 })
   }
 
   /**

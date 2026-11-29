@@ -10,13 +10,62 @@
 // one.
 
 import { createHash } from 'node:crypto'
-import { canonical, CHANGE_CHECKS, CHANGE_EVENTS, CHANGE_SENDER, CHECK_OUTPUT, DIFFERS_OUTPUT, STATEMENT_FIELDS, type ChangeCheck, type ChangeDecided, type ChangeEnded, type ChangeEvent, type ChangeGrant, type ChangeJudge, type ChangeReason, type ChangeRouted, type ChangeRouting, type ChangeStated, type ChangeStatement } from '../shared/change.ts'
-import type { ActionRunState, RouteAsks } from '../shared/model.ts'
+import { canonical, CHANGE_CHECKS, CHANGE_EVENTS, CHANGE_SENDER, CHECK_OUTPUT, DIFFERS_OUTPUT, STATEMENT_FIELDS, type ChangeCheck, type ChangeDecided, type ChangeEnded, type ChangeEvent, type ChangeGrant, type ChangeJudge, type ChangeReason, type ChangeRouted, type ChangeRouting, type ChangeStated, type ChangeStatement, type ChangeActor, type ChangeRef } from '../shared/change.ts'
+import type { ActionRunState, ChangeStating, EntityRef, RouteAsks } from '../shared/model.ts'
 import type { OutputValue } from '../shared/run-marks.ts'
 
 /** The statement's identity: `sha256:` and the hex of SHA-256 over its canonical form, as the platform kit takes it. */
 export function digestOf(statement: ChangeStatement): string {
   return `sha256:${createHash('sha256').update(canonical(statement)).digest('hex')}`
+}
+
+/** Who asks for a run, as the hub knows them. */
+export interface ChangeAsker {
+  /** The person, or the token that asks for itself. */
+  name: string
+  kind: 'user' | 'token' | 'source' | 'run' | 'anonymous'
+  /** The agent that asks for the person. */
+  agent?: string | null
+  /** The product that asks in the person's name. */
+  through?: string | null
+  /** The person a product asks for as itself. */
+  requestedFor?: string | null
+}
+
+/** Who asks, as a change statement names them: a person, an agent or a product for them, or a token for itself. */
+export function actorOf(by: ChangeAsker): ChangeActor {
+  if (by.agent) return { kind: 'agent', id: by.agent, on_behalf_of: by.name }
+  if (by.through) return { kind: 'system', id: by.through, on_behalf_of: by.name }
+  if (by.kind === 'user') return { kind: 'person', id: by.name }
+  return by.requestedFor ? { kind: 'system', id: by.name, on_behalf_of: by.requestedFor } : { kind: 'system', id: by.name }
+}
+
+/**
+ * The statement the hub writes for a run of an action that states its own
+ * change: the run is its key, the hub is its writer, whoever asks is its
+ * actor, and its artifact is what was asked (the action, the entity, and
+ * every other input), so a different ask is a different change. Each effect
+ * is on the run's entity, or on each entity its relation reached (`reached`,
+ * by relation, read as the hub holds the entity); the things are the entity
+ * and every subject.
+ */
+export function stated(how: { run: string; action: string; version: string; by: ChangeAsker; applier: ChangeStatement['applier']; entity: EntityRef; reached: Record<string, EntityRef[]>; inputs: Record<string, unknown>; states: ChangeStating }): ChangeStatement {
+  const ref = (e: EntityRef): ChangeRef => ({ blueprint: e.blueprint, key: e.key })
+  const effects = how.states.effects.flatMap((e) =>
+    (e.each ? (how.reached[e.each] ?? []) : [how.entity]).map((subject) => ({ kind: e.kind, subject: ref(subject), path: e.path, undo: e.undo, claim: { from: 'writer' as const, rule: how.action } })),
+  )
+  const seen = new Set<string>()
+  const things = [ref(how.entity), ...effects.map((e) => e.subject)].filter((t) => !seen.has(`${t.blueprint}:${t.key}`) && !!seen.add(`${t.blueprint}:${t.key}`))
+  const asked = { action: how.action, entity: ref(how.entity), inputs: how.inputs }
+  return {
+    key: how.run,
+    writer: { name: CHANGE_SENDER, version: how.version },
+    actor: actorOf(how.by),
+    things,
+    artifact: { kind: 'action-run', digest: `sha256:${createHash('sha256').update(canonical(asked)).digest('hex')}` },
+    applier: how.applier,
+    ...(effects.length ? { effects } : {}),
+  }
 }
 
 /** The key of a run's change.stated event, which every later event of the run names as `of`. Keys are the run's own, so a pass sent twice is one record. */
