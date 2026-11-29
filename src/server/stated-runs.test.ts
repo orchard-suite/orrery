@@ -104,6 +104,16 @@ describe('an action that states its own change', () => {
     expect(statement.effects).toEqual([{ kind: 'stops', subject: { blueprint: 'key', key: 'lonely-token' }, path: 'rolling', undo: 'yes', claim: { from: 'writer', rule: 'rotate_alone' } }])
   })
 
+  it('names a part it cannot name an effect for, on the entity, and refuses a statement of nothing', async () => {
+    expect((await put('run_now', { ...rotate, inputs: stating([], { }) })).status).toBe(400)
+    expect((await put('run_now', { ...rotate, approval: true, selfApproval: true, inputs: { change: { type: 'change', states: { unknown: [{ part: 'what the job does', why: 'unnamed' }] } } } })).status).toBe(200)
+    const r = await session('/v1/actions/run_now/run', { method: 'POST', ...body({ entity: { blueprint: 'key', key: 'lonely-token' }, inputs: {} }) })
+    expect(r.status, JSON.stringify(await r.clone().json())).toBe(201)
+    const statement = (await json<ActionRun>(r)).inputs.change as ChangeStatement
+    expect(statement.effects).toBeUndefined()
+    expect(statement.unknown).toEqual([{ thing: { blueprint: 'key', key: 'lonely-token' }, part: 'what the job does', why: 'unnamed' }])
+  })
+
   it('gives a different artifact for a different ask', async () => {
     expect((await put('set_value', { ...rotate, judge: undefined, inputs: { value: { type: 'string', required: true }, ...stating([{ kind: 'stops', path: 'rolling', undo: 'yes' }]) } })).status).toBe(200)
     const digest = async (value: string) => {

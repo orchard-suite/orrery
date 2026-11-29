@@ -65,6 +65,7 @@ export function stated(how: { run: string; action: string; version: string; by: 
     artifact: { kind: 'action-run', digest: `sha256:${createHash('sha256').update(canonical(asked)).digest('hex')}` },
     applier: how.applier,
     ...(effects.length ? { effects } : {}),
+    ...(how.states.unknown?.length ? { unknown: how.states.unknown.map((u) => ({ thing: ref(how.entity), part: u.part, why: u.why })) } : {}),
   }
 }
 

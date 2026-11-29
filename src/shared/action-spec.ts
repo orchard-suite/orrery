@@ -64,8 +64,10 @@ const inputSchema = z.object({
             each: z.string().regex(NAME, 'each names a relation of the entity the run is on').optional(),
           }),
         )
-        .min(1),
+        .default([]),
+      unknown: z.array(z.object({ part: z.string().min(1).max(256).regex(/^[^=\n\r\x00]*$/, 'a part is plain text on one line, with no ='), why: z.enum(['unread', 'unnamed']) })).optional(),
     })
+    .refine((s) => s.effects.length > 0 || (s.unknown?.length ?? 0) > 0, 'states names an effect, or a part it cannot name one for')
     .optional(),
   unique: z.object({ blueprint: z.string().min(1), field: z.string().min(1) }).optional(),
   show: z.array(z.string().min(1)).min(1).max(SHOW_MAX).optional(),

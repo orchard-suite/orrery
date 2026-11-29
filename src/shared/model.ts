@@ -1365,6 +1365,8 @@ export interface ActionInputDef extends InputRules {
 /** The change an action states for each of its runs: the effects, as the platform kit's contract names them. */
 export interface ChangeStating {
   effects: StatedEffect[]
+  /** The parts of the change the action cannot name an effect for, such as what a job it starts does: each is on the run's entity. */
+  unknown?: { part: string; why: 'unread' | 'unnamed' }[]
 }
 
 /** One effect an action states: its kind, path, and whether it can be undone, on the run's entity or on each one a relation of it reaches. */

@@ -315,6 +315,11 @@ inputs:
 judge: true
 ```
 
+A part whose effect the action cannot name, such as what a job it starts
+does, goes under `unknown` as `{ part, why }` (`why` is `unread` or
+`unnamed`), on the entity the run is on; the judge's `unknown` fence then
+sends the run to people. `states` names at least one effect or part.
+
 Each effect is on the entity the run is on, or, with `each`, on every
 entity that relation of it reaches; one it reaches nothing through states
 nothing. The hub reads the entity as it holds it, never as whoever asks may
@@ -3421,8 +3426,8 @@ stated, routed, and recorded.
 | `restart` | a Deployment, StatefulSet, or DaemonSet | `--kind {{ entity.fields.kind }} {{ entity.key }}` | `stops`, path `rolling-restart`, undo `yes` | `get`, `patch` on `deployments`, `statefulsets`, `daemonsets` |
 | `set-setting` | a workload with `settings` | as `restart`, with `--config-map {{ entity.fields.settings }} --setting {{ inputs.name }}`, and `SETTING_VALUE` in `env` | `stops`, path `rolling-restart`, undo `yes` | `patch` on `configmaps`, and what `restart` holds |
 | `rotate-key` | a `sec_key` with `rotation: generate` | `--provider {{ entity.fields.provider }} --store {{ entity.fields.store }} --name {{ entity.fields.name }} --cluster <cluster>` | `cuts` on each of its `holders`, path `in-place`, undo `partial` | `list`, `patch` on `externalsecrets` and `get` on them; `list` on `secretstores`, `clustersecretstores`, and the workload kinds; what `restart` holds; and, in the vault, writing that one key |
-| `sync-app` | an Argo CD application | `{{ entity.key }}`, and `ASKED_BY: "{{ by.name }}"` in `env` | the action's choice, such as `stops` on the application | `get`, `patch` on `applications` in Argo CD's namespace |
-| `run-cronjob` | a CronJob | `{{ entity.key }}` | the action's choice | `get` on `cronjobs`, `create` on `jobs` |
+| `sync-app` | an Argo CD application | `{{ entity.key }}`, and `ASKED_BY: "{{ by.name }}"` in `env` | the action's choice, such as an `unknown` part: what the commit changes is the commit's | `get`, `patch` on `applications` in Argo CD's namespace |
+| `run-cronjob` | a CronJob | `{{ entity.key }}` | the action's choice, such as an `unknown` part: what the job does is the job's | `get` on `cronjobs`, `create` on `jobs` |
 
 A key is the k8s pusher's, `<cluster>/<namespace>/<name>`: the job reads
 the namespace and the name from it, so it changes the thing the run is on,
