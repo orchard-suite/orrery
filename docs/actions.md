@@ -3418,14 +3418,16 @@ stated, routed, and recorded.
 
 | Operation | Runs on | Arguments | States | Its role |
 | --- | --- | --- | --- | --- |
-| `restart` | a Deployment, StatefulSet, or DaemonSet | `--kind {{ entity.fields.kind }} --name {{ entity.fields.name }} {{ entity.key }}` | `stops`, path `rolling-restart`, undo `yes` | `get`, `patch` on `deployments`, `statefulsets`, `daemonsets` |
+| `restart` | a Deployment, StatefulSet, or DaemonSet | `--kind {{ entity.fields.kind }} {{ entity.key }}` | `stops`, path `rolling-restart`, undo `yes` | `get`, `patch` on `deployments`, `statefulsets`, `daemonsets` |
 | `set-setting` | a workload with `settings` | as `restart`, with `--config-map {{ entity.fields.settings }} --setting {{ inputs.name }}`, and `SETTING_VALUE` in `env` | `stops`, path `rolling-restart`, undo `yes` | `patch` on `configmaps`, and what `restart` holds |
 | `rotate-key` | a `sec_key` with `rotation: generate` | `--provider {{ entity.fields.provider }} --store {{ entity.fields.store }} --name {{ entity.fields.name }} --cluster <cluster>` | `cuts` on each of its `holders`, path `in-place`, undo `partial` | `list`, `patch` on `externalsecrets` and `get` on them; `list` on `secretstores`, `clustersecretstores`, and the workload kinds; what `restart` holds; and, in the vault, writing that one key |
-| `sync-app` | an Argo CD application | `<namespace>/<name>`, and `ASKED_BY: "{{ by.name }}"` in `env` | the action's choice, such as `stops` on the application | `get`, `patch` on `applications` in Argo CD's namespace |
-| `run-cronjob` | a CronJob | `--name {{ entity.fields.name }} {{ entity.key }}` | the action's choice | `get` on `cronjobs`, `create` on `jobs` |
+| `sync-app` | an Argo CD application | `{{ entity.key }}`, and `ASKED_BY: "{{ by.name }}"` in `env` | the action's choice, such as `stops` on the application | `get`, `patch` on `applications` in Argo CD's namespace |
+| `run-cronjob` | a CronJob | `{{ entity.key }}` | the action's choice | `get` on `cronjobs`, `create` on `jobs` |
 
-A workload key is the k8s pusher's, `<cluster>/<namespace>/<name>`. A
-restart patches the pod template's `restartedAt`, as `kubectl rollout
+A key is the k8s pusher's, `<cluster>/<namespace>/<name>`: the job reads
+the namespace and the name from it, so it changes the thing the run is on,
+never one a field could be edited to name. Lock the `kind` it reads
+(`overridable: false`). A restart patches the pod template's `restartedAt`, as `kubectl rollout
 restart` does, and waits up to `--wait` (10 minutes) until every copy runs
 the new template and is ready. A setting is merged into the ConfigMap the
 workload names in its `orrery/settings` annotation, and the workload is
@@ -3465,7 +3467,7 @@ it was asked wrongly. An example, the restart:
     starter: job-starter
     template: kube-restart
     image: ghcr.io/orchard-suite/orrery-kube-action:3.4.0
-    args: [restart, --kind, "{{ entity.fields.kind }}", --name, "{{ entity.fields.name }}", "{{ entity.key }}"]
+    args: [restart, --kind, "{{ entity.fields.kind }}", "{{ entity.key }}"]
   ceiling: 15m
 ```
 

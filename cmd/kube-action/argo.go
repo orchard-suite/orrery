@@ -18,14 +18,15 @@ var applications = schema.GroupVersionResource{Group: "argoproj.io", Version: "v
 
 func (c cluster) syncCmd(ctx context.Context, args []string, askedBy string) (string, error) {
 	var wait time.Duration
-	_, ref, err := flags("sync-app", args, true, func(fs *flag.FlagSet) { fs.DurationVar(&wait, "wait", 10*time.Minute, "") })
+	_, key, err := flags("sync-app", args, true, func(fs *flag.FlagSet) { fs.DurationVar(&wait, "wait", 10*time.Minute, "") })
 	if err != nil {
 		return "", err
 	}
-	ns, name, ok := strings.Cut(ref, "/")
-	if !ok || !kubeName.MatchString(ns) || !kubeName.MatchString(name) {
-		return "", fmt.Errorf("%w: %q is not <namespace>/<application>", errAsked, ref)
+	t, err := targetOf(key, "Application")
+	if err != nil {
+		return "", err
 	}
+	ns, name := t.Namespace, t.Name
 	by := "orrery"
 	if askedBy != "" {
 		by = "orrery:" + askedBy

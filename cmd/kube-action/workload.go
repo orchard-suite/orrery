@@ -50,13 +50,15 @@ func (t target) String() string {
 	return fmt.Sprintf("%s %s/%s", strings.ToLower(t.Kind), t.Namespace, t.Name)
 }
 
-// targetOf reads <cluster>/<namespace>/<name> with the workload's kind and
-// name, which the catalog keeps apart from the key.
-func targetOf(key, kind, name string) (target, error) {
+// targetOf reads a workload from its catalog key, <cluster>/<namespace>/<name>,
+// and its kind. The k8s pusher keys a name two kinds share as
+// <name>.<kind>, which is read back to the name.
+func targetOf(key, kind string) (target, error) {
 	parts := strings.SplitN(key, "/", 3)
 	if len(parts) != 3 || !kubeName.MatchString(parts[1]) {
-		return target{}, fmt.Errorf("%w: %q is not a workload key, <cluster>/<namespace>/<name>", errAsked, key)
+		return target{}, fmt.Errorf("%w: %q is not a catalog key, <cluster>/<namespace>/<name>", errAsked, key)
 	}
+	name := strings.TrimSuffix(parts[2], "."+strings.ToLower(kind))
 	if !kubeName.MatchString(name) {
 		return target{}, fmt.Errorf("%w: %q is not a Kubernetes name", errAsked, name)
 	}
@@ -82,17 +84,16 @@ func flags(name string, args []string, positional bool, set func(*flag.FlagSet))
 }
 
 func (c cluster) restartCmd(ctx context.Context, args []string) (string, error) {
-	var kind, name string
+	var kind string
 	var wait time.Duration
 	_, key, err := flags("restart", args, true, func(fs *flag.FlagSet) {
 		fs.StringVar(&kind, "kind", "", "")
-		fs.StringVar(&name, "name", "", "")
 		fs.DurationVar(&wait, "wait", 10*time.Minute, "")
 	})
 	if err != nil {
 		return "", err
 	}
-	t, err := targetOf(key, kind, name)
+	t, err := targetOf(key, kind)
 	if err != nil {
 		return "", err
 	}
@@ -181,11 +182,10 @@ func (c cluster) rolledOut(ctx context.Context, t target) (bool, string, error) 
 }
 
 func (c cluster) setSettingCmd(ctx context.Context, args []string, value string) (string, error) {
-	var kind, name, configMap, setting string
+	var kind, configMap, setting string
 	var wait time.Duration
 	_, key, err := flags("set-setting", args, true, func(fs *flag.FlagSet) {
 		fs.StringVar(&kind, "kind", "", "")
-		fs.StringVar(&name, "name", "", "")
 		fs.StringVar(&configMap, "config-map", "", "")
 		fs.StringVar(&setting, "setting", "", "")
 		fs.DurationVar(&wait, "wait", 10*time.Minute, "")
@@ -193,7 +193,7 @@ func (c cluster) setSettingCmd(ctx context.Context, args []string, value string)
 	if err != nil {
 		return "", err
 	}
-	t, err := targetOf(key, kind, name)
+	t, err := targetOf(key, kind)
 	if err != nil {
 		return "", err
 	}
@@ -216,12 +216,11 @@ func (c cluster) setSettingCmd(ctx context.Context, args []string, value string)
 }
 
 func (c cluster) runCronJobCmd(ctx context.Context, args []string) (string, error) {
-	var name string
-	_, key, err := flags("run-cronjob", args, true, func(fs *flag.FlagSet) { fs.StringVar(&name, "name", "", "") })
+	_, key, err := flags("run-cronjob", args, true, func(*flag.FlagSet) {})
 	if err != nil {
 		return "", err
 	}
-	t, err := targetOf(key, "CronJob", name)
+	t, err := targetOf(key, "CronJob")
 	if err != nil {
 		return "", err
 	}

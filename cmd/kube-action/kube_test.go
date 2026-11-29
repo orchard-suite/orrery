@@ -52,7 +52,7 @@ func testCluster(kube *fake.Clientset, dyn *dynfake.FakeDynamicClient) cluster {
 func TestARestartRollsTheWorkloadAndWaitsForIt(t *testing.T) {
 	kube := fake.NewSimpleClientset(ready("acme", "api", corev1.PodSpec{}))
 	c := testCluster(kube, eso())
-	said, err := c.restartCmd(context.Background(), []string{"--kind", "Deployment", "--name", "api", "home/acme/api"})
+	said, err := c.restartCmd(context.Background(), []string{"--kind", "Deployment", "home/acme/api"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,10 +63,10 @@ func TestARestartRollsTheWorkloadAndWaitsForIt(t *testing.T) {
 	if d.Spec.Template.Annotations["kubectl.kubernetes.io/restartedAt"] != "2026-11-29T12:00:00Z" {
 		t.Errorf("not restarted: %v", d.Spec.Template.Annotations)
 	}
-	if _, err := c.restartCmd(context.Background(), []string{"--kind", "CronJob", "--name", "api", "home/acme/api"}); err == nil || !strings.Contains(err.Error(), "only a Deployment") {
+	if _, err := c.restartCmd(context.Background(), []string{"--kind", "CronJob", "home/acme/api"}); err == nil || !strings.Contains(err.Error(), "only a Deployment") {
 		t.Errorf("a CronJob is not restarted: %v", err)
 	}
-	if _, err := c.restartCmd(context.Background(), []string{"--kind", "Deployment", "--name", "api", "acme/api"}); err == nil {
+	if _, err := c.restartCmd(context.Background(), []string{"--kind", "Deployment", "acme/api"}); err == nil {
 		t.Error("a key without a cluster is refused")
 	}
 }
@@ -75,15 +75,25 @@ func TestASettingIsWrittenToItsConfigMapAndTheWorkloadRestarts(t *testing.T) {
 	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "api-settings", Namespace: "acme"}, Data: map[string]string{"other": "kept"}}
 	kube := fake.NewSimpleClientset(ready("acme", "api", corev1.PodSpec{}), cm)
 	c := testCluster(kube, eso())
-	if _, err := c.setSettingCmd(context.Background(), []string{"--kind", "Deployment", "--name", "api", "--config-map", "api-settings", "--setting", "mode", "home/acme/api"}, "fast"); err != nil {
+	if _, err := c.setSettingCmd(context.Background(), []string{"--kind", "Deployment", "--config-map", "api-settings", "--setting", "mode", "home/acme/api"}, "fast"); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := kube.CoreV1().ConfigMaps("acme").Get(context.Background(), "api-settings", metav1.GetOptions{})
 	if got.Data["mode"] != "fast" || got.Data["other"] != "kept" {
 		t.Errorf("settings: %v", got.Data)
 	}
-	if _, err := c.setSettingCmd(context.Background(), []string{"--kind", "Deployment", "--name", "api", "--config-map", "api-settings", "--setting", "a b", "home/acme/api"}, "x"); err == nil {
+	if _, err := c.setSettingCmd(context.Background(), []string{"--kind", "Deployment", "--config-map", "api-settings", "--setting", "a b", "home/acme/api"}, "x"); err == nil {
 		t.Error("a setting name with a space is refused")
+	}
+}
+
+func TestAKeyNamesTheWorkloadAPairOfKindsShares(t *testing.T) {
+	got, err := targetOf("home/acme/api.statefulset", "StatefulSet")
+	if err != nil || got != (target{Namespace: "acme", Kind: "StatefulSet", Name: "api"}) {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	if got, _ := targetOf("home/acme/web.v2", "Deployment"); got.Name != "web.v2" {
+		t.Errorf("a dotted name is kept: %+v", got)
 	}
 }
 

@@ -7,13 +7,14 @@
 //
 // Usage:
 //
-//	kube-action restart     --kind <kind> --name <name> [--wait 10m] <workload key>
-//	kube-action set-setting --kind <kind> --name <name> --config-map <name> --setting <name> [--wait 10m] <workload key>
+//	kube-action restart     --kind <kind> [--wait 10m] <workload key>
+//	kube-action set-setting --kind <kind> --config-map <name> --setting <name> [--wait 10m] <workload key>
 //	kube-action rotate-key  --provider <provider> --store <address> --name <name> --cluster <cluster> [--wait 10m]
-//	kube-action sync-app    [--wait 10m] <namespace>/<application>
-//	kube-action run-cronjob --name <name> <workload key>
+//	kube-action sync-app    [--wait 10m] <application key>
+//	kube-action run-cronjob <workload key>
 //
-// A workload key is the catalog's, <cluster>/<namespace>/<name>. A setting's
+// A key is the catalog's, <cluster>/<namespace>/<name>, so the thing changed
+// is the one the run is on, never a name a field could be edited to. A setting's
 // value is read from SETTING_VALUE, never an argument. A rotation reads its
 // run's change statement, holds it to the holders it finds live, and refuses
 // when they differ; its vault is written as the job's Azure workload identity
