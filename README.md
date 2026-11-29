@@ -1234,7 +1234,9 @@ key every reader lists carries `rotation: generate`. A workload annotated `orrer
 names the ConfigMap in its namespace that holds the settings people change
 by hand, as its locked `settings` field. Its role reads `externalsecrets`,
 `secretstores`, and `clustersecretstores` in `external-secrets.io`, beside
-what it read before; without them it pushes no keys.
+what it read before; without them it pushes no keys. Its source must be
+allowed to write `sec_key`: a source that may not is refused the offer,
+and the run fails until an admin adds the blueprint to it.
 
 `cmd/pusher-entra` pushes one Entra tenant, one snapshot per run: each
 enabled enterprise app the tenant owns or an admin added, with a web sign-in,
