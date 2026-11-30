@@ -1445,7 +1445,7 @@ export type ActionBackend =
    * to nothing is left out. A `GET` carries no body. `timeout` is how long the hub waits for the answer (15m when
    * left out, never past how long a run may go unheard from); a call that gets none in time ends the run as `unknown`.
    */
-  | { type: 'webhook'; url: string; method?: 'GET' | 'POST' | 'PUT' | 'DELETE'; query?: Record<string, string>; headers?: Record<string, string>; secretRef?: string; onBehalf?: string; finish?: 'answer' | 'reveal'; timeout?: string; body?: unknown }
+  | { type: 'webhook'; url: string; method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; query?: Record<string, string>; headers?: Record<string, string>; secretRef?: string; onBehalf?: string; finish?: 'answer' | 'reveal'; timeout?: string; body?: unknown }
   /** A `workflow_dispatch` on GitHub, with `inputs` rendered. `secretRef` names a hub secret holding a token with Actions write on the repository. */
   | { type: 'github_workflow'; owner: string; repo: string; workflow: string; ref?: string; inputs?: Record<string, string>; secretRef: string }
   /** A job the runner source named claims and executes: `command` is argv, `timeout` a duration such as `10m`. */
