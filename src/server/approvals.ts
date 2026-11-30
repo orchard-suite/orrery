@@ -86,6 +86,8 @@ export interface ApprovalsDeps {
   viewOf: (identity: Identity) => Promise<View>
   /** The person blueprint, and the field a sign-in address is kept in when it is not the key. */
   person: () => { blueprint: string; field?: string } | null
+  /** The person entity of a sign-in address, found as access finds it: by key, or a field that holds it alone or in a list. */
+  personOf: (address: string) => Promise<EntityRef | null>
   publicUrl: string
   log: Logger
 }
@@ -418,14 +420,8 @@ export class Approvals {
 
   /** The key of a person's record, by their sign-in address: the key itself, or the record whose address field holds it. */
   private async personKey(email: string): Promise<string | null> {
-    const person = this.deps.person()
-    if (!person) return null
-    if (!person.field) {
-      const key = email.toLowerCase()
-      // Only whether the record is there: never its page, which reads everything that points at a person.
-      return (await this.deps.reader.rowsFor([{ blueprint: person.blueprint, key }], false)).length ? key : null
-    }
-    const found = await this.deps.reader.list({ blueprint: person.blueprint, filter: { field: person.field, op: 'eq', value: email }, limit: 1 })
-    return found.entities[0]?.key ?? null
+    // The same person access finds, so an address kept in a list of several names its person here too.
+    return (await this.deps.personOf(email))?.key ?? null
   }
+
 }
