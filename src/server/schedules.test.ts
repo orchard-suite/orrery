@@ -246,7 +246,7 @@ describe('the hub’s approvals as records', () => {
 
   it('writes a run that waits as a pending record, linked to who asked, from a hub that did not take the setting', async () => {
     // The hub that leads the background work never saw the setting saved: it reads it, and who may write, again.
-    const leader = new Approvals({ db: hub.db, blueprints: hub.blueprints, entities: hub.entities, reader: hub.reader, sources: hub.sources, actions: hub.actions, schedules: hub.schedules, sets: hub.changeSets, people: () => hub.people(), viewOf: (identity) => hub.visibility.view(identity), person: () => hub.visibility.personSetting(), publicUrl: 'https://hub.example.org', log: createLogger('approvals-test') })
+    const leader = new Approvals({ db: hub.db, blueprints: hub.blueprints, entities: hub.entities, reader: hub.reader, sources: hub.sources, actions: hub.actions, schedules: hub.schedules, sets: hub.changeSets, people: () => hub.people(), viewOf: (identity) => hub.visibility.view(identity), person: () => hub.visibility.personSetting(), personOf: (address) => hub.visibility.personOf(address), publicUrl: 'https://hub.example.org', log: createLogger('approvals-test') })
     expect(await leader.pass()).toBeGreaterThanOrEqual(1)
     const rec = await record(`orrery/run/${waiting.id}`)
     expect(rec.owner).toBe('hub')
@@ -311,6 +311,20 @@ describe('the hub’s approvals as records', () => {
       const rec = await record(`orrery/run/${run.id}`)
       expect(rec.relations.requester ?? []).toEqual([])
       expect(rec.relations.approvers?.map((r) => r.key)).toContain('ops@example.org')
+    } finally {
+      expect((await ops('/v1/access/person', { method: 'PUT', ...body({ blueprint: 'person', field: 'email' }) })).status).toBe(200)
+    }
+  })
+
+  it('names an approver whose address is one of several the person record keeps', async () => {
+    // People keyed by their own key, their addresses in a list: access finds each by any of them, and so does the inbox.
+    expect((await ops('/v1/blueprints/person', { method: 'PUT', ...body({ title: 'Person', fields: { email: { type: 'email' }, emails: { type: 'array' } } }) })).status).toBeLessThan(300)
+    expect((await ops('/v1/access/person', { method: 'PUT', ...body({ blueprint: 'person', field: 'emails' }) })).status).toBe(200)
+    try {
+      await machine(pusher)('/v1/ingest/entities/person/ops-person', { method: 'PUT', ...body({ title: 'ops', fields: { emails: ['ops.old@example.org', 'ops@example.org'] } }) })
+      const run = await json<ActionRun>(await dev('/v1/actions/needs_ok/run', { method: 'POST', ...body({ inputs: {} }) }))
+      await hub.approvals.pass()
+      expect((await record(`orrery/run/${run.id}`)).relations.approvers?.map((r) => r.key)).toContain('ops-person')
     } finally {
       expect((await ops('/v1/access/person', { method: 'PUT', ...body({ blueprint: 'person', field: 'email' }) })).status).toBe(200)
     }
