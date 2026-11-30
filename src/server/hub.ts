@@ -252,8 +252,10 @@ export async function createHub(config: Config, version: string, opts: { reset?:
   actions.controlsReportsWith(reports)
   const scheduleRecords = new ScheduleRecords({ db, entities, blueprints, actions, sources, schedules, events, publicUrl: config.PUBLIC_URL, log: createLogger('schedule-records') })
   // A change shows in the schedule blueprint at once on the hub that took it; an action's change moves what it links to.
+  // A run, schedule, or change set that starts or stops waiting, or a change to who may decide one, shows in the approvals blueprint at once too.
   events.subscribe((event) => {
     if (event.type === 'schedules' || event.type === 'actions') scheduleRecords.soon()
+    if (event.type === 'action_run' || event.type === 'schedules' || event.type === 'actions' || event.type === 'access') approvals.soon()
   })
   await approvals.load()
   entities.inbox(() => approvals.setting()?.blueprint ?? null)

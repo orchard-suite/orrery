@@ -348,3 +348,8 @@ async function build(client: pg.PoolClient, m: Migration, index: string, log: Lo
     throw error
   }
 }
+
+/** Postgres refusing a second row under a key another writer just took. */
+export function isDuplicate(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === '23505'
+}

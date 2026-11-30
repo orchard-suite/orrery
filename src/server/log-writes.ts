@@ -21,7 +21,7 @@ import { z } from 'zod'
 import { CHANGE_SENDER, readWritten, type ChangeActor, type ChangeRef, type ChangeStated, type ChangeWritten } from '../shared/change.ts'
 import { parseDuration, type LogReading, type Source } from '../shared/model.ts'
 import { record } from './activity.ts'
-import type { Db } from './db.ts'
+import { isDuplicate, type Db } from './db.ts'
 import type { Logger } from './log.ts'
 import { resolve, type Layers } from './values.ts'
 
@@ -147,7 +147,7 @@ export class LogWrites {
       await record(this.deps.db, 'change.written', event.thing ?? null, source, null, { event, ...(run ? { run: run.id, action: run.action } : { unstated: true }) }, new Date(event.at))
       return true
     } catch (error) {
-      if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') return false
+      if (isDuplicate(error)) return false
       throw error
     }
   }

@@ -1,7 +1,7 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { ActionInsights, ActionRunsResponse, ActionSchedule, MyApprovals, QueryResult, ChangesResponse, RunnerJob, SavedQuery, ScheduleHistory, SchedulesResponse } from '../shared/api.ts'
 import type { ActionRun } from '../shared/model.ts'
 import { loadConfig } from './config.ts'
@@ -328,6 +328,13 @@ describe('the hub’s approvals as records', () => {
     } finally {
       expect((await ops('/v1/access/person', { method: 'PUT', ...body({ blueprint: 'person', field: 'email' }) })).status).toBe(200)
     }
+  })
+
+  it('writes a run\'s record as it starts to wait and as it is decided, before any timed pass', async () => {
+    const run = await json<ActionRun>(await dev('/v1/actions/needs_ok/run', { method: 'POST', ...body({ inputs: {} }) }))
+    await vi.waitFor(async () => expect((await hub.reader.get({ blueprint: 'approval', key: `orrery/run/${run.id}` }))?.fields.decision).toBe('pending'))
+    await runOn(ops, 'approve_it', `orrery/run/${run.id}`)
+    await vi.waitFor(async () => expect((await hub.reader.get({ blueprint: 'approval', key: `orrery/run/${run.id}` }))?.fields.decision).toBe('approved'))
   })
 
   it('keeps every round of one ask as one record, showing its newest round, and decides that round from it', async () => {

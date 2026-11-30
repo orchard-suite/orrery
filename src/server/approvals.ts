@@ -31,7 +31,7 @@ import { actionTargets, entityId, type ActionInputDef, type ActionRun, type Blue
 import type { Actions } from './actions.ts'
 import type { Blueprints } from './blueprints.ts'
 import type { ChangeSets } from './change-sets.ts'
-import type { Db } from './db.ts'
+import { isDuplicate, type Db } from './db.ts'
 import type { Entities } from './entities.ts'
 import type { Logger } from './log.ts'
 import type { Reader } from './read.ts'
@@ -124,8 +124,16 @@ export class Approvals {
   private readonly deps: ApprovalsDeps
   private current: ApprovalsSetting | null = null
 
+  private running: Promise<number> | null = null
+  private next: Promise<number> | null = null
+
   constructor(deps: ApprovalsDeps) {
     this.deps = deps
+  }
+
+  /** Writes them soon, from a change: what goes wrong is logged, and the next pass writes them again. */
+  soon(): void {
+    this.pass().catch((error: unknown) => this.deps.log.warn('approvals not written', { error }))
   }
 
   async load(): Promise<void> {
@@ -153,9 +161,28 @@ export class Approvals {
   /**
    * Writes the record of every run and schedule an approval row in the
    * activity log names since the last pass, as each stands now. Rows of a run
-   * that never waited for anyone are passed over. How many it wrote.
+   * that never waited for anyone are passed over. How many it wrote. One pass
+   * runs at a time on a hub: a pass asked while one runs runs once after it,
+   * however many were asked. Another hub writing the same new record at once
+   * is met by trying again.
    */
-  async pass(): Promise<number> {
+  pass(): Promise<number> {
+    if (this.running) {
+      this.next ??= this.running.catch(() => 0).then(() => {
+        this.next = null
+        return this.pass()
+      })
+      return this.next
+    }
+    this.running = this.since()
+      .catch((error: unknown) => (isDuplicate(error) ? this.since() : Promise.reject(error)))
+      .finally(() => {
+        this.running = null
+      })
+    return this.running
+  }
+
+  private async since(): Promise<number> {
     // The setting is read again each pass: an admin names the blueprint on whichever hub took the request, and the hub that leads the background work is often another.
     await this.load()
     const setting = this.current

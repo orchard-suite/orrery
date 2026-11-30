@@ -12,7 +12,7 @@
 import { CHANGE_SENDER, readObserved, type ChangeObserved } from '../shared/change.ts'
 import type { Actions } from './actions.ts'
 import { record } from './activity.ts'
-import type { Db } from './db.ts'
+import { isDuplicate, type Db } from './db.ts'
 import type { Logger } from './log.ts'
 import type { SafePaths } from './safe-paths.ts'
 
@@ -103,7 +103,7 @@ export class Verdicts {
       await record(this.deps.db, 'change.observed', c.run.entity, sender, null, { action: c.run.action, run: c.run.id, event: c.event })
       return true
     } catch (error) {
-      if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') return false
+      if (isDuplicate(error)) return false
       throw error
     }
   }

@@ -48,7 +48,7 @@ jobs.add('action retries', 5000, () => hub.actions.retryDue())
 jobs.add('action turns', 5000, () => hub.actions.turns())
 // A schedule fires within half a minute of its time.
 jobs.add('action schedules', 30_000, () => hub.schedules.due())
-// The hub's own approvals reach the estate's approvals blueprint within half a minute.
+// The hub's own approvals reach the estate's approvals blueprint as each changes; this is the backstop for a change a stopped hub never wrote.
 jobs.add('approval records', 30_000, () => hub.approvals.pass())
 // Every schedule that is still a job reaches the hub's schedule blueprint within half a minute, firings on any hub included.
 jobs.add('schedule records', 30_000, () => hub.scheduleRecords.pass())

@@ -2367,7 +2367,8 @@ blueprint it keeps them in under Access (`PUT /v1/access/approvals` with
 its own approvals there, as the source `hub`: each run that waits for
 someone to decide it, and each schedule that waits for approval, under the
 key `orrery/run/<id>` or `orrery/schedule/<id>`, and keeps the record as the
-run or schedule stands, from the activity log, within half a minute. The
+run or schedule stands, from the activity log, as each one changes (a pass
+every half minute catches what a stopped hub never wrote). The
 rounds of one ask (each run that `revises` another) are one record, under
 the key of its first round, as its newest round stands: one pending item an
 ask, however many rounds it takes, titled `(round <n>)` from the second

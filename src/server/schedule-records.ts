@@ -16,7 +16,7 @@ import { entityId, SCHEDULE_BLUEPRINT, type EntityRef, type RelationDef, type St
 import type { Actions } from './actions.ts'
 import type { Blueprints } from './blueprints.ts'
 import { ensureHubBlueprints, scheduleRelations } from './builtin.ts'
-import type { Db } from './db.ts'
+import { isDuplicate, type Db } from './db.ts'
 import type { Entities, WriteInput } from './entities.ts'
 import type { Events } from './events.ts'
 import type { Logger } from './log.ts'
@@ -185,11 +185,6 @@ export function linksOf(hits: EntityRef[], relations: Record<string, RelationDef
   }
   for (const name of Object.keys(out)) out[name] = [...new Set(out[name])].sort()
   return out
-}
-
-/** Postgres refusing a second row under a key another writer just took. */
-function isDuplicate(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && 'code' in error && error.code === '23505'
 }
 
 function resultOf(last: LastFiring | undefined): LastResult | null {
