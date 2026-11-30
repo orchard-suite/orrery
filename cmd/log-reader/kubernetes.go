@@ -20,6 +20,8 @@ package main
 //	                 catalog's key for it, e.g. c-m-abc=prod,local=manager
 //	K8S_SKIP_ACTORS  a regular expression of actors whose writes are passed over,
 //	                 e.g. ^system:(node|serviceaccount:kube-system):
+//	K8S_AGENTS       the users that are people's agents, and the person each acts for,
+//	                 e.g. agent-laptop=user@example.com
 
 import (
 	"bufio"
@@ -44,11 +46,13 @@ type Kubernetes struct {
 	Cluster  string
 	Clusters map[string]string
 	Skip     *regexp.Regexp
-	Log      *slog.Logger
+	// Agents are the users that are people's agents, to the person each acts for.
+	Agents map[string]string
+	Log    *slog.Logger
 }
 
 func KubernetesFromEnv(env func(string) string, log *slog.Logger) (*Kubernetes, error) {
-	k := &Kubernetes{Files: env("K8S_AUDIT_FILES"), Cluster: env("K8S_CLUSTER"), Clusters: map[string]string{}, Log: log}
+	k := &Kubernetes{Files: env("K8S_AUDIT_FILES"), Cluster: env("K8S_CLUSTER"), Clusters: map[string]string{}, Agents: map[string]string{}, Log: log}
 	if k.Files == "" {
 		return nil, errors.New("K8S_AUDIT_FILES must be set")
 	}
@@ -61,6 +65,16 @@ func KubernetesFromEnv(env func(string) string, log *slog.Logger) (*Kubernetes, 
 			return nil, fmt.Errorf("K8S_CLUSTERS: %q is not id=key", pair)
 		}
 		k.Clusters[id] = key
+	}
+	for _, pair := range strings.Split(env("K8S_AGENTS"), ",") {
+		if pair = strings.TrimSpace(pair); pair == "" {
+			continue
+		}
+		agent, person, ok := strings.Cut(pair, "=")
+		if !ok || agent == "" || person == "" {
+			return nil, fmt.Errorf("K8S_AGENTS: %q is not agent=person", pair)
+		}
+		k.Agents[agent] = person
 	}
 	if v := env("K8S_SKIP_ACTORS"); v != "" {
 		re, err := regexp.Compile(v)
@@ -219,6 +233,9 @@ func (k *Kubernetes) Write(line []byte) (sdk.LogWrite, bool, error) {
 		return sdk.LogWrite{}, false, nil
 	}
 	actor := k8sActor(user)
+	if person, ok := k.Agents[actor.ID]; ok {
+		actor = sdk.LogWriteActor{Kind: "agent", ID: actor.ID, OnBehalfOf: person}
+	}
 	if k.Skip != nil && k.Skip.MatchString(actor.ID) {
 		return sdk.LogWrite{}, false, nil
 	}

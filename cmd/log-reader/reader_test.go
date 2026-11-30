@@ -154,6 +154,10 @@ func TestKubernetesLines(t *testing.T) {
 			t.Errorf("%s: kept %v, %v", line[:20], ok, err)
 		}
 	}
+	k.Agents = map[string]string{"u-abc12": "user@example.com"}
+	if w, _, _ := k.Write([]byte(proxied)); w.Actor != (sdk.LogWriteActor{Kind: "agent", ID: "u-abc12", OnBehalfOf: "user@example.com"}) {
+		t.Errorf("an agent for its person: %+v", w.Actor)
+	}
 	k.Skip = regexp.MustCompile(`^u-abc`)
 	if _, ok, _ := k.Write([]byte(proxied)); ok {
 		t.Error("an actor the settings skip is passed over")
