@@ -1,7 +1,7 @@
 name: Images
 description: >
-  Builds, pushes, signs, and attests the nine images of the checked-out tag
-  to ghcr.io/orchard-suite: the hub, and the eight Go images, whose programs compile on the
+  Builds, pushes, signs, and attests the images of the checked-out tag
+  to ghcr.io/orchard-suite: the hub, and the Go images, whose programs compile on the
   runner while the hub's image builds and are then copied in
   (go.Dockerfile, BINARIES=prebuilt). The hub's image copies the web app
   built here (Dockerfile, WEB=prebuilt). Each is signed, all at once, with cosign keyless as
@@ -64,7 +64,7 @@ runs:
         CGO_ENABLED: "0"
       run: |
         rm -f "$RUNNER_TEMP/go-build.status"
-        nohup bash -c 'go build -ldflags "-s -w -X main.version=${VERSION}" -o out/ ./cmd/pusher-k8s ./cmd/pusher-entra ./cmd/orrery ./cmd/runner ./cmd/entra-grant ./cmd/azure-restart ./cmd/azure-job-start ./cmd/telemetry-query ./cmd/annals-read ./cmd/job-starter ./cmd/kube-action; echo $? > "$RUNNER_TEMP/go-build.status"' > "$RUNNER_TEMP/go-build.log" 2>&1 &
+        nohup bash -c 'go build -ldflags "-s -w -X main.version=${VERSION}" -o out/ ./cmd/pusher-k8s ./cmd/pusher-entra ./cmd/orrery ./cmd/runner ./cmd/entra-grant ./cmd/azure-restart ./cmd/azure-job-start ./cmd/telemetry-query ./cmd/annals-read ./cmd/job-starter ./cmd/kube-action ./cmd/log-reader; echo $? > "$RUNNER_TEMP/go-build.status"' > "$RUNNER_TEMP/go-build.log" 2>&1 &
     # The web app, built from this tag's source: its version is the one the
     # page compares with the hub's to offer a reload.
     - name: Web app
@@ -96,7 +96,7 @@ runs:
         if [ ! -f "$RUNNER_TEMP/go-build.status" ]; then echo "The Go programs did not compile in 20 minutes" >&2; exit 1; fi
         [ "$(cat "$RUNNER_TEMP/go-build.status")" = 0 ] || exit 1
         ls -l out
-    # The eight Go images at once: each only copies its program onto the
+    # The Go images at once: each only copies its program onto the
     # same base, so they wait on nothing but the registry.
     - name: Go images
       id: go
@@ -106,7 +106,7 @@ runs:
         SOURCE: https://github.com/${{ github.repository }}
       run: |
         dir=$(mktemp -d)
-        for target in pusher-k8s pusher-entra cli runner access-runner azure-runner telemetry-runner job-starter kube-action; do
+        for target in pusher-k8s pusher-entra cli runner access-runner azure-runner telemetry-runner job-starter kube-action log-reader; do
           ( docker buildx build . -f go.Dockerfile --target "$target" --platform linux/amd64 \
               --build-arg BINARIES=prebuilt --build-arg VERSION="$VERSION" \
               --label org.opencontainers.image.source="$SOURCE" \
@@ -121,7 +121,7 @@ runs:
         done < "$dir/jobs"
         [ "$failed" = 0 ] || exit 1
         # By digest only: the tags come last, once each image is signed.
-        for target in pusher-k8s pusher-entra cli runner access-runner azure-runner telemetry-runner job-starter kube-action; do
+        for target in pusher-k8s pusher-entra cli runner access-runner azure-runner telemetry-runner job-starter kube-action log-reader; do
           digest=$(jq -r '."containerimage.digest"' "$dir/$target.json")
           case "$digest" in sha256:*) ;; *) echo "no digest for $target" >&2; exit 1 ;; esac
           echo "${target//-/_}=$digest" >> "$GITHUB_OUTPUT"
@@ -141,5 +141,6 @@ runs:
           ghcr.io/orchard-suite/orrery-telemetry-runner@${{ steps.go.outputs.telemetry_runner }}
           ghcr.io/orchard-suite/orrery-job-starter@${{ steps.go.outputs.job_starter }}
           ghcr.io/orchard-suite/orrery-kube-action@${{ steps.go.outputs.kube_action }}
+          ghcr.io/orchard-suite/orrery-log-reader@${{ steps.go.outputs.log_reader }}
         tags: '{version}'
         version: ${{ steps.version.outputs.version }}

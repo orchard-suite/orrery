@@ -921,6 +921,17 @@ export interface EntityPageResponse extends EntityDetail {
   checks: AssignedCheckView[]
   alerts: Alert[]
   scorecards: EntityScorecard[]
+  /** The activity logs whose writes resolve to this kind of thing, and when each last read. None: it is unwatched for writes, never unchanged (ORC-6006). */
+  writeLogs: WriteLog[]
+}
+
+/** One activity log a reader reads for a kind of thing: the reader, the log's kind, when it last read, and its standing. */
+export interface WriteLog {
+  source: string
+  title: string
+  kind: string
+  lastReadAt: string | null
+  status: StatusLevel
 }
 
 /** A model the hub carries for import: a starting point an architect brings in and then owns. */

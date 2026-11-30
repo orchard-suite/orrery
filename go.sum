@@ -63,8 +63,8 @@ github.com/modern-go/reflect2 v1.0.3-0.20250322232337-35a7c28c31ee h1:W5t00kpgFd
 github.com/modern-go/reflect2 v1.0.3-0.20250322232337-35a7c28c31ee/go.mod h1:yWuevngMOJpCy52FWWMvUC8ws7m/LJsjYzDa0/r8luk=
 github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 h1:C3w9PqII01/Oq1c1nUAm88MOHcQC9l5mIlSMApZMrHA=
 github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822/go.mod h1:+n7T8mK8HuQTcFwEeznm/DIxMOiR9yIdICNftLE1DvQ=
-github.com/orchard-suite/platformkit/v3 v3.3.0 h1:l7JzNmECXrhVkZwoLi/xP+nJZTa+8puFC1lClMv2/gE=
-github.com/orchard-suite/platformkit/v3 v3.3.0/go.mod h1:fRGBwW/8j1FdGc3q7eCGb1Afm/a72og3i7Ig6FnpkBc=
+github.com/orchard-suite/platformkit/v3 v3.11.1 h1:VAiUXZz5hXtPY1izBxCxZ4D6vMLaCnFjGu0nI3lANRw=
+github.com/orchard-suite/platformkit/v3 v3.11.1/go.mod h1:fRGBwW/8j1FdGc3q7eCGb1Afm/a72og3i7Ig6FnpkBc=
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
 github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2 h1:Jamvg5psRIccs7FGNTlIRMkT8wgtp5eCXdBlqhYGL6U=
 github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=

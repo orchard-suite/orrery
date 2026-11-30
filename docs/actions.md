@@ -480,6 +480,85 @@ and a safe path is seen by whoever sees its thing until an admin says
 otherwise, as for the hub's other blueprints
 (`/v1/access/hub-blueprints/orrery_safe_path`).
 
+### Changes nobody stated
+
+The gate sees only changes a writer states. A change made any other way,
+by hand in a cloud console, from a laptop, or on something the deploy tool
+does not manage, is still a change to a live thing (ORC-6006). The hub sees
+it from the estate's activity logs, and never blocks it.
+
+**A log reader** is a source an admin gives a log on the Sources page or
+with `PUT /v1/sources/{id}`, as `log`:
+
+```json
+{
+  "title": "Cloud activity",
+  "class": "pusher",
+  "blueprints": [],
+  "cadence": "10m",
+  "log": {
+    "kind": "azure-activity",
+    "things": [
+      { "blueprint": "azure_resource", "field": "resource_id" },
+      { "blueprint": "azure_resource_group", "field": "resource_id" }
+    ],
+    "appliers": [{ "id": "00000000-0000-0000-0000-000000000000", "actions": ["infra_apply"] }],
+    "slack": "15m"
+  }
+}
+```
+
+- `kind` is the log's kind, as its reader names it.
+- `things` say which catalog fields hold a provider's own id of a thing. A
+  write's resource resolves to the entity whose field holds the longest
+  part of its id, at each slash, without case, so a write to a site's
+  settings resolves to the site. `$key` reads the entity's key, and `types`
+  holds a rule to the provider's kinds of resource it names.
+- `appliers` are the identities the estate's gated paths apply as, each for
+  the actions it applies, or every action when it names none.
+- `slack` is how far a write may fall outside a run's start and end and
+  still be the run's: a log is written minutes after the write.
+
+`cmd/log-reader` (the image `orrery-log-reader`) reads one log, with an
+adapter for each kind: `azure-activity` (a subscription's activity log,
+read through Resource Manager), `cloudflare-audit` (an account's audit
+log), and `kubernetes-audit` (a cluster's audit log files, in the API
+server's form or a cluster manager's log of the requests it proxies). Its
+settings are at the top of each adapter's file. It keeps no state: each
+pass reads back `LOOKBACK` and posts every write, and the hub keeps each
+once.
+
+**The post.** `POST /v1/ingest/writes`, `{"read": {"through"}, "writes":
+[...]}` (up to 500), with the source's token. Each write is its `ref` (the
+log's own reference for the row), `at`, `operation`, `resource` (the
+provider's id), `type`, and `actor` (`kind`, `id`, and `on_behalf_of`). It
+names things and never a value. `read.through` is when the reader last
+read, kept as the source's last run, so a reader that stops reading goes
+grey on its cadence.
+
+**The match.** A write is a gated run's when the run carries a statement,
+the run's applier made the write (for a run applied where it was asked,
+whoever asked, or an agent or a product acting for them; for a job the hub
+started, an identity `appliers` names for its action), the thing the write
+resolved to is in the statement (a thing or an effect's subject), and the
+write falls between the run's start and end, give or take `slack`. Every
+other write is an **unstated change**, a write by an applier outside its
+runs too, marked `applier`.
+
+**The record.** Each write is kept once for each source and `ref`, as a
+`change.written` row on the thing it touched, carrying the platform kit's
+event: a matched one names its run's `change.stated` event and digest, an
+unstated one names neither. The Annals forwarder sends it as a record of
+the run's change, or as a change of its own; the change event forwarder
+sends it to the dispatch desk, whose watch takes up an unstated one. The
+answer is `{"kept", "duplicate", "matched", "unstated", "unresolved",
+"refused"}`; a write that breaks the contract is refused alone, by its
+index, and the rest are kept.
+
+**Blind is not clean.** An entity's page, and `get_entity`, say which logs
+are read for its kind of thing and when each last read. A kind no log
+covers says it is unwatched for writes, never unchanged.
+
 ### Rules
 
 A rule is what a value must keep. The form checks it as the person leaves the

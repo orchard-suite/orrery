@@ -462,6 +462,20 @@ never restate it.
     path that is not `in-place`, of a kind that is no exposure, moves
     `proven_at`; harm moves `failed_at`; a blind sight moves neither. The
     entity page shows them (`components/SafePaths.tsx`).
+    `log-writes.ts` takes the writes an activity log recorded, at
+    `POST /v1/ingest/writes`, from a source an admin gave the log (`log` on
+    its spec: the kind, the fields that hold a provider's id, the
+    identities gated paths apply as, and the slack; ORC-6006). It resolves
+    each write to the entity whose field holds the longest part of its
+    resource id, matches it to the run whose applier made it on a thing
+    its statement names inside its window, and keeps it once for each
+    source and ref as a `change.written` row on the thing, carrying the
+    kit's event: matched names the run's stated event, unstated names none.
+    The forwarders carry it as they carry a run's events. It never refuses
+    a write for who made it. The post's `read.through` is the source's last
+    run, and `logsFor` in `sources.ts` is the one answer to which logs are
+    read for a blueprint: none is unwatched for writes, on the entity page
+    (`components/WriteLogs.tsx`) and in `get_entity`.
     `insights.ts` reads usage from the runs alone. `approvals.ts` writes the
     hub's own approvals into the estate's approvals blueprint from the
     activity log; never write them where a run or schedule is decided. A run
@@ -1604,7 +1618,10 @@ never restate it.
   state between passes, so nothing it must know may live only in its
   memory. What an estate lets it start is its config (`config.go`): never
   let an action's own words pick a namespace, a manifest, or an image the
-  template does not allow. `cmd/internal/containerapps` is the one client
+  template does not allow. `cmd/log-reader` reads one activity log and
+  posts its writes, one adapter a file (`azure.go`, `cloudflare.go`,
+  `kubernetes.go`) behind `Reader`; it keeps no state and drops every
+  value a row carries. `cmd/internal/containerapps` is the one client
   of Azure Container Apps jobs, which `azure-job-start` shares;
   `cmd/internal/workload` is
   the one workload identity sign-in, in any tenant, they all use;

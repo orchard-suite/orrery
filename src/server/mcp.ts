@@ -8,7 +8,7 @@ import { StreamableHTTPTransport } from '@hono/mcp'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { Context } from 'hono'
 import { z } from 'zod'
-import { QUERY_GROUPS_MAX, QUERY_TOTALS, type Budgets as BudgetSet, type LoadResponse, type ReportEditionRead, type SummaryResponse } from '../shared/api.ts'
+import { QUERY_GROUPS_MAX, QUERY_TOTALS, type Budgets as BudgetSet, type LoadResponse, type ReportEditionRead, type SummaryResponse, type WriteLog } from '../shared/api.ts'
 import { INPUT_KINDS, INPUT_RULES } from '../shared/input-kinds.ts'
 import { runChanges } from '../shared/list-change.ts'
 import { ENTITY_STATES, datasetOf, FILTER_OPS, actionTargets, blueprintNamer, can, entityId, inputPicks, isFinished, parseEntityId, REPORT_BLUEPRINT, type Action, type Entity, type EntityState, type Filter, type Identity, type Permission } from '../shared/model.ts'
@@ -43,6 +43,11 @@ import { ReportError, type Reports } from './reports.ts'
 import { headlineOf } from '../shared/report.ts'
 import { recordAgentAnswer, recordAgentCall, recordRefusal } from './metrics.ts'
 import { CARD_VALUE_CHARS, PAGE, PAGE_MAX, SHOWN_LINKS, WALK_NODES, SHOWN_VALUE_CHARS, bounded, card, firstSentence, incomingGroups, outgoingGroups, wordsFilter } from './cards.ts'
+
+/** Who reads the writes to a kind of thing, or that nobody does: unwatched is never unchanged (ORC-6006). */
+function writesOf(logs: WriteLog[]): string | { log: string; kind: string; lastReadAt: string | null; status: string }[] {
+  return logs.length ? logs.map((l) => ({ log: l.source, kind: l.kind, lastReadAt: l.lastReadAt, status: l.status })) : 'unwatched: no activity log is read for this kind of thing'
+}
 
 /** The most datasets one answer lists. */
 const DATASETS_SHOWN = 50
@@ -459,6 +464,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
         outgoing: outgoingGroups(e, e.outgoing),
         incoming: incomingGroups(e, e.incoming, e.incomingCount ?? {}),
         changes: e.changes.slice(0, 10).map((ch) => ({ at: ch.at, kind: ch.kind, source: ch.source, detail: ch.detail })),
+        writes: writesOf(sources.logsFor(e.blueprint)),
         ...(provenance ? { provenance: e.provenance } : {}),
       })
     },

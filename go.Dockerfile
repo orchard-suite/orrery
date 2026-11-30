@@ -13,6 +13,7 @@
 #   docker build -f go.Dockerfile --target telemetry-runner .
 #   docker build -f go.Dockerfile --target job-starter .
 #   docker build -f go.Dockerfile --target kube-action .
+#   docker build -f go.Dockerfile --target log-reader .
 # BINARIES says where the programs come from: `build` compiles them here, and
 # `prebuilt` copies them from out/ in the context, compiled beforehand with
 # the same flags. The release compiles beforehand, with Go's cache restored
@@ -36,7 +37,8 @@ RUN CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=${VERSION}" -o /out/p
  && CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=${VERSION}" -o /out/telemetry-query ./cmd/telemetry-query \
  && CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=${VERSION}" -o /out/annals-read ./cmd/annals-read \
  && CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=${VERSION}" -o /out/job-starter ./cmd/job-starter \
- && CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=${VERSION}" -o /out/kube-action ./cmd/kube-action
+ && CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=${VERSION}" -o /out/kube-action ./cmd/kube-action \
+ && CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=${VERSION}" -o /out/log-reader ./cmd/log-reader
 
 FROM scratch AS prebuilt
 COPY out/ /out/
@@ -104,3 +106,10 @@ ENTRYPOINT ["/job-starter"]
 FROM base AS kube-action
 COPY --from=binaries /out/kube-action /kube-action
 ENTRYPOINT ["/kube-action"]
+
+# The reader of one activity log: it reads the writes the log recorded and
+# posts them to the hub, and changes nothing anywhere. It holds the reader
+# and nothing else; the identity it reads as can only read the log.
+FROM base AS log-reader
+COPY --from=binaries /out/log-reader /log-reader
+ENTRYPOINT ["/log-reader"]

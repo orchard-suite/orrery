@@ -16,6 +16,7 @@ name: Build
 #   orrery-job-starter   the starter of one container a run, for job actions
 #   orrery-kube-action   kube-action, the job that makes one change to a
 #                        Kubernetes cluster for a job action
+#   orrery-log-reader    the reader of one activity log, which posts its writes
 # The GitHub Container Registry packages are public, so a cluster pulls them
 # without a secret; pin them by digest. Each image is signed with cosign
 # keyless as this workflow's GitHub identity, with a syft SBOM attested.

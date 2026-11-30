@@ -1903,14 +1903,15 @@ docker build --platform linux/amd64 -f go.Dockerfile --target azure-runner -t or
 docker build --platform linux/amd64 -f go.Dockerfile --target telemetry-runner -t orrery-telemetry-runner .
 docker build --platform linux/amd64 -f go.Dockerfile --target job-starter -t orrery-job-starter .
 docker build --platform linux/amd64 -f go.Dockerfile --target kube-action -t orrery-kube-action .
+docker build --platform linux/amd64 -f go.Dockerfile --target log-reader -t orrery-log-reader .
 ```
 
 Each release CI cuts on `main` publishes the hub, the k8s pusher, the Entra
 pusher, the CLI, the runner, the access runner, the Azure runner, the
-telemetry runner, the job starter, and kube-action images, tagged with the version, to the GitHub Container
+telemetry runner, the job starter, kube-action, and the log reader images, tagged with the version, to the GitHub Container
 Registry as `ghcr.io/orchard-suite/orrery`, `orrery-pusher-k8s`, `orrery-pusher-entra`,
 `orrery-cli`, `orrery-runner`, `orrery-access-runner`,
-`orrery-azure-runner`, `orrery-telemetry-runner`, `orrery-job-starter`, and `orrery-kube-action`. A cluster pulls those with no secret; pin them by digest. The
+`orrery-azure-runner`, `orrery-telemetry-runner`, `orrery-job-starter`, `orrery-kube-action`, and `orrery-log-reader`. A cluster pulls those with no secret; pin them by digest. The
 hub image carries the server's TypeScript source, as it runs, without its tests
 or test fixtures.
 
@@ -2349,6 +2350,7 @@ cmd/telemetry-query reads logs from Loki and metrics from Prometheus, for a runn
 cmd/annals-read  reads a table Annals publishes, for a runner's tool
 cmd/job-starter starts one container for each run of a job action, on Kubernetes or Azure Container Apps
 cmd/kube-action makes one change to a Kubernetes cluster, for a job action's container
+cmd/log-reader reads one activity log (Azure, Cloudflare, or a cluster's audit log) and posts its writes
 cmd/internal   workload identity sign-in, the Microsoft Graph client the Entra commands share, the Container Apps jobs client, and the reading of the keys workloads hold through the External Secrets Operator
 cmd/runner     health check runner
 docs           the modelling guide and the self-service guide

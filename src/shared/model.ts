@@ -836,6 +836,14 @@ export interface AlertHistory {
   relation?: string
 }
 
+/** An activity log a source reads: its kind, the fields its writes resolve to things by, the identities gated paths apply as, and the slack around a run. */
+export interface LogReading {
+  kind: string
+  things: { blueprint: string; field: string; types?: string[] }[]
+  appliers: { id: string; actions?: string[] }[]
+  slack: string
+}
+
 export interface Source {
   id: string
   title: string
@@ -867,6 +875,8 @@ export interface Source {
   approvals: boolean
   /** For a runner: the tools it lends its identity to. Set by an admin. Without it, the runner runs no tool. */
   serves?: RunnerServes
+  /** The activity log the source reads, whose writes it posts at POST /v1/ingest/writes (ORC-6006). Set by an admin. */
+  log?: LogReading
   /** For a runner: how many jobs it runs at once, as it last said when it asked for work. */
   width?: number
   /** What the source has written, as the hub saw it accept each write. */
@@ -1020,6 +1030,7 @@ export const CHANGE_KINDS = [
   'change.decided',
   'change.ended',
   'change.observed',
+  'change.written',
 ] as const
 export type ChangeKind = (typeof CHANGE_KINDS)[number]
 

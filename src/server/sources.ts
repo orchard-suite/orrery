@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
-import type { AgentSummary, TokenIssued, TokenSummary } from '../shared/api.ts'
+import type { AgentSummary, TokenIssued, TokenSummary, WriteLog } from '../shared/api.ts'
 import { filterSchema, tiersSchema } from '../shared/action-spec.ts'
 import { ACTS_FOR, EDITION_BLUEPRINT, REPORT_BLUEPRINT, RUNNER_BLUEPRINT, SAFE_PATH_BLUEPRINT, SCHEDULE_BLUEPRINT, SOURCE_BLUEPRINT, SOURCE_CLASSES, parseDuration, type GracePolicy, type Source, type SourceClass, type StatusLevel } from '../shared/model.ts'
 import { actingAs, record } from './activity.ts'
@@ -11,6 +11,41 @@ import type { Logger } from './log.ts'
 import type { SecretBox } from './secrets.ts'
 import { equal, stable, type Layers } from './values.ts'
 import type { Writes } from './writes.ts'
+
+/** A setting's span, such as 15m. */
+const spanSchema = z.string().regex(/^\d+(s|m|h)$/, 'a span such as 15m')
+
+/**
+ * The activity log a source reads (ORC-6006): its kind; the catalog fields that
+ * hold the provider's own id of a thing, which a write's resource resolves to
+ * by its longest part that one holds; the identities the estate's gated paths
+ * apply as, each for the actions it applies (every action when it names none);
+ * and how far a write may fall outside a run's start and end and still be the
+ * run's, since a log is written minutes after the write.
+ */
+export const logSpecSchema = z
+  .object({
+    kind: z.string().regex(/^[a-z0-9][a-z0-9._-]*$/, 'a lowercase slug, such as azure-activity'),
+    things: z
+      .array(
+        z
+          .object({
+            blueprint: z.string().min(1),
+            field: z.string().min(1),
+            types: z.array(z.string().min(1)).max(100).optional(),
+          })
+          .strict(),
+      )
+      .max(50)
+      .default([]),
+    appliers: z
+      .array(z.object({ id: z.string().min(1).max(256), actions: z.array(z.string().min(1)).max(100).optional() }).strict())
+      .max(50)
+      .default([]),
+    slack: spanSchema.default('15m'),
+  })
+  .strict()
+export type LogSpec = z.infer<typeof logSpecSchema>
 
 export const sourceSpecSchema = z.object({
   title: z.string().min(1),
@@ -27,6 +62,8 @@ export const sourceSpecSchema = z.object({
   scorecards: z.boolean().default(false),
   watches: z.boolean().default(false),
   approvals: z.boolean().default(false),
+  // The activity log the source reads, and how its writes resolve and match (ORC-6006). Null takes it away.
+  log: logSpecSchema.nullish(),
   // Which tools a runner runs. Null takes the rule away.
   serves: z
     .object({
@@ -110,6 +147,13 @@ export class Sources {
     }
   }
 
+  /** The activity logs read for a blueprint's things: each source whose log resolves writes to it, with when it last read. */
+  logsFor(blueprint: string): WriteLog[] {
+    return this.list()
+      .filter((s) => s.log?.things.some((t) => t.blueprint === blueprint))
+      .map((s) => ({ source: s.id, title: s.title, kind: s.log!.kind, lastReadAt: s.lastRunAt, status: s.status }))
+  }
+
   list(): Source[] {
     return [...this.cache.values()].map((r) => this.toSource(r))
   }
@@ -145,7 +189,7 @@ export class Sources {
 
   /**
    * Registers or changes a source. A spec that leaves out `actsFor`,
-   * `actions`, `scorecards`, `watches`, `approvals`, or `serves` keeps what the source had, so a save that does
+   * `actions`, `scorecards`, `watches`, `approvals`, `serves`, or `log` keeps what the source had, so a save that does
    * not know of them never clears what an admin set.
    */
   async save(id: string, input: unknown, gitToken?: string | null): Promise<Source> {
@@ -153,10 +197,11 @@ export class Sources {
     const existing = this.cache.get(id)
     const was = existing && sourceSpecSchema.safeParse(existing.spec).data
     const given = input && typeof input === 'object' ? (input as Record<string, unknown>) : {}
-    const parsed = sourceSpecSchema.safeParse({ ...given, actsFor: 'actsFor' in given ? given.actsFor : (was?.actsFor ?? null), actions: 'actions' in given ? given.actions : (was?.actions ?? false), scorecards: 'scorecards' in given ? given.scorecards : (was?.scorecards ?? false), watches: 'watches' in given ? given.watches : (was?.watches ?? false), approvals: 'approvals' in given ? given.approvals : (was?.approvals ?? false), serves: 'serves' in given ? given.serves : was?.serves })
+    const parsed = sourceSpecSchema.safeParse({ ...given, actsFor: 'actsFor' in given ? given.actsFor : (was?.actsFor ?? null), actions: 'actions' in given ? given.actions : (was?.actions ?? false), scorecards: 'scorecards' in given ? given.scorecards : (was?.scorecards ?? false), watches: 'watches' in given ? given.watches : (was?.watches ?? false), approvals: 'approvals' in given ? given.approvals : (was?.approvals ?? false), serves: 'serves' in given ? given.serves : was?.serves, log: 'log' in given ? given.log : was?.log })
     if (!parsed.success) throw new SourceError(`Invalid source: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`)
     const spec = parsed.data
     if (spec.serves == null) delete spec.serves
+    if (spec.log == null) delete spec.log
     if (spec.serves && spec.class !== 'runner') throw new SourceError('only a runner serves tools')
     if (spec.cadence) parseDuration(spec.cadence)
     if (spec.grace?.duration) parseDuration(spec.grace.duration)
@@ -171,7 +216,7 @@ export class Sources {
     )
     const row = res.rows[0]!
     this.cache.set(id, row)
-    const grants = { ...(spec.actsFor !== (was?.actsFor ?? null) ? { actsFor: spec.actsFor } : {}), ...(spec.actions !== (was?.actions ?? false) ? { actions: spec.actions } : {}), ...(spec.scorecards !== (was?.scorecards ?? false) ? { scorecards: spec.scorecards } : {}), ...(spec.watches !== (was?.watches ?? false) ? { watches: spec.watches } : {}), ...(spec.approvals !== (was?.approvals ?? false) ? { approvals: spec.approvals } : {}), ...(stable(spec.serves ?? null) !== stable(was?.serves ?? null) ? { serves: spec.serves ?? null } : {}) }
+    const grants = { ...(spec.actsFor !== (was?.actsFor ?? null) ? { actsFor: spec.actsFor } : {}), ...(spec.actions !== (was?.actions ?? false) ? { actions: spec.actions } : {}), ...(spec.scorecards !== (was?.scorecards ?? false) ? { scorecards: spec.scorecards } : {}), ...(spec.watches !== (was?.watches ?? false) ? { watches: spec.watches } : {}), ...(spec.approvals !== (was?.approvals ?? false) ? { approvals: spec.approvals } : {}), ...(stable(spec.serves ?? null) !== stable(was?.serves ?? null) ? { serves: spec.serves ?? null } : {}), ...(stable(spec.log ?? null) !== stable(was?.log ?? null) ? { log: spec.log?.kind ?? null } : {}) }
     if (!existing || stable(was ?? existing.spec) !== stable(spec) || sealed !== existing.git_token) await record(this.db, 'source.changed', null, id, null, { created: !existing, class: spec.class, ...grants })
     this.log.info('source saved', { source: id, class: spec.class, created: !existing, ...grants })
     return this.toSource(row)
@@ -403,6 +448,7 @@ export class Sources {
       watches: row.spec.watches ?? false,
       approvals: row.spec.approvals ?? false,
       ...(row.spec.serves ? { serves: row.spec.serves } : {}),
+      ...(row.spec.log ? { log: row.spec.log } : {}),
       ...(row.width !== null && row.width !== undefined ? { width: row.width } : {}),
       writes: this.writes.of(row.id),
       git: row.spec.git ? { ...row.spec.git, hasToken: !!row.git_token } : undefined,

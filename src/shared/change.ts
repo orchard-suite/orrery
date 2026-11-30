@@ -56,8 +56,8 @@ export interface ChangeStatement {
 /** The member that sends the change events of a run. */
 export const CHANGE_SENDER = 'orrery'
 
-/** The four change events a run sends, as the contract names them. */
-export const CHANGE_EVENTS = ['change.stated', 'change.routed', 'change.decided', 'change.ended'] as const
+/** The change events this hub sends, as the contract names them: the four a run sends, and a write an activity log recorded. */
+export const CHANGE_EVENTS = ['change.stated', 'change.routed', 'change.decided', 'change.ended', 'change.written'] as const
 export type ChangeEventName = (typeof CHANGE_EVENTS)[number]
 
 /** What every change event carries. `of` names the stated event a later one belongs to. */
@@ -66,7 +66,7 @@ interface ChangeHeader<E extends string> {
   sender: string
   key: string
   at: string
-  of?: { sender: string; key: string }
+  of?: { sender: string; key: string; event?: 'change.written' }
   digest: string
 }
 
@@ -129,7 +129,27 @@ export type ChangeEnded = ChangeHeader<'change.ended'> & {
   check: ChangeCheck
   differs?: string[]
 }
-export type ChangeEvent = ChangeStated | ChangeRouted | ChangeDecided | ChangeEnded
+/**
+ * A write an activity log recorded to a live thing, whatever made it. One a
+ * gated run made names that run's change.stated event and its digest; any
+ * other is a change nobody stated, a change of its own, with neither. Names
+ * and kinds only: never what a setting was set to.
+ */
+export type ChangeWritten = Omit<ChangeHeader<'change.written'>, 'digest' | 'of'> & {
+  of?: { sender: string; key: string }
+  digest?: string
+  log: { kind: string; name: string; ref: string }
+  actor: ChangeActor
+  /** The actor is an identity a gated path applies as. */
+  applier?: boolean
+  /** The provider's own id of what was written, and its kind of resource. */
+  resource: string
+  type?: string
+  /** The catalog entity the resource resolved to. */
+  thing?: ChangeRef
+  operation: string
+}
+export type ChangeEvent = ChangeStated | ChangeRouted | ChangeDecided | ChangeEnded | ChangeWritten
 
 /** What the applier found when it recomputed the statement from the artifact it holds. */
 export const CHANGE_CHECKS = ['matched', 'differed', 'unchecked'] as const
@@ -438,6 +458,30 @@ export function readObserved(value: unknown): { ok: true; event: ChangeObserved 
   const observed = DOCS['event.json']!.$defs!.observed!
   const wrong = breaks(observed, value, '', EVENT_READING) ?? breaks(DOCS['event.json']!, value, '', EVENT_READING) ?? observedIssue(value as ChangeObserved)
   return wrong ? { ok: false, error: wrong } : { ok: true, event: value as ChangeObserved }
+}
+
+// A write an activity log recorded --------------------------------------------------
+
+/** What the platform kit's validator refuses in a written event the schema takes, or null. A resource id is a path: each part between slashes is held to the rule a name is. */
+function writtenIssue(e: ChangeWritten): string | null {
+  const checks: [string, string | undefined][] = [['key', e.key], ['of.key', e.of?.key], ['log.ref', e.log.ref], ['type', e.type], ['thing.key', e.thing?.key], ['operation', e.operation]]
+  for (const [at, v] of checks) {
+    const wrong = plainIssue(at, v)
+    if (wrong) return wrong
+  }
+  if (EMAIL.test(e.resource)) return 'resource holds an email address; a person is named only as the actor'
+  for (const part of e.resource.split('/')) {
+    const wrong = valueIn('resource', part)
+    if (wrong) return wrong
+  }
+  return valueIn('actor.id', e.actor.id) ?? (e.actor.on_behalf_of ? valueIn('actor.on_behalf_of', e.actor.on_behalf_of) : null)
+}
+
+/** A value as a written event, or why it is not one: by the platform kit's event schema, strictly, and by the rules its validator adds. */
+export function readWritten(value: unknown): { ok: true; event: ChangeWritten } | { ok: false; error: string } {
+  const written = DOCS['event.json']!.$defs!.written!
+  const wrong = breaks(written, value, '', EVENT_READING) ?? breaks(DOCS['event.json']!, value, '', EVENT_READING) ?? writtenIssue(value as ChangeWritten)
+  return wrong ? { ok: false, error: wrong } : { ok: true, event: value as ChangeWritten }
 }
 
 // The judge's answer --------------------------------------------------------------

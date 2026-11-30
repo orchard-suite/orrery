@@ -84,6 +84,7 @@ import { MOST_STEP_THINGS, WalkFull, type Walks } from './walks.ts'
 import { PreferenceError, type Preferences } from './preferences.ts'
 import { WelcomeError, type Welcome } from './welcome.ts'
 import { VerdictRefused, VERDICTS_MAX, type Verdicts } from './verdicts.ts'
+import { writesBodySchema, type LogWrites } from './log-writes.ts'
 import { isPreferenceName, type PreferenceValues } from '../shared/preferences.ts'
 import { buildTour, type WelcomeDef, type WelcomeFound, type WelcomeResponse } from '../shared/welcome.ts'
 import { ACTION_PINNED, ACTION_UNPINNED, BLUEPRINT_PINNED, BLUEPRINT_UNPINNED, ENTITY_STARRED, ENTITY_UNSTARRED, WALK_STEP_ADDED, WALK_STEP_REMOVED, BROWSER_EVENTS, BROWSER_MEASURES, TELEMETRY_LIMITS, type TelemetryBatch } from '../shared/usage.ts'
@@ -121,6 +122,8 @@ export interface HttpDeps {
   approvals: Approvals
   /** The watch's verdicts on the changes this hub stated. */
   verdicts: Verdicts
+  /** The writes the estate's activity logs recorded, as their readers post them. */
+  logWrites: LogWrites
   events: Events
   visibility: Visibility
   lists: Lists
@@ -754,7 +757,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     await visibility.annotateEdits(c.get('identity'), view, [runnable])
     await visibility.annotatePeople(view, [runnable])
     await annotateStars(personAsking(c) ?? undefined, [runnable])
-    const page: EntityPageResponse = { ...detail, actions: runnable.actions ?? [], ...(runnable.editable ? { editable: runnable.editable } : {}), ...(runnable.people ? { people: runnable.people } : {}), ...(runnable.starred ? { starred: true } : {}), yours: owned.state === 'known' && owned.ids.has(detail.id), yoursAs: owned.state === 'known' ? (owned.ids.get(detail.id) ?? []) : [], checks: view.checks(await checksFor(detail)), alerts: (await alerts.byEntity([detail])).get(detail.id) ?? [], scorecards: view.all ? scorecards.forEntity(detail) : scorecards.forEntity(detail).filter((s) => scorecardSeen(view, s.scorecard)) }
+    const page: EntityPageResponse = { ...detail, actions: runnable.actions ?? [], ...(runnable.editable ? { editable: runnable.editable } : {}), ...(runnable.people ? { people: runnable.people } : {}), ...(runnable.starred ? { starred: true } : {}), yours: owned.state === 'known' && owned.ids.has(detail.id), yoursAs: owned.state === 'known' ? (owned.ids.get(detail.id) ?? []) : [], checks: view.checks(await checksFor(detail)), alerts: (await alerts.byEntity([detail])).get(detail.id) ?? [], scorecards: view.all ? scorecards.forEntity(detail) : scorecards.forEntity(detail).filter((s) => scorecardSeen(view, s.scorecard)), writeLogs: sources.logsFor(detail.blueprint) }
     if (c.req.query('provenance') === 'true') return c.json(page)
     const { provenance: _p, ...rest } = page
     return c.json(rest)
@@ -1984,6 +1987,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
       if ('scorecards' in spec && Boolean(spec.scorecards) !== (existing?.scorecards ?? false)) throw new AdminOnly('Only an admin lets a source put scorecards')
       if ('watches' in spec && Boolean(spec.watches) !== (existing?.watches ?? false)) throw new AdminOnly("Only an admin lets a source post the watch's verdicts")
       if ('approvals' in spec && Boolean(spec.approvals) !== (existing?.approvals ?? false)) throw new AdminOnly('Only an admin lets a source offer its approvals')
+      if ('log' in spec && stableJson(spec.log ?? null) !== stableJson(existing?.log ?? null)) throw new AdminOnly('Only an admin says which activity log a source reads')
     }
     const saved = await sources.save(c.req.param('id'), spec, gitToken)
     await runs.syncSourceEntities(saved.id)
@@ -2484,6 +2488,21 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
       log.warn('verdicts refused: none kept', { source: source.id, events: body.data.events.length, index: error.index, reason: error.message })
       return c.json({ error: error.message, index: error.index }, 400)
     }
+  })
+  // The writes an activity log recorded, from the source an admin gave that log (ORC-6006). The post says when the reader last read, which is the source's last run.
+  app.post('/v1/ingest/writes', async (c) => {
+    const source = sourceOf(c)
+    const reading = source.log
+    if (!reading) {
+      log.warn('writes refused: the source reads no activity log', { source: source.id })
+      return c.json({ error: 'This needs a source an admin gave an activity log to read (its log setting)' }, 403)
+    }
+    const body = writesBodySchema.safeParse(await c.req.json().catch(() => null))
+    if (!body.success) return c.json({ error: `The body is {"read": {"through": time}, "writes": [writes]}: ${body.error.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`).join('; ')}` }, 400)
+    const taken = await deps.logWrites.take({ ...source, log: reading }, body.data)
+    await sources.touch(source.id, { seen: new Date(), run: new Date(body.data.read.through), error: null, status: 'green', reason: null })
+    log.info('writes read', { source: source.id, log: reading.kind, through: body.data.read.through, writes: body.data.writes.length, kept: taken.kept, matched: taken.matched, unstated: taken.unstated, unresolved: taken.unresolved, duplicate: taken.duplicate, refused: taken.refused.length })
+    return c.json(taken)
   })
   app.post('/v1/ingest/alerts/alertmanager', async (c) => {
     const source = sourceOf(c)

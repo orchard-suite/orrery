@@ -246,6 +246,7 @@ export function toEvent(row: Row): AnnalsEvent {
  * `reason` is why a change that ended did not go well, as the hub said it.
  */
 export function changeRecord(e: ChangeEvent, reason?: string): AnnalsEvent {
+  if (e.event === 'change.written') return writtenRecord(e)
   const stated = e.event === 'change.stated' ? e.key : e.of!.key
   const event: AnnalsEvent = {
     at: e.at,
@@ -282,6 +283,38 @@ export function changeRecord(e: ChangeEvent, reason?: string): AnnalsEvent {
       if (e.outcome !== 'ok') event.action.reason = clip(`${reason ?? (e.outcome === 'refused' ? 'refused' : 'failed')}${e.differs?.length ? `; it differed in ${e.differs.join(', ')}` : ''}`, TEXT_MAX)
       event.labels = { check: e.check }
       break
+  }
+  return event
+}
+
+/**
+ * Annals' shape of a write an activity log recorded. One a gated run made
+ * is a record of that run's change, caused by its stated event. One nobody
+ * stated is a change of its own: its target is itself, it has no cause and
+ * no digest, and its effects are unknown, so it carries none. Its actor is
+ * whoever the log names; the thing it touched is its one item.
+ */
+function writtenRecord(e: Extract<ChangeEvent, { event: 'change.written' }>): AnnalsEvent {
+  const event: AnnalsEvent = {
+    at: e.at,
+    source: 'orrery',
+    event_key: e.key,
+    actor: actorOf(e.actor),
+    action: { verb: e.event, target: { system: 'orrery', kind: 'change', id: clip(e.of?.key ?? e.key, 256) }, outcome: 'ok' },
+    ...(e.thing ? { items: [{ system: 'catalog', kind: e.thing.blueprint, id: clip(e.thing.key, 256) }] } : {}),
+    labels: {
+      log: clip(e.log.kind, LABEL_MAX),
+      log_name: clip(e.log.name, LABEL_MAX),
+      operation: clip(e.operation, LABEL_MAX),
+      ...(e.type ? { type: clip(e.type, LABEL_MAX) } : {}),
+      ...(e.of ? {} : { unstated: 'true' }),
+      ...(e.applier ? { applier: 'true' } : {}),
+    },
+  }
+  if (e.of) {
+    event.cause = e.of.key
+    event.cause_source = e.of.sender
+    event.change = { after_hash: e.digest! }
   }
   return event
 }

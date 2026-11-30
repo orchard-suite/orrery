@@ -99,6 +99,7 @@ export const CHANGE_EVENTS: Record<ChangeKind, string | null> = {
   'change.decided': null,
   'change.ended': null,
   'change.observed': null,
+  'change.written': null,
   'welcome.changed': 'Welcome Tour Changed',
 }
 

@@ -43,6 +43,16 @@ export function openapi(serverUrl: string, version: string): Record<string, unkn
       scorecards: { type: 'boolean', description: 'The source may put and remove its own scorecards with its token, as a judge publishes its rules. Set by an admin' },
       watches: { type: 'boolean', description: "The source may post the watch's verdicts on the changes this hub stated, at POST /v1/ingest/change-events. Set by an admin" },
       approvals: { type: 'boolean', description: "The source is a member that offers its approvals: it writes records into the estate's approvals blueprint (GET /v1/access/approvals), and puts row actions on that blueprint alone, which the hub opens to each record's approvers, keeps for people, and never lists. Set by an admin" },
+      log: {
+        type: ['object', 'null'],
+        description: "The activity log the source reads (ORC-6006), whose writes it posts at POST /v1/ingest/writes: kind, the log's kind (such as azure-activity); things, the catalog fields that hold a provider's id, each {blueprint, field, types?}, field $key for the key, a write resolving to the longest part of its resource id one holds; appliers, the identities gated paths apply as, each {id, actions?}; slack, how far a write may fall outside a run's start and end and be its own (default 15m). Null: it reads none. Set by an admin",
+        properties: {
+          kind: { type: 'string' },
+          things: { type: 'array', items: { type: 'object', properties: { blueprint: { type: 'string' }, field: { type: 'string' }, types: { type: 'array', items: { type: 'string' } } }, required: ['blueprint', 'field'] } },
+          appliers: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, actions: { type: 'array', items: { type: 'string' } } }, required: ['id'] } },
+          slack: { type: 'string' },
+        },
+      },
       serves: {
         type: ['object', 'null'],
         description: 'A runner only: the tools it runs with its key. tiers are the tiers a tool on it may have; sources are the sources that may put a tool on it with their own token (none: only an admin and git); on is a filter over the entity a tool on it is declared from. Null: it runs no tool. Set by an admin',
@@ -417,6 +427,45 @@ export function openapi(serverUrl: string, version: string): Record<string, unkn
             "The watch's verdicts on changes this hub stated (a source token whose source has the watches grant): change.observed events in the platform kit's shape, read strictly, each naming a change.stated event this hub sent (of.sender orrery, of.key <run id>.stated) with that change's digest. The sender is the source's own id, whatever the event says. Kept once for each sender and key, with the run, and laid on the safe paths the change went through (orrery_safe_path). Answers {kept, duplicate}, or 400 {error, index} naming the first event it refuses, keeping none of the batch",
           security: bearer,
           requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', additionalProperties: false, properties: { events: { type: 'array', minItems: 1, maxItems: 100, items: { type: 'object', additionalProperties: true } } }, required: ['events'] } } } },
+        },
+      },
+      '/v1/ingest/writes': {
+        post: {
+          summary:
+            "The writes an activity log recorded, from a source token whose source an admin gave that log (ORC-6006). read.through is the newest moment the reader has read the log up to, kept as the source's last run, so a reader that stops reading goes grey. Each write is resolved to the catalog entity its resource id names, by the source's things, and matched to the gated run that made it: the run's applier made it, the entity is in the run's statement, and it falls between the run's start and end with the source's slack. Each is kept once for each source and ref as a change.written event, on the entity, sent on to Annals and the dispatch desk; one that matched no run is an unstated change. Nothing is refused for who made it. Answers {kept, duplicate, matched, unstated, unresolved, refused: [{index, reason}]}, keeping every write it does not refuse",
+          security: bearer,
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  additionalProperties: false,
+                  required: ['read', 'writes'],
+                  properties: {
+                    read: { type: 'object', additionalProperties: false, required: ['through'], properties: { through: { type: 'string', format: 'date-time' } } },
+                    writes: {
+                      type: 'array',
+                      maxItems: 500,
+                      items: {
+                        type: 'object',
+                        additionalProperties: false,
+                        required: ['ref', 'at', 'operation', 'resource', 'actor'],
+                        properties: {
+                          ref: { type: 'string', description: "The log's own reference for the row" },
+                          at: { type: 'string', format: 'date-time' },
+                          operation: { type: 'string', description: 'The write as the log names it, never a value' },
+                          resource: { type: 'string', description: "The provider's own id of what was written" },
+                          type: { type: 'string', description: "The provider's kind of resource" },
+                          actor: { type: 'object', additionalProperties: false, required: ['kind', 'id'], properties: { kind: { type: 'string', enum: ['person', 'agent', 'system'] }, id: { type: 'string' }, on_behalf_of: { type: 'string' } } },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
         },
       },
       '/v1/ingest/sources/{id}/refresh': { post: { summary: 'Pull a git source now (webhook target)', security: bearer } },
