@@ -1574,8 +1574,8 @@ never restate it.
   not say the command does not work out. A person command that needs
   something the API does not answer adds it to the API first (as
   `?shaped=true` on a query). `-o json` prints the hub's answer as it came.
-  A release publishes it for people's computers through
-  `.github/actions/cli`, as `ghcr.io/orchard-suite/orrery:cli-<version>`. The
+  A release publishes it for people's computers through the pipeline
+  kit's `actions/cli`, as `ghcr.io/orchard-suite/orrery:cli-<version>`. The
   maintainer's machine runs it from `~/.local/bin/orrery`, built from this
   checkout; a change under `cmd/orrery` is done once it is rebuilt there:
   `go build -ldflags "-X main.version=$(git describe --tags --abbrev=0 | sed 's/^v//')" -o ~/.local/bin/orrery ./cmd/orrery`.
@@ -1882,7 +1882,9 @@ BRANCH=<branch>` from a worktree). It runs `release-damnit land`, which runs
 the config's check (`make check`) on exactly what lands and signs a landing
 proof that the release verifies. CI then versions every `feat` and `fix`
 since the last release tag, tags it, and builds and signs the tag's images,
-plugin, and command line under `ghcr.io/orchard-suite`. The same check runs
+plugin, and command line under `ghcr.io/orchard-suite`, through the pipeline
+kit (`orchard-suite/pipelines`, at `@v2`); only the images' build is this
+repository's own (`.github/actions/images`). The same check runs
 beside the release on GitHub's hosted runners (`test.yml`, with Postgres as a
 service), from a clean checkout; it holds nothing up, and a red run is fixed
 forward. Only the version job holds the release lock.

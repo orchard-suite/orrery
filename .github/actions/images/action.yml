@@ -53,9 +53,6 @@ runs:
       with:
         node-version: 24
         cache: npm
-    - uses: ./.github/actions/tools
-      with:
-        need: cosign syft
     # The programs compile while the hub's image builds; "Wait for the Go
     # programs" below fails the job when they did not.
     - name: Compile the Go programs, in the background
@@ -129,11 +126,11 @@ runs:
           case "$digest" in sha256:*) ;; *) echo "no digest for $target" >&2; exit 1 ;; esac
           echo "${target//-/_}=$digest" >> "$GITHUB_OUTPUT"
         done
-    - name: Sign and attest the images
-      shell: bash
-      env:
-        IDENTITY: ^https://github.com/${{ github.repository }}/
-        IMAGES: |
+    # Every image is signed, attested, and verified at once, and only then
+    # tagged with the version, by the pipeline kit.
+    - uses: orchard-suite/pipelines/actions/sign@v2
+      with:
+        refs: |
           ghcr.io/orchard-suite/orrery@${{ steps.hub.outputs.digest }}
           ghcr.io/orchard-suite/orrery-pusher-k8s@${{ steps.go.outputs.pusher_k8s }}
           ghcr.io/orchard-suite/orrery-pusher-entra@${{ steps.go.outputs.pusher_entra }}
@@ -144,67 +141,5 @@ runs:
           ghcr.io/orchard-suite/orrery-telemetry-runner@${{ steps.go.outputs.telemetry_runner }}
           ghcr.io/orchard-suite/orrery-job-starter@${{ steps.go.outputs.job_starter }}
           ghcr.io/orchard-suite/orrery-kube-action@${{ steps.go.outputs.kube_action }}
-      # Each image is signed, attested, and verified at the same time as the
-      # others; its log is printed whole when it ends.
-      run: |
-        # Each cosign keeps its own trust cache (TUF_ROOT): the processes
-        # running at once would otherwise contend for one cache's lock.
-        sign() {
-          ref=$1; sbom=$(mktemp)
-          export TUF_ROOT; TUF_ROOT=$(mktemp -d)
-          cosign sign --yes "$ref"
-          syft "$ref" -o spdx-json > "$sbom"
-          cosign attest --yes --predicate "$sbom" --type spdxjson "$ref"
-          cosign verify "$ref" \
-            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-            --certificate-identity-regexp "$IDENTITY" > /dev/null
-          cosign verify-attestation "$ref" --type spdxjson \
-            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-            --certificate-identity-regexp "$IDENTITY" > /dev/null
-        }
-        dir=$(mktemp -d); i=0
-        for ref in $IMAGES; do
-          i=$((i+1)); ( set -e; sign "$ref" ) > "$dir/$i.log" 2>&1 & echo "$! $i $ref" >> "$dir/jobs"
-        done
-        failed=0
-        while read -r pid n ref; do
-          if wait "$pid"; then echo "signed $ref"; else echo "FAILED $ref" >&2; failed=1; fi
-          cat "$dir/$n.log"
-        done < "$dir/jobs"
-        exit $failed
-    # Last: whatever follows the version tags sees one only once the image
-    # it names is signed and verified.
-    - name: Tag the versions
-      shell: bash
-      env:
-        VERSION: ${{ steps.version.outputs.version }}
-        IMAGES: |
-          ghcr.io/orchard-suite/orrery@${{ steps.hub.outputs.digest }}
-          ghcr.io/orchard-suite/orrery-pusher-k8s@${{ steps.go.outputs.pusher_k8s }}
-          ghcr.io/orchard-suite/orrery-pusher-entra@${{ steps.go.outputs.pusher_entra }}
-          ghcr.io/orchard-suite/orrery-cli@${{ steps.go.outputs.cli }}
-          ghcr.io/orchard-suite/orrery-runner@${{ steps.go.outputs.runner }}
-          ghcr.io/orchard-suite/orrery-access-runner@${{ steps.go.outputs.access_runner }}
-          ghcr.io/orchard-suite/orrery-azure-runner@${{ steps.go.outputs.azure_runner }}
-          ghcr.io/orchard-suite/orrery-telemetry-runner@${{ steps.go.outputs.telemetry_runner }}
-          ghcr.io/orchard-suite/orrery-job-starter@${{ steps.go.outputs.job_starter }}
-          ghcr.io/orchard-suite/orrery-kube-action@${{ steps.go.outputs.kube_action }}
-      # Each signed image gets its version tag at the same time as the others,
-      # and the tag is read back to prove it names the signed digest.
-      run: |
-        tag() {
-          ref=$1; t="${ref%@*}:$VERSION"
-          docker buildx imagetools create --tag "$t" "$ref"
-          got=$(docker buildx imagetools inspect "$t" --format '{{json .Manifest.Digest}}' | tr -d '"')
-          [ "$got" = "${ref#*@}" ] || { echo "$t is $got, not the signed ${ref#*@}" >&2; exit 1; }
-        }
-        dir=$(mktemp -d); i=0
-        for ref in $IMAGES; do
-          i=$((i+1)); ( set -e; tag "$ref" ) > "$dir/$i.log" 2>&1 & echo "$! $i $ref" >> "$dir/jobs"
-        done
-        failed=0
-        while read -r pid n ref; do
-          if wait "$pid"; then echo "tagged $ref"; else echo "FAILED $ref" >&2; failed=1; fi
-          cat "$dir/$n.log"
-        done < "$dir/jobs"
-        exit $failed
+        tags: '{version}'
+        version: ${{ steps.version.outputs.version }}
