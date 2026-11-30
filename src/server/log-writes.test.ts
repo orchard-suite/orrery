@@ -29,7 +29,7 @@ const post = (bearer: string, writes: unknown[], through = '2026-11-26T21:00:00Z
 const write = (ref: string, at: string, actor: { kind: 'person' | 'agent' | 'system'; id: string }, resource = `${SITE}/config/web`) => ({ ref, at, operation: 'Microsoft.Web/sites/config/write', resource, type: 'Microsoft.Web/sites', actor })
 /** The event the hub kept for a ref of the reader's. */
 const kept = async (ref: string): Promise<ChangeWritten | null> => {
-  const r = await hub.db.query<{ detail: { event: ChangeWritten } }>(`SELECT detail FROM changes WHERE kind = 'change.written' AND detail->'event'->>'key' = $1`, [writeKey('cloud', ref)])
+  const r = await hub.db.query<{ detail: { event: ChangeWritten } }>(`SELECT detail FROM changes WHERE kind = 'change.written' AND detail->'event'->>'key' = $1`, [writeKey('cloud@acme', ref)])
   return r.rows[0]?.detail.event ?? null
 }
 
@@ -41,9 +41,9 @@ beforeAll(async () => {
   const cluster = (await hub.sources.issueToken('source', 'cluster', { source: 'cluster' })).token
   expect((await machine(cluster)('/v1/ingest/entities/workload/acme-api-prod', { method: 'PUT', ...body({ title: 'Acme API', fields: { resource_id: SITE } }) })).status).toBe(201)
   const log = { kind: 'azure-activity', things: [{ blueprint: 'workload', field: 'resource_id' }], appliers: [{ id: 'infra-runner', actions: ['apply_now'] }], slack: '5m' }
-  expect((await session('/v1/sources/cloud', { method: 'PUT', ...body({ title: 'Cloud activity', class: 'pusher', blueprints: [], cadence: '10m', log }) })).status).toBe(200)
+  expect((await session('/v1/sources/cloud@acme', { method: 'PUT', ...body({ title: 'Cloud activity', class: 'pusher', blueprints: [], cadence: '10m', log }) })).status).toBe(200)
   expect((await session('/v1/sources/other', { method: 'PUT', ...body({ title: 'Another', class: 'pusher', blueprints: [] }) })).status).toBe(200)
-  reader = (await hub.sources.issueToken('source', 'reader', { source: 'cloud' })).token
+  reader = (await hub.sources.issueToken('source', 'reader', { source: 'cloud@acme' })).token
   other = (await hub.sources.issueToken('source', 'other', { source: 'other' })).token
   expect((await session('/v1/actions/apply_now', { method: 'PUT', ...body({ title: 'Apply', backend: { type: 'caller' }, inputs: { plan: { type: 'change', required: true } } }) })).status).toBe(200)
   run = await json<ActionRun>(await session('/v1/actions/apply_now/run', { method: 'POST', ...body({ inputs: { plan: statement } }) }))
@@ -76,7 +76,7 @@ describe('writes an activity log recorded, posted to the hub', () => {
     expect(await json<WritesTaken>(r)).toEqual({ kept: 2, duplicate: 0, matched: 2, unstated: 0, unresolved: 0, refused: [] })
     const e = await kept('w-1')
     // The sub-resource it wrote resolves to the thing whose field holds the longest part of its id.
-    expect(e).toMatchObject({ event: 'change.written', sender: 'orrery', of: { sender: 'orrery', key: `${run.id}.stated` }, digest: run.statementDigest, applier: true, thing: { blueprint: 'workload', key: 'acme-api-prod' }, log: { kind: 'azure-activity', name: 'cloud', ref: 'w-1' } })
+    expect(e).toMatchObject({ event: 'change.written', sender: 'orrery', of: { sender: 'orrery', key: `${run.id}.stated` }, digest: run.statementDigest, applier: true, thing: { blueprint: 'workload', key: 'acme-api-prod' }, log: { kind: 'azure-activity', name: 'cloud@acme', ref: 'w-1' } })
   })
 
   it('are a change nobody stated when anyone else made them, or the applier did outside its runs', async () => {
@@ -103,11 +103,11 @@ describe('writes an activity log recorded, posted to the hub', () => {
 
   it('say when the reader last read, and which things it watches for writes', async () => {
     await post(reader, [], '2026-11-26T23:00:00Z')
-    const { source } = await json<{ source: Source }>(await session('/v1/sources/cloud'))
+    const { source } = await json<{ source: Source }>(await session('/v1/sources/cloud@acme'))
     expect(source.lastRunAt).toBe('2026-11-26T23:00:00.000Z')
     expect(source.log).toMatchObject({ kind: 'azure-activity', slack: '5m' })
     const page = await json<{ writeLogs: WriteLog[] }>(await session('/v1/entities/workload/acme-api-prod'))
-    expect(page.writeLogs).toEqual([{ source: 'cloud', title: 'Cloud activity', kind: 'azure-activity', lastReadAt: '2026-11-26T23:00:00.000Z', status: 'green' }])
+    expect(page.writeLogs).toEqual([{ source: 'cloud@acme', title: 'Cloud activity', kind: 'azure-activity', lastReadAt: '2026-11-26T23:00:00.000Z', status: 'green' }])
   })
 
   it('go on to Annals as a record of their run, or as a change of its own', async () => {
@@ -115,10 +115,10 @@ describe('writes an activity log recorded, posted to the hub', () => {
     const events = row.rows.map((r) => eventOfRow(r.kind, r.detail))
     expect(events.every((e) => e?.event === 'change.written')).toBe(true)
     const matched = changeRecord((await kept('w-1'))!)
-    expect(matched).toMatchObject({ event_key: writeKey('cloud', 'w-1'), cause: `${run.id}.stated`, cause_source: 'orrery', action: { verb: 'change.written', target: { kind: 'change', id: `${run.id}.stated` } }, change: { after_hash: run.statementDigest }, actor: { kind: 'system', id: 'infra-runner' } })
+    expect(matched).toMatchObject({ event_key: writeKey('cloud@acme', 'w-1'), cause: `${run.id}.stated`, cause_source: 'orrery', action: { verb: 'change.written', target: { kind: 'change', id: `${run.id}.stated` } }, change: { after_hash: run.statementDigest }, actor: { kind: 'system', id: 'infra-runner' } })
     expect(matched.labels.unstated).toBeUndefined()
     const unstated = changeRecord((await kept('w-2'))!)
-    expect(unstated).toMatchObject({ action: { target: { kind: 'change', id: writeKey('cloud', 'w-2') } }, actor: { kind: 'person', id: 'user@example.com' }, items: [{ system: 'catalog', kind: 'workload', id: 'acme-api-prod' }], labels: { unstated: 'true', log: 'azure-activity', operation: 'Microsoft.Web/sites/config/write' } })
+    expect(unstated).toMatchObject({ action: { target: { kind: 'change', id: writeKey('cloud@acme', 'w-2') } }, actor: { kind: 'person', id: 'user@example.com' }, items: [{ system: 'catalog', kind: 'workload', id: 'acme-api-prod' }], labels: { unstated: 'true', log: 'azure-activity', operation: 'Microsoft.Web/sites/config/write' } })
     expect(unstated.cause).toBeUndefined()
     expect(unstated.change).toBeUndefined()
   })
