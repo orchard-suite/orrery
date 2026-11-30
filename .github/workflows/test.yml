@@ -5,7 +5,7 @@ name: Test
 # beside the job as a service on the port `make check` expects.
 on:
   pull_request:
-  # The release calls this first, so a push to main runs it once.
+  # The release runs this beside its build, as a witness that holds nothing up.
   workflow_call:
 
 permissions:

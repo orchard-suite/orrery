@@ -1,7 +1,8 @@
 name: Build
 
-# The release workflow calls this with the new tag. It publishes ten images,
-# each tagged with the version:
+# What a release publishes. The release calls this with the new tag; run it
+# by hand to build a tag again. Every image is tagged with the version under
+# ghcr.io/orchard-suite:
 #   orrery               the hub
 #   orrery-pusher-k8s    the k8s pusher
 #   orrery-pusher-entra  the Entra pusher
@@ -15,19 +16,16 @@ name: Build
 #   orrery-job-starter   the starter of one container a run, for job actions
 #   orrery-kube-action   kube-action, the job that makes one change to a
 #                        Kubernetes cluster for a job action
-# to ghcr.io/orchard-suite/<name>. The GitHub Container Registry packages are
-# public, so a cluster pulls them without a secret; pin them by digest.
-# Each image is signed with cosign keyless as this workflow's GitHub identity,
-# with a syft SBOM attested to it.
+# The GitHub Container Registry packages are public, so a cluster pulls them
+# without a secret; pin them by digest. Each image is signed with cosign
+# keyless as this workflow's GitHub identity, with a syft SBOM attested.
 #
-# The release calls this with its new tag; run it by hand to build a tag
-# again. It works through the images, plugin, and cli actions in
-# .github/actions. The Go programs compile on the runner while the hub's
-# image builds, with Go's caches restored from the Actions cache, and each
-# Go image copies its program in (go.Dockerfile, BINARIES=prebuilt).
-#
-# It also publishes the agent plugin and the command line, which plugin.yml
-# and cli.yml publish on their own for a tag that is already released.
+# The images build through .github/actions/images: the Go programs compile
+# on the runner while the hub's image builds, with Go's caches restored from
+# the Actions cache, and each Go image copies its program in (go.Dockerfile,
+# BINARIES=prebuilt). Beside them, the pipeline kit publishes the agent
+# plugin, ghcr.io/orchard-suite/orrery:plugin-<version>, and the command
+# line, ghcr.io/orchard-suite/orrery:cli-<version>, each signed.
 # The tag must match the version in package.json; that file is the source of truth.
 on:
   workflow_call:
@@ -42,28 +40,59 @@ on:
         required: true
 
 permissions:
-  contents: read
+  contents: write
   packages: write
   # Needed to get an OIDC token for keyless signing.
   id-token: write
 
 jobs:
-  build:
+  images:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           ref: ${{ inputs.tag }}
       - uses: ./.github/actions/images
         with:
           tag: ${{ inputs.tag }}
           token: ${{ secrets.GITHUB_TOKEN }}
-      - uses: ./.github/actions/plugin
+
+  plugin:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - uses: orchard-suite/pipelines/actions/plugin@v2
         with:
           tag: ${{ inputs.tag }}
-          token: ${{ secrets.GITHUB_TOKEN }}
-      - uses: ./.github/actions/cli
+          image: ghcr.io/orchard-suite/orrery
+          name: orrery
+          # The plugin root: the manifest, the skills, the MCP wiring, and the one
+          # script the wiring calls. Nothing else of the repository goes in.
+          files: |
+            skills skills
+            .mcp.json .mcp.json
+            scripts/mcp-headers.sh scripts/mcp-headers.sh
+
+  cli:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - uses: orchard-suite/pipelines/actions/cli@v2
         with:
           tag: ${{ inputs.tag }}
-          token: ${{ secrets.GITHUB_TOKEN }}
-          ready: 'true'
+          image: ghcr.io/orchard-suite/orrery
+          name: orrery
+          package: ./cmd/orrery
+          targets: darwin/arm64 linux/amd64
+          version-file: package.json
+          artifact-type: application/vnd.orchard-suite.orrery-cli.v1
