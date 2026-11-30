@@ -14,6 +14,8 @@ package main
 //	AZURE_FEDERATED_TOKEN_FILE  the projected service account token Entra trusts
 //	AZURE_AUTHORITY_HOST        optional; defaults to https://login.microsoftonline.com/
 //	AZURE_MANAGEMENT_URL        optional; defaults to https://management.azure.com
+//	AZURE_AGENT_APPS            optional, comma-separated: the app ids people's agents sign in
+//	                            through, so a write made through one is the agent's, for its person
 
 import (
 	"context"
@@ -34,9 +36,11 @@ import (
 // Azure reads the activity log of one or more subscriptions.
 type Azure struct {
 	Subscriptions []string
-	Base          string
-	Token         func(ctx context.Context) (string, error)
-	HTTP          *http.Client
+	// Agents are the app ids people's agents sign in through, lower case.
+	Agents map[string]bool
+	Base   string
+	Token  func(ctx context.Context) (string, error)
+	HTTP   *http.Client
 }
 
 func AzureFromEnv(env func(string) string) (*Azure, error) {
@@ -53,12 +57,19 @@ func AzureFromEnv(env func(string) string) (*Azure, error) {
 	if err != nil {
 		return nil, err
 	}
+	agents := map[string]bool{}
+	for _, a := range strings.Split(env("AZURE_AGENT_APPS"), ",") {
+		if a = strings.ToLower(strings.TrimSpace(a)); a != "" {
+			agents[a] = true
+		}
+	}
 	base := strings.TrimSuffix(env("AZURE_MANAGEMENT_URL"), "/")
 	if base == "" {
 		base = "https://management.azure.com"
 	}
 	return &Azure{
 		Subscriptions: subs,
+		Agents:        agents,
 		Base:          base,
 		Token:         func(ctx context.Context) (string, error) { return id.Token(ctx, id.TenantID, base+"/.default") },
 		HTTP:          &http.Client{Timeout: 60 * time.Second},
@@ -107,7 +118,7 @@ func (a *Azure) Read(ctx context.Context, from, to time.Time) ([]sdk.LogWrite, e
 				return nil, fmt.Errorf("subscription %s: %w", sub, err)
 			}
 			for _, e := range page.Value {
-				if w, ok := AzureWrite(e); ok {
+				if w, ok := AzureWrite(e, a.Agents); ok {
 					out = append(out, w)
 				}
 			}
@@ -144,8 +155,9 @@ var guid = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 
 // AzureWrite is the write one activity log row records, or false when the
 // row is no write that succeeded: a read, a policy evaluation, a health
-// event, a step of an operation before it ended.
-func AzureWrite(e activityEvent) (sdk.LogWrite, bool) {
+// event, a step of an operation before it ended. agents are the app ids
+// people's agents sign in through.
+func AzureWrite(e activityEvent, agents map[string]bool) (sdk.LogWrite, bool) {
 	op := e.OperationName.Value
 	lower := strings.ToLower(op)
 	write := strings.HasSuffix(lower, "/write") || strings.HasSuffix(lower, "/delete") || (strings.HasSuffix(lower, "/action") && !readLike.MatchString(lower))
@@ -158,14 +170,15 @@ func AzureWrite(e activityEvent) (sdk.LogWrite, bool) {
 		Operation: op,
 		Resource:  e.ResourceID,
 		Type:      e.ResourceType.Value,
-		Actor:     azureActor(e),
+		Actor:     azureActor(e, agents),
 	}, true
 }
 
 // azureActor is who made a write: an app by its id, or a person by the name
-// they sign in with. A person acting through a tool, such as a command line,
-// is still the person.
-func azureActor(e activityEvent) sdk.LogWriteActor {
+// they sign in with. A person acting through a tool, such as a command line
+// or the portal, is still the person; one acting through an agent's app is
+// that agent, for the person.
+func azureActor(e activityEvent, agents map[string]bool) sdk.LogWriteActor {
 	caller := strings.TrimSpace(e.Caller)
 	app := strings.EqualFold(e.Claims["idtyp"], "app") || (caller != "" && guid.MatchString(caller))
 	if app {
@@ -180,6 +193,9 @@ func azureActor(e activityEvent) sdk.LogWriteActor {
 	}
 	if caller == "" {
 		return sdk.LogWriteActor{Kind: "system", ID: "unknown"}
+	}
+	if app := strings.ToLower(e.Claims["appid"]); agents[app] {
+		return sdk.LogWriteActor{Kind: "agent", ID: app, OnBehalfOf: strings.ToLower(caller)}
 	}
 	return sdk.LogWriteActor{Kind: "person", ID: strings.ToLower(caller)}
 }

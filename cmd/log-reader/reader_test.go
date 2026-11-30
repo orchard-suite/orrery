@@ -52,7 +52,7 @@ func TestAzureWritesOnly(t *testing.T) {
 		ok bool
 	}{policy, false})
 	for _, c := range cases {
-		if _, ok := AzureWrite(c.e); ok != c.ok {
+		if _, ok := AzureWrite(c.e, nil); ok != c.ok {
 			t.Errorf("%s %s %s: write %v, want %v", c.e.Category.Value, c.e.OperationName.Value, c.e.Status.Value, ok, c.ok)
 		}
 	}
@@ -60,11 +60,16 @@ func TestAzureWritesOnly(t *testing.T) {
 
 // A person is named by how they sign in; an app by its id.
 func TestAzureActor(t *testing.T) {
-	w, _ := AzureWrite(activity("Microsoft.Web/sites/config/write", "Succeeded", "User@Example.com", map[string]string{"idtyp": "user", "appid": "04b07795-0000-0000-0000-000000000000"}))
+	agents := map[string]bool{"99999999-0000-0000-0000-000000000000": true}
+	w, _ := AzureWrite(activity("Microsoft.Web/sites/config/write", "Succeeded", "User@Example.com", map[string]string{"idtyp": "user", "appid": "04b07795-0000-0000-0000-000000000000"}), agents)
 	if w.Actor != (sdk.LogWriteActor{Kind: "person", ID: "user@example.com"}) {
 		t.Errorf("person: %+v", w.Actor)
 	}
-	w, _ = AzureWrite(activity("Microsoft.Web/sites/config/write", "Succeeded", "11111111-2222-3333-4444-555555555555", map[string]string{"idtyp": "app", "appid": "AAAAAAAA-2222-3333-4444-555555555555"}))
+	w, _ = AzureWrite(activity("Microsoft.Web/sites/config/write", "Succeeded", "User@Example.com", map[string]string{"idtyp": "user", "appid": "99999999-0000-0000-0000-000000000000"}), agents)
+	if w.Actor != (sdk.LogWriteActor{Kind: "agent", ID: "99999999-0000-0000-0000-000000000000", OnBehalfOf: "user@example.com"}) {
+		t.Errorf("an agent for its person: %+v", w.Actor)
+	}
+	w, _ = AzureWrite(activity("Microsoft.Web/sites/config/write", "Succeeded", "11111111-2222-3333-4444-555555555555", map[string]string{"idtyp": "app", "appid": "AAAAAAAA-2222-3333-4444-555555555555"}), agents)
 	if w.Actor != (sdk.LogWriteActor{Kind: "system", ID: "aaaaaaaa-2222-3333-4444-555555555555"}) {
 		t.Errorf("app: %+v", w.Actor)
 	}
