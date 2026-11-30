@@ -886,7 +886,26 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     return isPinKind(kind) ? { kind, id: c.req.param('id')! } : null
   }
   // The approvals that wait for the caller in the estate's approvals blueprint, of every system that writes there.
-  app.get('/v1/mine/approvals', async (c) => c.json((await approvals.waitingFor(c.get('identity'), await viewOf(c))) satisfies MyApprovals))
+  // rows=<n> (at most 50) lists the newest, each with the row actions the reader may run on it. for=<address>, from a
+  // token that holds actions.list, answers for that person as the hub judges them, so a portal shows and decides their
+  // approvals through those actions, run with for (POST /v1/actions/{id}/run).
+  app.get('/v1/mine/approvals', async (c) => {
+    const rows = Math.min(50, Math.max(0, Math.floor(Number(c.req.query('rows') ?? 0)) || 0))
+    const person = c.req.query('for')?.trim()
+    if (!person) return c.json((await approvals.waitingFor(c.get('identity'), await viewOf(c), rows)) satisfies MyApprovals)
+    const caller = c.get('identity')
+    if (!can(caller, 'actions.list')) {
+      await record(db, 'access.refused', null, null, null, { approvalsFor: person, reason: 'missing actions.list', method: c.req.method, path: c.req.path }, new Date(), 'refused')
+      log.warn('approvals for a person refused', { actor: caller.name, person, reason: 'missing actions.list' })
+      return c.json({ error: 'Reading approvals for someone else needs actions.list' }, 403)
+    }
+    const user = access.find(person)
+    if (!user) return c.json({ blueprint: null, waiting: 0, ...(rows ? { rows: [] } : {}) } satisfies MyApprovals)
+    const identity = identityOf({ ...user, admin: false }, access)
+    const waiting = await approvals.waitingFor(identity, await visibility.view(identity), rows)
+    log.debug('approvals read for a person', { actor: caller.name, person: user.email, waiting: waiting.waiting, rows: waiting.rows?.length ?? 0 })
+    return c.json(waiting satisfies MyApprovals)
+  })
   // The picture a person shows everyone in place of their photo, or null for their photo again: theirs alone to pick.
   app.put('/v1/mine/picture', async (c) => {
     const who = personAsking(c)
