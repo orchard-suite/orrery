@@ -207,6 +207,14 @@ describe('a webhook called as the person who asked', () => {
     expect(calls[0]).toMatchObject({ method: 'PUT', url: '/users/ada/properties?title=Lead+%26+Owner+%231' })
   })
 
+  it('sends a PATCH when the action asks for one, with its body', async () => {
+    const spec = unlock({ url: `${apiUrl}/users/{{ entity.key }}`, method: 'PATCH', body: { title: '{{ inputs.title }}' } }, { inputs: { title: { type: 'string' } } })
+    expect((await admin('/v1/actions/rename', { method: 'PUT', ...body(spec) })).status).toBe(200)
+    const res = await session('dev@example.org', '/v1/actions/rename/run', { method: 'POST', ...body({ entity: { blueprint: 'account', key: 'ada' }, inputs: { title: 'Lead' } }) })
+    expect((await run(res)).state).toBe('succeeded')
+    expect(calls.at(-1)).toMatchObject({ method: 'PATCH', url: '/users/ada', body: '{"title":"Lead"}' })
+  })
+
   it('takes a person\'s access token on the machine port the same way', async () => {
     const res = await hub.app.request('/v1/actions/unlock/run', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${await access('dev@example.org')}` }, ...body({ entity: { blueprint: 'account', key: 'ada' }, inputs: {} }) }, { surface: 'machine' })
     expect((await run(res)).state).toBe('succeeded')

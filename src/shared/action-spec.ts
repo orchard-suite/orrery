@@ -74,7 +74,7 @@ const inputSchema = z.object({
 })
 
 const backendSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('webhook'), url: z.string().min(1), method: z.enum(['GET', 'POST', 'PUT', 'DELETE']).optional(), query: z.record(z.string().min(1), z.string()).optional(), headers: z.record(z.string(), z.string()).optional(), secretRef: z.string().min(1).optional(), onBehalf: z.string().min(1).optional(), finish: z.enum(['answer', 'reveal']).optional(), timeout: z.string().optional(), body: z.unknown().optional() }),
+  z.object({ type: z.literal('webhook'), url: z.string().min(1), method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']).optional(), query: z.record(z.string().min(1), z.string()).optional(), headers: z.record(z.string(), z.string()).optional(), secretRef: z.string().min(1).optional(), onBehalf: z.string().min(1).optional(), finish: z.enum(['answer', 'reveal']).optional(), timeout: z.string().optional(), body: z.unknown().optional() }),
   z.object({ type: z.literal('github_workflow'), owner: z.string().min(1), repo: z.string().min(1), workflow: z.string().min(1), ref: z.string().min(1).optional(), inputs: z.record(z.string(), z.string()).optional(), secretRef: z.string().min(1) }),
   z.object({ type: z.literal('runner'), runner: z.string().min(1), command: z.array(z.string()).min(1), env: z.record(z.string(), z.string()).optional(), timeout: z.string().optional() }),
   // Writes one entity of the catalog, as the named source, and succeeds the run: a request, a note, a decision recorded where people look.
