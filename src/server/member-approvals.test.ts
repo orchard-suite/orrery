@@ -175,6 +175,20 @@ describe('a member with the approvals grant', () => {
     expect(await json<MyApprovals>(await session(OTHER, '/v1/mine/approvals'))).toEqual({ blueprint: INBOX, waiting: 0 })
   })
 
+  it('is listed for its approver to a portal that reads for people, with the row actions they may run on it', async () => {
+    await hub.access.saveRole('portal', { title: 'Portal', permissions: ['actions.list', 'actions.ask'] }, { admin: true, permissions: [] })
+    const portal = (await hub.sources.issueToken('access', 'portal', { role: 'portal' })).token
+    const read = (path: string, token = portal) => Promise.resolve(hub.app.request(path, { headers: { authorization: `Bearer ${token}` } }, { surface: 'machine' }))
+    const mine = await json<MyApprovals>(await read(`/v1/mine/approvals?for=${STEWARD}&rows=5`))
+    expect(mine).toMatchObject({ blueprint: INBOX, waiting: 1, rows: [{ key: KEY, title: 'PLAN-7 Move the queue', fields: { source: 'member', decision: 'pending' }, requester: null }] })
+    expect(mine.rows![0]!.actions.map((a) => a.id).sort()).toEqual(['member_approve', 'member_decline'])
+    expect(mine.rows![0]!.actions.find((a) => a.id === 'member_decline')!.inputs.note).toMatchObject({ type: 'text', required: true })
+    expect(await json<MyApprovals>(await read(`/v1/mine/approvals?for=${OTHER}&rows=5`))).toEqual({ blueprint: INBOX, waiting: 0, rows: [] })
+    expect(await json<MyApprovals>(await read(`/v1/mine/approvals?for=${STEWARD}`))).toEqual({ blueprint: INBOX, waiting: 1 })
+    const viewer = (await hub.sources.issueToken('access', 'bot', { role: 'viewer' })).token
+    expect((await read(`/v1/mine/approvals?for=${STEWARD}&rows=5`, viewer)).status).toBe(403)
+  })
+
   it('is decided from the record by its approver, calling the member as them', async () => {
     const res = await decide(STEWARD, 'approve', 'Looks right')
     expect(res.status, await res.clone().text()).toBe(201)

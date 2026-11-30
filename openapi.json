@@ -2744,7 +2744,7 @@
     },
     "/v1/mine/approvals": {
       "get": {
-        "summary": "How many records of the estate's approvals blueprint wait for the caller: pending, and naming them among the approvers, read through what they may see: {blueprint, waiting}. blueprint is null when the hub names none or the caller may not see it",
+        "summary": "How many records of the estate's approvals blueprint wait for the caller: pending, and naming them among the approvers, read through what they may see: {blueprint, waiting}. blueprint is null when the hub names none or the caller may not see it. ?rows=<n> (at most 50) adds rows, the newest of them, each {key, title, fields, requester, updatedAt, actions: [{id, title, description, approval, inputs}]}: the row actions the reader may run on that record, without the inputs the hub works out. ?for=<address>, from a token that holds actions.list, answers for that person as the hub judges them, never with the override of an admin, so a portal shows their approvals and decides one by running its action with for",
         "security": [
           {
             "bearerAuth": []

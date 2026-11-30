@@ -991,6 +991,31 @@ export interface MyApprovals {
   /** The approvals blueprint, when the hub names one and the person may see it. */
   blueprint: string | null
   waiting: number
+  /** The newest of them, when `rows` asked for some: each with the row actions the person may run on it. */
+  rows?: WaitingApproval[]
+}
+
+/** One approval that waits for a person, as a portal draws it and decides it through its own row actions. */
+export interface WaitingApproval {
+  key: string
+  title: string
+  /** The values the blueprint declares that the person may see: `source`, `kind`, `reason`, `url`, `round`, and the rest. */
+  fields: Record<string, unknown>
+  /** Who asked, as a key of the person blueprint, when the record names them. */
+  requester: string | null
+  updatedAt: string
+  /** The row actions the person may run on this record, with the inputs each asks. */
+  actions: WaitingAction[]
+}
+
+export interface WaitingAction {
+  id: string
+  title: string
+  description: string
+  /** Whether running it waits for someone's approval of its own: self when the person approves it themselves. */
+  approval: boolean | 'self'
+  /** The inputs it asks, without those the hub works out. */
+  inputs: Record<string, ActionInputDef>
 }
 
 /** A person's pins, in their order: only those to what they may use today. */

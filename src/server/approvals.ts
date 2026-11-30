@@ -25,9 +25,9 @@
 // showing its newest, whose page `url` names. The rounds before stay on the
 // hub as runs.
 
-import type { MyApprovals } from '../shared/api.ts'
+import type { MyApprovals, WaitingApproval } from '../shared/api.ts'
 import { changeLines, runChanges } from '../shared/list-change.ts'
-import type { ActionInputDef, ActionRun, Blueprint, EntityRef, Identity } from '../shared/model.ts'
+import { actionTargets, entityId, type ActionInputDef, type ActionRun, type Blueprint, type Entity, type EntityRef, type Identity } from '../shared/model.ts'
 import type { Actions } from './actions.ts'
 import type { Blueprints } from './blueprints.ts'
 import type { ChangeSets } from './change-sets.ts'
@@ -355,7 +355,12 @@ export class Approvals {
    * and naming them among the approvers, of every system that writes there.
    * Read through their view, so a record they may not see is not counted.
    */
-  async waitingFor(identity: Identity, view: View): Promise<MyApprovals> {
+  /**
+   * What waits for a person: a count, and with `rows` the newest of those
+   * records, each with the row actions they may run on it, so a portal shows
+   * and decides them without knowing any system's rules.
+   */
+  async waitingFor(identity: Identity, view: View, rows = 0): Promise<MyApprovals> {
     await this.load()
     const bp = this.current ? this.deps.blueprints.get(this.current.blueprint) : undefined
     if (!bp || !view.seesBlueprint(bp.id)) return { blueprint: null, waiting: 0 }
@@ -365,8 +370,29 @@ export class Approvals {
     const filter = { and: [{ field: 'decision', op: 'eq' as const, value: 'pending' }, { relation: 'approvers', target: `${person.blueprint}:${key}` }] }
     if (view.refusedQuery(bp.id, filter)) return { blueprint: bp.id, waiting: 0 }
     // A record its system no longer holds is missing until it is let go: it waits for nobody.
-    const { total } = await this.deps.reader.list({ blueprint: bp.id, states: ['active'], filter, limit: 0, view })
-    return { blueprint: bp.id, waiting: total }
+    const { entities, total } = await this.deps.reader.list({ blueprint: bp.id, states: ['active'], filter, limit: rows, sort: '-updatedAt', view })
+    if (!rows) return { blueprint: bp.id, waiting: total }
+    return { blueprint: bp.id, waiting: total, rows: await this.rowsOf(identity, view, bp.id, entities) }
+  }
+
+  /** Each record with the row actions its reader may run on it, judged on that record as a run of it would be. */
+  private async rowsOf(identity: Identity, view: View, blueprint: string, entities: readonly Entity[]): Promise<WaitingApproval[]> {
+    const refs = entities.map((e) => ({ blueprint: e.blueprint, key: e.key }))
+    const offered = refs.length ? (await this.deps.actions.listFor(identity, view)).filter((a) => a.canRun && actionTargets(a).includes(blueprint)) : []
+    const open = await Promise.all(offered.map((a) => this.deps.actions.targets(identity, view, a, refs)))
+    return entities.map((e) => ({
+      key: e.key,
+      title: e.title,
+      fields: e.fields,
+      requester: e.relations.requester?.[0]?.key ?? null,
+      updatedAt: e.updatedAt,
+      actions: offered.flatMap((a, i) => {
+        const on = open[i]!.get(entityId(e))
+        if (!on) return []
+        const inputs = Object.fromEntries(Object.entries(a.inputs).filter(([, def]) => def.value === undefined))
+        return [{ id: a.id, title: a.title, description: a.description ?? '', approval: on.approval, inputs }]
+      }),
+    }))
   }
 
   /** Writes a record as the hub, with the fields and relations its blueprint declares. False when the hub refused it. */

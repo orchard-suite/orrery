@@ -2405,6 +2405,13 @@ The rail shows, beside the approvals blueprint, how many of its pending
 records name the reader among their `approvers`, of every system that writes
 there, and beside Self-service how many runs and schedules wait for them.
 `GET /v1/mine/approvals` answers the first: `{ blueprint, waiting }`.
+With `?rows=<n>` it also lists the newest of them, each with the row
+actions the reader may run on it and the inputs each asks. A portal that
+shows a person their approvals reads it with `?for=<address>` and a token
+that holds `actions.list`, judged as that person, and decides one by running
+its action with `for` and a token that holds `actions.ask`. A decision the
+hub takes only from the person's own sign-in is refused that way, and says
+where to make it.
 
 An action with the `decide` backend decides the run or schedule a record
 stands for:
