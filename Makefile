@@ -44,6 +44,7 @@ go: ## build the Go binaries into bin/
 	go build -o bin/azure-job-start ./cmd/azure-job-start
 	go build -o bin/telemetry-query ./cmd/telemetry-query
 	go build -o bin/annals-read ./cmd/annals-read
+	go build -o bin/vantage-read ./cmd/vantage-read
 	go build -o bin/job-starter ./cmd/job-starter
 	go build -o bin/kube-action ./cmd/kube-action
 	go build -o bin/log-reader ./cmd/log-reader

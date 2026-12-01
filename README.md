@@ -1307,6 +1307,12 @@ gate's weekly numbers, and prints it for a dataset or a report. It only
 reads, and the telemetry runner carries it too. `docs/actions.md`
 (Reading Annals' tables) has its commands and the gate's two datasets.
 
+`cmd/vantage-read` reads a summarised table Vantage publishes of its
+counted facts (runs, items shipped, waits) and prints it for a dataset or
+a report. It only reads, and the telemetry runner carries it too.
+`docs/actions.md` (Reading Vantage's tables) has its commands and three
+datasets.
+
 `cmd/orrery` is the command line. Its machine commands are for shell jobs
 and hooks, with a source token (a person's commands are under Command line,
 above); `push` offers the blueprints in the file, then writes its entities:
@@ -2348,6 +2354,7 @@ cmd/azure-restart restarts an Azure app or virtual machine, for a runner job
 cmd/azure-job-start starts an Azure Container Apps job, for a runner job
 cmd/telemetry-query reads logs from Loki and metrics from Prometheus, for a runner's tool
 cmd/annals-read  reads a table Annals publishes, for a runner's tool
+cmd/vantage-read reads a table Vantage publishes, for a runner's tool
 cmd/job-starter starts one container for each run of a job action, on Kubernetes or Azure Container Apps
 cmd/kube-action makes one change to a Kubernetes cluster, for a job action's container
 cmd/log-reader reads one activity log (Azure, Cloudflare, or a cluster's audit log) and posts its writes

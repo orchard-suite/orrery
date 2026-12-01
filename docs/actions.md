@@ -3736,6 +3736,66 @@ admin and the people the dataset's `access` names read them:
 A report keeps one edition a week when its publish action is scheduled
 weekly on it (docs/modelling.md, Running a report).
 
+## Reading Vantage's tables
+
+`cmd/vantage-read` reads a summarised table Vantage publishes of its
+counted facts and prints it as the `{ columns, rows }` a dataset or a
+report reads. It only reads. Vantage's address and token come from the
+runner's environment, never from an argument, and each command asks one
+fixed path. The `orrery-telemetry-runner` image carries it, at
+`/vantage-read`.
+
+```
+vantage-read runs-weekly [--weeks 12]
+vantage-read shipped-weekly [--weeks 12]
+vantage-read waits-weekly [--weeks 12]
+```
+
+`runs-weekly` is agent runs a week, by agent and the person it acts for,
+with the items they worked, shipped, and saw come back. `shipped-weekly` is
+items shipped a week by scope, with claim to shipped in hours at the median
+and the 85th percentile. `waits-weekly` is asks answered and approvals
+decided a week by scope, with how long they waited. What each column
+counts is Vantage's own to say, in its guide. `--weeks` is how many weeks,
+the current one counted, from 1 to 52; empty or left out is Vantage's
+default, 12.
+
+| Variable | What it is |
+| --- | --- |
+| `VANTAGE_URL` | The Vantage hub, such as `https://vantage.example.org`. |
+| `VANTAGE_TOKEN` | A Vantage automation token. A table counts only the workspaces it may open, so give it a viewer token at the reach the datasets should show. |
+
+It exits 0 when Vantage answered a table; 1 when Vantage did not answer,
+refused, answered something that is not a table, or answered more than a
+tool call carries (ask fewer weeks); and 2 when it was asked wrongly.
+
+The three tables as datasets. Like the Annals datasets they name no
+entity, so an admin and the people the dataset's `access` names read them:
+
+```yaml
+- id: vantage_runs_weekly
+  title: Vantage runs by week and agent
+  description: Agent runs a week, by agent and the person it acts for, with the items they worked, shipped, and saw come back. From Vantage.
+  dataset:
+    fresh: 1h
+    columns:
+      - { id: week, title: Week, type: datetime }
+      - { id: agent, title: Agent }
+      - { id: machine, title: Machine }
+      - { id: person, title: Person }
+      - { id: runs, title: Runs, type: number }
+      - { id: items_worked, title: Items worked, type: number }
+      - { id: shipped, title: Shipped, type: number }
+      - { id: came_back, title: Came back, type: number }
+  backend: { type: runner, runner: telemetry-runner, command: [/vantage-read, runs-weekly, --weeks, "12"], timeout: 30s }
+  tool: { tier: read }
+```
+
+`vantage_shipped_weekly` (`shipped-weekly`: `week`, `scope`, `shipped`,
+`median_hours`, `p85_hours`, `releases`, `came_back`) and
+`vantage_waits_weekly` (`waits-weekly`: `week`, `scope`, `asks`,
+`approvals`, `median_hours`, `waited_hours`) are defined the same way.
+
 ## Granting access in Entra
 
 `entra-grant`, in the `orrery-access-runner` image, gives the access: it
