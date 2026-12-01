@@ -11,7 +11,7 @@ name: Build
 #   orrery-access-runner the runner carrying entra-grant, for access actions
 #   orrery-azure-runner  the runner carrying azure-restart and azure-job-start, for
 #                        restart and job actions
-#   orrery-telemetry-runner the runner carrying telemetry-query and annals-read,
+#   orrery-telemetry-runner the runner carrying telemetry-query, annals-read, and vantage-read,
 #                        for tools that read logs, metrics, and Annals' tables
 #   orrery-job-starter   the starter of one container a run, for job actions
 #   orrery-kube-action   kube-action, the job that makes one change to a
