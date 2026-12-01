@@ -7,7 +7,7 @@ import { checkAction } from '../shared/action-spec.ts'
 import type { ActionRun, ActionView, Change } from '../shared/model.ts'
 import type { PostureResponse } from '../shared/posture.ts'
 import type { ActionBatchResponse, ActionBatchSummary, ActionBatchesResponse, ActionRunsResponse, ActionsLayout, ActionsResponse, BatchPreview, ChangesResponse, RunnerJob } from '../shared/api.ts'
-import { reasonOf } from './approvals.ts'
+import { reasonOf, reasonText } from './approvals.ts'
 import { applyCatalog } from './catalog.ts'
 import { loadConfig } from './config.ts'
 import { loadFixtureCatalog } from './fixtures/load.ts'
@@ -2227,7 +2227,7 @@ describe('an action that changes a list the entity holds', () => {
     // The entity moves while the run waits: the run keeps what it was asked against.
     await machine('/v1/ingest/entities/web_app/shop', { method: 'PUT', ...body({ title: 'Shop', fields: { origins: [...origins, 'https://e.example.org'] } }) })
     expect((await json<ActionRun>(await session(`/v1/action-runs/${r.id}`))).current).toEqual({ origins })
-    expect(reasonOf(hub.actions.get('set_origins')!.inputs, r)).toBe('Allowed origins adds: https://d.example.org\nAllowed origins removes: https://c.example.org')
+    expect(reasonText(reasonOf(hub.actions.get('set_origins')!.inputs, r), false)).toBe('Allowed origins adds: https://d.example.org\nAllowed origins removes: https://c.example.org')
     expect((await json<ActionRun>(await machine(`/v1/action-runs/${r.id}/approve`, { method: 'POST' }, approver))).state).toBe('queued')
     const job = (await json<{ jobs: RunnerJob[] }>(await machine('/v1/ingest/runner/jobs', {}, runner))).jobs.find((j) => j.run === r.id)
     // A list inside other text is one argument of JSON; a list that is the whole argument is an argument a value.

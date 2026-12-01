@@ -65,6 +65,8 @@ interface Record_ {
   key: string
   title: string
   fields: Record<string, unknown>
+  /** Why it was asked, written as the blueprint's `reason` field reads it; absent leaves the record's as it is. */
+  reason?: ReasonPart[]
   requester: string
   approvers: string[]
   /** The one entity the run or schedule acts on, or null. */
@@ -92,22 +94,46 @@ export interface ApprovalsDeps {
   log: Logger
 }
 
+/** One part of a reason: a line, or a value of several lines, kept exactly as it was given. */
+export type ReasonPart = string | { title: string; text: string }
+
 /**
- * What a run asks, a line an input: each value as given, and for an input that
+ * What a run asks, a part an input: each value as given, and for an input that
  * changes a list the entity holds, what it adds and what it removes against
  * the list kept as it was asked, so whoever approves reads the change itself.
+ * A value of several lines, such as a plan, is a part of its own.
  */
-export function reasonOf(defs: Record<string, ActionInputDef> | undefined, run: Pick<ActionRun, 'inputs' | 'current'>): string {
+export function reasonOf(defs: Record<string, ActionInputDef> | undefined, run: Pick<ActionRun, 'inputs' | 'current'>): ReasonPart[] {
   const changed = runChanges(defs, run.inputs, run.current)
   return Object.entries(run.inputs)
     .filter(([, v]) => v !== null && v !== '')
-    .flatMap(([k, v]) => {
+    .flatMap(([k, v]): ReasonPart[] => {
       const title = defs?.[k]?.title ?? k
       const c = changed[k]
-      return c ? changeLines(title, c) : [`${title}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`]
+      if (c) return changeLines(title, c)
+      const text = typeof v === 'object' ? JSON.stringify(v) : String(v)
+      return text.includes('\n') ? [{ title, text: text.replace(/\s+$/, '') }] : [`${title}: ${text}`]
     })
-    .join('\n')
 }
+
+/**
+ * A reason as the field it is written to reads it, or null when it says nothing. Markdown keeps each line a
+ * paragraph of its own, shown as written, and a value of several lines as a block of code; plain text is a line a part.
+ */
+export function reasonText(parts: ReasonPart[], markdown: boolean): string | null {
+  if (!parts.length) return null
+  if (!markdown) return parts.map((p) => (typeof p === 'string' ? p : `${p.title}:\n${p.text}`)).join('\n')
+  return parts
+    .map((p) => {
+      if (typeof p === 'string') return mdLine(p)
+      const fence = '`'.repeat(Math.max(3, ...[...p.text.matchAll(/`+/g)].map((m) => m[0].length + 1)))
+      return `${mdLine(p.title)}:\n\n${fence}\n${p.text}\n${fence}`
+    })
+    .join('\n\n')
+}
+
+/** One line of plain text as Markdown that shows it as written. */
+const mdLine = (line: string): string => line.replace(/[\\`*_[\]<>#|~]/g, '\\$&').replace(/^(\s*)(?:([-+])|(\d+)\.)(\s)/, (_, pad: string, mark: string | undefined, n: string | undefined, gap: string) => `${pad}${mark ? `\\${mark}` : `${n}\\.`}${gap}`)
 
 /** The key of the record a run, schedule, or change set of the hub's is written under: for a run, the first round of its ask. */
 export function approvalKey(kind: 'run' | 'schedule' | 'set', id: string): string {
@@ -282,6 +308,7 @@ export class Approvals {
     return {
       key: approvalKey('run', rounds.first),
       title: `${doing}${on ? ` on ${on}` : ''}${round > 1 ? ` (round ${round})` : ''}`,
+      reason: reasonOf(action?.inputs, run),
       requester: run.requestedFor ?? run.by,
       approvers,
       on: run.entity ?? null,
@@ -289,7 +316,6 @@ export class Approvals {
         source: 'orrery',
         kind: 'action run',
         decision,
-        reason: reasonOf(action?.inputs, run) || null,
         requested_by: run.requestedFor ?? run.by,
         requested_at: run.createdAt,
         decided_by: run.decidedBy,
@@ -319,6 +345,7 @@ export class Approvals {
     return {
       key: approvalKey('set', id),
       title: `Change set: ${set.title}`,
+      reason: [set.note, ...changes].filter((p): p is string => !!p),
       requester: set.by,
       approvers: deciders,
       on: one,
@@ -326,7 +353,6 @@ export class Approvals {
         source: 'orrery',
         kind: 'change set',
         decision,
-        reason: [set.note, ...changes].filter(Boolean).join('\n'),
         requested_by: set.by,
         requested_at: set.createdAt,
         decided_by: set.decidedBy,
@@ -361,6 +387,7 @@ export class Approvals {
     return {
       key: approvalKey('schedule', id),
       title: `Schedule: ${s.title}`,
+      reason: [`${action?.title ?? s.action}${s.targetTitle ? ` on ${s.targetTitle}` : ''}, ${s.when}`, s.load ? `${s.load.runs} runs each time` : null, minutes !== null ? `about ${minutes} runner-minutes a day` : null].filter((p): p is string => !!p),
       requester: s.owner,
       approvers: s.state === 'awaiting' ? this.deps.schedules.deciders(this.deps.people()) : [],
       on: s.target.entity ?? null,
@@ -368,7 +395,6 @@ export class Approvals {
         source: 'orrery',
         kind: 'schedule',
         decision,
-        reason: [`${action?.title ?? s.action}${s.targetTitle ? ` on ${s.targetTitle}` : ''}, ${s.when}`, s.load ? `${s.load.runs} runs each time` : null, minutes !== null ? `about ${minutes} runner-minutes a day` : null].filter(Boolean).join('\n'),
         requested_by: s.owner,
         requested_at: s.createdAt,
         decided_by: s.decidedBy,
@@ -427,6 +453,7 @@ export class Approvals {
   /** Writes a record as the hub, with the fields and relations its blueprint declares. False when the hub refused it. */
   private async write(bp: Blueprint, rec: Record_): Promise<boolean> {
     const fields = Object.fromEntries(Object.entries(rec.fields).filter(([name]) => name in bp.fields))
+    if (bp.fields.reason && rec.reason) fields.reason = reasonText(rec.reason, bp.fields.reason.type === 'markdown')
     const relations: Record<string, string | string[] | null> = {}
     const person = this.deps.person()
     const target = (name: string) => bp.relations[name] && person && bp.relations[name]!.target === person.blueprint
