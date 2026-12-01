@@ -112,13 +112,14 @@ export function reasonOf(defs: Record<string, ActionInputDef> | undefined, run: 
       const c = changed[k]
       if (c) return changeLines(title, c)
       const text = typeof v === 'object' ? JSON.stringify(v) : String(v)
-      return text.includes('\n') ? [{ title, text: text.replace(/\s+$/, '') }] : [`${title}: ${text}`]
+      return text.includes('\n') ? [{ title, text: text.replace(/^\n+/, '').replace(/\s+$/, '') }] : [`${title}: ${text}`]
     })
 }
 
 /**
  * A reason as the field it is written to reads it, or null when it says nothing. Markdown keeps each line a
- * paragraph of its own, shown as written, and a value of several lines as a block of code; plain text is a line a part.
+ * paragraph of its own and a value of several lines a block of code, each shown as written, whatever its input's type
+ * says (a plan may be typed Markdown); plain text is a line a part.
  */
 export function reasonText(parts: ReasonPart[], markdown: boolean): string | null {
   if (!parts.length) return null
