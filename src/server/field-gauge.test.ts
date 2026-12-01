@@ -16,10 +16,23 @@ describe('field gauge', () => {
     const reader = new Reader()
     metrics.setGlobalMeterProvider(new MeterProvider({ views: METER_VIEWS, readers: [reader] }))
     const readings = Array.from({ length: 5_000 }, (_, i) => ({ blueprint: 'widget', field: 'size', key: `w-${i}`, value: i % 4 }))
-    observeFields(async () => readings, createLogger('test'))
+    observeFields(async () => readings, () => true, createLogger('test'))
     const { resourceMetrics } = await reader.collect()
     const points = resourceMetrics.scopeMetrics.flatMap((s) => s.metrics).find((m) => m.descriptor.name === FIELD_GAUGE)?.dataPoints ?? []
     expect(points.filter((p) => p.attributes['otel.metric.overflow'])).toHaveLength(0)
     expect(new Set(points.map((p) => p.attributes.key)).size).toBe(5_000)
+  })
+
+  it('is reported by the hub that leads, and by no other', async () => {
+    // The API keeps the first global provider it is given.
+    metrics.disable()
+    const reader = new Reader()
+    metrics.setGlobalMeterProvider(new MeterProvider({ views: METER_VIEWS, readers: [reader] }))
+    let leads = false
+    observeFields(async () => [{ blueprint: 'widget', field: 'size', key: 'w-1', value: 3 }], () => leads, createLogger('test'))
+    const points = async () => (await reader.collect()).resourceMetrics.scopeMetrics.flatMap((s) => s.metrics).find((m) => m.descriptor.name === FIELD_GAUGE)?.dataPoints ?? []
+    expect(await points()).toHaveLength(0)
+    leads = true
+    expect((await points()).map((p) => p.value)).toEqual([3])
   })
 })

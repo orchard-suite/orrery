@@ -11,7 +11,7 @@ import { AnnalsForwarder } from './annals.ts'
 import { NoticeForwarder } from './notices.ts'
 import { DispatchChanges } from './dispatch-changes.ts'
 import { createLogger } from './log.ts'
-import { observeProcess, startMetrics, timed } from './metrics.ts'
+import { observeFields, observeProcess, startMetrics, timed } from './metrics.ts'
 import { startTelemetry } from './telemetry.ts'
 import type { ServerEvent } from '../shared/api.ts'
 
@@ -77,6 +77,8 @@ const RELINKS = new Set<ServerEvent['type']>(['sources', 'estate', 'derived', 'e
 const leadership = new Leadership(hub.db.connection, createLogger('leader'))
 // Deriving is shared: every hub that does background work takes from the queue, the leader and those beside it alike,
 // each its own entities. Only the leader links again after what it derived; the others tell it through the event.
+// What the field gauge reads is in the database, the same on every hub, so the leader alone reports it.
+observeFields(() => hub.history.readings(), () => leadership.isLeader, log)
 const deriving = new Jobs(createLogger('jobs'))
 deriving.add('derive', config.DERIVE_EVERY_SECONDS * 1000, () => hub.deriver.drain({ relink: leadership.isLeader }))
 if (config.ROLE === 'api') log.info('serving only: the background work runs on a worker hub', { role: config.ROLE })

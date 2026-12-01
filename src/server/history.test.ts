@@ -10,7 +10,8 @@ import { metricItemsOf } from './appinsights.ts'
 import { loadConfig } from './config.ts'
 import { spanEnd, trendOf } from './history.ts'
 import { createHub, type Hub } from './hub.ts'
-import { FIELD_GAUGE } from './metrics.ts'
+import { createLogger } from './log.ts'
+import { FIELD_GAUGE, observeFields } from './metrics.ts'
 
 // The history the hub keeps of derived fields, the trends read from it, and the gauge of fields marked metric.
 
@@ -57,6 +58,8 @@ beforeAll(async () => {
   // The meter is set before the hub is made, as main.ts does.
   metrics.setGlobalMeterProvider(new MeterProvider({ readers: [reader] }))
   hub = await createHub(loadConfig({ DATABASE_URL, DATA_DIR: mkdtempSync(join(tmpdir(), 'orrery-')), AUTH_MODE: 'none' }), 'test', { reset: true })
+  // As main.ts does, with this hub leading.
+  observeFields(() => hub.history.readings(), () => true, createLogger('test'))
   await hub.sources.save('estate', { title: 'estate', class: 'pusher', blueprints: ['*'], deleteGrant: [], cadence: null })
   token = (await hub.sources.issueToken('source', 'estate', { source: 'estate' })).token
   const res = await saveBlueprint('meter', METER)

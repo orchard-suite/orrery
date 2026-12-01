@@ -63,7 +63,7 @@ import { ColumnStandards } from './standard.ts'
 import { Conventions } from './conventions.ts'
 import { FieldHistory } from './history.ts'
 import { BROWSER_EVENTS, CHANGE_EVENTS, HUB_EVENTS } from '../shared/usage.ts'
-import { observeFields, observeHub, observeRunners, seedCounts, timeQueries, timed } from './metrics.ts'
+import { observeHub, observeRunners, seedCounts, timeQueries, timed } from './metrics.ts'
 import { changeJudge } from './judge.ts'
 
 export interface Hub {
@@ -187,8 +187,6 @@ export async function createHub(config: Config, version: string, opts: { reset?:
   await scorecards.load()
   const history = new FieldHistory(db, blueprints, reader, events, createLogger('history'))
   const cardinality = new Cardinality(db, blueprints, createLogger('cardinality'))
-  // What the field gauge reads is in the database, so one hub of a pair reports it: the one that serves.
-  if (config.ROLE !== 'worker') observeFields(() => history.readings(), log)
   if (config.ROLE !== 'worker') observeRunners(() => actions.runnerReadings(), log)
   seedCounts([...Object.values(CHANGE_EVENTS).flatMap((e) => (e ? [{ event: e, source: 'api' as const }] : [])), ...HUB_EVENTS.map((e) => ({ event: e, source: 'api' as const })), ...BROWSER_EVENTS.map((e) => ({ event: e, source: 'web' as const }))], AGENT_TOOLS)
   const presence = new Presence(db, createLogger('presence'))

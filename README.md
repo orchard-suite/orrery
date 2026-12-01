@@ -1962,10 +1962,13 @@ which an architect turns on field by field.
 | `orrery.build_info` | `version` | The release running |
 | `orrery.field.value` | `blueprint`, `field`, `key` | Each entity's value of every field marked `metric`: a number as it is, an enum as its value's place among its values |
 
-The field gauge is also sent to Application Insights as a custom metric, with
+Only the leading hub reports the field gauge: what it reads is the same on
+every hub. It is also sent to Application Insights as a custom metric, with
 its labels as dimensions, when `APPLICATIONINSIGHTS_CONNECTION_STRING` is
 set; no other metric is, since Application Insights bills a custom metric by
-what it receives.
+what it receives. There a series is sent when its value moves, and once an
+hour while it holds, so a query or an alert there reads each series' last
+value over at least the last hour.
 
 A statement slower than a second also writes a `slow query` warning with its
 verb, table, time, and SQL text. The SQL is the parameterised text; no value

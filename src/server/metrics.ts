@@ -186,13 +186,15 @@ export async function startMetrics(log: Logger, version: string, env: Record<str
  * Reports every entity's value of every field marked `metric` at each
  * collection, labelled by blueprint, field, and key: the one metric whose
  * labels name entities, so only a field an architect marks is exported.
- * `read` is one pass over what the read side keeps.
+ * `read` is one pass over what the read side keeps. What it reads is the
+ * same on every hub, so only the one that `leads` reports it.
  */
-export function observeFields(read: () => Promise<{ blueprint: string; field: string; key: string; value: number }[]>, log: Logger): void {
+export function observeFields(read: () => Promise<{ blueprint: string; field: string; key: string; value: number }[]>, leads: () => boolean, log: Logger): void {
   metrics
     .getMeter('orrery')
     .createObservableGauge(FIELD_GAUGE, { description: "A field marked metric: its value on one entity, a number as it is and an enum as its value's place among the field's values." })
     .addCallback(async (r) => {
+      if (!leads()) return
       try {
         for (const p of await asCollector(read)) r.observe(p.value, { blueprint: p.blueprint, field: p.field, key: p.key })
       } catch (error) {

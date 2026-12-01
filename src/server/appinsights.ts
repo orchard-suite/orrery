@@ -4,7 +4,7 @@
 // span is a request; a log record named `Page Viewed` is a page view; one
 // carrying an exception is an exception; any other named log record is a
 // custom event; a gauge point of a metric the exporter is told to send is a
-// custom metric. Nothing else is sent: the hub's own log lines go to stdout.
+// custom metric, sent when its value moves and once an hour while it holds. Nothing else is sent: the hub's own log lines go to stdout.
 
 import { randomBytes } from 'node:crypto'
 import { SpanKind, type Attributes, type AttributeValue, type HrTime } from '@opentelemetry/api'
@@ -209,15 +209,16 @@ export class AppInsightsSpanExporter implements SpanExporter {
  * The gauge points of the metrics named in `only` as custom metrics, one
  * item a point, each attribute a dimension. Nothing else a collection holds
  * is sent: Application Insights bills a custom metric by what it receives.
+ * With `due`, a point is sent only when it says so.
  */
-export function metricItemsOf(collected: ResourceMetrics, iKey: string, only: ReadonlySet<string>): Envelope[] {
+export function metricItemsOf(collected: ResourceMetrics, iKey: string, only: ReadonlySet<string>, due: (series: string, value: number) => boolean = () => true): Envelope[] {
   const tags = tagsOf(collected.resource, {}, {})
   return collected.scopeMetrics.flatMap((scope) =>
     scope.metrics
       .filter((m) => only.has(m.descriptor.name))
       .flatMap((m) =>
         m.dataPoints.flatMap((p) => {
-          if (typeof p.value !== 'number') return []
+          if (typeof p.value !== 'number' || !due(seriesOf(m.descriptor.name, p.attributes), p.value)) return []
           return [
             {
               name: 'Microsoft.ApplicationInsights.Metric',
@@ -232,15 +233,58 @@ export function metricItemsOf(collected: ResourceMetrics, iKey: string, only: Re
   )
 }
 
+/** One series of a metric: its name and its attributes in a fixed order. */
+function seriesOf(name: string, attributes: Attributes): string {
+  return JSON.stringify([name, ...Object.keys(attributes).sort().map((k) => [k, attributes[k]])])
+}
+
+/** How long a series that holds its value goes unsent: a reader of the last value looks back at least this far. */
+export const RESEND_MS = 60 * 60 * 1000
+
+/**
+ * What was last sent of each series, so a collection sends only the series
+ * whose value moved or that went `RESEND_MS` unsent. A series is marked sent
+ * only once its batch is taken, and one no collection names is forgotten.
+ */
+export class Sent {
+  private readonly last = new Map<string, { value: number; at: number }>()
+
+  /** The series of one collection to send now, and how to mark them sent. */
+  pick(now: number): { due: (series: string, value: number) => boolean; taken: () => void } {
+    const named = new Set<string>()
+    const picked = new Map<string, number>()
+    const due = (series: string, value: number): boolean => {
+      named.add(series)
+      const was = this.last.get(series)
+      if (was && was.value === value && now - was.at < RESEND_MS) return false
+      picked.set(series, value)
+      return true
+    }
+    const taken = () => {
+      for (const series of this.last.keys()) if (!named.has(series)) this.last.delete(series)
+      for (const [series, value] of picked) this.last.set(series, { value, at: now })
+    }
+    return { due, taken }
+  }
+}
+
+/** Sends the metrics named in `only`, each series when its value moves and once every `RESEND_MS` while it holds. */
 export class AppInsightsMetricExporter implements PushMetricExporter {
   private readonly ingestion: Ingestion
   private readonly only: ReadonlySet<string>
-  constructor(ingestion: Ingestion, only: ReadonlySet<string>) {
+  private readonly sent = new Sent()
+  private readonly now: () => number
+  constructor(ingestion: Ingestion, only: ReadonlySet<string>, now: () => number = Date.now) {
     this.ingestion = ingestion
     this.only = only
+    this.now = now
   }
   export(collected: ResourceMetrics, done: (result: ExportResult) => void): void {
-    this.ingestion.send(metricItemsOf(collected, this.ingestion.destination.instrumentationKey, this.only), done)
+    const { due, taken } = this.sent.pick(this.now())
+    this.ingestion.send(metricItemsOf(collected, this.ingestion.destination.instrumentationKey, this.only, due), (result) => {
+      if (result.code === ExportResultCode.SUCCESS) taken()
+      done(result)
+    })
   }
   async shutdown(): Promise<void> {}
   async forceFlush(): Promise<void> {}
