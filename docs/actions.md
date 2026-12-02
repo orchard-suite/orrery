@@ -3085,8 +3085,9 @@ row at another job:
 ## One container for each run
 
 The `job` backend runs each run as one container of its own, on a platform
-the estate runs: a Kubernetes Job, or an execution of an Azure Container
-Apps job. It is for work that runs long or waits for a person. The rule
+the estate runs: a Kubernetes Job, an execution of an Azure Container Apps
+job, or an agent sandbox (ORY-4005). It is for work that runs long or waits
+for a person. The rule
 under it: work that waits for a person is never held by the thing that
 asked. With `caller`, a tool that asks for an approval must also come back
 and do the work, so a run approved overnight finds nothing awake to start
@@ -3103,7 +3104,8 @@ Three parts, each with one job:
   out, as a runner does. It claims the runs that name it, starts one job
   for each from a template the estate owns, says while a job runs that it
   does, and reports how the container ended. It holds one right on its
-  platform: start a job, see it, and stop it.
+  platform: start a job, see it, and stop it, and for an agent sandbox,
+  suspend it and bring it back.
 - **The job** is the container. It runs as its own identity, which the
   estate's template gives it (a service account with a workload identity,
   or a job's own managed identity). No shared runner holds that power, and
@@ -3281,7 +3283,10 @@ report and the read. Every other call with it, a list, an entity, another
 run, an agent's tool, answers 401. The hub makes it as the starter claims
 the run, hands it over once, and keeps only its hash. It ends when the run
 does, or when the run is put back to be tried again. On Kubernetes it is in
-a Secret the Job owns, never in the pod's spec. On Azure Container Apps an
+a Secret the Job owns, never in the pod's spec. An agent sandbox's template
+may hand none (`credential: none`, Agent sandboxes, below): such a sandbox
+is given neither `ORRERY_TOKEN` nor `ORRERY_URL`, and its run is reported
+only by its starter and by whoever asked for it. On Azure Container Apps an
 execution can be handed nothing but environment values, so it is one, and
 whoever may read the job's executions may read it: keep that to the people
 who may see the run.
@@ -3329,7 +3334,9 @@ Whoever asked for a run, or an admin, stops it while its job runs: the
 yet. `canStop` on the run says the reader may. The run ends `cancelled` at
 once, and the starter stops its job on its next pass. Only a job's run can
 be stopped this way: for any other backend the hub has nothing it can have
-stopped.
+stopped. The product that asked for a job's run may also end it
+`succeeded` or `failed`, and have its sandbox suspended and brought back
+(Ended, suspended, and resumed by whoever asked, below).
 
 ### The starter
 
@@ -3347,6 +3354,10 @@ those runs stand.
 | A running run, no job on the platform | Reports `unknown`: `its job is gone`. It waits two minutes after the claim first, since a new job may not show yet |
 | A run the hub gave up for silence, its job still going | Leaves the job running; reports the true end when it ends |
 | A cancelled run, its job still going | Stops the job |
+| A run whoever asked ended, its sandbox still there | Deletes the sandbox, however it stands |
+| A running run whoever asked wants suspended, its sandbox ready | Suspends the sandbox, a step a pass |
+| A running run no longer wanted suspended, its sandbox suspended | Brings the same sandbox back, a step a pass |
+| A sandbox whose standing or address changed | Reports its outputs `sandbox` and `address` |
 | A job past its run's ceiling | Stops it, and fails the run, finally |
 | A job whose container has not started within `start_within` | Stops it, and fails the run with what it waited for, such as `ImagePullBackOff` |
 | A job of a run the hub does not say is the starter's | Leaves it alone |
@@ -3358,7 +3369,7 @@ to say: no other reporter may.
 It reads its config from `CONFIG` (default `/etc/job-starter/config.yaml`):
 
 ```yaml
-platform: kubernetes               # or azure-container-apps; one starter serves one platform
+platform: kubernetes               # or azure-container-apps, or agent-sandbox; one starter serves one platform
 start_within: 15m                  # how long a container may take to start (default 15m)
 templates:
   infra-apply:
@@ -3453,6 +3464,151 @@ It cannot change a job or read its secrets. The job's own timeout
 (`replicaTimeout`) is the platform's; the starter stops an execution at the
 run's ceiling when that comes sooner.
 
+### Agent sandboxes
+
+**On agent sandboxes** (`platform: agent-sandbox`), each run is one sandbox
+of the Kubernetes agent-sandbox API: a `Sandbox` (`agents.x-k8s.io/v1beta1`)
+backed by one pod, made from a `SandboxTemplate` or claimed from a
+`SandboxWarmPool` with a `SandboxClaim` (`extensions.agents.x-k8s.io/v1beta1`).
+It is for an agent's session that a product drives for hours: the product
+asks the run, reads the sandbox's address from it, and ends it when the
+session is done. A template names where and as what:
+
+```yaml
+platform: agent-sandbox
+templates:
+  agent-desk:
+    images: [registry.example.org/agents/]
+    namespace: agents                  # the namespace its sandboxes are made in
+    sandbox_template: agent            # make a Sandbox from this SandboxTemplate's pod
+    # warm_pool: agent-pool            # or claim one from this SandboxWarmPool: one of the two
+    runtime_class: kata-vm-isolation-v2   # the RuntimeClass its sandboxes run under
+    snapshot_policy: agent-snapshots   # a PodSnapshotPolicy: names one to let its sandboxes be suspended
+    port: 8080                         # put on the address the run reports
+    credential: none                   # run (the default) or none
+```
+
+From a `sandbox_template`, the starter reads the template's pod, puts the
+run's image, command, arguments, and environment on its container (the one
+`container` names, or the first), sets the template's `runtime_class`
+whatever the SandboxTemplate says, and makes a Sandbox named
+`orrery-<run>-<try>`, labelled as a Job is. The SandboxTemplate's
+`service`, `volumeClaimTemplates`, and `failedPodPolicy` stand. Its
+`networkPolicy` is applied by the agent-sandbox controller to a warm pool's
+sandboxes, not to a Sandbox made this way: fence the namespace with its own
+NetworkPolicy.
+
+From a `warm_pool`, the starter makes a SandboxClaim named
+`orrery-<run>-<try>` on that pool, with the labels on the claimed pod and
+the action's `env` on its container (the pool's SandboxTemplate must let
+environment in). A pool's sandbox is already running, so the claim is
+refused unless the pool's SandboxTemplate runs the run's image under the
+template's `runtime_class`, and a run of it names no `command` or `args`.
+A pool's sandbox started before its run, so it cannot hold the run's
+credential: such a template says `credential: none`, or the config is
+refused.
+
+When the sandbox is ready, the starter reports where it stands and where
+it is reached as outputs of the run, read from the platform: never from the
+sandbox itself.
+
+| Output | What it holds |
+|---|---|
+| `sandbox` | `starting` (not ready yet, or not ready again), `ready`, `suspending`, `suspended`, or `resuming` |
+| `address` | While `ready`: the sandbox's service name (`status.serviceFQDN`), or else its pod's first address, with the template's `port`. Taken away at any other time |
+
+A sandbox's pod that reaches its end (its `Finished` condition) ends the
+run as it did: `PodSucceeded` is `succeeded`, anything else `failed`. A
+sandbox never started within `start_within` is deleted and its run failed.
+A run that ended, whoever ended it, has its claim, its sandboxes, and every
+snapshot of them deleted.
+
+**Suspending a sandbox** uses the AKS Pod snapshot cluster extension, with
+the Agent Sandbox cluster extension (both in preview on AKS). A template
+that names a `snapshot_policy` may be suspended; the starter says so as it
+starts each sandbox (`suspends` on the run), and a run whose starter did not
+say so is refused a suspend. A suspend, a step a pass:
+
+1. makes a `PodSnapshotManualTrigger` (`podsnapshot.aks.azure.com/v1alpha1`)
+   named `orrery-<run>-<try>-s<n>`, with `targetPod` the sandbox's pod and
+   `policyName` the template's `snapshot_policy`, and keeps the sandbox's
+   spec on it in the annotation `orrery/sandbox-spec`;
+2. once the trigger's `status.snapshotCreated.name` names a `PodSnapshot`
+   whose `Ready` condition is true, deletes the sandbox (its claim, for a
+   warm pool's), so a suspended sandbox holds no compute.
+
+A resume makes the sandbox again under its own name, `orrery-<run>-<try>`,
+from the kept spec, with `podsnapshot.aks.azure.com/restore: "true"` on its
+pod template's labels and `podsnapshot.aks.azure.com/restore-from: <the
+snapshot>` on its annotations, once the old sandbox and its pod are gone.
+The Pod snapshot extension restores the pod's memory and processes from the
+snapshot, so it is the same sandbox. A resume asked before a suspend is
+done calls the suspend off: the trigger and any snapshot go, and the
+sandbox stays. A snapshot holds what the sandbox held in memory, so a
+template with a `snapshot_policy` hands no credential: it says
+`credential: none`, or the config is refused.
+
+The estate sets up the rest, once, in the namespace: a manual
+`PodSnapshotPolicy` (`triggerConfig.type: manual`) whose selector matches
+the sandboxes' pods, its `PodSnapshotStorageConfig`, and a Role that grants
+the agent-sandbox controller (`agent-sandbox-controller` in
+`agent-sandbox-system`) the `restore` verb on `podsnapshots`. Restore asks
+for the same node size, image, containers, command, and arguments as the
+capture, and `enableServiceLinks: false` on the pod; put those in the
+SandboxTemplate.
+
+The starter needs this Role in each namespace its templates name, and
+nothing else in the cluster:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: orrery-job-starter, namespace: agents }
+rules:
+  - { apiGroups: [agents.x-k8s.io], resources: [sandboxes], verbs: [create, get, list, delete] }
+  - { apiGroups: [extensions.agents.x-k8s.io], resources: [sandboxclaims], verbs: [create, list, delete] }
+  - { apiGroups: [extensions.agents.x-k8s.io], resources: [sandboxtemplates, sandboxwarmpools], verbs: [get] }
+  - { apiGroups: [podsnapshot.aks.azure.com], resources: [podsnapshotmanualtriggers], verbs: [create, list, delete] }
+  - { apiGroups: [podsnapshot.aks.azure.com], resources: [podsnapshots], verbs: [get, delete] }
+  - { apiGroups: [""], resources: [pods], verbs: [get] }
+  - { apiGroups: [""], resources: [secrets], verbs: [create] }   # only for a template that hands the credential
+```
+
+It holds no `restore` verb: the agent-sandbox controller restores the pod.
+
+### Ended, suspended, and resumed by whoever asked
+
+A product that holds `actions.ask` asks a job's run as itself, for a
+person, and is then the run's `by`. It alone, while the run is under way:
+
+| Call | What it does |
+|---|---|
+| `POST /v1/action-runs/{id}/end` `{state: succeeded \| failed, summary?}` | Ends the run as it says. It is never tried again; the starter deletes the sandbox on its next pass. Written as `action.finished`, with `endedBy: asker` |
+| `POST /v1/action-runs/{id}/suspend` | Asks that the run's sandbox be suspended. Refused 409 unless `suspends` is true on the run. The run stays `running`, kept by its starter, up to its `ceiling`. Written as `action.suspended` |
+| `POST /v1/action-runs/{id}/resume` | Asks that the same sandbox be brought back. Written as `action.resumed` |
+
+Each answers the run, with `suspend` saying what was asked. The starter
+acts on it as it next asks how its runs stand (15 seconds by default), and
+the outputs say where it got to: read `GET /v1/action-runs/{id}` until
+`outputs.sandbox` is `suspended`, or `ready` with `outputs.address`. The
+address may change across a suspend: read it again after each resume. A
+run nobody ends lives by its starter's word and ends at its `ceiling`, as
+every job's run does. An end or a suspend of a run that is not a job's, not
+under way, or not the caller's is refused (409, or 403 for another
+caller's).
+
+A product's whole session, as calls:
+
+```text
+POST /v1/actions/agent_session/run   {inputs: {...}, requestedFor: "user@example.com"}   -> {id, state: queued}
+GET  /v1/action-runs/{id}            until outputs.sandbox = ready                       -> outputs.address
+POST /v1/action-runs/{id}/suspend    while it waits for the person                       -> outputs.sandbox: suspended
+POST /v1/action-runs/{id}/resume     when the answer comes                               -> outputs.sandbox: ready, outputs.address
+POST /v1/action-runs/{id}/end        {state: succeeded, summary: "..."}                  -> state: succeeded
+```
+
+### How the starter speaks to the hub
+
 The starter speaks to the hub with three calls, as its runner source:
 
 - `GET /v1/ingest/starter/jobs?wait=<seconds>&max=<n>` claims the queued
@@ -3461,9 +3617,13 @@ The starter speaks to the hub with three calls, as its runner source:
   ceilingMs}`, and is `running` from then on.
 - `POST /v1/ingest/starter/runs` with `{seen: [run ids]}` answers every run
   it holds that is still running, and each seen run it once claimed, as
-  `{run, try, state, startedAt, ceilingMs, summary}`.
+  `{run, try, state, startedAt, ceilingMs, summary, suspend, outputs}`:
+  `suspend` is what whoever asked wants of its sandbox, and `outputs` what
+  the run holds, so the starter reports only what changed.
 - `POST /v1/ingest/runner/jobs/{run}/report`, the runner's own report, for
   the runs it claimed. A report that carries nothing says the run is alive.
+  Only a starter's report carries `suspends: true`, as it starts a job its
+  platform can suspend.
 
 ### An example
 

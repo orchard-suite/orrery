@@ -36,6 +36,10 @@ type Run struct {
 	CeilingMs int64  `json:"ceilingMs"`
 	// Summary is what the run's own job said of it, when it said anything.
 	Summary string `json:"summary"`
+	// Suspend says whoever asked for the run wants its job suspended.
+	Suspend bool `json:"suspend"`
+	// Outputs is what the run holds as its outputs.
+	Outputs map[string]any `json:"outputs"`
 }
 
 // Phase is where a job is on its platform.
@@ -62,7 +66,27 @@ type Seen struct {
 	Created time.Time
 	// Ended is when it ended, when the platform says.
 	Ended time.Time
+	// Sandbox is where an agent sandbox stands (Starting, Ready, Suspending,
+	// Suspended, Resuming); empty for any other job.
+	Sandbox string
+	// Address is where a ready sandbox is reached, as the platform says.
+	Address string
 }
+
+// Where an agent sandbox stands, as its run's output `sandbox` says it.
+const (
+	SandboxStarting   = "starting"
+	SandboxReady      = "ready"
+	SandboxSuspending = "suspending"
+	SandboxSuspended  = "suspended"
+	SandboxResuming   = "resuming"
+)
+
+// The outputs a starter reports on a sandbox's run (ORY-4005).
+const (
+	OutputSandbox = "sandbox"
+	OutputAddress = "address"
+)
 
 // Platform is where jobs run. The starter holds one right on it: to start a
 // job from a template the estate owns, see it, and stop it.
@@ -74,6 +98,23 @@ type Platform interface {
 	Seen(ctx context.Context) ([]Seen, error)
 	// Stop ends a job. One already gone is no error.
 	Stop(ctx context.Context, s Seen) error
+}
+
+// Suspender is a platform that can suspend a job and bring the same one back.
+// Each call moves the job one step and is asked again on the next pass, so
+// nothing about a suspend lives in the starter's memory.
+type Suspender interface {
+	// Suspends says whether the template's jobs can be suspended.
+	Suspends(t Template) bool
+	// Suspend moves a job toward suspended.
+	Suspend(ctx context.Context, s Seen) error
+	// Resume moves a job toward running again, the same one.
+	Resume(ctx context.Context, s Seen) error
+}
+
+// Named is a platform whose jobs a person calls by another word than job.
+type Named interface {
+	Noun() string
 }
 
 // Hub is what the starter asks of the hub: the runs to start, how the runs
@@ -178,14 +219,31 @@ func (s *Starter) Take(ctx context.Context, j Job) {
 		s.report(ctx, j.Run, sdk.ActionReport{State: "failed", Summary: fmt.Sprintf("template %q does not allow the image %q", j.Template, j.Image), Log: []string{"::final::", "the estate's starter config names the images each template may run"}})
 		return
 	}
+	noun := s.noun()
 	ref, err := s.Platform.Start(ctx, t, j)
 	if err != nil {
-		s.Log.Error("job not started", "run", j.Run, "action", j.Action, "template", j.Template, "error", err)
-		s.report(ctx, j.Run, sdk.ActionReport{State: "failed", Summary: "its job could not be started: " + err.Error()})
+		s.Log.Error(noun+" not started", "run", j.Run, "action", j.Action, "template", j.Template, "error", err)
+		s.report(ctx, j.Run, sdk.ActionReport{State: "failed", Summary: fmt.Sprintf("its %s could not be started: %s", noun, err)})
 		return
 	}
-	s.Log.Info("job started", "run", j.Run, "action", j.Action, "try", j.Try, "template", j.Template, "image", j.Image, "job", ref)
-	s.report(ctx, j.Run, sdk.ActionReport{Label: "job " + ref, Log: []string{fmt.Sprintf("started job %s from template %s, image %s", ref, j.Template, j.Image)}})
+	s.Log.Info(noun+" started", "run", j.Run, "action", j.Action, "try", j.Try, "template", j.Template, "image", j.Image, noun, ref, "credential", t.Holds())
+	r := sdk.ActionReport{Label: noun + " " + ref, Log: []string{fmt.Sprintf("started %s %s from template %s, image %s", noun, ref, j.Template, j.Image)}}
+	if !t.Holds() {
+		r.Log = append(r.Log, "it was handed no credential: only its starter and whoever asked for it report on the run")
+	}
+	// Whoever asked may have the job suspended only where its platform can: the hub refuses the ask otherwise.
+	if sp, ok := s.Platform.(Suspender); ok && sp.Suspends(t) {
+		r.Suspends = true
+	}
+	s.report(ctx, j.Run, r)
+}
+
+// noun is what the platform's jobs are called.
+func (s *Starter) noun() string {
+	if n, ok := s.Platform.(Named); ok {
+		return n.Noun()
+	}
+	return "job"
 }
 
 // Pass looks at every job the platform shows and every run the hub says this
@@ -258,8 +316,9 @@ func (s *Starter) Pass(ctx context.Context) error {
 // settle does what one job of a run's current try asks for.
 func (s *Starter) settle(ctx context.Context, r Run, j Seen) {
 	if r.State != "running" && r.State != "unknown" {
-		// The run ended without this job's word: cancelled, most often. Its job is stopped.
-		if j.Phase == Active {
+		// The run ended without this job's word: cancelled, or ended by whoever asked. Its job is stopped, and a
+		// sandbox, which outlives its pod, is deleted however it stands.
+		if j.Phase == Active || j.Sandbox != "" {
 			s.stop(ctx, j, "its run is "+r.State)
 		}
 		return
@@ -267,14 +326,14 @@ func (s *Starter) settle(ctx context.Context, r Run, j Seen) {
 	switch j.Phase {
 	case Succeeded:
 		s.Log.Info("job ended", "run", r.Run, "job", j.Ref, "state", "succeeded")
-		s.report(ctx, r.Run, sdk.ActionReport{State: "succeeded", Log: []string{fmt.Sprintf("job %s ended: succeeded", j.Ref)}})
+		s.report(ctx, r.Run, sdk.ActionReport{State: "succeeded", Log: []string{fmt.Sprintf("%s %s ended: succeeded", s.noun(), j.Ref)}})
 	case Failed:
 		why := j.Why
 		if why == "" {
 			why = "its container did not end well"
 		}
 		s.Log.Info("job ended", "run", r.Run, "job", j.Ref, "state", "failed", "why", why)
-		s.report(ctx, r.Run, sdk.ActionReport{State: "failed", Summary: orSaid(r.Summary, why), Log: []string{fmt.Sprintf("job %s ended: failed: %s", j.Ref, why)}})
+		s.report(ctx, r.Run, sdk.ActionReport{State: "failed", Summary: orSaid(r.Summary, why), Log: []string{fmt.Sprintf("%s %s ended: failed: %s", s.noun(), j.Ref, why)}})
 	case Active:
 		now := s.now()
 		ceiling := time.Duration(r.CeilingMs) * time.Millisecond
@@ -283,19 +342,78 @@ func (s *Starter) settle(ctx context.Context, r Run, j Seen) {
 		case err == nil && ceiling > 0 && now.Sub(started) > ceiling:
 			why := fmt.Sprintf("it ran past its ceiling of %s", ceiling)
 			s.stop(ctx, j, why)
-			s.report(ctx, r.Run, sdk.ActionReport{State: "failed", Summary: "stopped: " + why, Log: []string{"::final::", fmt.Sprintf("job %s stopped: %s", j.Ref, why)}})
+			s.report(ctx, r.Run, sdk.ActionReport{State: "failed", Summary: "stopped: " + why, Log: []string{"::final::", fmt.Sprintf("%s %s stopped: %s", s.noun(), j.Ref, why)}})
 		case !j.Started && !j.Created.IsZero() && now.Sub(j.Created) > s.Config.StartWithin:
 			why := fmt.Sprintf("its container did not start within %s", s.Config.StartWithin)
 			if j.Why != "" {
 				why += ": " + j.Why
 			}
 			s.stop(ctx, j, why)
-			s.report(ctx, r.Run, sdk.ActionReport{State: "failed", Summary: why, Log: []string{fmt.Sprintf("job %s stopped: %s", j.Ref, why)}})
+			s.report(ctx, r.Run, sdk.ActionReport{State: "failed", Summary: why, Log: []string{fmt.Sprintf("%s %s stopped: %s", s.noun(), j.Ref, why)}})
 		case r.State == "running":
-			// A report that carries nothing says the run is alive.
-			s.report(ctx, r.Run, sdk.ActionReport{})
+			if j.Sandbox != "" {
+				s.steer(ctx, r, j)
+			}
+			// A report that carries nothing but what changed says the run is alive.
+			s.report(ctx, r.Run, standing(r, j))
 		}
 	}
+}
+
+// steer moves a sandbox toward what whoever asked for its run wants: suspended,
+// or running again. A sandbox on its way is asked again on the next pass.
+func (s *Starter) steer(ctx context.Context, r Run, j Seen) {
+	sp, ok := s.Platform.(Suspender)
+	if !ok {
+		return
+	}
+	switch {
+	case r.Suspend && (j.Sandbox == SandboxReady || j.Sandbox == SandboxSuspending):
+		if err := sp.Suspend(ctx, j); err != nil {
+			s.Log.Error("sandbox not suspended", "run", r.Run, "sandbox", j.Ref, "error", err)
+			return
+		}
+		s.Log.Info("sandbox suspending", "run", r.Run, "sandbox", j.Ref)
+	case !r.Suspend && (j.Sandbox == SandboxSuspended || j.Sandbox == SandboxSuspending):
+		if err := sp.Resume(ctx, j); err != nil {
+			s.Log.Error("sandbox not resumed", "run", r.Run, "sandbox", j.Ref, "error", err)
+			return
+		}
+		s.Log.Info("sandbox resuming", "run", r.Run, "sandbox", j.Ref)
+	}
+}
+
+// standing is the report a running run's job gives on a pass: for a sandbox,
+// where it stands and its address, each only when the run does not hold it
+// already, and a line when where it stands changed; for any other job,
+// nothing, which says the run is alive.
+func standing(r Run, j Seen) sdk.ActionReport {
+	var out sdk.ActionReport
+	if j.Sandbox == "" {
+		return out
+	}
+	want := map[string]any{OutputSandbox: j.Sandbox, OutputAddress: nil}
+	if j.Sandbox == SandboxReady && j.Address != "" {
+		want[OutputAddress] = j.Address
+	}
+	for name, value := range want {
+		held, has := r.Outputs[name]
+		if (value == nil && !has) || (has && held == value) {
+			continue
+		}
+		if out.Outputs == nil {
+			out.Outputs = map[string]any{}
+		}
+		out.Outputs[name] = value
+	}
+	if _, changed := out.Outputs[OutputSandbox]; changed {
+		line := fmt.Sprintf("sandbox %s is %s", j.Ref, j.Sandbox)
+		if j.Sandbox == SandboxReady && j.Address != "" {
+			line += " at " + j.Address
+		}
+		out.Log = []string{line}
+	}
+	return out
 }
 
 func (s *Starter) stop(ctx context.Context, j Seen, why string) {

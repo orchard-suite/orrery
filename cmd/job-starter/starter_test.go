@@ -429,3 +429,240 @@ templates:
 		}
 	}
 }
+
+// fakeSandboxes is a platform of agent sandboxes: it can suspend one and bring it back.
+type fakeSandboxes struct {
+	*fakePlatform
+	suspended []string
+	resumed   []string
+}
+
+func (fakeSandboxes) Noun() string             { return "sandbox" }
+func (fakeSandboxes) Suspends(t Template) bool { return t.SnapshotPolicy != "" }
+func (p *fakeSandboxes) Suspend(_ context.Context, s Seen) error {
+	p.suspended = append(p.suspended, s.Ref)
+	return nil
+}
+func (p *fakeSandboxes) Resume(_ context.Context, s Seen) error {
+	p.resumed = append(p.resumed, s.Ref)
+	return nil
+}
+
+func sandboxStarter(h *fakeHub, p *fakeSandboxes) *Starter {
+	cfg := Config{Platform: PlatformSandboxes, StartWithin: 15 * time.Minute, Templates: map[string]Template{"desk": {Name: "desk", Images: []string{"registry.example.com/agents/"}, Namespace: "agents", SandboxTemplate: "agent", RuntimeClass: "kata-vm-isolation-v2", Credential: CredentialNone, SnapshotPolicy: "agent-snapshots"}}}
+	return &Starter{Hub: h, Platform: p, Config: cfg, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: func() time.Time { return at }}
+}
+
+func sandboxRun(suspend bool, outputs map[string]any) Run {
+	return Run{Run: "s1", Try: 1, State: "running", StartedAt: ago(time.Hour), CeilingMs: (7 * 24 * time.Hour).Milliseconds(), Suspend: suspend, Outputs: outputs}
+}
+
+func sandboxSeen(stands, address string) Seen {
+	return Seen{Run: "s1", Try: 1, Ref: "agents/orrery-s1-1", Template: "desk", Started: stands != SandboxStarting && stands != SandboxResuming, Created: at.Add(-time.Hour), Sandbox: stands, Address: address}
+}
+
+func TestTakeSaysASandboxCanBeSuspendedAndWasHandedNoCredential(t *testing.T) {
+	h, p := &fakeHub{}, &fakeSandboxes{fakePlatform: &fakePlatform{}}
+	j := job("s1")
+	j.Template, j.Image = "desk", "registry.example.com/agents/desk:2.1.0"
+	sandboxStarter(h, p).Take(context.Background(), j)
+	if len(h.reports) != 1 {
+		t.Fatalf("reports %+v", h.reports)
+	}
+	r := h.reports[0].r
+	if r.Label != "sandbox agents/orrery-s1-1" || !r.Suspends || r.State != "" {
+		t.Fatalf("report %+v", r)
+	}
+	if r.Log[0] != "started sandbox agents/orrery-s1-1 from template desk, image registry.example.com/agents/desk:2.1.0" || r.Log[1] != "it was handed no credential: only its starter and whoever asked for it report on the run" {
+		t.Fatalf("log %q", r.Log)
+	}
+	// A template with no snapshot policy cannot be suspended, and a Job's platform never says it can.
+	h2, p2 := &fakeHub{}, &fakeSandboxes{fakePlatform: &fakePlatform{}}
+	s := sandboxStarter(h2, p2)
+	tpl := s.Config.Templates["desk"]
+	tpl.SnapshotPolicy = ""
+	s.Config.Templates["desk"] = tpl
+	s.Take(context.Background(), j)
+	if h2.reports[0].r.Suspends {
+		t.Fatal("said it can suspend with no snapshot policy")
+	}
+	h3 := &fakeHub{}
+	newStarter(h3, &fakePlatform{}).Take(context.Background(), job("a1"))
+	if h3.reports[0].r.Suspends || len(h3.reports[0].r.Log) != 1 {
+		t.Fatalf("a job: %+v", h3.reports[0].r)
+	}
+}
+
+func TestPassReportsWhereASandboxStandsAndItsAddressOnlyWhenTheyChange(t *testing.T) {
+	h := &fakeHub{runs: []Run{sandboxRun(false, map[string]any{})}}
+	starting := sandboxSeen(SandboxStarting, "")
+	starting.Created = at.Add(-time.Minute)
+	p := &fakeSandboxes{fakePlatform: &fakePlatform{jobs: []Seen{starting}}}
+	s := sandboxStarter(h, p)
+	if err := s.Pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if r := h.reports[0].r; r.Outputs[OutputSandbox] != SandboxStarting || len(r.Outputs) != 1 || r.Log[0] != "sandbox agents/orrery-s1-1 is starting" {
+		t.Fatalf("report %+v", r)
+	}
+	// Ready: its address, read from the platform, is an output of the run.
+	h.runs[0].Outputs = map[string]any{OutputSandbox: SandboxStarting}
+	p.jobs[0] = sandboxSeen(SandboxReady, "orrery-s1-1.agents.svc.cluster.local:8080")
+	h.reports = nil
+	if err := s.Pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	r := h.reports[0].r
+	if r.Outputs[OutputSandbox] != SandboxReady || r.Outputs[OutputAddress] != "orrery-s1-1.agents.svc.cluster.local:8080" || r.Log[0] != "sandbox agents/orrery-s1-1 is ready at orrery-s1-1.agents.svc.cluster.local:8080" {
+		t.Fatalf("report %+v", r)
+	}
+	// Unchanged: a report that carries nothing, which says the run is alive.
+	h.runs[0].Outputs = map[string]any{OutputSandbox: SandboxReady, OutputAddress: "orrery-s1-1.agents.svc.cluster.local:8080"}
+	h.reports = nil
+	if err := s.Pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if r := h.reports[0].r; r.Outputs != nil || r.Log != nil || r.State != "" {
+		t.Fatalf("report %+v", r)
+	}
+}
+
+func TestPassSuspendsASandboxAsWhoeverAskedWantsAndBringsItBack(t *testing.T) {
+	ctx := context.Background()
+	h := &fakeHub{runs: []Run{sandboxRun(true, map[string]any{OutputSandbox: SandboxReady, OutputAddress: "10.4.0.7"})}}
+	p := &fakeSandboxes{fakePlatform: &fakePlatform{jobs: []Seen{sandboxSeen(SandboxReady, "10.4.0.7")}}}
+	s := sandboxStarter(h, p)
+	if err := s.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.suspended) != 1 || p.suspended[0] != "agents/orrery-s1-1" {
+		t.Fatalf("suspended %v", p.suspended)
+	}
+	// On its way and then suspended: asked again until it is, its address taken away, and the run kept alive.
+	p.jobs[0] = sandboxSeen(SandboxSuspending, "")
+	h.reports = nil
+	if err := s.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.suspended) != 2 {
+		t.Fatalf("suspended %v", p.suspended)
+	}
+	if r := h.reports[0].r; r.Outputs[OutputSandbox] != SandboxSuspending || r.Outputs[OutputAddress] != nil || len(r.Outputs) != 2 {
+		t.Fatalf("report %+v", r)
+	}
+	h.runs[0].Outputs = map[string]any{OutputSandbox: SandboxSuspending}
+	p.jobs[0] = sandboxSeen(SandboxSuspended, "")
+	h.reports = nil
+	if err := s.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.suspended) != 2 || h.reports[0].r.Outputs[OutputSandbox] != SandboxSuspended || h.reports[0].r.State != "" {
+		t.Fatalf("suspended %v, reports %+v", p.suspended, h.reports)
+	}
+	// Whoever asked wants it back: the same sandbox is resumed.
+	h.runs[0].Suspend = false
+	h.runs[0].Outputs = map[string]any{OutputSandbox: SandboxSuspended}
+	if err := s.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.resumed) != 1 || p.resumed[0] != "agents/orrery-s1-1" {
+		t.Fatalf("resumed %v", p.resumed)
+	}
+	// A sandbox that is ready and not asked to suspend is left as it is.
+	p.jobs[0] = sandboxSeen(SandboxReady, "10.4.0.8")
+	if err := s.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.suspended) != 2 || len(p.resumed) != 1 {
+		t.Fatalf("suspended %v, resumed %v", p.suspended, p.resumed)
+	}
+}
+
+func TestPassKeepsASuspendedSandboxUpToItsCeilingAndThenStopsIt(t *testing.T) {
+	h := &fakeHub{runs: []Run{sandboxRun(true, map[string]any{OutputSandbox: SandboxSuspended})}}
+	h.runs[0].StartedAt = ago(6 * 24 * time.Hour)
+	p := &fakeSandboxes{fakePlatform: &fakePlatform{jobs: []Seen{sandboxSeen(SandboxSuspended, "")}}}
+	s := sandboxStarter(h, p)
+	if err := s.Pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.stopped) != 0 || h.reports[0].r.State != "" {
+		t.Fatalf("stopped %v, reports %+v", p.stopped, h.reports)
+	}
+	h.runs[0].StartedAt = ago(8 * 24 * time.Hour)
+	h.reports = nil
+	if err := s.Pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.stopped) != 1 || h.reports[0].r.State != "failed" || !strings.Contains(h.reports[0].r.Summary, "ceiling") {
+		t.Fatalf("stopped %v, reports %+v", p.stopped, h.reports)
+	}
+}
+
+func TestPassStopsTheSandboxOfARunWhoeverAskedEndedHoweverItStands(t *testing.T) {
+	for _, ended := range []Seen{sandboxSeen(SandboxReady, "10.4.0.7"), sandboxSeen(SandboxSuspended, ""), func() Seen {
+		s := sandboxSeen(SandboxReady, "")
+		s.Phase, s.Ended = Succeeded, at.Add(-time.Minute)
+		return s
+	}()} {
+		h := &fakeHub{runs: []Run{{Run: "s1", Try: 1, State: "succeeded", StartedAt: ago(time.Hour)}}}
+		p := &fakeSandboxes{fakePlatform: &fakePlatform{jobs: []Seen{ended}}}
+		if err := sandboxStarter(h, p).Pass(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if len(p.stopped) != 1 || len(h.reports) != 0 {
+			t.Fatalf("%s: stopped %v, reports %+v", ended.Sandbox, p.stopped, h.reports)
+		}
+	}
+}
+
+func TestConfigHoldsASandboxTemplateToWhatItCanSafelyDo(t *testing.T) {
+	good := `
+platform: agent-sandbox
+templates:
+  desk:
+    images: [registry.example.com/agents/]
+    namespace: agents
+    sandbox_template: agent
+    runtime_class: kata-vm-isolation-v2
+    snapshot_policy: agent-snapshots
+    port: 8080
+    credential: none
+  desk-pool:
+    images: [registry.example.com/agents/desk:2.1.0]
+    namespace: agents
+    warm_pool: agent-pool
+    runtime_class: kata-vm-isolation-v2
+    credential: none
+  job-like:
+    images: [registry.example.com/agents/]
+    namespace: agents
+    sandbox_template: agent
+    runtime_class: kata-vm-isolation-v2
+`
+	c, err := ParseConfig([]byte(good), "/etc/job-starter")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Templates["desk"].Holds() || c.Templates["desk-pool"].Holds() || !c.Templates["job-like"].Holds() || c.Templates["desk"].Port != 8080 {
+		t.Fatalf("config %+v", c.Templates)
+	}
+	base := "platform: agent-sandbox\ntemplates: {a: {images: [x/], namespace: agents, runtime_class: kata, credential: none, "
+	for name, bad := range map[string]string{
+		"neither a pool nor a template":            base + "}}",
+		"both a pool and a template":               base + "warm_pool: p, sandbox_template: t}}",
+		"no runtime class":                         "platform: agent-sandbox\ntemplates: {a: {images: [x/], namespace: agents, sandbox_template: t, credential: none}}",
+		"no namespace":                             "platform: agent-sandbox\ntemplates: {a: {images: [x/], sandbox_template: t, runtime_class: kata}}",
+		"a pool that would hold the credential":    "platform: agent-sandbox\ntemplates: {a: {images: [x/], namespace: agents, runtime_class: kata, warm_pool: p}}",
+		"a suspend that would keep the credential": "platform: agent-sandbox\ntemplates: {a: {images: [x/], namespace: agents, runtime_class: kata, sandbox_template: t, snapshot_policy: s}}",
+		"another credential":                       "platform: agent-sandbox\ntemplates: {a: {images: [x/], namespace: agents, runtime_class: kata, sandbox_template: t, credential: hub}}",
+		"a manifest":                               base + "sandbox_template: t, manifest: m.yaml}}",
+		"a port out of range":                      base + "sandbox_template: t, port: 70000}}",
+		"a sandbox field on kubernetes":            "platform: kubernetes\ntemplates: {a: {images: [x/], namespace: n, manifest: m.yaml, runtime_class: kata}}",
+		"a credential on kubernetes":               "platform: kubernetes\ntemplates: {a: {images: [x/], namespace: n, manifest: m.yaml, credential: none}}",
+	} {
+		if _, err := ParseConfig([]byte(bad), "/etc/job-starter"); err == nil {
+			t.Errorf("%s: taken", name)
+		}
+	}
+}

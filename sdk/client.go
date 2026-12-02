@@ -338,6 +338,9 @@ type ActionReport struct {
 	Log     []string       `json:"log,omitempty"`
 	Step    string         `json:"step,omitempty"`
 	Outputs map[string]any `json:"outputs,omitempty"`
+	// Suspends is a starter's word alone, as it starts a run's job: its
+	// platform can suspend that job and bring it back.
+	Suspends bool `json:"suspends,omitempty"`
 }
 
 // ReportActionRun reports progress on an action run from a backend such as a

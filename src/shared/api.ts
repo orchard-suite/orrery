@@ -1475,6 +1475,17 @@ export interface ActionReport {
   log?: string[]
   step?: string
   outputs?: Record<string, OutputValue | null>
+  /** A starter's word alone, as it starts a run's job: whether its platform can suspend that job and bring it back. */
+  suspends?: boolean
+}
+
+/**
+ * How the product that asked for a job's run ends it (ORY-4005): `succeeded` or `failed`, with what it says of the
+ * run. Its starter then stops the job.
+ */
+export interface EndRunRequest {
+  state: Extract<ActionRunState, 'succeeded' | 'failed'>
+  summary?: string
 }
 
 /**
@@ -1534,6 +1545,10 @@ export interface StarterRun {
   ceilingMs: number
   /** What the run's own job said of it, so its starter says why it failed only when the job did not. */
   summary: string | null
+  /** Whether whoever asked for the run asked that its job be suspended: the starter suspends it, or brings it back when false. */
+  suspend: boolean
+  /** What the run holds as its outputs, so a starter reports only what changed. */
+  outputs: Record<string, OutputValue>
 }
 
 /** Every run the starter holds that is still running, and each run it named that it once claimed. */

@@ -1,11 +1,13 @@
 // Command job-starter starts one container for each run of a `job` action:
-// a Kubernetes Job, or an execution of an Azure Container Apps job. It signs
+// a Kubernetes Job, an execution of an Azure Container Apps job, or an agent
+// sandbox through the Kubernetes agent-sandbox API (ORY-4005). It signs
 // in to the hub as a runner source, claims the runs that name it the moment
 // they are approved, starts each from a template the estate owns, says while
 // a job runs that it does, and reports how its container ended. Nothing of
 // whoever asked for a run has to be awake.
 //
-// It holds one right on its platform: start a job, see it, and stop it. The
+// It holds one right on its platform: start a job, see it, and stop it, and
+// for an agent sandbox, suspend it and bring it back. The
 // job runs as its own identity, which the template gives it; the starter
 // holds none of that power, and the hub holds no credential of the platform.
 //
@@ -23,7 +25,8 @@
 //	JOBS            the most runs it claims in one ask, default 10
 //	ARM_URL         Azure Resource Manager, for the azure-container-apps
 //	                platform; https://management.azure.com when unset
-//	KUBECONFIG      used by the kubernetes platform when not in a cluster
+//	KUBECONFIG      used by the kubernetes and agent-sandbox platforms when
+//	                not in a cluster
 //
 // On the azure-container-apps platform it signs in as its own workload
 // identity (AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_FEDERATED_TOKEN_FILE),
@@ -43,6 +46,7 @@ import (
 	"syscall"
 	"time"
 
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -173,18 +177,29 @@ func claimLoop(ctx context.Context, s *Starter, max int, log *slog.Logger) {
 func platformOf(cfg Config, starter, hubURL string) (Platform, error) {
 	switch cfg.Platform {
 	case PlatformKubernetes:
-		rc, err := rest.InClusterConfig()
+		rc, err := kubeConfig()
 		if err != nil {
-			rc, err = clientcmd.NewNonInteractiveDeferredLoadingClientConfig(clientcmd.NewDefaultClientConfigLoadingRules(), &clientcmd.ConfigOverrides{}).ClientConfig()
-			if err != nil {
-				return nil, fmt.Errorf("no in-cluster config and no kubeconfig: %w", err)
-			}
+			return nil, err
 		}
 		kube, err := kubernetes.NewForConfig(rc)
 		if err != nil {
 			return nil, err
 		}
 		return Kubernetes{Client: kube, Config: cfg, Starter: starter, HubURL: hubURL}, nil
+	case PlatformSandboxes:
+		rc, err := kubeConfig()
+		if err != nil {
+			return nil, err
+		}
+		kube, err := kubernetes.NewForConfig(rc)
+		if err != nil {
+			return nil, err
+		}
+		dyn, err := dynamic.NewForConfig(rc)
+		if err != nil {
+			return nil, err
+		}
+		return Sandboxes{Kube: kube, Dynamic: dyn, Config: cfg, Starter: starter, HubURL: hubURL}, nil
 	case PlatformContainerApps:
 		id, err := workload.FromEnv()
 		if err != nil {
@@ -200,6 +215,19 @@ func platformOf(cfg Config, starter, hubURL string) (Platform, error) {
 		return ContainerApps{Client: arm, Config: cfg, Starter: starter, HubURL: hubURL}, nil
 	}
 	return nil, fmt.Errorf("unknown platform %q", cfg.Platform)
+}
+
+// kubeConfig is the cluster the starter runs in, or else the kubeconfig's.
+func kubeConfig() (*rest.Config, error) {
+	rc, err := rest.InClusterConfig()
+	if err == nil {
+		return rc, nil
+	}
+	rc, err = clientcmd.NewNonInteractiveDeferredLoadingClientConfig(clientcmd.NewDefaultClientConfigLoadingRules(), &clientcmd.ConfigOverrides{}).ClientConfig()
+	if err != nil {
+		return nil, fmt.Errorf("no in-cluster config and no kubeconfig: %w", err)
+	}
+	return rc, nil
 }
 
 // hubClient is the hub, through the SDK, as this starter's source.

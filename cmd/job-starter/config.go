@@ -19,6 +19,16 @@ import (
 const (
 	PlatformKubernetes    = "kubernetes"
 	PlatformContainerApps = "azure-container-apps"
+	// PlatformSandboxes starts each run as an agent sandbox, through the
+	// Kubernetes agent-sandbox API (ORY-4005).
+	PlatformSandboxes = "agent-sandbox"
+)
+
+// What a run is handed to speak for itself: the credential made for it, or
+// nothing at all (ORY-4005).
+const (
+	CredentialRun  = "run"
+	CredentialNone = "none"
 )
 
 // Config is the estate's own word on what this starter may start: its
@@ -50,7 +60,23 @@ type Template struct {
 	Manifest  string `yaml:"manifest"`
 	// Azure Container Apps: the job that is started, by its resource id.
 	Job string `yaml:"job"`
+	// Agent sandboxes, in Namespace: a SandboxClaim from the warm pool named,
+	// or a Sandbox made from the SandboxTemplate named, run under RuntimeClass.
+	WarmPool        string `yaml:"warm_pool"`
+	SandboxTemplate string `yaml:"sandbox_template"`
+	RuntimeClass    string `yaml:"runtime_class"`
+	// SnapshotPolicy names the PodSnapshotPolicy a suspend is captured under;
+	// a template that names none cannot suspend its sandboxes.
+	SnapshotPolicy string `yaml:"snapshot_policy"`
+	// Port is the port the sandbox serves on, put on its address.
+	Port int `yaml:"port"`
+	// Credential is what a run's sandbox is handed: run, the credential made
+	// for its run (the default), or none.
+	Credential string `yaml:"credential"`
 }
+
+// Holds says whether the template hands its runs their credential.
+func (t Template) Holds() bool { return t.Credential != CredentialNone }
 
 var (
 	templateName  = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
@@ -77,8 +103,8 @@ func ParseConfig(raw []byte, dir string) (Config, error) {
 		return c, err
 	}
 	c.Dir = dir
-	if c.Platform != PlatformKubernetes && c.Platform != PlatformContainerApps {
-		return c, fmt.Errorf("platform is %q: it is %s or %s", c.Platform, PlatformKubernetes, PlatformContainerApps)
+	if c.Platform != PlatformKubernetes && c.Platform != PlatformContainerApps && c.Platform != PlatformSandboxes {
+		return c, fmt.Errorf("platform is %q: it is %s, %s, or %s", c.Platform, PlatformKubernetes, PlatformContainerApps, PlatformSandboxes)
 	}
 	c.StartWithin = DefaultStartWithin
 	if c.RawStart != "" {
@@ -104,7 +130,18 @@ func ParseConfig(raw []byte, dir string) (Config, error) {
 				return c, fmt.Errorf("template %q: image %q is a whole image, or the start of one ending in /, :, or @", name, image)
 			}
 		}
+		sandboxed := t.WarmPool != "" || t.SandboxTemplate != "" || t.RuntimeClass != "" || t.SnapshotPolicy != "" || t.Port != 0
+		if sandboxed && c.Platform != PlatformSandboxes {
+			return c, fmt.Errorf("template %q: warm_pool, sandbox_template, runtime_class, snapshot_policy, and port are for the %s platform", name, PlatformSandboxes)
+		}
+		if t.Credential != "" && c.Platform != PlatformSandboxes {
+			return c, fmt.Errorf("template %q: credential is for the %s platform; every other job is handed its run's", name, PlatformSandboxes)
+		}
 		switch c.Platform {
+		case PlatformSandboxes:
+			if err := sandboxIssue(t); err != nil {
+				return c, fmt.Errorf("template %q: %w", name, err)
+			}
 		case PlatformKubernetes:
 			if !namespaceName.MatchString(t.Namespace) {
 				return c, fmt.Errorf("template %q: namespace names the namespace its jobs are made in", name)
@@ -126,6 +163,35 @@ func ParseConfig(raw []byte, dir string) (Config, error) {
 		c.Templates[name] = t
 	}
 	return c, nil
+}
+
+// sandboxIssue is what an agent-sandbox template lacks or says wrongly.
+func sandboxIssue(t Template) error {
+	switch {
+	case !namespaceName.MatchString(t.Namespace):
+		return errors.New("namespace names the namespace its sandboxes are made in")
+	case (t.WarmPool == "") == (t.SandboxTemplate == ""):
+		return errors.New("name warm_pool, to claim a sandbox from a SandboxWarmPool, or sandbox_template, to make one from a SandboxTemplate: one of the two")
+	case t.WarmPool != "" && !namespaceName.MatchString(t.WarmPool), t.SandboxTemplate != "" && !namespaceName.MatchString(t.SandboxTemplate):
+		return errors.New("warm_pool or sandbox_template is the name of one in the namespace")
+	case !namespaceName.MatchString(t.RuntimeClass):
+		return errors.New("runtime_class names the RuntimeClass its sandboxes run under, such as an isolated one")
+	case t.SnapshotPolicy != "" && !namespaceName.MatchString(t.SnapshotPolicy):
+		return errors.New("snapshot_policy is the name of a PodSnapshotPolicy in the namespace")
+	case t.Port < 0 || t.Port > 65535:
+		return errors.New("port is a port number")
+	case t.Credential != "" && t.Credential != CredentialRun && t.Credential != CredentialNone:
+		return fmt.Errorf("credential is %q: it is %s or %s", t.Credential, CredentialRun, CredentialNone)
+	case t.Manifest != "" || t.Job != "":
+		return fmt.Errorf("manifest and job are for the %s and %s platforms", PlatformKubernetes, PlatformContainerApps)
+	// A warm pool's sandbox started before its run, so it can be handed nothing of the run's.
+	case t.WarmPool != "" && t.Holds():
+		return errors.New("a warm pool's sandboxes start before their run, so they cannot hold its credential: say credential: none")
+	// A snapshot holds whatever the sandbox held in memory, so a sandbox that is suspended holds no credential.
+	case t.SnapshotPolicy != "" && t.Holds():
+		return errors.New("a suspended sandbox is kept as a snapshot of its memory, which would hold its credential: say credential: none")
+	}
+	return nil
 }
 
 // Allows says whether a run may ask this template for an image.

@@ -356,7 +356,13 @@ never restate it.
     and reports as a runner does. The hub starts and stops nothing: a job's
     run under way is stopped by ending it `cancelled` (`stop`), which its
     starter reads and acts on. Only that starter says a run's outcome is
-    `unknown`, and a job's own report never carries a state. A job's
+    `unknown`, and a job's own report never carries a state. The one other
+    who ends a job's run is whoever asked for it (ORY-4005): `end` reports
+    as a `Reporter` of kind `asker`, `succeeded` or `failed`, never tried
+    again; and `suspend` keeps what they want of its job (`suspend` on the
+    run) for its starter to read in `heldBy`, refused unless the starter
+    said, in its report as it started the job, that its platform can
+    (`suspends`, a starter's word alone). A job's
     `template` names what the job runs as, so nobody who may run the action
     chooses it: it is a fixed name, or reads only locked fields of the entity
     the run is on (`templateIssues`, `templateFieldIssue`, and `jobTemplate`
@@ -1638,9 +1644,16 @@ never restate it.
   the tables Vantage publishes of its counted facts; `cmd/job-starter` starts one container
   for each run of a `job` action and keeps the hub told of it: `Starter` in
   `starter.go` is the whole of what it decides, over a `Platform` (start,
-  seen, stop) that `kubernetes.go` and `azure.go` each are, and it keeps no
-  state between passes, so nothing it must know may live only in its
-  memory. What an estate lets it start is its config (`config.go`): never
+  seen, stop) that `kubernetes.go`, `azure.go`, and `sandbox.go` each are,
+  and it keeps no state between passes, so nothing it must know may live
+  only in its memory. `sandbox.go` (ORY-4005) starts an agent sandbox and
+  is a `Suspender` too: `Suspend` and `Resume` each move a sandbox one step
+  and are asked again on the next pass, and what a suspend must keep (the
+  sandbox's spec) is kept on the platform, on its snapshot trigger. Where a
+  sandbox stands and its address reach the hub as the run's outputs
+  `sandbox` and `address`, read from the platform and never from the
+  sandbox. A template that names a warm pool or a snapshot policy hands no
+  credential (`credential: none`), and the config refuses one that would. What an estate lets it start is its config (`config.go`): never
   let an action's own words pick a namespace, a manifest, or an image the
   template does not allow. `cmd/log-reader` reads one activity log and
   posts its writes, one adapter a file (`azure.go`, `cloudflare.go`,

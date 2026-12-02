@@ -327,6 +327,13 @@ features:
   surfaces:
     api: ["GET /v1/ingest/runner/jobs", "POST /v1/ingest/runner/jobs/{id}/report", "GET /v1/ingest/starter/jobs", "POST /v1/ingest/starter/runs", "POST /v1/action-runs/{id}/report"]
     commands: [runner, job-starter, orrery report]
+- id: sandbox-runs
+  title: Agent sandbox runs
+  area: self-service
+  status: released
+  surfaces:
+    api: ["POST /v1/action-runs/{id}/end", "POST /v1/action-runs/{id}/suspend", "POST /v1/action-runs/{id}/resume"]
+    events: [Action Run Suspended, Action Run Resumed]
 - id: run-notices
   title: Run notices
   area: self-service

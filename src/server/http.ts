@@ -7,7 +7,7 @@ import { matchedRoutes, routePath } from 'hono/route'
 import { streamSSE } from 'hono/streaming'
 import { stringify as toYaml } from 'yaml'
 import { z } from 'zod'
-import type { ChangeSetApproval, ChangeSetRequest, ChangeSetResponse, ChangeSetSummary, ChangeSetsResponse, ActionInsights, DatasetsResponse, ReportsResponse, ActionSchedule, MyApprovals, ScheduleHistory, ScheduleRequest, SchedulesResponse, QueryAnswer, QueryResult, QuerySpec, SaveQueryRequest, SavedQueriesResponse, QueryAudiencesResponse, SavedQuery, AccessSettingsResponse, ActionBatchResponse, ActionBatchSummary, ActionBatchesResponse, BatchAgainRequest, BatchApproval, BatchPreview, BulkEditResponse, StreamHello, IconsResponse, MyPerson, PicturesResponse, ActionReport, ActionSummariesResponse, ActionSummary, ActionRunsResponse, ActionTargetsResponse, ActionsLayout, ActionsResponse, ActionView, AssignedCheckView, BlueprintsResponse, ModelLayout, ModelPlacement, ChangesResponse, EntitiesResponse, LoadResponse, Budgets as BudgetSet, EntityPageResponse, FindingsResponse, GridLayout, GridLayoutPatch, MineResponse, NotGreenCounts, PinsResponse, StarResponse, StarsResponse, RolesResponse, RunActionRequest, ScorecardResults, SummaryResponse, UsersResponse, WallResponse, ProtectedResourceInfo, SignInInfo, WhoAmIResponse, MapIndexResponse, MapResponse, WalkResponse, GroundIndexResponse, GroundItemResponse, GroundResponse, PreviewsResponse, ReturnRunRequest, ToolCallRequest, ToolCallResponse, ToolCaller, ToolsResponse, StarterRunsRequest, StarterRunsResponse } from '../shared/api.ts'
+import type { ChangeSetApproval, ChangeSetRequest, ChangeSetResponse, ChangeSetSummary, ChangeSetsResponse, ActionInsights, DatasetsResponse, ReportsResponse, ActionSchedule, MyApprovals, ScheduleHistory, ScheduleRequest, SchedulesResponse, QueryAnswer, QueryResult, QuerySpec, SaveQueryRequest, SavedQueriesResponse, QueryAudiencesResponse, SavedQuery, AccessSettingsResponse, ActionBatchResponse, ActionBatchSummary, ActionBatchesResponse, BatchAgainRequest, BatchApproval, BatchPreview, BulkEditResponse, StreamHello, IconsResponse, MyPerson, PicturesResponse, ActionReport, EndRunRequest, ActionSummariesResponse, ActionSummary, ActionRunsResponse, ActionTargetsResponse, ActionsLayout, ActionsResponse, ActionView, AssignedCheckView, BlueprintsResponse, ModelLayout, ModelPlacement, ChangesResponse, EntitiesResponse, LoadResponse, Budgets as BudgetSet, EntityPageResponse, FindingsResponse, GridLayout, GridLayoutPatch, MineResponse, NotGreenCounts, PinsResponse, StarResponse, StarsResponse, RolesResponse, RunActionRequest, ScorecardResults, SummaryResponse, UsersResponse, WallResponse, ProtectedResourceInfo, SignInInfo, WhoAmIResponse, MapIndexResponse, MapResponse, WalkResponse, GroundIndexResponse, GroundItemResponse, GroundResponse, PreviewsResponse, ReturnRunRequest, ToolCallRequest, ToolCallResponse, ToolCaller, ToolsResponse, StarterRunsRequest, StarterRunsResponse } from '../shared/api.ts'
 import { WEEKDAYS } from '../shared/cadence.ts'
 import { SCHEDULE_TELLS } from '../shared/schedule.ts'
 import { CHART_TOTALS, clauseRelation, ENTITY_LINKS, QUERY_GROUPS_MAX, RELATION_MATCHES, type GridClause, QUERY_TOTALS, TARGET_PAGE_MAX, type QueryView } from '../shared/api.ts'
@@ -224,7 +224,9 @@ const reportSchema = z.object({
       z.union([z.string().refine(outputFits, `An output holds at most ${OUTPUT_VALUE_MAX} characters, or an image as a data address of at most ${OUTPUT_IMAGE_MAX / 1024} KB`), z.number(), z.boolean(), z.null()], 'An output is text, a number, true or false, or null to take it away'),
     )
     .optional(),
+  suspends: z.boolean().optional(),
 }) satisfies z.ZodType<ActionReport>
+const endRunSchema = z.object({ state: z.enum(['succeeded', 'failed']), summary: z.string().max(4000).optional() }) satisfies z.ZodType<EndRunRequest>
 const heldBlueprintSchema = z.object({ blueprint: z.string().min(1), audience: z.string().min(1) })
 const policySchema = z.object({
   audiences: z.array(z.object({ id: z.string().min(1), title: z.string(), description: z.string().optional(), people: z.array(z.string()).default([]), grants: z.array(grantSchema).default([]), audiences: z.array(z.string()).default([]) })).max(200),
@@ -1981,6 +1983,20 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     await seenRun(c, c.req.param('id'))
     const { reason } = z.object({ reason: z.string().max(500).optional() }).safeParse(await c.req.json().catch(() => ({}))).data ?? {}
     return c.json(await actions.withdraw(c.req.param('id'), c.get('identity'), reason))
+  })
+  // The product that asked for a job's run ends it, or has its job suspended and brought back (ORY-4005): the run's
+  // starter acts on each as it next asks how its runs stand. The activity row is written inside.
+  app.post('/v1/action-runs/:id/end', allow('actions.ask', 'action.finished', { deep: true }), async (c) => {
+    await seenRun(c, c.req.param('id'))
+    return c.json(await actions.end(c.req.param('id'), c.get('identity'), endRunSchema.parse(await c.req.json().catch(() => ({})))))
+  })
+  app.post('/v1/action-runs/:id/suspend', allow('actions.ask', 'action.suspended', { deep: true }), async (c) => {
+    await seenRun(c, c.req.param('id'))
+    return c.json(await actions.suspend(c.req.param('id'), c.get('identity'), true))
+  })
+  app.post('/v1/action-runs/:id/resume', allow('actions.ask', 'action.resumed', { deep: true }), async (c) => {
+    await seenRun(c, c.req.param('id'))
+    return c.json(await actions.suspend(c.req.param('id'), c.get('identity'), false))
   })
   // A workflow or a webhook target speaks for a run with an access token, and a job's own container with the credential
   // made for its run; the activity row is the finish, written inside.

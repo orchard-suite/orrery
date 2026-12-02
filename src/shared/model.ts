@@ -997,6 +997,8 @@ export const CHANGE_KINDS = [
   'action.returned',
   'action.cancelled',
   'action.finished',
+  'action.suspended',
+  'action.resumed',
   'action.retried',
   'action.wrote_back',
   'schedule.requested',
@@ -2007,6 +2009,17 @@ export interface ActionRun {
    * so as it asked. Never their agent. A hub one release back sends none, which reads as false.
    */
   requesterDecides?: boolean
+  /**
+   * On a job's run: whether its starter can suspend its job and bring the same one back, as the starter said when it
+   * started the job (ORY-4005). A hub one release back sends none, which reads as false.
+   */
+  suspends?: boolean
+  /**
+   * On a job's run: whether whoever asked for it asked that its job be suspended. Its starter suspends the job while
+   * this holds and brings it back once it is lifted; the run's outputs say where the job stands. A hub one release
+   * back sends none, which reads as false.
+   */
+  suspend?: boolean
   /**
    * The agent that asked for it with its person's token (ORY-2002). The run is its person's (`by`), and the agent
    * asked it: where the hub lets a person decide what their agent asks, they decide it as someone who did not ask.
