@@ -1997,6 +1997,14 @@ Registry as `ghcr.io/orchard-suite/orrery`, `orrery-pusher-k8s`, `orrery-pusher-
 hub image carries the server's TypeScript source, as it runs, without its tests
 or test fixtures.
 
+The branch `released` points at the newest release whose images, plugin, and
+command line are all published and signed; that commit's `package.json` names
+its version, which is the images' tag. A deploy tool follows `released`, never
+`main`, so it never names an image that does not exist yet. The release moves
+it last (`.github/workflows/released.yml`), only forward, once `cosign verify`
+passes for every image the release signs; run that workflow by hand with a tag
+to move it again.
+
 The Go images hold their programs on a distroless static base: CA
 certificates, time zones, and a user that is not root, with no shell and no
 packages to patch. The hub image is Node on Alpine with git, as the `node`

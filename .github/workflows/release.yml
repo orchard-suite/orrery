@@ -45,3 +45,16 @@ jobs:
     uses: ./.github/workflows/build.yml
     with:
       tag: ${{ needs.version.outputs.tag }}
+
+  # Last: an estate's deploy tool follows this branch, so it moves only once
+  # every image, the plugin, and the command line of the release are
+  # published and signed.
+  released:
+    needs: [version, build]
+    permissions:
+      contents: write
+      packages: read
+    uses: ./.github/workflows/released.yml
+    with:
+      ref: ${{ needs.version.outputs.tag }}
+    secrets: inherit

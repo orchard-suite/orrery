@@ -1,0 +1,77 @@
+name: Released
+
+# Moves the branch `released` to a release's commit once every image the
+# release publishes exists and carries this repository's signature. An
+# estate's deploy tool follows that branch, so a release reaches a cluster
+# only after all of its images do. The release workflow calls this last. It
+# can also be run by hand, to move the branch to a later release.
+on:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: The tag, branch, or commit to move `released` to
+        type: string
+        required: true
+
+jobs:
+  move:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+      # package.json is the version of record; the images are tagged with it,
+      # without a v. The images are the ones this ref's build signs.
+      - name: Read the version and the images
+        id: pin
+        run: |
+          version=$(jq -r .version package.json)
+          test -n "$version" && test "$version" != null || { echo "package.json names no version" >&2; exit 1; }
+          images=$(grep -o 'ghcr.io/orchard-suite/orrery[a-z0-9-]*@' .github/actions/images/action.yml | tr -d @ | sort -u)
+          test -n "$images" || { echo ".github/actions/images/action.yml signs no image" >&2; exit 1; }
+          {
+            echo "version=$version"
+            echo "commit=$(git rev-parse HEAD)"
+            echo "images<<EOF"
+            echo "$images"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+      - uses: sigstore/cosign-installer@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Every image, the plugin, and the command line must exist and carry
+      # this repository's signature, or the branch stays where it is.
+      - name: Check everything is published and signed
+        env:
+          VERSION: ${{ steps.pin.outputs.version }}
+          IMAGES: ${{ steps.pin.outputs.images }}
+        run: |
+          refs="$(printf '%s\n' $IMAGES | sed "s/\$/:${VERSION}/")
+          ghcr.io/orchard-suite/orrery:plugin-${VERSION}
+          ghcr.io/orchard-suite/orrery:cli-${VERSION}"
+          for ref in $refs; do
+            cosign verify "$ref" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              --certificate-identity-regexp '^https://github.com/${{ github.repository }}/' > /dev/null
+            echo "signed $ref"
+          done
+      # A plain push: the branch only ever moves forward.
+      - name: Move the branch
+        env:
+          COMMIT: ${{ steps.pin.outputs.commit }}
+          VERSION: ${{ steps.pin.outputs.version }}
+        run: |
+          git push origin "${COMMIT}:refs/heads/released"
+          echo "released is now ${COMMIT}, version ${VERSION}"
