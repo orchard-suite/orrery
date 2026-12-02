@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { BlueprintsResponse, MyApprovals, WhoAmIResponse } from '../../shared/api.ts'
 import type { Blueprint, Pin, StatusLevel } from '../../shared/model.ts'
 import { keys } from '../api.ts'
+import { setZen } from '../zen.ts'
 import { headingLevels, KindList, moved } from './KindList.tsx'
 
 const bp = (id: string, group: string): Blueprint => ({ id, title: id, group, fields: {}, relations: {}, origin: { kind: 'ui' }, updatedAt: '' })
@@ -17,6 +18,9 @@ function render(all: Blueprint[], hidden: string[], levels: Record<string, Statu
 }
 
 describe('the catalog rail', () => {
+  // The rail's lamps are drawn in fire mode; zen draws none of them.
+  beforeAll(() => setZen(false))
+  afterAll(() => setZen(true))
   const all = [bp('service', 'Catalog'), bp('image', 'Catalog')]
 
   it('keeps a hidden failing item out of the group heading, but for a faint outline', () => {

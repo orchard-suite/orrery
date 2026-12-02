@@ -783,7 +783,7 @@ overwrote which, so the field can be given to one of them.
 - **Search.** One box that finds entities of every blueprint you can see,
   by name, key, or value. On a desk it is **Find anything** at the right
   end of the strip above every page, or ⌘K.
-- **The side bar.** Zen mode and the light theme sit at its top, beside
+- **The side bar.** The fire mode switch and the light theme sit at its top, beside
   the button that folds it. Now, Favorites (once you star something), Self-service,
   and Reports are its rows. Ground, Scorecards, and Model are one row of
   tiles under them. The catalog's kinds fill the rest. At its foot, your

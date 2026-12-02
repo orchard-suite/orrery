@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, ChevronRight, Ellipsis, History, LayoutGrid, Leaf, Moon, PanelLeftClose, PanelLeftOpen, Search, Sun } from 'lucide-react'
+import { ChevronDown, ChevronRight, Ellipsis, Flame, History, LayoutGrid, Moon, PanelLeftClose, PanelLeftOpen, Search, Sun } from 'lucide-react'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { stopViewingAs, useWaiting, useBlueprintName, useBlueprints, useHasStars, useLiveUpdates, useMine, usePreview, useRoles, useSummary, viewingAs, useWhoAmI } from './api.ts'
 import { CommandProvider, useCommand } from './components/Command.tsx'
@@ -369,7 +369,7 @@ function Rail({ route, folded, fold }: { route: Route; folded: boolean; fold: (f
         </Link>
         <div className="mt-1 flex flex-col items-center gap-1 text-ink-400">
           {toggle}
-          <ZenSwitch />
+          <FireSwitch />
           <ThemeSwitch />
         </div>
         <nav aria-label="Pages" className="mt-3 flex flex-col items-center gap-px">
@@ -388,7 +388,7 @@ function Rail({ route, folded, fold }: { route: Route; folded: boolean; fold: (f
       <div className="flex items-center justify-between px-4 pt-4 pb-3">
         {logo}
         <span className="flex items-center gap-1 text-ink-400">
-          <ZenSwitch />
+          <FireSwitch />
           <ThemeSwitch />
           {toggle}
         </span>
@@ -416,13 +416,13 @@ function Rail({ route, folded, fold }: { route: Route; folded: boolean; fold: (f
   )
 }
 
-/** Turns zen mode on or off in this browser: the estate in quiet colours, with no alarms while you browse. */
-function ZenSwitch() {
-  const zen = useZen()
-  const label = zen ? 'Leave zen mode' : 'Zen mode: quiet colours, and no alarms while you browse'
+/** Turns fire mode on or off in this browser: every alarm in its own colours, everywhere. Off is zen, where every browser starts. */
+function FireSwitch() {
+  const fire = !useZen()
+  const label = fire ? 'Leave fire mode for zen' : 'Fire mode: every failure and warning, in its own colours'
   return (
-    <button type="button" className={`grid size-6 place-items-center rounded-sm hover:bg-ink-800 hover:text-ink-200 ${zen ? 'text-orbit' : ''}`} title={label} aria-label="Zen mode" aria-pressed={zen} onClick={() => setZen(!zen)}>
-      <Leaf className="size-3.5" aria-hidden />
+    <button type="button" className={`grid size-6 place-items-center rounded-sm hover:bg-ink-800 hover:text-ink-200 ${fire ? 'text-red' : ''}`} title={label} aria-label="Fire mode" aria-pressed={fire} onClick={() => setZen(fire)}>
+      <Flame className="size-3.5" aria-hidden />
     </button>
   )
 }
@@ -526,7 +526,7 @@ export function TabBar({ route }: { route: Route }) {
           <div className="flex items-center gap-3 border-t border-ink-700 px-3 py-2 text-ink-400">
             <Account />
             <span className="ml-auto flex items-center gap-1">
-              <ZenSwitch />
+              <FireSwitch />
               <ThemeSwitch />
             </span>
           </div>

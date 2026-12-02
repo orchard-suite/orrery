@@ -21,20 +21,25 @@ const failing: Area = {
 const sky = () => renderToStaticMarkup(createElement(Sky, { areas: [failing], total: 12, level: 'red', selected: 'Catalog', onSelect: () => {}, lit: null }))
 
 describe('zen mode', () => {
-  afterEach(() => setZen(false))
+  afterEach(() => setZen(true))
 
-  it('draws every lamp while it is off', () => {
+  it('is how a browser that keeps nothing starts', () => {
+    expect(lamp(true)).toBe('')
+  })
+
+  it('draws every lamp in fire mode', () => {
+    setZen(false)
     expect(lamp(true)).toContain('Status: failing')
     expect(lamp(false)).toContain('Status: failing')
   })
 
   it('hides the lamps a person browses past, and keeps the ones on a page made for health', () => {
-    setZen(true)
     expect(lamp(true)).toBe('')
     expect(lamp(false)).toContain('Status: failing')
   })
 
-  it('draws a failing kind on the sky as a diamond, numbered and named failing, while it is off', () => {
+  it('draws a failing kind on the sky as a diamond, numbered and named failing, in fire mode', () => {
+    setZen(false)
     const drawn = sky()
     expect(drawn).toContain('rotate(45')
     expect(drawn).toContain('2 failing')
@@ -42,7 +47,6 @@ describe('zen mode', () => {
   })
 
   it('draws the sky still: quiet dots, and no word, number, or diamond of what fails', () => {
-    setZen(true)
     const drawn = sky()
     expect(drawn).not.toContain('rotate(45')
     expect(drawn).not.toContain('failing')

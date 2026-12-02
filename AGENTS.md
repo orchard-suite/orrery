@@ -1580,7 +1580,7 @@ never restate it.
   as rows (`DAILY`: Favorites only once the reader starred something they
   may see, `useHasStars`), the pages that look at the estate whole as one
   row of tiles (`ESTATE`), the catalog's kinds, and at its foot the
-  account and `HubMenu`, every other page in one panel. Zen mode and the
+  account and `HubMenu`, every other page in one panel. Fire mode and the
   theme are switches at its top, beside the fold. Search is never in the rail: on a desk it
   is `FindButton` at the right end of the strip above every page, and on a
   phone the Search tab and Now's own box. It folds to its icons: the switches,
@@ -1589,8 +1589,9 @@ never restate it.
   model page brings its own blueprint list, so the rail folds each time a
   person arrives there, and opening it there lasts the visit. Its width is
   `--rail`, which whatever sits fixed beside it reads.
-  Zen mode (`zen.ts`) is the estate without the alarm, kept per browser
-  like the theme. `data-zen` on the root swaps red, amber, green, and the
+  Zen mode (`zen.ts`) is the estate without the alarm, and how every
+  browser starts; the switch in the rail is fire mode, its way out, kept
+  per browser like the theme. `data-zen` on the root swaps red, amber, green, and the
   alarm value colours in `styles.css` for quiet ones, and stills the lamps'
   glow; what removes something reads `danger`, which zen never touches. A
   lamp on a page a person browses (the rail, the grid, search, the palette,

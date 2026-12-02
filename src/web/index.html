@@ -4,12 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="color-scheme" content="dark light" />
-    <!-- The theme and zen mode are set before the first paint, so a light page never flashes dark. `setTheme` in theme.ts and `setZen` in zen.ts write the same keys. -->
+    <!-- The theme and zen mode are set before the first paint, so a light page never flashes dark. `setTheme` in theme.ts and `setZen` in zen.ts write the same keys. Zen is the start: only fire mode is kept. -->
     <script>
+      var fire = false
       try {
         if (localStorage.getItem('orrery.theme') === 'light') document.documentElement.dataset.theme = 'light'
-        if (localStorage.getItem('orrery.zen') === 'on') document.documentElement.dataset.zen = ''
+        fire = localStorage.getItem('orrery.fire') === 'on'
       } catch {}
+      if (!fire) document.documentElement.dataset.zen = ''
     </script>
     <!-- A built file that will not load means this page is from another release than the hub now serving it: load the page again, once. main.tsx clears the mark. -->
     <script>

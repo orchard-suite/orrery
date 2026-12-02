@@ -19,6 +19,11 @@ export interface ReleaseNote {
 /** Newest first. */
 export const NOTES: ReleaseNote[] = [
   {
+    after: '3.18.0',
+    title: 'Calm by default, fire when you want it',
+    text: 'The hub now opens in **zen mode** for everyone: quiet colours, and no alarms while you browse the catalog. The pages made for health still show it. Want every failure and warning back, in full colour, everywhere? Press the **flame** at the top of the side bar for **fire mode**. Press it again to go back to zen.',
+  },
+  {
     after: '1.156.4',
     title: 'Long work no longer waits on whoever asked',
     text: 'An action can now run as a **job of its own**: one container for each run, started the moment the run is approved. Whoever asked, a person, a tool, or an agent, need not stay: come back to the run\'s page at any time for its steps, log, and outputs. While its job runs, whoever asked can **Stop it** from that page. And a run now lives by being heard from: one that keeps reporting is no longer given up after an hour, however long it takes, while one that goes silent still is.',
