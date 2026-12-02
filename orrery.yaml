@@ -31,3 +31,441 @@ provides:
 consumes:
 - github/actions
 - github/orchard-suite/annals/cmd/annalsd/events
+# What Orrery lets people and agents do (Orchard decision 1011): product
+# areas, then the features in each. A feature lists every door to it, by the
+# name the code registers: API operations from openapi.json, the pages the
+# web app reports, the MCP tools, the commands of the command line and of
+# each backend this repository builds, the hub's background jobs, and the
+# usage events. A surface sits in exactly one feature.
+areas:
+- id: home
+  title: Home
+- id: catalog
+  title: Catalog
+- id: health
+  title: Health
+- id: model
+  title: Model
+- id: sources
+  title: Sources
+- id: self-service
+  title: Self-service
+- id: insight
+  title: Queries and reports
+- id: ground
+  title: Ground and maps
+- id: access
+  title: Access and security
+- id: audit
+  title: Activity and load
+features:
+# Home
+- id: home
+  title: Home
+  area: home
+  status: released
+  surfaces:
+    api: ["GET /v1/mine", "GET /v1/mine/fill"]
+    pages: [Home]
+    events: [Page Viewed]
+- id: favorites
+  title: Favorites
+  area: home
+  status: released
+  surfaces:
+    api: ["GET /v1/mine/stars", "GET /v1/mine/stars/table", "PUT /v1/mine/stars/{blueprint}/{key}", "DELETE /v1/mine/stars/{blueprint}/{key}"]
+    pages: [Favorites]
+    events: [Entity Starred, Entity Unstarred]
+- id: pins
+  title: Pins
+  area: home
+  status: released
+  surfaces:
+    api: ["GET /v1/mine/pins", "PUT /v1/mine/pins", "PUT /v1/mine/pins/{kind}/{id}", "DELETE /v1/mine/pins/{kind}/{id}"]
+    events: [Action Pinned, Action Unpinned, Blueprint Pinned, Blueprint Unpinned]
+- id: welcome-tour
+  title: Welcome tour and release notes
+  area: home
+  status: preview
+  surfaces:
+    api: ["GET /v1/welcome", "GET /v1/access/welcome", "PUT /v1/access/welcome", "GET /v1/mine/preferences", "PUT /v1/mine/preferences/{name}"]
+    events: [Welcome Tour Started, Welcome Tour Finished, Welcome Tour Left, Welcome Tour Changed, Release Notes Viewed]
+# Catalog
+- id: catalog-grids
+  title: Catalog grids
+  area: catalog
+  status: released
+  surfaces:
+    api: ["GET /v1/grid/{blueprint}", "PUT /v1/grid/{blueprint}", "GET /v1/grid-standard", "PUT /v1/grid-standard", "PUT /v1/catalog/layout"]
+    pages: [Catalog]
+    events: [Grid Arranged, Column Standard Changed, Catalog Reordered, Catalog Group Folded, Catalog Blueprint Hidden]
+- id: search
+  title: Search
+  area: catalog
+  status: released
+  surfaces:
+    api: ["GET /v1/entities"]
+    pages: [Search]
+    tools: [search_entities]
+    commands: [orrery search]
+- id: entity-pages
+  title: Entity pages and relations
+  area: catalog
+  status: released
+  surfaces:
+    api: ["GET /v1/entities/{blueprint}/{key}", "GET /v1/entities/{blueprint}/{key}/related"]
+    pages: [Entity]
+    tools: [get_entity, traverse]
+    commands: [orrery get]
+- id: hand-edits
+  title: Editing entities by hand
+  area: catalog
+  status: released
+  surfaces:
+    api: ["POST /v1/entities", "PATCH /v1/entities/{blueprint}/{key}", "DELETE /v1/entities/{blueprint}/{key}", "POST /v1/entities/bulk", "PUT /v1/entities/{blueprint}/{key}/hidden", "GET /v1/export"]
+    events: [Entity Created, Entity Updated, Entity Deleted, Entity Restored, Entity Hidden, Override Cleared]
+- id: icons-photos
+  title: Icons and photos
+  area: catalog
+  status: released
+  surfaces:
+    api: ["GET /v1/icons", "GET /v1/icons/{name}", "PUT /v1/icons/{name}", "DELETE /v1/icons/{name}"]
+    events: [Icon Changed, Icon Removed, Photo Changed, Photo Removed, Picture Picked]
+# Health
+- id: estate-status
+  title: Estate status and the wall
+  area: health
+  status: released
+  surfaces:
+    api: ["GET /v1/wall", "GET /v1/summary"]
+    pages: [Wall]
+    tools: [estate_summary, get_status]
+- id: scorecards
+  title: Scorecards
+  area: health
+  status: released
+  surfaces:
+    api: ["GET /v1/scorecards", "PUT /v1/scorecards/{id}", "PATCH /v1/scorecards/{id}", "DELETE /v1/scorecards/{id}", "GET /v1/scorecards/{id}/results", "GET /v1/scorecards/{id}/trend"]
+    pages: [Scorecards]
+    tools: [get_scorecard]
+    events: [Scorecard Changed]
+- id: health-checks
+  title: Health checks
+  area: health
+  status: released
+  surfaces:
+    api: ["GET /v1/checks", "GET /v1/ingest/runner/checks", "POST /v1/ingest/runner/results"]
+    jobs: [checks]
+- id: alerts
+  title: Alerts
+  area: health
+  status: released
+  surfaces:
+    api: ["GET /v1/alerts", "POST /v1/ingest/alerts/alertmanager", "PUT /v1/alert-rules/{id}", "PATCH /v1/alert-rules/{id}", "DELETE /v1/alert-rules/{id}"]
+    events: [Alert Rule Changed]
+- id: findings
+  title: Findings
+  area: health
+  status: released
+  surfaces:
+    api: ["GET /v1/findings"]
+    tools: [list_findings]
+# Model
+- id: blueprints
+  title: Blueprints
+  area: model
+  status: released
+  surfaces:
+    api: ["GET /v1/blueprints", "GET /v1/blueprints/{id}", "PUT /v1/blueprints/{id}", "PATCH /v1/blueprints/{id}", "DELETE /v1/blueprints/{id}", "POST /v1/blueprints/{id}/rename", "DELETE /v1/blueprints/{id}/formerly/{name}", "GET /v1/model/layout", "PUT /v1/model/layout", "POST /v1/model/layout/place"]
+    pages: [Model]
+    tools: [describe_model, get_model_definition, edit_model, delete_from_model, rename_blueprint]
+    events: [Blueprint Changed, Model Arranged, Canvas Arranged]
+- id: relations
+  title: Relation rules and conventions
+  area: model
+  status: released
+  surfaces:
+    api: ["GET /v1/rules", "PUT /v1/rules/{id}", "PATCH /v1/rules/{id}", "DELETE /v1/rules/{id}", "GET /v1/conventions", "PUT /v1/conventions"]
+    jobs: [link journal]
+    events: [Relation Rule Changed, Relation Conventions Changed]
+- id: computed-fields
+  title: Computed fields
+  area: model
+  status: released
+  surfaces:
+    jobs: [derive, derive clock]
+- id: model-import
+  title: Model import, export, and templates
+  area: model
+  status: released
+  surfaces:
+    api: ["GET /v1/model/templates", "GET /v1/model/export", "POST /v1/model/import"]
+    events: [Model Imported]
+- id: modelling-guide
+  title: Modelling guide
+  area: model
+  status: released
+  surfaces:
+    api: ["GET /v1/guide"]
+    tools: [modelling_guide]
+# Sources
+- id: sources
+  title: Sources, tokens, and secrets
+  area: sources
+  status: released
+  surfaces:
+    api: ["GET /v1/sources", "GET /v1/sources/{id}", "PUT /v1/sources/{id}", "DELETE /v1/sources/{id}"]
+    pages: [Sources]
+    events: [Source Changed, Secret Changed, Token Issued, Token Revoked, Token Rotated]
+- id: push
+  title: Pushing entities
+  area: sources
+  status: released
+  surfaces:
+    api: ["PUT /v1/ingest/blueprints", "POST /v1/ingest/runs", "PUT /v1/ingest/runs/{id}/entities", "POST /v1/ingest/runs/{id}/commit", "POST /v1/ingest/runs/{id}/fail", "PUT /v1/ingest/entities/{blueprint}/{key}", "PATCH /v1/ingest/entities/{blueprint}/{key}", "DELETE /v1/ingest/entities/{blueprint}/{key}", "POST /v1/ingest/heartbeat"]
+    commands: [orrery push, orrery put, orrery patch, orrery delete, orrery heartbeat]
+    jobs: [lifecycle]
+- id: git-sources
+  title: Git sources
+  area: sources
+  status: released
+  surfaces:
+    api: ["POST /v1/ingest/sources/{id}/refresh"]
+    commands: [orrery refresh-git]
+    jobs: [git]
+    events: [Source Refreshed]
+- id: source-ownership
+  title: Handing entities between sources
+  area: sources
+  status: released
+  surfaces:
+    api: ["POST /v1/sources/{id}/hand-over", "POST /v1/sources/{id}/adopt", "POST /v1/blueprints/{id}/hand-over"]
+- id: kubernetes-pusher
+  title: Kubernetes pusher
+  area: sources
+  status: released
+  surfaces:
+    commands: [pusher-k8s]
+- id: entra-pusher
+  title: Entra pusher
+  area: sources
+  status: released
+  surfaces:
+    commands: [pusher-entra]
+# Self-service
+- id: action-definitions
+  title: Defining actions
+  area: self-service
+  status: released
+  surfaces:
+    api: ["PUT /v1/actions/{id}", "DELETE /v1/actions/{id}", "GET /v1/actions/layout", "PUT /v1/actions/layout"]
+    events: [Action Changed, Actions Arranged]
+- id: action-runs
+  title: Running actions
+  area: self-service
+  status: released
+  surfaces:
+    api: ["GET /v1/actions", "GET /v1/actions/{id}", "GET /v1/actions/{id}/targets", "POST /v1/actions/{id}/run", "GET /v1/action-runs", "GET /v1/action-runs/{id}", "GET /v1/action-runs/{id}/outputs/{name}", "POST /v1/action-runs/{id}/withdraw"]
+    pages: [Self-service, Action Run]
+    tools: [list_actions, run_action, get_action_run]
+    commands: [orrery actions, orrery action, orrery run, orrery watch, orrery runs]
+    jobs: [action watch, action retries, action turns, action retention]
+    events: [Action Form Opened, Action Run Requested, Action Run Cancelled, Action Run Finished, Action Run Wrote Back]
+- id: approvals
+  title: Approvals
+  area: self-service
+  status: released
+  surfaces:
+    api: ["POST /v1/action-runs/{id}/approve", "POST /v1/action-runs/{id}/decline", "POST /v1/action-runs/{id}/return", "GET /v1/mine/approvals", "GET /v1/access/approvals", "PUT /v1/access/approvals"]
+    jobs: [approval records]
+    events: [Action Run Approved, Action Run Declined, Action Run Returned, Action Run Approval Given]
+- id: batches
+  title: Batches
+  area: self-service
+  status: released
+  surfaces:
+    api: ["POST /v1/actions/{id}/batch/preview", "POST /v1/actions/{id}/batch", "GET /v1/action-batches", "GET /v1/action-batches/{id}", "POST /v1/action-batches/{id}/approve", "POST /v1/action-batches/{id}/stop", "POST /v1/action-batches/{id}/again"]
+    pages: [Action Batch]
+    events: [Action Batch Asked, Action Batch Stopped]
+- id: change-sets
+  title: Change sets
+  area: self-service
+  status: released
+  surfaces:
+    api: ["GET /v1/change-sets", "POST /v1/change-sets", "GET /v1/change-sets/{id}", "POST /v1/change-sets/{id}/approve", "POST /v1/change-sets/{id}/reject", "POST /v1/change-sets/{id}/withdraw", "POST /v1/change-sets/{id}/retry"]
+    pages: [Change Set]
+    tools: [propose_changes]
+    events: [Change Set Requested, Change Set Approved, Change Set Rejected, Change Set Withdrawn]
+- id: schedules
+  title: Schedules
+  area: self-service
+  status: released
+  surfaces:
+    api: ["GET /v1/schedules", "POST /v1/schedules", "GET /v1/schedules/**", "PUT /v1/schedules/{id}", "DELETE /v1/schedules/{id}", "POST /v1/schedules/{id}/**"]
+    pages: [Schedules]
+    jobs: [action schedules, schedule records]
+    events: [Schedule Requested, Schedule Approved, Schedule Declined, Schedule Changed, Schedule Paused, Schedule Removed]
+- id: action-insights
+  title: Action insights
+  area: self-service
+  status: released
+  surfaces:
+    api: ["GET /v1/action-insights"]
+    pages: [Action Insights]
+- id: tools
+  title: Tools
+  area: self-service
+  status: released
+  surfaces:
+    api: ["GET /v1/tools", "POST /v1/tools/{id}/call"]
+    tools: [list_tools, call_tool]
+    commands: [telemetry-query logs, telemetry-query metrics]
+- id: runners
+  title: Runners and job starters
+  area: self-service
+  status: released
+  surfaces:
+    api: ["GET /v1/ingest/runner/jobs", "POST /v1/ingest/runner/jobs/{id}/report", "GET /v1/ingest/starter/jobs", "POST /v1/ingest/starter/runs", "POST /v1/action-runs/{id}/report"]
+    commands: [runner, job-starter, orrery report]
+- id: run-notices
+  title: Run notices
+  area: self-service
+  status: released
+  surfaces:
+    jobs: [notices]
+- id: azure-actions
+  title: Azure actions
+  area: self-service
+  status: released
+  surfaces:
+    commands: [azure-restart, azure-job-start]
+- id: kubernetes-actions
+  title: Kubernetes actions
+  area: self-service
+  status: released
+  surfaces:
+    commands: [kube-action restart, kube-action set-setting, kube-action rotate-key, kube-action sync-app, kube-action run-cronjob]
+- id: entra-access-actions
+  title: Entra access actions
+  area: self-service
+  status: released
+  surfaces:
+    commands: [entra-grant assign, entra-grant add-to-group, entra-grant unassign, entra-grant remove-from-group, entra-grant review]
+# Queries and reports
+- id: queries
+  title: Queries
+  area: insight
+  status: released
+  surfaces:
+    api: ["POST /v1/query", "POST /v1/query/export", "GET /v1/queries", "POST /v1/queries", "GET /v1/queries/**", "PUT /v1/queries/{id}", "DELETE /v1/queries/{id}"]
+    pages: [Query]
+    tools: [run_query]
+    commands: [orrery queries, orrery query]
+- id: reports
+  title: Reports
+  area: insight
+  status: released
+  surfaces:
+    api: ["GET /v1/reports", "POST /v1/reports/check", "GET /v1/reports/{key}", "GET /v1/reports/{key}/**"]
+    pages: [Reports, Report]
+    tools: [get_report, check_report_layout]
+    events: [Report Created, Report Changed, Report Removed, Report Published]
+- id: datasets
+  title: Datasets
+  area: insight
+  status: released
+  surfaces:
+    api: ["GET /v1/datasets", "POST /v1/datasets/{id}/refresh"]
+    tools: [list_datasets]
+    commands: [annals-read gate-families, annals-read gate-drafts, vantage-read runs-weekly, vantage-read shipped-weekly, vantage-read waits-weekly]
+# Ground and maps
+- id: ground
+  title: Ground
+  area: ground
+  status: preview
+  surfaces:
+    api: ["GET /v1/ground", "GET /v1/ground/{blueprint}", "GET /v1/ground/{blueprint}/{key}"]
+    pages: [Ground]
+    tools: [get_ground]
+- id: maps
+  title: Maps and walks
+  area: ground
+  status: preview
+  surfaces:
+    api: ["GET /v1/map", "GET /v1/map/{blueprint}/{key}", "GET /v1/mine/walk/{blueprint}/{key}", "POST /v1/mine/walk/{blueprint}/{key}", "DELETE /v1/mine/walk/{blueprint}/{key}/{id}"]
+    pages: [Map]
+    tools: [get_map]
+    events: [Walk Step Added, Walk Step Removed]
+# Access and security
+- id: sign-in
+  title: Signing in
+  area: access
+  status: released
+  surfaces:
+    api: ["GET /v1/sign-in", "GET /v1/whoami"]
+    tools: [who_am_i]
+    commands: [orrery login, orrery logout, orrery whoami, orrery version, orrery help]
+- id: people-roles
+  title: People and roles
+  area: access
+  status: released
+  surfaces:
+    api: ["GET /v1/roles", "PUT /v1/roles/{id}", "DELETE /v1/roles/{id}", "GET /v1/users", "PUT /v1/users/{email}/roles"]
+    pages: [Access]
+    events: [Person Enrolled, Person Changed, Person Removed, Role Changed]
+- id: previews
+  title: Previews
+  area: access
+  status: released
+  surfaces:
+    api: ["GET /v1/access/previews", "PUT /v1/access/previews"]
+    events: [Preview Changed]
+- id: agents
+  title: Agents acting for you
+  area: access
+  status: released
+  surfaces:
+    api: ["GET /v1/me/agents", "DELETE /v1/me/agents/{id}"]
+    events: [Agent Connected, Agent Disconnected, Agent Tool Called]
+- id: access-rules
+  title: Access rules
+  area: access
+  status: released
+  surfaces:
+    api: ["GET /v1/posture/policy", "POST /v1/posture/policy", "POST /v1/posture/change", "PUT /v1/access/hub-blueprints/{id}", "POST /v1/access/lets-in"]
+    events: [Access Rule Changed]
+- id: security-review
+  title: Security posture and review
+  area: access
+  status: released
+  surfaces:
+    api: ["GET /v1/posture", "GET /v1/posture/reach", "GET /v1/posture/edits", "GET /v1/posture/who", "POST /v1/posture/review"]
+    pages: [Security]
+    events: [Access Reviewed, View As Started]
+# Activity and load
+- id: activity-log
+  title: Activity log
+  area: audit
+  status: released
+  surfaces:
+    api: ["GET /v1/changes"]
+    pages: [Activity]
+    tools: [get_changes]
+    jobs: [annals]
+- id: change-watch
+  title: Change watch
+  area: audit
+  status: released
+  surfaces:
+    api: ["POST /v1/ingest/writes", "POST /v1/ingest/change-events"]
+    commands: [log-reader]
+    jobs: [change events]
+- id: load-budgets
+  title: Load and budgets
+  area: audit
+  status: released
+  surfaces:
+    api: ["GET /v1/load", "GET /v1/budgets", "PUT /v1/budgets"]
+    pages: [Load]
+    tools: [get_load, get_budgets, set_budgets]
+    events: [Budgets Changed]
