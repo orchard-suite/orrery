@@ -366,7 +366,7 @@ features:
   surfaces:
     api: ["POST /v1/query", "POST /v1/query/export", "GET /v1/queries", "POST /v1/queries", "GET /v1/queries/**", "PUT /v1/queries/{id}", "DELETE /v1/queries/{id}"]
     pages: [Query]
-    tools: [run_query]
+    tools: [run_query, open_link]
     commands: [orrery queries, orrery query]
 - id: reports
   title: Reports

@@ -8,7 +8,7 @@
 import { ArrowLeft, ChevronRight, Ellipsis, History } from 'lucide-react'
 import { useState } from 'react'
 import { useBlueprintName } from '../api.ts'
-import { parseRoute } from '../router.ts'
+import { parseRoute } from '../../shared/routes.ts'
 import { PAGE_ICON, stepName } from '../title.ts'
 import { cameFrom, folded, go, listed, upFrom, useTrail, type Step, type Trail } from '../trail.ts'
 import { MenuItem, Popover } from './Popover.tsx'

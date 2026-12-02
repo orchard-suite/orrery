@@ -41,6 +41,7 @@ import { dayOf } from '../shared/day.ts'
 import type { Preferences } from './preferences.ts'
 import { ReportError, type Reports } from './reports.ts'
 import { headlineOf } from '../shared/report.ts'
+import { href, parseRoute, type Route } from '../shared/routes.ts'
 import { recordAgentAnswer, recordAgentCall, recordRefusal } from './metrics.ts'
 import { CARD_VALUE_CHARS, PAGE, PAGE_MAX, SHOWN_LINKS, WALK_NODES, SHOWN_VALUE_CHARS, bounded, card, firstSentence, incomingGroups, outgoingGroups, wordsFilter } from './cards.ts'
 
@@ -51,6 +52,9 @@ function writesOf(logs: WriteLog[]): string | { log: string; kind: string; lastR
 
 /** The most datasets one answer lists. */
 const DATASETS_SHOWN = 50
+
+/** The most saved queries a link to the query page lists. */
+const QUERIES_SHOWN = 50
 
 interface McpDeps {
   datasets: Datasets
@@ -69,6 +73,8 @@ interface McpDeps {
   load: (hours: number) => Promise<LoadResponse>
   /** The budgets the hub holds, and the one way they are set. */
   budgets: { get: () => BudgetSet; set: (given: unknown) => Promise<BudgetSet> }
+  /** Where people open the hub in a browser: a link an agent is given is to a page there. */
+  publicUrl: string
   grounds: Grounds
   maps: Maps
   previews: Previews
@@ -103,6 +109,7 @@ An answer of none is not yet an answer: when a search or a query matches nothing
 5. Count, find the newest, the oldest, or the most, and group with run_query: it answers in one small table. Never page through everything to work an answer out yourself.
 Health: get_status and list_findings count first; name a blueprint or a kind to list them.
 Reports: a report is a kind of thing like any other (Report, with its editions as Report edition). get_report reads one: its newest edition, one by number, or two side by side. A report is made, changed, previewed, and published by running its actions (list_actions on the report); check_report_layout reads a layout and names every problem before you run an edit. A block shows a saved query as the query shapes it, so change a number or a chart by changing its query.
+Links: a person may give you a link to a page of this hub, such as a saved query, a thing, a run, or a report. Read it with open_link, which answers what that page shows them. Never fetch the link: the page needs a browser's sign-in, and open_link reads it as the person you answer for.
 Datasets: list_datasets names the tables published from outside the catalog. Read one with run_query, as the source "$data:<id>", like a blueprint: its columns are its fields.
 Change the model only when the person asks: read the part with get_model_definition, then change it on the hub with edit_model, delete_from_model, or rename_blueprint. A model change goes to the hub, never into a file.`
 
@@ -142,7 +149,8 @@ function goesOn(action: Pick<Action, 'backend'>, awaiting: boolean): string {
   return `You do not need to wait or stay connected: ${awaiting ? 'once approved it starts by itself' : 'it goes on by itself'}${action.backend.type === 'job' ? ', as a job of its own' : ''}. Read its state, steps, log, outputs, and link at any time with get_action_run.`
 }
 
-export const AGENT_TOOLS = ['who_am_i', 'modelling_guide', 'describe_model', 'estate_summary', 'search_entities', 'run_query', 'get_entity', 'traverse', 'get_status', 'get_changes', 'get_scorecard', 'list_findings', 'list_actions', 'run_action', 'propose_changes', 'get_action_run', 'list_tools', 'call_tool', 'get_load', 'get_budgets', 'set_budgets', 'get_ground', 'get_map', 'get_model_definition', 'edit_model', 'delete_from_model', 'rename_blueprint', 'get_report', 'check_report_layout', 'list_datasets'] as const
+export const AGENT_TOOLS = ['who_am_i', 'modelling_guide', 'describe_model', 'estate_summary', 'search_entities', 'run_query', 'get_entity', 'traverse', 'get_status', 'get_changes', 'get_scorecard', 'list_findings', 'list_actions', 'run_action', 'propose_changes', 'get_action_run', 'list_tools', 'call_tool', 'get_load', 'get_budgets', 'set_budgets', 'get_ground', 'get_map', 'get_model_definition', 'edit_model', 'delete_from_model', 'rename_blueprint', 'get_report', 'check_report_layout', 'list_datasets', 'open_link'] as const
+type AgentTool = (typeof AGENT_TOOLS)[number]
 
 export function createMcpHandler(deps: McpDeps): (c: Context<AppEnv>) => Promise<Response> {
   return async (c) => {
@@ -440,34 +448,36 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
     },
   )
 
+  const getEntity = async ({ id, provenance }: { id: string; provenance: boolean }) => {
+    const ref = parseEntityId(id)
+    if (!ref) return text({ error: `id must be blueprint:key. ${FIND_FIRST}` })
+    const read = await reader.get(ref, { most: SHOWN_LINKS })
+    const e = read && view.detail(read)
+    if (!e) return text({ error: `no entity ${id}` })
+    return text({
+      id: e.id,
+      title: e.title,
+      state: e.state,
+      status: e.status.level,
+      ...(e.status.reasons.length ? { reasons: e.status.reasons } : {}),
+      fields: Object.fromEntries(Object.entries(e.fields).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => [k, bounded(v, SHOWN_VALUE_CHARS)])),
+      owner: e.owner,
+      lastSeenAt: e.lastSeenAt,
+      outgoing: outgoingGroups(e, e.outgoing),
+      incoming: incomingGroups(e, e.incoming, e.incomingCount ?? {}),
+      changes: e.changes.slice(0, 10).map((ch) => ({ at: ch.at, kind: ch.kind, source: ch.source, detail: ch.detail })),
+      writes: writesOf(sources.logsFor(e.blueprint)),
+      ...(provenance ? { provenance: e.provenance } : {}),
+    })
+  }
+
   server.registerTool(
     'get_entity',
     {
       description: `One entity by id (blueprint:key): its values (a long one is cut and says how long), status, its last ten changes, and every way it is linked, out and in, each as a relation, the blueprint at the other end, how many, and the first ${SHOWN_LINKS}. A group that holds more names, as more, the search_entities call that pages through the rest. provenance adds where each value came from.`,
       inputSchema: { id: z.string().default('').describe('blueprint:key, as search_entities answers it. Never ask the person for it'), provenance: z.boolean().default(false) },
     },
-    async ({ id, provenance }) => {
-      const ref = parseEntityId(id)
-      if (!ref) return text({ error: `id must be blueprint:key. ${FIND_FIRST}` })
-      const read = await reader.get(ref, { most: SHOWN_LINKS })
-      const e = read && view.detail(read)
-      if (!e) return text({ error: `no entity ${id}` })
-      return text({
-        id: e.id,
-        title: e.title,
-        state: e.state,
-        status: e.status.level,
-        ...(e.status.reasons.length ? { reasons: e.status.reasons } : {}),
-        fields: Object.fromEntries(Object.entries(e.fields).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => [k, bounded(v, SHOWN_VALUE_CHARS)])),
-        owner: e.owner,
-        lastSeenAt: e.lastSeenAt,
-        outgoing: outgoingGroups(e, e.outgoing),
-        incoming: incomingGroups(e, e.incoming, e.incomingCount ?? {}),
-        changes: e.changes.slice(0, 10).map((ch) => ({ at: ch.at, kind: ch.kind, source: ch.source, detail: ch.detail })),
-        writes: writesOf(sources.logsFor(e.blueprint)),
-        ...(provenance ? { provenance: e.provenance } : {}),
-      })
-    },
+    (args) => getEntity(args),
   )
 
   server.registerTool(
@@ -579,21 +589,23 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
     },
   )
 
+  const getScorecard = async ({ id, failingOnly, limit, offset }: { id?: string; failingOnly: boolean; limit: number; offset: number }) => {
+    const readable = (scId: string) => {
+      const sc = scorecards.get(scId)
+      return !!sc && partsOf(sc).every((part) => view.seesBlueprint(part.blueprint) && partFilters(part).every((f) => !view.refusedFilter(part.blueprint, f)))
+    }
+    if (id && !readable(id)) return text({ error: `no scorecard ${id}` })
+    if (!id) return text(scorecards.list().filter((s) => readable(s.id)).map((s) => ({ id: s.id, title: s.title, description: s.description, levels: s.levels.map((l) => l.name), blueprints: partsOf(s).map((p) => ({ blueprint: p.blueprint, ...(p.where ? { where: p.where } : {}), rules: p.levels.flatMap((l) => l.rules.map((r) => ({ id: r.id, title: r.title, level: l.name }))) })) })))
+    const r = await scorecards.results(id, view.all ? undefined : (ref) => view.seesEntity(ref))
+    // Each blueprint has its own top: the highest level with a rule for it.
+    const rows = failingOnly ? r.rows.filter((x) => x.level < topOf(partFor(r.scorecard, x.entity.blueprint)!)) : r.rows
+    return text({ scorecard: r.scorecard.id, levels: ['none', ...r.scorecard.levels.map((l) => l.name)], counts: r.counts, outOfScope: r.outOfScope, total: rows.length, ...(offset + limit < rows.length ? { more: { tool: 'get_scorecard', args: { id, failingOnly, limit, offset: offset + limit } } } : {}), entities: rows.slice(offset, offset + limit).map((x) => ({ id: `${x.entity.blueprint}:${x.entity.key}`, title: x.title, level: x.levelName, failing: Object.entries(x.rules).filter(([, ok]) => ok === false).map(([k]) => k), noData: Object.entries(x.rules).filter(([, ok]) => ok === null).map(([k]) => k) })) })
+  }
+
   server.registerTool(
     'get_scorecard',
     { description: `Scorecard results: how many entities reached each level, and the entities in the scorecard's scope with the level each reached, the rules it fails, and the rules its judge had no data on, a page of ${PAGE} at a time (page with offset); outOfScope counts those it does not score. Omit id to list scorecards.`, inputSchema: { id: z.string().optional(), failingOnly: z.boolean().default(false), limit: z.number().int().min(1).max(PAGE_MAX).default(PAGE), offset: z.number().int().min(0).default(0) } },
-    async ({ id, failingOnly, limit, offset }) => {
-      const readable = (scId: string) => {
-        const sc = scorecards.get(scId)
-        return !!sc && partsOf(sc).every((part) => view.seesBlueprint(part.blueprint) && partFilters(part).every((f) => !view.refusedFilter(part.blueprint, f)))
-      }
-      if (id && !readable(id)) return text({ error: `no scorecard ${id}` })
-      if (!id) return text(scorecards.list().filter((s) => readable(s.id)).map((s) => ({ id: s.id, title: s.title, description: s.description, levels: s.levels.map((l) => l.name), blueprints: partsOf(s).map((p) => ({ blueprint: p.blueprint, ...(p.where ? { where: p.where } : {}), rules: p.levels.flatMap((l) => l.rules.map((r) => ({ id: r.id, title: r.title, level: l.name }))) })) })))
-      const r = await scorecards.results(id, view.all ? undefined : (ref) => view.seesEntity(ref))
-      // Each blueprint has its own top: the highest level with a rule for it.
-      const rows = failingOnly ? r.rows.filter((x) => x.level < topOf(partFor(r.scorecard, x.entity.blueprint)!)) : r.rows
-      return text({ scorecard: r.scorecard.id, levels: ['none', ...r.scorecard.levels.map((l) => l.name)], counts: r.counts, outOfScope: r.outOfScope, total: rows.length, ...(offset + limit < rows.length ? { more: { tool: 'get_scorecard', args: { id, failingOnly, limit, offset: offset + limit } } } : {}), entities: rows.slice(offset, offset + limit).map((x) => ({ id: `${x.entity.blueprint}:${x.entity.key}`, title: x.title, level: x.levelName, failing: Object.entries(x.rules).filter(([, ok]) => ok === false).map(([k]) => k), noData: Object.entries(x.rules).filter(([, ok]) => ok === null).map(([k]) => k) })) })
-    },
+    (args) => getScorecard(args),
   )
 
   server.registerTool(
@@ -679,13 +691,40 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
     },
   )
 
-  server.registerTool('get_action_run', { description: 'One action run: its state, what the backend reported, the steps it named, the outputs it ended with, its link, and the log, each line under its step. Read it at any time, however long after it was asked for: a run needs nobody connected to go on, and heardAt says when the hub last heard from one under way. Omit id to list the latest runs.', inputSchema: { id: z.string().optional(), action: z.string().optional(), limit: z.number().int().min(1).max(100).default(20) } }, async ({ id, action, limit }) => {
+  const getActionRun = async ({ id, action, limit }: { id?: string; action?: string; limit: number }) => {
     const visible = (r: { action: string }) => { const a = actions.get(r.action); return !a || view.seesAction(a) }
     if (!id) return text(view.runs((await actions.listRuns({ action, limit })).runs).filter(visible).map((r) => ({ id: r.id, action: r.action, entity: r.entity ? `${r.entity.blueprint}:${r.entity.key}` : undefined, state: r.state, by: r.by, createdAt: r.createdAt, finishedAt: r.finishedAt, summary: r.summary })))
     const found = await actions.getRun(id)
     const run = found && view.runs([found]).length && visible(found) ? found : null
     return text(run ? { ...run, outputs: shownOutputs(run.outputs), entity: run.entity ? `${run.entity.blueprint}:${run.entity.key}` : null } : { error: `no run ${id}` })
-  })
+  }
+
+  server.registerTool('get_action_run', { description: 'One action run: its state, what the backend reported, the steps it named, the outputs it ended with, its link, and the log, each line under its step. Read it at any time, however long after it was asked for: a run needs nobody connected to go on, and heardAt says when the hub last heard from one under way. Omit id to list the latest runs.', inputSchema: { id: z.string().optional(), action: z.string().optional(), limit: z.number().int().min(1).max(100).default(20) } }, (args) => getActionRun(args))
+
+  const getReport = async ({ report, edition, compare, layout }: { report?: string; edition?: number; compare?: number; layout?: boolean }) => {
+    if (!report) return text({ error: `report is the key of a report. ${FIND_FIRST}` })
+    const key = report.startsWith(`${REPORT_BLUEPRINT}:`) ? report.slice(REPORT_BLUEPRINT.length + 1) : report
+    try {
+      const page = await deps.reports.page(key, identity)
+      const lines = page.editions.slice(0, REPORT_EDITIONS_SHOWN)
+      const wanted = edition ?? page.editions[0]?.number
+      const read = wanted ? await deps.reports.edition(key, wanted, identity) : null
+      const other = compare ? await deps.reports.edition(key, compare, identity) : null
+      const r = page.report
+      const homes = Object.entries(r.relations).flatMap(([name, refs]) => (name.startsWith('home_') ? refs.map((ref) => `${ref.blueprint}:${ref.key}`) : []))
+      return text({
+        report: { id: r.id, title: r.title, owner: r.fields.owner ?? null, home: homes[0] ?? null, version: r.fields.version ?? null, dataSets: r.fields.data_sets ?? [], writer: r.fields.writer ?? null, recipients: r.fields.recipients ?? [], status: r.status, url: r.fields.url ?? null, canChange: page.canChange },
+        editions: lines,
+        ...(page.editions.length > lines.length ? { more: { editions: page.editions.length, how: 'get_report with edition: <number> reads any of them' } } : {}),
+        ...(read ? { edition: { number: read.content.number, publishedAt: read.content.publishedAt, blocks: read.content.blocks.map((b) => (b.kind === 'table' || b.kind === 'scorecard' ? { ...b, rows: b.rows.slice(0, REPORT_TABLE_ROWS), ...('tones' in b && b.tones ? { tones: b.tones.slice(0, REPORT_TABLE_ROWS) } : {}), ...(b.rows.length > REPORT_TABLE_ROWS ? { cut: `${REPORT_TABLE_ROWS} of ${b.rows.length} rows shown; the data link has every row kept` } : {}) } : b)), data: `/v1/reports/${encodeURIComponent(key)}/editions/${read.content.number}/data` } } : { edition: null }),
+        ...(read && other ? { compare: compared(read, other) } : {}),
+        ...(layout ? { layout: r.fields.layout ?? null, versions: page.versions } : {}),
+      })
+    } catch (error) {
+      if (error instanceof ReportError) return text({ error: error.message })
+      throw error
+    }
+  }
 
   server.registerTool(
     'get_report',
@@ -693,29 +732,88 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
       description: 'One report: what it is (owner, home, layout version, data sets, recipients), its editions newest first with what each said in a line and its headline numbers, and one edition read whole: its blocks, with each table cut to its first rows and a link to its data. Give edition for an older one, and compare for a second edition to read beside it: their headline numbers side by side, and how many rows each data set held. Give layout: true for the current layout and its versions.',
       inputSchema: { report: z.string().optional().describe('The report key, or orrery_report:key'), edition: z.number().int().min(1).optional(), compare: z.number().int().min(1).optional(), layout: z.boolean().optional() },
     },
-    async ({ report, edition, compare, layout }) => {
-      if (!report) return text({ error: `report is the key of a report. ${FIND_FIRST}` })
-      const key = report.startsWith(`${REPORT_BLUEPRINT}:`) ? report.slice(REPORT_BLUEPRINT.length + 1) : report
+    (args) => getReport(args),
+  )
+
+  /** What a link to a page of the hub is read with, where another tool reads that page: the tool and its arguments. */
+  const readWith = (route: Route): { tool: AgentTool; args: Record<string, unknown> } | null => {
+    switch (route.page) {
+      case 'now':
+        return { tool: 'estate_summary', args: {} }
+      case 'wall':
+        return { tool: 'get_status', args: {} }
+      case 'inventory':
+        return route.blueprint ? { tool: 'search_entities', args: { blueprint: route.blueprint } } : { tool: 'describe_model', args: {} }
+      case 'model':
+        return { tool: 'describe_model', args: route.id ? { blueprint: route.id } : {} }
+      case 'activity':
+        return { tool: 'get_changes', args: {} }
+      case 'load':
+        return { tool: 'get_load', args: {} }
+      case 'actions':
+        return { tool: 'list_actions', args: route.id ? { action: route.id } : {} }
+      case 'reports':
+        return { tool: 'search_entities', args: { blueprint: REPORT_BLUEPRINT } }
+      case 'favorites':
+        return { tool: 'search_entities', args: { starred: true } }
+      // The ground and the map are a preview: a caller not in it has no tool to read them with.
+      case 'ground':
+        if (!deps.previews.open('garden', identity)) return null
+        return { tool: 'get_ground', args: { ...(route.blueprint ? { blueprint: route.blueprint } : {}), ...(route.key ? { key: route.key } : {}) } }
+      case 'map':
+        if (!deps.previews.open('garden', identity)) return null
+        return { tool: 'get_map', args: route.blueprint ? { blueprint: route.blueprint, key: route.key } : {} }
+      default:
+        return null
+    }
+  }
+
+  server.registerTool(
+    'open_link',
+    {
+      description: 'What a link to a page of this hub shows, read as the person you answer for: give it the link a person gave you, whole. A saved query answers its rows as its page shapes them, with its title; a thing, a run, a report, or a scorecard answers as get_entity, get_action_run, get_report, or get_scorecard would. A page another tool reads, such as a blueprint\'s list, names that tool and its arguments as read: call it. Never fetch a link to this hub yourself: its pages need a browser\'s sign-in.',
+      inputSchema: {
+        url: z.string().default('').describe('The link, as the person gave it: https://<hub>/query/<id>, or just its path'),
+        limit: z.number().int().min(1).max(2000).default(200).describe('For a saved query: the most rows to answer with'),
+      },
+    },
+    async ({ url, limit }) => {
+      const hub = new URL(deps.publicUrl)
+      let link: URL
       try {
-        const page = await deps.reports.page(key, identity)
-        const lines = page.editions.slice(0, REPORT_EDITIONS_SHOWN)
-        const wanted = edition ?? page.editions[0]?.number
-        const read = wanted ? await deps.reports.edition(key, wanted, identity) : null
-        const other = compare ? await deps.reports.edition(key, compare, identity) : null
-        const r = page.report
-        const homes = Object.entries(r.relations).flatMap(([name, refs]) => (name.startsWith('home_') ? refs.map((ref) => `${ref.blueprint}:${ref.key}`) : []))
-        return text({
-          report: { id: r.id, title: r.title, owner: r.fields.owner ?? null, home: homes[0] ?? null, version: r.fields.version ?? null, dataSets: r.fields.data_sets ?? [], writer: r.fields.writer ?? null, recipients: r.fields.recipients ?? [], status: r.status, url: r.fields.url ?? null, canChange: page.canChange },
-          editions: lines,
-          ...(page.editions.length > lines.length ? { more: { editions: page.editions.length, how: 'get_report with edition: <number> reads any of them' } } : {}),
-          ...(read ? { edition: { number: read.content.number, publishedAt: read.content.publishedAt, blocks: read.content.blocks.map((b) => (b.kind === 'table' || b.kind === 'scorecard' ? { ...b, rows: b.rows.slice(0, REPORT_TABLE_ROWS), ...('tones' in b && b.tones ? { tones: b.tones.slice(0, REPORT_TABLE_ROWS) } : {}), ...(b.rows.length > REPORT_TABLE_ROWS ? { cut: `${REPORT_TABLE_ROWS} of ${b.rows.length} rows shown; the data link has every row kept` } : {}) } : b)), data: `/v1/reports/${encodeURIComponent(key)}/editions/${read.content.number}/data` } } : { edition: null }),
-          ...(read && other ? { compare: compared(read, other) } : {}),
-          ...(layout ? { layout: r.fields.layout ?? null, versions: page.versions } : {}),
-        })
-      } catch (error) {
-        if (error instanceof ReportError) return text({ error: error.message })
-        throw error
+        link = new URL(url.trim(), hub)
+      } catch {
+        return text({ error: `"${url}" is not a link. Give the link the person gave you, whole.` })
       }
+      if (!url.trim() || link.host !== hub.host) return text({ error: `Not a link to this hub: its links start with ${hub.origin}/. Give the link the person gave you, whole.` })
+      const route = parseRoute(link)
+      const page = { page: route.page, url: `${hub.origin}${href(route)}` }
+      switch (route.page) {
+        case 'query': {
+          if (!route.id) {
+            const saved = await deps.queries.list(identity)
+            return text({ ...page, total: saved.length, queries: saved.slice(0, QUERIES_SHOWN).map((q) => ({ id: q.id, title: q.title, ...(q.description ? { description: firstSentence(q.description) } : {}), link: `${hub.origin}${href({ page: 'query', id: q.id })}` })) })
+          }
+          try {
+            const saved = await deps.queries.get(route.id, identity)
+            const result = await deps.queries.run(deps.queries.sources(saved.spec, view), saved.spec.columns, view, identity)
+            return text({ ...page, query: { id: saved.id, title: saved.title, ...(saved.description ? { description: saved.description } : {}) }, ...deps.queries.shown(result, saved.spec.view, limit) })
+          } catch (error) {
+            if (error instanceof QueryError) return text({ ...page, error: error.message })
+            throw error
+          }
+        }
+        case 'entity':
+          return getEntity({ id: entityId({ blueprint: route.blueprint, key: route.key }), provenance: false })
+        case 'action-run':
+          return getActionRun({ id: route.id, limit: 20 })
+        case 'report':
+          return getReport({ report: route.key, ...(route.edition ? { edition: route.edition } : {}), ...(route.compare ? { compare: route.compare } : {}) })
+        case 'scorecards':
+          return getScorecard({ ...(route.id ? { id: route.id } : {}), failingOnly: false, limit: PAGE, offset: 0 })
+      }
+      const read = readWith(route)
+      return text(read ? { ...page, read } : { ...page, error: 'No tool reads this page for an agent. Tell the person to open the link in their browser, and say what they asked for that you could not read.' })
     },
   )
 

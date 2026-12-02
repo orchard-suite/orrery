@@ -10,7 +10,7 @@
 
 import { onCLS, onINP, onLCP, type Metric } from 'web-vitals'
 import { PAGE_VIEWED, TELEMETRY_LIMITS, type BrowserEvent, type BrowserMeasure, type BrowserSignal, type TelemetryBatch } from '../shared/usage.ts'
-import type { Route } from './router.ts'
+import type { Route } from '../shared/routes.ts'
 
 const ENDPOINT = '/v1/telemetry'
 const EVERY_MS = 10_000

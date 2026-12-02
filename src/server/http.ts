@@ -2741,7 +2741,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
 
   // MCP ----------------------------------------------------------------------------
 
-  const mcp = createMcpHandler({ model: modelEdits, queries, datasets, blueprints, reader, findings, sources, db, scorecards, actions, changeSets, visibility, reports, version: deps.version, summary: async (view) => summary(reader, blueprints, sources, findings, alerts, view, await counts()), load: loadOver, budgets: { get: () => deps.budgets.get(), set: setBudgets }, grounds, maps, previews: deps.previews, preferences: deps.preferences })
+  const mcp = createMcpHandler({ model: modelEdits, queries, datasets, blueprints, reader, findings, sources, db, scorecards, actions, changeSets, visibility, reports, version: deps.version, summary: async (view) => summary(reader, blueprints, sources, findings, alerts, view, await counts()), load: loadOver, budgets: { get: () => deps.budgets.get(), set: setBudgets }, publicUrl: config.PUBLIC_URL, grounds, maps, previews: deps.previews, preferences: deps.preferences })
   app.all('/mcp', (c) => mcp(c))
 
   // The machine surface has no web app: a token cannot sign a person in. A
