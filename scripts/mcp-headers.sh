@@ -5,7 +5,8 @@
 # asks Claude Code whether personal_key is set, and when it is prints nothing.
 # Otherwise the key is looked up by hub in a file of lines
 # "<hub ingest URL> <command that prints a token>" (~/.config/orrery/tokens,
-# or ORRERY_TOKENS_FILE), the sign-in the Orrery command line keeps.
+# or ORRERY_TOKENS_FILE), the sign-in the Orrery command line keeps. With
+# neither, it adds nothing: the hub's refusal says where to make a key.
 set -e
 hub="${CLAUDE_CODE_MCP_SERVER_URL%/mcp}"
 
@@ -29,7 +30,7 @@ if [ -f "$file" ]; then
   done < "$file"
 fi
 if [ -z "$command" ]; then
-  echo "orrery: no personal key; set it with /plugin configure" >&2
+  echo "orrery: no personal key for $hub; make one on the hub (the menu under your name, Your agents) and set it with /plugin" >&2
   echo '{}'
   exit 0
 fi

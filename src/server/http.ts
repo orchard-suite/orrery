@@ -368,13 +368,19 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
       return c.json({ resource: `${origin(c)}/mcp`, authorization_servers: [info.issuer.replace(/\/$/, '')], scopes_supported: [info.scope], bearer_methods_supported: ['header'] } satisfies ProtectedResourceInfo)
     })
   }
-  // An MCP client refused at /mcp is told where that is, so it can sign the person in and try again.
+  // An MCP client refused at /mcp is told where to sign the person in, when the hub takes that, and the person where to
+  // make a personal key: an agent's host shows the refusal's body to them, and a key works whether or not it can sign in.
+  const keyHelp = `Make a personal key at ${config.PUBLIC_URL}: open the menu under your name, then Your agents. Then give it to your agent: for the Orrery plugin in Claude Code, open /plugin and configure Orrery.`
   app.use('/mcp', async (c, next) => {
     await next()
-    const info = c.res.status === 401 ? signIn(c) : null
-    if (!info) return
-    c.res = new Response(c.res.body, c.res)
-    c.res.headers.set('www-authenticate', `Bearer resource_metadata="${origin(c)}${resourceMetadata}", scope="${info.scope}"`)
+    if (c.res.status !== 401 || c.env.surface !== 'machine') return
+    const refused: unknown = await c.res.clone().json().catch(() => null)
+    const headers = new Headers(c.res.headers)
+    const info = signIn(c)
+    if (info) headers.set('www-authenticate', `Bearer resource_metadata="${origin(c)}${resourceMetadata}", scope="${info.scope}"`)
+    headers.set('content-type', 'application/json')
+    headers.delete('content-length')
+    c.res = new Response(JSON.stringify({ ...(refused && typeof refused === 'object' ? refused : {}), help: keyHelp }), { status: 401, headers })
   })
 
   const auth = authenticate(config, sources, access, log, deps.idTokens, (token) => actions.runOfToken(token))

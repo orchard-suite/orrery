@@ -117,6 +117,14 @@ describe('acting as a person through another app', () => {
     const refused = await hub.app.request('https://hub.example.com/mcp', { method: 'POST' }, { surface: 'machine' })
     expect(refused.status).toBe(401)
     expect(refused.headers.get('www-authenticate')).toBe(`Bearer resource_metadata="https://hub.example.com/.well-known/oauth-protected-resource/mcp", scope="${AUDIENCE}/${SCOPE}"`)
+    expect((await refused.json()).help).toMatch(/^Make a personal key at http.*Your agents/)
+    for (const authorization of ['Bearer', 'Bearer orr_not_a_key']) {
+      const unknown = await hub.app.request('https://hub.example.com/mcp', { method: 'POST', headers: { authorization } }, { surface: 'machine' })
+      expect(unknown.status).toBe(401)
+      const said = await unknown.json()
+      expect(said.error).toMatch(/bearer token is required|Unknown token/)
+      expect(said.help).toContain('Your agents')
+    }
     const signedIn = await hub.app.request('https://hub.example.com/mcp', { method: 'POST', headers: { authorization: `Bearer ${await sign({ preferred_username: 'dev@example.com', roles: ['User'], scp: SCOPE })}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) }, { surface: 'machine' })
     expect(signedIn.status).toBe(200)
     expect(signedIn.headers.get('www-authenticate')).toBeNull()

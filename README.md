@@ -1088,8 +1088,17 @@ https://orrery-ingest.example.org  az keyvault secret show --subscription Ops --
 ```
 
 When neither gives a key, the hub answers 401 and the server fails to
-connect. Set the key, or run the file's command by hand to see the real
-error.
+connect. `/mcp` in Claude Code shows the hub's answer as its error detail,
+and the hub's `help` there names where to make a key: the hub's own address,
+the menu under your name, Your agents. Set the key with `/plugin`, or run
+the file's command by hand to see the real error.
+
+The plugin cannot use Claude Code's own sign-in. Claude Code turns it off for
+any server that names an `Authorization` header, and the personal key reaches
+the server only that way: neither the header script nor a server's `env`
+block is given the plugin's settings. Signing in straight against Entra ID
+fails anyway: MCP clients send the `resource` parameter (RFC 8707), which
+Entra's v2.0 endpoint refuses (AADSTS9010010).
 
 An estate with more than one hub, or with rules of its own for the catalog,
 writes them in `~/.toolkit/config/orrery.md` on the machines its agents work
