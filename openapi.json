@@ -911,6 +911,22 @@
         }
       }
     },
+    "/v1/alert-rules": {
+      "get": {
+        "summary": "Every alert rule on a blueprint the caller sees: {rules: [{id, blueprint, where, origin}]}",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "operationId": "getAlertRules",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/v1/access/hub-blueprints/{id}": {
       "put": {
         "summary": "Who sees one of the hub's own blueprints (orrery_): body {access: rule | null}; null keeps it to admins (admins only)",
@@ -1182,6 +1198,117 @@
         }
       }
     },
+    "/v1/entities/refs": {
+      "get": {
+        "summary": "Every row a filter matches, as references only, what a bulk change reaches when everything is ticked: {refs: [{blueprint, key}], owners, hidden, version}. owners are the sources that own them, hidden whether every one is hidden",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "blueprint",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "The JSON filter /v1/entities takes"
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "active,missing,deleted"
+          },
+          {
+            "name": "hidden",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "true counts the hidden rows in"
+          }
+        ],
+        "operationId": "getEntitiesRefs",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/entities/delete": {
+      "post": {
+        "summary": "Delete many entities people made here at once: body {entities: [{blueprint, key}]} or {query: {blueprint, filter?, states?, hidden?, except?}}, never both. A row a source owns is refused, never deleted. Answers {changed, refused: [{blueprint, key, reason}]} (needs entities.edit)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "operationId": "postEntitiesDelete",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/entities/{blueprint}/{key}/cleanup": {
+      "post": {
+        "summary": "Drop the values people set on fields a git source now provides, and hand an entity people made to git when git defines it. Answers {fields, ownerChanged} (needs entities.edit)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "blueprint",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "operationId": "postEntitiesCleanupByBlueprintKey",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/v1/entities/bulk": {
       "post": {
         "summary": "Make one edit to many entities: fields, relations, or hidden. Answers with the count changed and each refusal (needs entities.edit, or, for fields and relations, an edit rule that opens them to the caller: an entity no rule opens is named among the refusals)",
@@ -1334,6 +1461,33 @@
           }
         ],
         "operationId": "getFindings",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/findings/delete-now": {
+      "post": {
+        "summary": "Delete now, with a tombstone, the entities a mass-drop finding holds back: body {entities: [{blueprint, key}]}, at most 5000. Answers {deleted} (needs entities.edit)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "operationId": "postFindingsDeleteNow",
         "responses": {
           "default": {
             "$ref": "#/components/responses/Error"
@@ -1622,6 +1776,48 @@
         }
       }
     },
+    "/v1/sources/{id}/refresh": {
+      "post": {
+        "summary": "Pull a git source now, as the caller. Answers what the pull read and the errors it found (needs sources.refresh)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "operationId": "postSourcesRefreshById",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/runs": {
+      "get": {
+        "summary": "The newest 50 runs of every source, newest first: {runs}",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "operationId": "getRuns",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/v1/sources/{id}/hand-over": {
       "post": {
         "summary": "Hand every entity a pusher owns to another pusher, optionally into a new scope, or only the entities of the blueprints named (body: to, scope?, blueprints?)",
@@ -1670,6 +1866,99 @@
         }
       }
     },
+    "/v1/me/tokens": {
+      "get": {
+        "summary": "The caller's personal tokens, each made for one agent of theirs: {tokens: [{id, name, kind, agent, createdAt, lastUsedAt}]}. A person signed in only",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "operationId": "getMeTokens",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "post": {
+        "summary": "Make a personal token for a new agent of the caller: body {name, host?}, host the machine it runs on. Answers {id, name, kind, token, agent}, the token shown this once; the agent sees what the caller sees and never decides a run. A person signed in only, never an agent",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "operationId": "postMeTokens",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/me/tokens/{id}/rotate": {
+      "post": {
+        "summary": "Give one of the caller's personal tokens a new secret; the old one stops working now. Answers the token as made, shown this once. A person signed in only, never an agent",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "operationId": "postMeTokensRotateById",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/me/tokens/{id}": {
+      "delete": {
+        "summary": "Revoke one of the caller's personal tokens, which disconnects its agent. A person signed in only, never an agent",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "operationId": "deleteMeTokensById",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/v1/me/agents": {
       "get": {
         "summary": "The agents acting for the caller, newest first: each with its name, the client it came through, the machine it runs on (host), how it reads (label, <name> on <host>), how it signs in (via: key or issuer), when it was last heard from, and its keys. A person only",
@@ -1705,6 +1994,72 @@
           }
         ],
         "operationId": "deleteMeAgentsById",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/view-as": {
+      "post": {
+        "summary": "Start viewing the hub as another person, read-only, to check the access rules: body {email}. Answers {email, admin}; the activity log records it. From then on the web app sends x-orrery-view-as (or view_as on a GET) with every request, and anything but a read is refused. A real admin signed in on the session surface only; 403 otherwise, 404 for nobody of that address",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "operationId": "postViewAs",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/telemetry": {
+      "post": {
+        "summary": "What a signed-in person's browser saw, relayed as theirs to the estate's telemetry: body {session, signals}. The page never holds the telemetry key or says who it is. Answers 204; 413 for a batch too large. The session surface only: 403 to any token",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "operationId": "postTelemetry",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/openapi.json": {
+      "get": {
+        "summary": "This definition. On the machine surface it names the host it was fetched from, where a token works; on the session surface, the address people open. No token needed",
+        "security": [],
+        "operationId": "getOpenapiJson",
         "responses": {
           "default": {
             "$ref": "#/components/responses/Error"
@@ -2052,6 +2407,58 @@
             "$ref": "#/components/responses/Error"
           }
         }
+      },
+      "post": {
+        "summary": "Let a person in ahead of their first sign-in, with the roles named: body {email, roles?}. Answers the person; 409 for someone already here (needs users.manage; nobody gives roles that carry a permission they do not hold)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "operationId": "postUsers",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/users/{email}": {
+      "delete": {
+        "summary": "Remove a person: the hub forgets them and their roles, and every personal token they own is revoked (needs users.manage; nobody removes someone whose roles carry a permission they do not hold)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "email",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The address the person signs in with"
+          }
+        ],
+        "operationId": "deleteUsersByEmail",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/v1/posture": {
@@ -2345,6 +2752,193 @@
         }
       }
     },
+    "/v1/access": {
+      "get": {
+        "summary": "The access settings: {person, adminOnly}. person says which blueprint holds the people who sign in, which field holds their address, and the paths that say what each one owns (owns); adminOnly, the blueprints only an admin sees",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "operationId": "getAccess",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/access/person": {
+      "put": {
+        "summary": "Set which blueprint holds the people who sign in: body {blueprint, field?, owns?: [path | {as?, path}]}, or null for none. Answers the access settings. Admin only; 400 for a setting the model refuses",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "operationId": "putAccessPerson",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/secrets": {
+      "get": {
+        "summary": "The secrets health checks read, by name and when each changed: {secrets: [{name, updatedAt}]}. A value is never answered (needs secrets.manage)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "operationId": "getSecrets",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/secrets/{name}": {
+      "put": {
+        "summary": "Set a secret health checks read: body {value}, sealed at rest and handed only to a runner (needs secrets.manage)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "operationId": "putSecretsByName",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Remove a secret (needs secrets.manage)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "operationId": "deleteSecretsByName",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/tokens": {
+      "get": {
+        "summary": "Every token the hub issued, never its secret: {tokens: [{id, name, kind, role, source, owner, agent, createdAt, lastUsedAt}]} (needs tokens.manage)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "operationId": "getTokens",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "post": {
+        "summary": "Issue a token: body {kind: source, name, source} for a pusher or a runner, or {kind: access, name, role} for a machine that reads and acts with the role's permissions, which the caller must hold. Answers {id, name, kind, token}, the token shown this once (needs tokens.manage; never with a personal token or by an agent)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "operationId": "postTokens",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/tokens/{id}": {
+      "delete": {
+        "summary": "Revoke a token: it stops working now (needs tokens.manage; never with a personal token or by an agent)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "operationId": "deleteTokensById",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/v1/scorecards": {
       "get": {
         "summary": "Every scorecard with its levels and rules",
@@ -2483,6 +3077,70 @@
           }
         ],
         "operationId": "getChecks",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/events": {
+      "get": {
+        "summary": "The live event stream (text/event-stream): a hello event with the hub's version first, then an event for each change the caller may see: entity, estate, derived, blueprints, icons, sources, access, actions, action_run, and started, each with its JSON as data, and a ping every 25 seconds. An admin viewing as someone passes view_as",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "view_as",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "The address of the person an admin views the hub as"
+          }
+        ],
+        "operationId": "getEvents",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/photos/{sha}/{size}": {
+      "get": {
+        "summary": "A person's photo by the hash of its bytes, as image/jpeg; its address never serves anything else, so it is kept for good",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "sha",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "size",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "small",
+                "large"
+              ]
+            }
+          }
+        ],
+        "operationId": "getPhotosByShaSize",
         "responses": {
           "default": {
             "$ref": "#/components/responses/Error"
@@ -2767,6 +3425,33 @@
           }
         ],
         "operationId": "getMineFill",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/mine/picture": {
+      "put": {
+        "summary": "The picture the caller shows everyone in place of their photo: body {icon}, a name from the icon set, or null for their photo again. Answers the caller as a person. A person only",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "operationId": "putMinePicture",
         "responses": {
           "default": {
             "$ref": "#/components/responses/Error"
@@ -4608,6 +5293,7 @@
     "/v1/sign-in": {
       "get": {
         "summary": "How an app signs a person in to call this surface as them: {issuer, scope}. No token needed; 404 when the hub takes none",
+        "security": [],
         "operationId": "getSignIn",
         "responses": {
           "default": {
@@ -4753,6 +5439,32 @@
           }
         },
         "operationId": "postIngestRuns",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/ingest/runs/{id}": {
+      "get": {
+        "summary": "One run: {id, source, mode, scope, state, startedAt, finishedAt, counts, errors, massDrop} (source token)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "operationId": "getIngestRunsById",
         "responses": {
           "default": {
             "$ref": "#/components/responses/Error"
@@ -4916,6 +5628,85 @@
           }
         ],
         "operationId": "deleteIngestEntitiesByBlueprintKey",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/ingest/pictures": {
+      "get": {
+        "summary": "The people's photos this source put: {pictures: [{address, sha256}]} (source token)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "operationId": "getIngestPictures",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/ingest/pictures/{address}": {
+      "put": {
+        "summary": "Put one person's photo, in two sizes: body {small, large}, each a base64 JPEG. Answers {address, sha256} (source token)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "address",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The address the person signs in with"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "operationId": "putIngestPicturesByAddress",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Remove one person's photo this source put (source token)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "address",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The address the person signs in with"
+          }
+        ],
+        "operationId": "deleteIngestPicturesByAddress",
         "responses": {
           "default": {
             "$ref": "#/components/responses/Error"
