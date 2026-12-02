@@ -17,12 +17,34 @@ import type { Logger } from './log.ts'
 import { stepsAlong } from './links.ts'
 import { timed } from './metrics.ts'
 
+/**
+ * A path walked from each person whose ends are not theirs: they open one
+ * blueprint to them, as its rule's `owners.through` says. It is an owns path
+ * with the way back from what it ends on to the blueprint's entities.
+ */
+export interface OpensPath {
+  path: string
+  /** The blueprint whose entities it ends on. */
+  opens: string
+}
+
+/** A path as it is walked: an owns path, whose ends are the person's, or one that opens a blueprint to them. */
+type Walked = (OwnsPath & { opens?: undefined }) | (OpensPath & { as?: undefined })
+
+/** What one person owns, and what is opened to them through it. */
+export interface Owning {
+  /** Every entity an owns path ends at, with the roles of every path that does. */
+  ids: ReadonlyMap<string, string[]>
+  /** By blueprint, the entities a path that opens it ends at. */
+  opened: ReadonlyMap<string, ReadonlySet<string>>
+}
+
 /** Who links to whom along one hop: [the entity that holds the link, the entity it points at]. */
 type Link = readonly [string, string]
 
 /** One path walked from one person. */
 interface Walk {
-  path: OwnsPath
+  path: Walked
   hops: Hop[]
   /** By step, each entity reached and by how many routes. Step 0 is the person. */
   steps: Map<string, number>[]
@@ -37,13 +59,15 @@ interface Fact {
   walks: Walk[]
   /** Every entity a path ends at, with the roles of every path that does: replaced, never changed, when it moves. */
   ids: Map<string, string[]>
+  /** By blueprint, what a path that opens it ends at: replaced, never changed, when it moves. */
+  opened: Map<string, Set<string>>
 }
 
 export class Ownership {
   private readonly db: Db
   private readonly blueprints: Blueprints
   private readonly log: Logger
-  private paths: OwnsPath[] = []
+  private paths: Walked[] = []
   private readonly facts = new Map<string, Fact>()
   /** The oldest transaction that may have been open at the last look: every row from it on is read again. */
   private horizon: string | null = null
@@ -61,9 +85,10 @@ export class Ownership {
     this.log = log
   }
 
-  /** The paths every person owns by. A change of them forgets everything walked. */
-  setPaths(paths: OwnsPath[]): void {
-    const same = paths.length === this.paths.length && paths.every((p, i) => p.path === this.paths[i]!.path && p.as === this.paths[i]!.as)
+  /** The paths every person owns by, and those that open a blueprint to them. A change of them forgets everything walked. */
+  setPaths(owns: OwnsPath[], opens: OpensPath[] = []): void {
+    const paths: Walked[] = [...owns.map((p) => ({ path: p.path, ...(p.as ? { as: p.as } : {}) })), ...opens.map((p) => ({ path: p.path, opens: p.opens }))]
+    const same = paths.length === this.paths.length && paths.every((p, i) => p.path === this.paths[i]!.path && p.as === this.paths[i]!.as && p.opens === this.paths[i]!.opens)
     this.paths = paths
     if (!same) this.forget()
   }
@@ -83,12 +108,15 @@ export class Ownership {
     this.facts.clear()
   }
 
-  /** What each person owns, by the person's id: every entity a path ends at, with the roles of the paths that do. */
-  async of(people: EntityRef[]): Promise<Map<string, Map<string, string[]>>> {
+  /** What each person owns, by the person's id: every entity a path ends at, with the roles of the paths that do, and what is opened to them. */
+  async of(people: EntityRef[]): Promise<Map<string, Owning>> {
     await this.fresh()
     const missing = people.filter((p) => !this.facts.has(entityId(p)))
     if (missing.length) await this.inLane(() => timed('ownership.walk', () => this.build([...new Map(missing.map((p) => [entityId(p), p])).values()].filter((p) => !this.facts.has(entityId(p))))))
-    return new Map(people.map((p) => [entityId(p), this.facts.get(entityId(p))?.ids ?? new Map()]))
+    return new Map(people.map((p) => {
+      const fact = this.facts.get(entityId(p))
+      return [entityId(p), { ids: fact?.ids ?? new Map(), opened: fact?.opened ?? new Map() }]
+    }))
   }
 
   /** Runs one look or build after every one before it. */
@@ -144,7 +172,7 @@ export class Ownership {
       this.horizon = await journalHorizon(this.db)
       this.lookedAt = Date.now()
     }
-    const facts = people.map((person): Fact => ({ person, walks: this.paths.map((path) => this.walk(path, person)), ids: new Map() }))
+    const facts = people.map((person): Fact => ({ person, walks: this.paths.map((path) => this.walk(path, person)), ids: new Map(), opened: new Map() }))
     // Paths that start alike reach the same entities along what they share, so each shared hop is read once.
     const shared = new Map<string, readonly Link[]>()
     for (const [p, path] of this.paths.entries()) {
@@ -165,12 +193,13 @@ export class Ownership {
     }
     for (const f of facts) {
       f.ids = idsOf(f.walks)
+      f.opened = openedOf(f.walks)
       this.facts.set(entityId(f.person), f)
     }
     this.log.debug('what people own walked', { people: facts.length, paths: this.paths.length, owned: facts.map((f) => f.ids.size) })
   }
 
-  private walk(path: OwnsPath, person: EntityRef): Walk {
+  private walk(path: Walked, person: EntityRef): Walk {
     const hops = parsePath(path.path)
     return {
       path,
@@ -218,6 +247,8 @@ export class Ownership {
     for (const f of facts) {
       const ids = idsOf(f.walks)
       if (!sameIds(f.ids, ids)) f.ids = ids
+      const opened = openedOf(f.walks)
+      if (!sameOpened(f.opened, opened)) f.opened = opened
     }
     this.log.debug('what people own moved in place', { touched: touched.length, people: facts.length, links: changed })
   }
@@ -316,10 +347,11 @@ export class Ownership {
   }
 }
 
-/** Every entity a walk ends at, with the role of each path that does. */
+/** Every entity a walk ends at, with the role of each path that does. A path that opens a blueprint owns nothing. */
 function idsOf(walks: Walk[]): Map<string, string[]> {
   const ids = new Map<string, string[]>()
   for (const w of walks) {
+    if (w.path.opens) continue
     for (const id of w.steps[w.hops.length]!.keys()) {
       const roles = ids.get(id) ?? []
       if (w.path.as && !roles.includes(w.path.as)) roles.push(w.path.as)
@@ -327,6 +359,27 @@ function idsOf(walks: Walk[]): Map<string, string[]> {
     }
   }
   return ids
+}
+
+/** By blueprint, every entity a path that opens it ends at. */
+function openedOf(walks: Walk[]): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>()
+  for (const w of walks) {
+    if (!w.path.opens) continue
+    let ids = out.get(w.path.opens)
+    if (!ids) out.set(w.path.opens, (ids = new Set()))
+    for (const id of w.steps[w.hops.length]!.keys()) ids.add(id)
+  }
+  return out
+}
+
+function sameOpened(a: Map<string, Set<string>>, b: Map<string, Set<string>>): boolean {
+  if (a.size !== b.size) return false
+  for (const [bp, ids] of a) {
+    const other = b.get(bp)
+    if (!other || other.size !== ids.size || [...ids].some((id) => !other.has(id))) return false
+  }
+  return true
 }
 
 function sameIds(a: Map<string, string[]>, b: Map<string, string[]>): boolean {

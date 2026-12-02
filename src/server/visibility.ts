@@ -17,7 +17,7 @@ import type { Db } from './db.ts'
 import type { Events } from './events.ts'
 import type { Logger } from './log.ts'
 import { equal } from './values.ts'
-import { Ownership } from './ownership.ts'
+import { Ownership, type OpensPath } from './ownership.ts'
 import type { Reader } from './read.ts'
 import { parseWhere } from './rules.ts'
 
@@ -229,7 +229,15 @@ export function accessNames(blueprints: Blueprint[], person: PersonSetting | nul
   if (person && byId.has(person.blueprint)) {
     for (const bp of blueprints) {
       const owners = bp.access?.owners
-      if (owners) for (const path of ownerPathsTo(byId, person, bp, owners.roles)) reads.path(person.blueprint, path)
+      if (!owners) continue
+      for (const path of ownerPathsTo(byId, person, bp, owners.roles)) reads.path(person.blueprint, path)
+      // Owning what a `through` path ends on opens the entity, so every step of it decides, and the paths that reach its end.
+      for (const through of owners.through ?? []) {
+        const way = throughBack(byId, bp, through)
+        if (!way) continue
+        reads.path(bp.id, through)
+        for (const path of ownerPathsTo(byId, person, way.end, owners.roles)) reads.path(person.blueprint, path)
+      }
     }
     // An edit rule that lets owners in decides the same way: by the paths that reach each blueprint it names, and the relations it counts owning through.
     const every = [...new Set(ownsPaths(person.owns).flatMap((p) => (p.as ? [p.as] : [])))]
@@ -295,6 +303,29 @@ function pathBlueprints(blueprints: Blueprint[], person: PersonSetting | null, r
   return out
 }
 
+/** Every blueprint a rule's `owners.through` steps through from its own, that one included: what it opens moves with their entities. */
+function throughBlueprints(blueprints: Blueprint[]): Set<string> {
+  const byId = new Map(blueprints.map((b) => [b.id, b]))
+  const out = new Set<string>()
+  for (const bp of blueprints) {
+    for (const through of bp.access?.owners?.through ?? []) {
+      let hops
+      try {
+        hops = parsePath(through)
+      } catch {
+        continue
+      }
+      out.add(bp.id)
+      let at: Blueprint | undefined = bp
+      for (const hop of hops) {
+        at = !at ? undefined : hop.incoming ? (hop.from ? byId.get(hop.from) : undefined) : at.relations[hop.relation] ? byId.get(at.relations[hop.relation]!.target) : undefined
+        if (at) out.add(at.id)
+      }
+    }
+  }
+  return out
+}
+
 /** The roles classes ask an owner to hold: `any` when one counts every role, null when no class opens to owners. */
 export function classOwnsAsked(policy: AccessPolicy): Set<string> | 'any' | null {
   const roles = new Set<string>()
@@ -349,6 +380,60 @@ export function ownerPathsTo(blueprints: Map<string, Blueprint>, person: PersonS
     }
   }
   return out
+}
+
+/**
+ * A path from a blueprint's entities, as its rule's `owners.through` names
+ * it, read the other way: the blueprint it ends on, and the path back from
+ * there to the entities. Null when it does not resolve on the model.
+ */
+export function throughBack(blueprints: Map<string, Blueprint>, from: Blueprint, path: string): { end: Blueprint; back: string } | null {
+  let hops
+  try {
+    hops = parsePath(path)
+  } catch {
+    return null
+  }
+  const back: string[] = []
+  let at = from
+  for (const hop of hops) {
+    if (hop.incoming) {
+      // An entity of `from` points at this one: back, it is this one pointing on.
+      const holder = hop.from ? blueprints.get(hop.from) : undefined
+      if (!holder || holder.relations[hop.relation]?.target !== at.id) return null
+      back.unshift(hop.relation)
+      at = holder
+    } else {
+      const target = at.relations[hop.relation] && blueprints.get(at.relations[hop.relation]!.target)
+      if (!target) return null
+      back.unshift(`<-${at.id}:${hop.relation}`)
+      at = target
+    }
+  }
+  return hops.length ? { end: at, back: back.join('.') } : null
+}
+
+/**
+ * The paths that open each blueprint to whoever owns what its rule's
+ * `owners.through` ends on: every owns path of the rule's roles that can end
+ * there, followed by the way back to the blueprint's entities.
+ */
+export function opensPaths(blueprints: Blueprint[], person: PersonSetting | null): OpensPath[] {
+  if (!person) return []
+  const byId = new Map(blueprints.map((b) => [b.id, b]))
+  const out = new Map<string, OpensPath>()
+  for (const bp of blueprints) {
+    const owners = bp.access?.owners
+    for (const through of owners?.through ?? []) {
+      const way = throughBack(byId, bp, through)
+      if (!way) continue
+      for (const path of ownerPathsTo(byId, person, way.end, owners!.roles)) {
+        const p = { path: `${path}.${way.back}`, opens: bp.id }
+        out.set(`${p.opens}\n${p.path}`, p)
+      }
+    }
+  }
+  return [...out.values()]
 }
 
 function joinAsked(a: Set<string> | 'any' | null, b: Set<string> | 'any' | null): Set<string> | 'any' | null {
@@ -483,6 +568,16 @@ const ALL_REASON = 'something you cannot see is not green'
 type Owns = ReadonlyMap<string, string[]>
 const OWNS_NOTHING: Owns = new Map()
 
+/** Of each blueprint whose rule opens it to owners through a relation path, the entities that path opens to a reader. */
+type Opened = ReadonlyMap<string, ReadonlySet<string>>
+const OPENED_NOTHING: Opened = new Map()
+
+/** What a reader owns, and what that opens to them through the blueprints' `owners.through`. */
+interface Theirs {
+  owns: Owns
+  opened: Opened
+}
+
 /** Of each blueprint whose rule names subjects and that a reader does not see whole, the ids of the entities about what they see. */
 type Abouts = ReadonlyMap<string, ReadonlySet<string>>
 const ABOUT_NOTHING: Abouts = new Map()
@@ -502,6 +597,15 @@ function wordsOf(calculation: string): string[] {
   return words
 }
 
+
+function sameOpened(a: Opened, b: Opened): boolean {
+  if (a.size !== b.size) return false
+  for (const [bp, ids] of a) {
+    const other = b.get(bp)
+    if (!other || other.size !== ids.size || [...ids].some((id) => !other.has(id))) return false
+  }
+  return true
+}
 
 function sameOwns(a: Owns, b: Owns): boolean {
   if (a.size !== b.size) return false
@@ -585,6 +689,8 @@ export class Visibility {
   private ownedReadsAll: ReadonlySet<string> = new Set<string>()
   /** The last answer for each reader, kept as the same object while it does not change. */
   private readonly lastOwns = new Map<string, Owns>()
+  /** What a reader's owning opens to them through relation paths, kept as the same object while it does not change. */
+  private readonly lastOpened = new Map<string, Opened>()
   /** What each reader sees one by one as about what they see. Read again when an entity of a blueprint that names subjects moves, or anything that decides what they see. */
   private readonly aboutsCache = new Map<string, Promise<Abouts>>()
   /** The last answer for each reader, kept as the same object while it does not change. */
@@ -592,7 +698,7 @@ export class Visibility {
   /** The blueprints whose rule names subjects: an entity of one moving moves what is about what a reader sees. */
   private aboutReads = new Set<string>()
   /** One basis per reach, owned set, set of what is about what they see, and what is held, so a kept page is rebuilt when any moves. */
-  private readonly bases = new WeakMap<Reached, WeakMap<Owns, WeakMap<Abouts, WeakMap<HoldSnapshot, object>>>>()
+  private readonly bases = new WeakMap<Reached, WeakMap<Owns, WeakMap<Opened, WeakMap<Abouts, WeakMap<HoldSnapshot, object>>>>>()
   /** The held entities (ORY-2005). Attached once they exist. */
   private held: { snapshot(): HoldSnapshot } = { snapshot: () => NO_HOLDS }
   /** What was held when what is about each reader was last worked out. */
@@ -705,13 +811,13 @@ export class Visibility {
     this.adminOnly = adminOnlyBlueprints(this.blueprints.list(), this.person, this.actions.list(), this.effective)
     this.decides = accessNames(this.blueprints.list(), this.person, this.actions.list(), this.effective, this.relationRules.list())
     this.decidesWho = accessNames(this.blueprints.list(), this.person, this.actions.list(), this.effective, [], 'grants')
-    this.ownsReads = pathBlueprints(this.blueprints.list(), this.person, viewOwnsAsked(this.effective, this.blueprints.list()))
+    this.ownsReads = new Set([...pathBlueprints(this.blueprints.list(), this.person, viewOwnsAsked(this.effective, this.blueprints.list())), ...throughBlueprints(this.blueprints.list())])
     this.ownedReadsAll = pathBlueprints(this.blueprints.list(), this.person, 'any')
     this.aboutReads = new Set(this.blueprints.list().filter((bp) => bp.access?.subjects?.length).map((bp) => bp.id))
     this.openableBy = new Map()
     this.cache.clear()
     this.people.clear()
-    this.ownership.setPaths(ownsPaths(this.person?.owns))
+    this.ownership.setPaths(ownsPaths(this.person?.owns), opensPaths(this.blueprints.list(), this.person))
   }
 
   /** The relation rules fill relations as people do; what they match on decides access when the relation does. Read from here on. */
@@ -1055,7 +1161,7 @@ export class Visibility {
   }
 
   /** What a reader sees one by one as about what they see, kept per reader like what they own. */
-  private aboutsFor(address: string, reached: Reached, policy: AccessPolicy, owns: Owns): Promise<Abouts> {
+  private aboutsFor(address: string, reached: Reached, policy: AccessPolicy, owns: Theirs): Promise<Abouts> {
     if (!this.aboutReads.size) return Promise.resolve(ABOUT_NOTHING)
     this.aboutsFollowHolds()
     const key = address.toLowerCase()
@@ -1132,13 +1238,23 @@ export class Visibility {
     return now
   }
 
-  /** What a reader owns, read only when a class opens its fields to owners or a blueprint its entities. */
-  private async ownsFor(address: string, policy: AccessPolicy): Promise<Owns> {
+  /** What a reader owns, and what that opens to them, read only when a class opens its fields to owners or a blueprint its entities. */
+  private async ownsFor(address: string, policy: AccessPolicy): Promise<Theirs> {
     const asked = viewOwnsAsked(policy, this.blueprints.list())
-    if (!asked) return OWNS_NOTHING
+    if (!asked) return { owns: OWNS_NOTHING, opened: OPENED_NOTHING }
     const key = address.toLowerCase()
     const o = await this.owned(key, asked)
-    return this.keptOwns(key, o.state === 'known' ? o.ids : null)
+    return { owns: this.keptOwns(key, o.state === 'known' ? o.ids : null), opened: this.keptOpened(key, o.state === 'known' ? o.opened : null) }
+  }
+
+  /** What a reader's owning opens to them as it is kept: the same object while it is the same. */
+  private keptOpened(key: string, opened: Opened | null): Opened {
+    const now = opened && [...opened.values()].some((ids) => ids.size) ? opened : OPENED_NOTHING
+    const last = this.lastOpened.get(key)
+    if (last && sameOpened(last, now)) return last
+    this.lastOpened.set(key, now)
+    this.log.debug('what a reader owns opens moved; their pages are built again', { user: key, blueprints: now.size })
+    return now
   }
 
   /** What a reader owns as it is kept: the same object while it is the same, so what is kept for them is not built again on every push. */
@@ -1151,11 +1267,13 @@ export class Visibility {
     return now
   }
 
-  private basisOf(reached: Reached, owns: Owns, abouts: Abouts, holds: HoldSnapshot): object {
+  private basisOf(reached: Reached, owning: Theirs, abouts: Abouts, holds: HoldSnapshot): object {
     let byOwns = this.bases.get(reached)
     if (!byOwns) this.bases.set(reached, (byOwns = new WeakMap()))
-    let byAbouts = byOwns.get(owns)
-    if (!byAbouts) byOwns.set(owns, (byAbouts = new WeakMap()))
+    let byOpened = byOwns.get(owning.owns)
+    if (!byOpened) byOwns.set(owning.owns, (byOpened = new WeakMap()))
+    let byAbouts = byOpened.get(owning.opened)
+    if (!byAbouts) byOpened.set(owning.opened, (byAbouts = new WeakMap()))
     let byHolds = byAbouts.get(abouts)
     if (!byHolds) byAbouts.set(abouts, (byHolds = new WeakMap()))
     let basis = byHolds.get(holds)
@@ -1204,6 +1322,7 @@ export class Visibility {
     if (ownsAsked.length) for (const address of all) {
       const o = owning.get(address)
       this.keptOwns(address, o?.state === 'known' ? this.cut(o.ids, asked) : null)
+      this.keptOpened(address, o?.state === 'known' ? o.opened : null)
     }
     if (!todo.length) return this.warmAbouts(all)
     const refs = await this.personRefs(todo)
@@ -1455,11 +1574,11 @@ export class Visibility {
    * `unset` when the model does not say what a person owns; `unknown` when
    * the address is no person it holds.
    */
-  async owned(address: string, roles: Set<string> | 'any' | null = 'any'): Promise<{ state: 'unset' } | { state: 'unknown' } | { state: 'known'; person: EntityRef; ids: ReadonlyMap<string, string[]> }> {
+  async owned(address: string, roles: Set<string> | 'any' | null = 'any'): Promise<{ state: 'unset' } | { state: 'unknown' } | { state: 'known'; person: EntityRef; ids: ReadonlyMap<string, string[]>; opened: Opened }> {
     if (!this.ownsPathsFor(roles).length) return { state: 'unset' }
     const whole = (await this.ownedMany([address])).get(address.toLowerCase())!
     if (whole.state !== 'known' || roles === 'any') return whole
-    return { state: 'known', person: whole.person, ids: this.cut(whole.ids, roles!) }
+    return { state: 'known', person: whole.person, ids: this.cut(whole.ids, roles!), opened: whole.opened }
   }
 
   /** What a person owns by the roles asked alone, kept beside the whole answer while it stands. */
@@ -1495,7 +1614,8 @@ export class Visibility {
     const out = new Map<string, Owned>()
     for (const key of keys) {
       const me = refs.get(key)
-      out.set(key, me ? { state: 'known', person: me, ids: owned.get(entityId(me))! } : { state: 'unknown' })
+      const of = me && owned.get(entityId(me))!
+      out.set(key, me && of ? { state: 'known', person: me, ids: of.ids, opened: of.opened } : { state: 'unknown' })
     }
     return out
   }
@@ -1717,6 +1837,8 @@ class Restricted implements View {
   private readonly reached: Reached
   private readonly policy: AccessPolicy
   private readonly owns: Owns
+  /** Of each blueprint opened to owners through a relation path, what that opens to the reader. */
+  private readonly openedThrough: Opened
   private readonly abouts: Abouts
   private readonly holds: HoldSnapshot
   /** What each held blueprint keeps from this reader; filled when first asked. */
@@ -1725,11 +1847,12 @@ class Restricted implements View {
   private readonly aboutKept = new Map<string, ReadonlySet<string> | null>()
   readonly basis: object
 
-  constructor(v: Visibility, reached: Reached, policy: AccessPolicy, owns: Owns, abouts: Abouts, basis: object, holds: HoldSnapshot = NO_HOLDS) {
+  constructor(v: Visibility, reached: Reached, policy: AccessPolicy, owning: Theirs, abouts: Abouts, basis: object, holds: HoldSnapshot = NO_HOLDS) {
     this.v = v
     this.reached = reached
     this.policy = policy
-    this.owns = owns
+    this.owns = owning.owns
+    this.openedThrough = owning.opened
     this.abouts = abouts
     this.basis = basis
     this.holds = holds
@@ -1793,6 +1916,8 @@ class Restricted implements View {
       const prefix = `${blueprint}:`
       const held = this.withheld(blueprint)
       ids = new Set([...this.owns].filter(([id, roles]) => id.startsWith(prefix) && roles.some((r) => owners.roles.includes(r)) && !held?.has(id)).map(([id]) => id))
+      // What they own at the end of a `through` path opens the entity too.
+      for (const id of this.openedThrough.get(blueprint) ?? []) if (!held?.has(id)) ids.add(id)
     }
     this.theirs.set(blueprint, ids)
     return ids

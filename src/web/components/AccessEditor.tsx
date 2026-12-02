@@ -148,6 +148,7 @@ function OwnersEditor({ value, fields, onChange }: { value: OwnerAccess | undefi
               Every field no rule or class keeps from them
             </label>
           </div>
+          <ThroughInput value={value.through ?? []} onChange={(through) => onChange(withThrough(value, through))} />
           {value.fields !== 'all' && (
             <div className="flex flex-wrap gap-x-3 gap-y-1 text-[12px] text-ink-300">
               {fields.map((f) => (
@@ -161,6 +162,31 @@ function OwnersEditor({ value, fields, onChange }: { value: OwnerAccess | undefi
         </>
       )}
     </div>
+  )
+}
+
+/** Owners with these `through` paths, or none: an empty list is left out. */
+function withThrough(value: OwnerAccess, through: string[]): OwnerAccess {
+  const { through: _was, ...rest } = value
+  return through.length ? { ...rest, through } : rest
+}
+
+/** The relation paths whose end, owned, opens an entity too: `program`, `repository.program`. Comma separated. */
+function ThroughInput({ value, onChange }: { value: string[]; onChange: (through: string[]) => void }) {
+  const [text, setText] = useState(() => value.join(', '))
+  return (
+    <label className="block text-[12px] text-ink-400" title="Relation paths from the entity, one hop per dot. Whoever owns what one ends on, by a role above, sees the entity too. An incoming hop names its blueprint: <-deployment:service">
+      <span>Or whose relation path ends on something they own</span>
+      <input
+        className={`${input} mt-1 w-full font-mono`}
+        value={text}
+        placeholder="program, repository.program"
+        onChange={(e) => {
+          setText(e.target.value)
+          onChange(e.target.value.split(',').map((v) => v.trim()).filter(Boolean))
+        }}
+      />
+    </label>
   )
 }
 

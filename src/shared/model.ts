@@ -286,13 +286,17 @@ export interface AccessRule {
 /**
  * On a blueprint's rule: someone the rule does not let in still sees the
  * entities of it they own, by one of `roles` (the `as` of the person
- * setting's `owns`), and nothing else of the blueprint. Of each, they read
- * the fields `fields` names, or with `all` every field; a field's own rule
- * and its class still apply. They never change what they read this way.
+ * setting's `owns`), and nothing else of the blueprint. With `through`, they
+ * also see each entity where one of those relation paths ends on something
+ * they own by one of `roles`, such as its `repository.program`. Of each, they
+ * read the fields `fields` names, or with `all` every field; a field's own
+ * rule and its class still apply. They never change what they read this way.
  */
 export interface OwnerAccess {
   roles: string[]
   fields: string[] | 'all'
+  /** Relation paths from the entity, one hop per dot, an incoming hop naming its blueprint (`<-deployment:service`): owning what one ends on opens the entity. */
+  through?: string[]
 }
 
 /**

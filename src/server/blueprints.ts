@@ -39,7 +39,7 @@ const accessSchema = z.object({
   /** Named audiences, defined in the hub's access policy. */
   audiences: z.array(z.string().min(1)).optional(),
   /** On a blueprint's rule: the entities a person owns, by these roles, are theirs to read. */
-  owners: z.object({ roles: z.array(z.string().min(1)).min(1), fields: z.union([z.literal('all'), z.array(z.string().min(1))]) }).optional(),
+  owners: z.object({ roles: z.array(z.string().min(1)).min(1), fields: z.union([z.literal('all'), z.array(z.string().min(1))]), through: z.array(z.string().min(1)).min(1).optional() }).optional(),
   /** On a blueprint's rule: the relations naming what each entity is about; who may see that sees the entity. */
   subjects: z.array(z.string().min(1)).min(1).optional(),
 })
@@ -456,6 +456,7 @@ export class Blueprints {
     if (owners && Array.isArray(owners.fields)) {
       for (const name of owners.fields) if (!spec.fields[name]) throw new BlueprintError(`Owners read "${name}", which blueprint "${spec.id}" does not have`)
     }
+    for (const path of owners?.through ?? []) this.checkThrough(spec, path)
     for (const name of spec.access?.subjects ?? []) if (!spec.relations[name]) throw new BlueprintError(`Subjects name "${name}", which is not a relation of blueprint "${spec.id}"`)
     for (const [name, def] of Object.entries(spec.fields)) {
       if (def.access?.owners) throw new BlueprintError(`Field "${name}": owners open a blueprint's entities; a field's rule has no owners`)
@@ -878,6 +879,14 @@ export class Blueprints {
       }
       throw error
     }
+  }
+
+  /** A path owners see an entity through ends on one blueprint, so every incoming hop names the blueprint it comes from. */
+  private checkThrough(spec: BlueprintInput, path: string): void {
+    const what = `Owners through "${path}"`
+    const end = this.checkPath(spec, path, what)
+    if (parsePath(path).some((hop) => hop.incoming && !hop.from)) throw new BlueprintError(`${what}: an incoming hop names the blueprint it comes from, such as <-deployment:service`)
+    if (!end) throw new BlueprintError(`${what}: does not end on a blueprint the hub holds`)
   }
 
   private checkPath(spec: BlueprintInput, path: string, what: string): BlueprintInput | undefined {

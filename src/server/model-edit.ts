@@ -71,7 +71,7 @@ export function modelRefusal(error: unknown): { status: 400 | 403 | 404 | 409; e
 }
 
 export const grantSchema = z.object({ path: z.string().min(1).optional(), field: z.string().min(1).optional(), values: z.array(z.string().min(1)).min(1) })
-const ownersSchema = z.object({ roles: z.array(z.string().min(1)).min(1), fields: z.union([z.literal('all'), z.array(z.string().min(1))]) })
+const ownersSchema = z.object({ roles: z.array(z.string().min(1)).min(1), fields: z.union([z.literal('all'), z.array(z.string().min(1))]), through: z.array(z.string().min(1)).min(1).optional() })
 /** A timeline's rule names who reads it, by grants and audiences; owners and subjects open entities, not their history. */
 export const timelineRuleSchema = z.object({ grants: z.array(grantSchema).default([]), audiences: z.array(z.string().min(1)).optional() }).strict()
 

@@ -1059,7 +1059,8 @@ function ownersNote(bp: Blueprint, seeing: number): string[] {
   const owners = bp.access?.owners
   if (!owners) return []
   const fields = owners.fields === 'all' ? 'every field no rule or class keeps from them' : owners.fields.length ? owners.fields.join(', ') : 'no field'
-  return [`Owners by ${owners.roles.join(', ')} see their own (${seeing} ${seeing === 1 ? 'person' : 'people'} today), with ${fields}`]
+  const through = owners.through?.length ? ` and each one whose ${owners.through.join(' or ')} is theirs` : ''
+  return [`Owners by ${owners.roles.join(', ')} see their own${through} (${seeing} ${seeing === 1 ? 'person' : 'people'} today), with ${fields}`]
 }
 
 function nextRule(was: AccessRule | undefined, change: NonNullable<PostureChange['access']>): AccessRule | undefined {

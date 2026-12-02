@@ -1534,6 +1534,23 @@ Sign-in decides who gets in. The hub decides what they may do.
     `holder` to owners leaves `holder` on every other blueprint free to
     edit. The Security page says what each blueprint opens to owners, and
     who sees some of it so today.
+  - Owners may also see an entity **through** what it belongs to:
+    `owners: { roles: [member], fields: all, through: [repository.program] }`.
+    Someone the rule does not let in still sees each entity where one of the
+    `through` paths ends on something they own by one of `roles`, as well as
+    each one they own itself. So one ownership path to a program opens every
+    issue, pipeline, and deployment of it, with no path that ends on each
+    kind. A path is relations from the entity, one hop per dot; an incoming
+    hop names the blueprint it comes from, `<-deployment:service`, and an
+    inherited relation reads the value it inherits. Everything above holds
+    the same way: the grid, search, Now, queries, exports, and agents, the
+    fields `fields` names, and the links left out. Every step of the path,
+    and the ownership paths that reach its end, become what access is
+    decided from. A path the blueprint's relations do not resolve is
+    refused when the blueprint is saved. The hub keeps what each `through`
+    path opens to each person as it keeps what they own, moved in place as
+    links move, so a grid of a large kind reads a list of ids and never
+    walks a path a row.
   - A blueprint's rule may also open its **entities to whoever sees what
     they are about**: `subjects: [storage, database_server]` names the
     relations that point at what each entity is about, such as a finding's

@@ -626,7 +626,11 @@ never restate it.
     view, and the routes in `http.ts` read it with `ownedKept` or
     `ownedMany`, which find each person's entity once (`peopleKept`, read
     again when an entity of the person blueprint moves), and `warm` asks
-    for everyone before a page judges them. A list is
+    for everyone before a page judges them. A blueprint whose rule's
+    `owners.through` opens it through a relation path is walked the same
+    way: each owns path of the rule's roles that can end where the path
+    ends, then the path back (`opensPaths` in `visibility.ts`), whose ends
+    open that blueprint (`opened`) and are never owned. A list is
     filtered and sorted on the rows as the view left them, so a route that
     filters or sorts a list asks `refusedQuery`; what is judged on every
     entity at once, such as a scorecard, asks `refusedFilter`, which still
@@ -2018,6 +2022,12 @@ items, actions opened to owners) and fails when a read takes over two
 seconds or a warm read sends over 40 statements. Run it when you change what
 the posture, the gate, or what a person owns reads. It uses
 `orrery_bench_posture`.
+
+`bench/through.ts` reads the grid of a kind of ten thousand entities opened
+to owners through a relation path (`owners.through`), as a person who owns
+two of its fifty programs, cold, warm, and after a push moves a link, and
+fails when a warm read takes over half a second. Run it when you change what
+`owners.through` or `ownership.ts` reads. It uses `orrery_bench_through`.
 
 `bench/fleet.ts` runs hubs as separate processes on one database
 (`FLEET_API` serving, `FLEET_WORKERS` deriving), pushes the same estate

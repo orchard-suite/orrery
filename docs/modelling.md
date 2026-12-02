@@ -229,6 +229,15 @@ follow when access to the resource narrows. Never open such records to
 everyone so the people who must act on them can read them. Leave out a
 relation that names no subject, such as the pillar a finding sits under.
 
+**Open what belongs to a thing to the people of that thing.** When each
+kind that sits under a program (repositories, issues, pipelines, findings)
+is for the program's people alone, keep one ownership path that reaches the
+program, and give each kind's rule `owners` with `through`: the relation path
+from the kind to its program, such as `program` or `repository.program`. Add
+the audiences that see everything to the same rule. Never write an ownership
+path that ends on each kind: the person setting holds a few paths, and a
+kind added later needs only its rule.
+
 **Keep a timeline to the people who run the thing.** An entity's timeline
 says what changed on it, who changed it, and what it replaced. Whoever sees
 the entity reads it, until the blueprint's `timeline` rule names who does.

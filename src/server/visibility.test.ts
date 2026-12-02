@@ -835,6 +835,118 @@ describe('a blueprint opened to its owners', () => {
   })
 })
 
+describe('a blueprint opened to its owners through a relation path', () => {
+  const platform = [{ path: 'team', values: ['platform'] }]
+  const save = async (id: string, spec: Record<string, unknown>) => {
+    const r = await admin(`/v1/blueprints/${id}`, put({ id, ...spec }))
+    expect(r.status, await r.clone().text()).toBe(200)
+  }
+  const create = async (blueprint: string, key: string, relations: Record<string, unknown>) =>
+    expect((await admin('/v1/entities', post({ blueprint, key, title: key, fields: {}, relations }))).status).toBe(201)
+  const keys = async (reader: (p: string) => Promise<Response> | Response, blueprint: string) => (await json<EntitiesResponse>(await reader(`/v1/entities?blueprint=${blueprint}`))).entities.map((e) => e.key).sort()
+  const nobody = as('dee@example.org')
+  const issue = { title: 'Issue', fields: { summary: { type: 'string' } }, relations: { repository: { target: 'repository' } }, access: { grants: platform, audiences: ['auditors'], owners: { roles: ['member'], fields: 'all', through: ['repository.program'] } } }
+
+  beforeAll(async () => {
+    await hub.visibility.setPolicy({ audiences: [{ id: 'auditors', title: 'Auditors', people: ['cy@example.org'], grants: [], audiences: [] }], classes: [], edits: [], holds: [] }, null)
+    await save('program', { title: 'Program', fields: {}, relations: { team: { target: 'team' } } })
+    await save('repository', { title: 'Repository', fields: {}, relations: { program: { target: 'program' } }, access: { grants: platform, owners: { roles: ['member'], fields: 'all', through: ['program'] } } })
+    await save('issue', issue)
+    await save('pipeline', { title: 'Pipeline', fields: {}, relations: { repository: { target: 'repository' }, program: { target: 'program', inherit: 'repository.program' } }, access: { grants: platform, owners: { roles: ['member'], fields: 'all', through: ['program'] } } })
+    // A person owns the programs of their team; nothing of a repository, an issue, or a pipeline is theirs as such.
+    expect((await admin('/v1/access/person', put({ blueprint: 'user', owns: [{ as: 'member', path: 'team.<-program:team' }] }))).status).toBe(200)
+    await create('user', 'dee@example.org', {})
+    await create('program', 'p-sales', { team: 'sales' })
+    await create('program', 'p-platform', { team: 'platform' })
+    await create('repository', 'r-sales', { program: 'p-sales' })
+    await create('repository', 'r-platform', { program: 'p-platform' })
+    await create('issue', 'i-sales', { repository: 'r-sales' })
+    await create('issue', 'i-platform', { repository: 'r-platform' })
+    await create('pipeline', 'pl-sales', { repository: 'r-sales' })
+    await create('pipeline', 'pl-platform', { repository: 'r-platform' })
+    await hub.rules.settled()
+  })
+
+  afterAll(async () => {
+    expect((await admin('/v1/entities/user/dee%40example.org', { method: 'DELETE' })).status).toBe(200)
+    expect((await admin('/v1/access/person', put({ blueprint: 'user' }))).status).toBe(200)
+    await hub.visibility.setPolicy({ audiences: [], classes: [], edits: [], holds: [] }, null)
+  })
+
+  it('shows a reader what ends on a program they own, and nothing of another program', async () => {
+    expect(await keys(outsider, 'issue')).toEqual(['i-sales'])
+    expect(await keys(outsider, 'repository')).toEqual(['r-sales'])
+    expect((await outsider('/v1/entities/issue/i-sales')).status).toBe(200)
+    expect((await outsider('/v1/entities/issue/i-platform')).status).toBe(404)
+    const found = await json<EntitiesResponse>(await outsider(`/v1/entities?filter=${encodeURIComponent(JSON.stringify({ search: 'i-' }))}`))
+    expect(found.entities.filter((e) => e.blueprint === 'issue').map((e) => e.key)).toEqual(['i-sales'])
+    const all = await json<BlueprintsResponse>(await outsider('/v1/blueprints'))
+    expect(all.blueprints.find((b) => b.id === 'issue')!.onlyYours).toBe(true)
+    expect(all.counts.issue).toBe(1)
+    expect((await json<SummaryResponse>(await outsider('/v1/summary'))).blueprints.find((b) => b.id === 'issue')).toMatchObject({ active: 1 })
+  })
+
+  it('shows an audience the rule names all of it, and someone who owns nothing none of it', async () => {
+    expect(await keys(named, 'issue')).toEqual(['i-platform', 'i-sales'])
+    expect(await keys(insider, 'issue')).toEqual(['i-platform', 'i-sales'])
+    expect((await nobody('/v1/entities?blueprint=issue')).status).toBe(404)
+    expect((await nobody('/v1/entities/issue/i-sales')).status).toBe(404)
+    expect((await json<BlueprintsResponse>(await nobody('/v1/blueprints'))).blueprints.map((b) => b.id)).not.toContain('issue')
+  })
+
+  it('reads an inherited relation by the value it inherits', async () => {
+    expect(await keys(outsider, 'pipeline')).toEqual(['pl-sales'])
+    expect(await keys(insider, 'pipeline')).toEqual(['pl-platform', 'pl-sales'])
+  })
+
+  it('follows a link that moves, with no change to the model', async () => {
+    expect((await admin('/v1/entities/repository/r-platform', patch({ relations: { program: 'p-sales' } }))).status).toBe(200)
+    await hub.rules.settled()
+    expect(await keys(outsider, 'issue')).toEqual(['i-platform', 'i-sales'])
+    expect(await keys(outsider, 'pipeline')).toEqual(['pl-platform', 'pl-sales'])
+    expect((await admin('/v1/entities/repository/r-platform', patch({ relations: { program: 'p-platform' } }))).status).toBe(200)
+    await hub.rules.settled()
+    expect(await keys(outsider, 'issue')).toEqual(['i-sales'])
+    expect(await keys(outsider, 'pipeline')).toEqual(['pl-sales'])
+  })
+
+  it('still opens what the reader owns itself', async () => {
+    await save('program', { title: 'Program', fields: {}, relations: { team: { target: 'team' } }, access: { grants: platform, owners: { roles: ['member'], fields: 'all', through: ['team'] } } })
+    expect(await keys(outsider, 'program')).toEqual(['p-sales'])
+    await save('program', { title: 'Program', fields: {}, relations: { team: { target: 'team' } } })
+  })
+
+  it('makes every step of the path what access is decided from, and refuses a hand edit of one', async () => {
+    const decides = async (id: string) => (await json<{ decides?: { names: string[] } }>(await admin(`/v1/blueprints/${id}`))).decides?.names ?? []
+    expect(await decides('issue')).toContain('repository')
+    expect(await decides('repository')).toContain('program')
+    expect(await decides('pipeline')).toEqual(expect.arrayContaining(['program', 'repository']))
+    await admin('/v1/roles/editor', put({ title: 'Editor', permissions: ['entities.edit'] }))
+    await admin('/v1/users/ada%40example.org/roles', put({ roles: ['editor'] }))
+    expect((await insider('/v1/entities/issue/i-sales', patch({ relations: { repository: 'r-platform' } }))).status).toBe(403)
+    expect((await insider('/v1/entities/repository/r-sales', patch({ relations: { program: 'p-platform' } }))).status).toBe(403)
+    await admin('/v1/users/ada%40example.org/roles', put({ roles: [] }))
+  })
+
+  it('says on the Security page what it opens and to how many', async () => {
+    const s = await json<{ items: { target: { kind: string; id?: string }; sensitive: string[] }[] }>(await admin('/v1/posture'))
+    const item = s.items.find((i) => i.target.kind === 'blueprint' && i.target.id === 'issue')!
+    expect(item.sensitive.join(' ')).toMatch(/each one whose repository\.program is theirs \(1 person today\)/)
+  })
+
+  it('refuses a path that does not resolve on the blueprint', async () => {
+    const refused = async (through: string[], reason: RegExp) => {
+      const r = await admin('/v1/blueprints/issue', put({ id: 'issue', ...issue, access: { ...issue.access, owners: { ...issue.access.owners, through } } }))
+      expect(r.status).toBe(400)
+      expect((await json<{ error: string }>(r)).error).toMatch(reason)
+    }
+    await refused(['project'], /Owners through "project": blueprint "issue" has no relation "project"/)
+    await refused(['repository.team'], /blueprint "repository" has no relation "team"/)
+    await refused(['<-repository:program'], /points at program, not issue/)
+    await refused(['repository.<-program'], /names the blueprint it comes from/)
+  })
+})
+
 describe('a blueprint opened to whoever sees what it is about', () => {
   const platform = [{ path: 'team', values: ['platform'] }]
   const save = async (id: string, spec: Record<string, unknown>) => expect((await admin(`/v1/blueprints/${id}`, put({ id, ...spec }))).status).toBe(200)
