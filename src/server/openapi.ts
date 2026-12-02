@@ -75,6 +75,9 @@ export function openapi(serverUrl: string, version: string): Record<string, unkn
   }
   const bearer = [{ bearerAuth: [] }]
   const idParam = [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }]
+  const nameParam = [{ name: 'name', in: 'path', required: true, schema: { type: 'string' } }]
+  const emailParam = [{ name: 'email', in: 'path', required: true, schema: { type: 'string' }, description: 'The address the person signs in with' }]
+  const addressParam = [{ name: 'address', in: 'path', required: true, schema: { type: 'string' }, description: 'The address the person signs in with' }]
   const modelBody = { required: true, content: { 'application/json': { schema: { type: 'object', additionalProperties: true } } } }
   const pin = { type: 'object', properties: { kind: { type: 'string', enum: [...PIN_KINDS] }, id: { type: 'string' } }, required: ['kind', 'id'] }
   const pinParams = [
@@ -170,6 +173,7 @@ export function openapi(serverUrl: string, version: string): Record<string, unkn
         patch: { summary: `Change part of an alert rule, or create one, as JSON Merge Patch over its definition. ${MODEL_SAVE}`, security: bearer, parameters: idParam, requestBody: modelBody },
         delete: { summary: 'Remove an alert rule (needs model.edit)', security: bearer, parameters: idParam },
       },
+      '/v1/alert-rules': { get: { summary: 'Every alert rule on a blueprint the caller sees: {rules: [{id, blueprint, where, origin}]}', security: bearer } },
       '/v1/access/hub-blueprints/{id}': { put: { summary: "Who sees one of the hub's own blueprints (orrery_): body {access: rule | null}; null keeps it to admins (admins only)", security: bearer, parameters: idParam } },
       '/v1/model/import': { post: { summary: 'Import a model: body {template} or {yaml}. Creates what is missing, adds to what exists, changes nothing (needs model.edit)', security: bearer } },
       '/v1/entities': {
@@ -198,6 +202,20 @@ export function openapi(serverUrl: string, version: string): Record<string, unkn
         patch: { summary: 'Edit fields (title and icon among them) and relations as a person: soft overrides for pushed values, null clears what a person set (needs entities.edit, or an edit rule that opens every value named to the caller on this entity; an owner let in by a rule writes only where no source says a value)', security: bearer },
         delete: { summary: 'Delete a UI-owned entity (needs entities.edit)', security: bearer },
       },
+      '/v1/entities/refs': {
+        get: {
+          summary: 'Every row a filter matches, as references only, what a bulk change reaches when everything is ticked: {refs: [{blueprint, key}], owners, hidden, version}. owners are the sources that own them, hidden whether every one is hidden',
+          security: bearer,
+          parameters: [
+            { name: 'blueprint', in: 'query', required: true, schema: { type: 'string' } },
+            { name: 'filter', in: 'query', schema: { type: 'string' }, description: 'The JSON filter /v1/entities takes' },
+            { name: 'state', in: 'query', schema: { type: 'string' }, description: 'active,missing,deleted' },
+            { name: 'hidden', in: 'query', schema: { type: 'boolean' }, description: 'true counts the hidden rows in' },
+          ],
+        },
+      },
+      '/v1/entities/delete': { post: { summary: 'Delete many entities people made here at once: body {entities: [{blueprint, key}]} or {query: {blueprint, filter?, states?, hidden?, except?}}, never both. A row a source owns is refused, never deleted. Answers {changed, refused: [{blueprint, key, reason}]} (needs entities.edit)', security: bearer, requestBody: modelBody } },
+      '/v1/entities/{blueprint}/{key}/cleanup': { post: { summary: 'Drop the values people set on fields a git source now provides, and hand an entity people made to git when git defines it. Answers {fields, ownerChanged} (needs entities.edit)', security: bearer, parameters: starParams } },
       '/v1/entities/bulk': { post: { summary: 'Make one edit to many entities: fields, relations, or hidden. Answers with the count changed and each refusal (needs entities.edit, or, for fields and relations, an edit rule that opens them to the caller: an entity no rule opens is named among the refusals)', security: bearer } },
       '/v1/entities/{blueprint}/{key}/hidden': { put: { summary: 'Hide an entity from views, or show it again (needs entities.edit)', security: bearer } },
       '/v1/entities/{blueprint}/{key}/related': { get: { summary: 'Graph traversal', security: bearer, parameters: [{ name: 'direction', in: 'query', schema: { type: 'string', enum: ['in', 'out', 'both'] } }, { name: 'depth', in: 'query', schema: { type: 'integer', maximum: 4 } }, { name: 'blueprints', in: 'query', schema: { type: 'string' } }] } },
@@ -205,6 +223,7 @@ export function openapi(serverUrl: string, version: string): Record<string, unkn
       '/v1/summary': { get: { summary: 'Compact estate overview', security: bearer } },
       '/v1/mine': { get: { summary: "What the caller owns, by what the person setting's paths reach, how each thing is theirs, how many there are, and whether they see everything", security: bearer, parameters: [{ name: 'green', in: 'query', description: 'false leaves the green things out of things; the count and the counts per blueprint still hold them', schema: { type: 'boolean' } }, { name: 'blueprint', in: 'query', description: 'Only the things of this blueprint, green ones too, the worst 200 read whole', schema: { type: 'string' } }] } },
       '/v1/findings': { get: { summary: 'Hygiene problems, each marked yours when it touches something the caller owns', security: bearer } },
+      '/v1/findings/delete-now': { post: { summary: 'Delete now, with a tombstone, the entities a mass-drop finding holds back: body {entities: [{blueprint, key}]}, at most 5000. Answers {deleted} (needs entities.edit)', security: bearer, requestBody: modelBody } },
       '/v1/load': { get: { summary: 'What costs the hub over the last hours: deriving and grid shapes by blueprint, what people\'s stars cost each blueprint\'s grids beside how many stars and people it holds (stars), writes by source, API calls by caller and by caller and route, each with the most time first, beside the derive queue and the entities of each blueprint now (needs audit.view)', security: bearer, parameters: [{ name: 'hours', in: 'query', description: 'How many hours back, 24 when not given', schema: { type: 'integer' } }] } },
       '/v1/budgets': {
         get: { summary: 'The budgets the hub holds its sources, callers, and blueprints to: `changes` (entities a source changes in an hour), `calls` (API calls a caller makes in an hour), `entities` (entities a blueprint holds), `reads` (entities one row of a blueprint reads), each by name, `*` for every name with none of its own (needs audit.view)', security: bearer },
@@ -217,11 +236,22 @@ export function openapi(serverUrl: string, version: string): Record<string, unkn
         put: { summary: 'Register or change a source (needs sources.manage). actsFor, actions, and serves are set by an admin alone; a body that leaves one out keeps what the source had, and serves: null clears it. Only a runner has serves', security: bearer, parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }] },
         delete: { summary: 'Remove a source, its tokens, and what it has written (needs sources.manage)', security: bearer, parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }] },
       },
+      '/v1/sources/{id}/refresh': { post: { summary: 'Pull a git source now, as the caller. Answers what the pull read and the errors it found (needs sources.refresh)', security: bearer, parameters: idParam } },
+      '/v1/runs': { get: { summary: "The newest 50 runs of every source, newest first: {runs}", security: bearer } },
       '/v1/sources/{id}/hand-over': { post: { summary: 'Hand every entity a pusher owns to another pusher, optionally into a new scope, or only the entities of the blueprints named (body: to, scope?, blueprints?)', security: bearer } },
       '/v1/sources/{id}/adopt': { post: { summary: 'Give a pusher entities a person made, named one by one, optionally into its scope', security: bearer } },
       '/v1/guide': { get: { summary: 'The modelling guide as markdown: what belongs in the catalog, the shared names, and the field contracts', security: bearer } },
+      '/v1/me/tokens': {
+        get: { summary: "The caller's personal tokens, each made for one agent of theirs: {tokens: [{id, name, kind, agent, createdAt, lastUsedAt}]}. A person signed in only", security: bearer },
+        post: { summary: 'Make a personal token for a new agent of the caller: body {name, host?}, host the machine it runs on. Answers {id, name, kind, token, agent}, the token shown this once; the agent sees what the caller sees and never decides a run. A person signed in only, never an agent', security: bearer, requestBody: modelBody },
+      },
+      '/v1/me/tokens/{id}/rotate': { post: { summary: "Give one of the caller's personal tokens a new secret; the old one stops working now. Answers the token as made, shown this once. A person signed in only, never an agent", security: bearer, parameters: idParam } },
+      '/v1/me/tokens/{id}': { delete: { summary: "Revoke one of the caller's personal tokens, which disconnects its agent. A person signed in only, never an agent", security: bearer, parameters: idParam } },
       '/v1/me/agents': { get: { summary: 'The agents acting for the caller, newest first: each with its name, the client it came through, the machine it runs on (host), how it reads (label, <name> on <host>), how it signs in (via: key or issuer), when it was last heard from, and its keys. A person only', security: bearer } },
       '/v1/me/agents/{id}': { delete: { summary: 'Disconnect one of the caller\'s agents: its keys stop working now, and a token the issuer signed for its client before now is refused; a new sign-in is a new agent. Writes an agent.disconnected activity row. A person signed in only, never an agent', security: bearer, parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }] } },
+      '/v1/view-as': { post: { summary: 'Start viewing the hub as another person, read-only, to check the access rules: body {email}. Answers {email, admin}; the activity log records it. From then on the web app sends x-orrery-view-as (or view_as on a GET) with every request, and anything but a read is refused. A real admin signed in on the session surface only; 403 otherwise, 404 for nobody of that address', security: bearer, requestBody: modelBody } },
+      '/v1/telemetry': { post: { summary: "What a signed-in person's browser saw, relayed as theirs to the estate's telemetry: body {session, signals}. The page never holds the telemetry key or says who it is. Answers 204; 413 for a batch too large. The session surface only: 403 to any token", security: bearer, requestBody: modelBody } },
+      '/v1/openapi.json': { get: { summary: 'This definition. On the machine surface it names the host it was fetched from, where a token works; on the session surface, the address people open. No token needed', security: [] } },
       '/v1/whoami': { get: { summary: 'Who the caller is, the roles they hold, the permissions those give, the previews open to them, web: the address people open the hub\'s pages on (one thing is web/entities/{blueprint}/{key}), and, where the hub names a notification desk for people, notifications: the page where they choose how they are told', security: bearer } },
       '/v1/access/previews': {
         get: { summary: 'Who each preview is open to: {previews: {garden: {open, people}}}, where open is nobody, people, or everyone, and people are the addresses named. A preview is a view held back until an admin opens it; `garden` is the ground view (admins only)', security: bearer },
@@ -239,7 +269,11 @@ export function openapi(serverUrl: string, version: string): Record<string, unkn
       '/v1/mine/walk/{blueprint}/{key}/{id}': { delete: { summary: 'Take one stop off the caller\'s walk. Answers the walk', security: bearer, parameters: [{ name: 'blueprint', in: 'path', required: true, schema: { type: 'string' } }, { name: 'key', in: 'path', required: true, schema: { type: 'string' } }, { name: 'id', in: 'path', required: true, schema: { type: 'string' } }] } },
       '/v1/roles': { get: { summary: 'Every role with the permissions it bundles', security: bearer } },
       '/v1/roles/{id}': { put: { summary: 'Create or change a role: body {title, description, permissions} (needs users.manage)', security: bearer }, delete: { summary: 'Remove a role (needs users.manage)', security: bearer } },
-      '/v1/users': { get: { summary: 'Everyone sign-in has let in, with their roles (needs users.manage)', security: bearer } },
+      '/v1/users': {
+        get: { summary: 'Everyone sign-in has let in, with their roles (needs users.manage)', security: bearer },
+        post: { summary: 'Let a person in ahead of their first sign-in, with the roles named: body {email, roles?}. Answers the person; 409 for someone already here (needs users.manage; nobody gives roles that carry a permission they do not hold)', security: bearer, requestBody: modelBody },
+      },
+      '/v1/users/{email}': { delete: { summary: 'Remove a person: the hub forgets them and their roles, and every personal token they own is revoked (needs users.manage; nobody removes someone whose roles carry a permission they do not hold)', security: bearer, parameters: emailParam } },
       '/v1/posture': { get: { summary: 'The security posture: every blueprint, field, and action with who may see, change, or run it, the people and tokens it is judged for, the findings, the audiences and field classes with whom they let in and what they cover, the review queue, and how every field\'s reach was decided. An action also carries its icon and home as the caller sees them, whether its home\'s people or everyone may run it, when it last ran, and how many runs the last 90 days saw (posture.read)', security: bearer } },
       '/v1/posture/policy': {
         get: { summary: 'The audiences and field classes, and the git source that declares them, if one does (posture.read)', security: bearer },
@@ -256,6 +290,18 @@ export function openapi(serverUrl: string, version: string): Record<string, unkn
       '/v1/grid-standard': { get: { summary: 'The column standard every catalog grid opens with: ranks of column patterns, first to last, and the patterns hidden until someone shows them', security: bearer }, put: { summary: 'Set the column standard, for everyone: body {ranks: [{id, title?, description?, columns: [pattern]}], hidden?: [pattern], widths?: {pattern: pixels}}. Refused while a git source declares it under config.columns (needs views.arrange)', security: bearer } },
       '/v1/catalog/layout': { put: { summary: 'Set any part of how the list of blueprints is laid out, for everyone: the order of the group headings, which of them start closed, the order of the blueprints inside the groups it names, and which blueprints are hidden from the list: body {order, closed, blueprints: {group: [ids]}, hidden} (needs catalog.organize)', security: bearer } },
       '/v1/export': { get: { summary: 'Entities people made or changed by hand as catalog YAML (scope=all adds what sources pushed); the model itself is /v1/model/export', security: bearer, parameters: [{ name: 'blueprint', in: 'query', schema: { type: 'string' } }, { name: 'key', in: 'query', schema: { type: 'string' } }, { name: 'scope', in: 'query', schema: { type: 'string', enum: ['ui', 'all'] } }] } },
+      '/v1/access': { get: { summary: "The access settings: {person, adminOnly}. person says which blueprint holds the people who sign in, which field holds their address, and the paths that say what each one owns (owns); adminOnly, the blueprints only an admin sees", security: bearer } },
+      '/v1/access/person': { put: { summary: 'Set which blueprint holds the people who sign in: body {blueprint, field?, owns?: [path | {as?, path}]}, or null for none. Answers the access settings. Admin only; 400 for a setting the model refuses', security: bearer, requestBody: modelBody } },
+      '/v1/secrets': { get: { summary: 'The secrets health checks read, by name and when each changed: {secrets: [{name, updatedAt}]}. A value is never answered (needs secrets.manage)', security: bearer } },
+      '/v1/secrets/{name}': {
+        put: { summary: 'Set a secret health checks read: body {value}, sealed at rest and handed only to a runner (needs secrets.manage)', security: bearer, parameters: nameParam, requestBody: modelBody },
+        delete: { summary: 'Remove a secret (needs secrets.manage)', security: bearer, parameters: nameParam },
+      },
+      '/v1/tokens': {
+        get: { summary: 'Every token the hub issued, never its secret: {tokens: [{id, name, kind, role, source, owner, agent, createdAt, lastUsedAt}]} (needs tokens.manage)', security: bearer },
+        post: { summary: 'Issue a token: body {kind: source, name, source} for a pusher or a runner, or {kind: access, name, role} for a machine that reads and acts with the role\'s permissions, which the caller must hold. Answers {id, name, kind, token}, the token shown this once (needs tokens.manage; never with a personal token or by an agent)', security: bearer, requestBody: modelBody },
+      },
+      '/v1/tokens/{id}': { delete: { summary: 'Revoke a token: it stops working now (needs tokens.manage; never with a personal token or by an agent)', security: bearer, parameters: idParam } },
       '/v1/scorecards': { get: { summary: 'Every scorecard with its levels and rules', security: bearer } },
       '/v1/scorecards/{id}': {
         put: {
@@ -270,6 +316,8 @@ export function openapi(serverUrl: string, version: string): Record<string, unkn
       '/v1/scorecards/{id}/trend': { get: { summary: 'Entities per level per day', security: bearer } },
       '/v1/alerts': { get: { summary: 'Firing alerts and the entities they attach to, each marked yours when it fires on something the caller owns', security: bearer } },
       '/v1/checks': { get: { summary: 'Every health check with its latest result per runner', security: bearer } },
+      '/v1/events': { get: { summary: 'The live event stream (text/event-stream): a hello event with the hub\'s version first, then an event for each change the caller may see: entity, estate, derived, blueprints, icons, sources, access, actions, action_run, and started, each with its JSON as data, and a ping every 25 seconds. An admin viewing as someone passes view_as', security: bearer, parameters: [{ name: 'view_as', in: 'query', schema: { type: 'string' }, description: 'The address of the person an admin views the hub as' }] } },
+      '/v1/photos/{sha}/{size}': { get: { summary: "A person's photo by the hash of its bytes, as image/jpeg; its address never serves anything else, so it is kept for good", security: bearer, parameters: [{ name: 'sha', in: 'path', required: true, schema: { type: 'string' } }, { name: 'size', in: 'path', required: true, schema: { type: 'string', enum: ['small', 'large'] } }] } },
       '/v1/icons': { get: { summary: 'The custom icons the hub holds: {icons: [{name, type, sha256, size, owner, updatedAt}]}. owner is the source that put one, git:<source> for a git source, or ui', security: bearer } },
       '/v1/icons/{name}': {
         get: {
@@ -297,6 +345,7 @@ export function openapi(serverUrl: string, version: string): Record<string, unkn
       '/v1/access/welcome': { get: { summary: 'What the estate sets of the welcome tour: {welcome: {version, blueprint?, example?, actions?, steps?, source?}} (admins only, inside the welcome preview)', security: bearer }, put: { summary: 'Set the welcome tour: body {version, blueprint?, example?, actions?: [<action id>, best first], steps?: {<step>: {shown?, title?, text?, empty?}}}; empty is a step\'s words for a reader who may run no action, on a step that has them. Refused while a git source declares it under config.welcome (409). Writes a welcome.changed activity row when something changed (admins only, inside the welcome preview)', security: bearer } },
       '/v1/mine/approvals': { get: { summary: 'How many records of the estate\'s approvals blueprint wait for the caller: pending, and naming them among the approvers, read through what they may see: {blueprint, waiting}. blueprint is null when the hub names none or the caller may not see it. ?rows=<n> (at most 50) adds rows, the newest of them, each {key, title, fields, requester, updatedAt, actions: [{id, title, description, approval, inputs}]}: the row actions the reader may run on that record, without the inputs the hub works out. ?for=<address>, from a token that holds actions.list, answers for that person as the hub judges them, never with the override of an admin, so a portal shows their approvals and decides one by running its action with for', security: bearer } },
       '/v1/mine/fill': { get: { summary: 'What the caller could fill in: for each field an edit rule opens to them as an owner, how many of their own entities of a blueprint hold no value of it', security: bearer } },
+      '/v1/mine/picture': { put: { summary: 'The picture the caller shows everyone in place of their photo: body {icon}, a name from the icon set, or null for their photo again. Answers the caller as a person. A person only', security: bearer, requestBody: modelBody } },
       '/v1/mine/pins': {
         get: { summary: 'What the caller pinned, in the order they keep them: {pins: [{kind, id}]}. An action pin keeps it at the top of their own Self-service page, and shows while they may run or change it; a blueprint pin keeps it at the top of their catalog list, and shows while they see some of it. A person or a personal token; a machine keeps none (403)', security: bearer },
         put: { summary: 'Put the caller\'s pins in order: body {order: [{kind, id}]}. The named pins come first, in that order, and the rest keep theirs after them. Answers the pins', security: bearer, requestBody: { content: { 'application/json': { schema: { type: 'object', required: ['order'], properties: { order: { type: 'array', maxItems: MOST_PINS, items: pin } } } } } } },
@@ -371,13 +420,14 @@ export function openapi(serverUrl: string, version: string): Record<string, unkn
       '/v1/tools/{id}/call': { post: { summary: 'Call a tool and wait for what it printed: body {entity?: {blueprint, key}, inputs?, as?: {person, action, entity, run?}}. Answers 201 {run, state, summary, text, truncated, outputs}; text is at most 64 KB. The caller needs the tool\'s tier on the entity. as calls in a person\'s name (a machine access token with tools.lend), with the tiers of the action they asked in and of the live run named, on the entity their request is on; with the act tier, id may also be a plain action, asked for as that person. A tool no runner took while the call waited is cancelled', security: bearer, parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }], requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { entity: entityRef, inputs: { type: 'object', additionalProperties: true }, as: { type: 'object', properties: { person: { type: 'string' }, action: { type: 'string' }, entity: entityRef, run: { type: 'string' } }, required: ['person', 'action', 'entity'] } } } } } } } },
       '/v1/action-runs/{id}/withdraw': { post: { summary: 'Withdraw a run not started yet, or stop a job\'s run under way (canStop on the run): body {reason?}. The person who asked, or an admin. It ends cancelled, and the starter of a job\'s run stops its job', security: bearer } },
       '/v1/action-runs/{id}/report': { post: { summary: 'What a backend says about a run: body {state?: running|succeeded|failed, label?, link?, summary?, log?: [lines], step?, outputs?: {name: text|number|boolean|null}} (needs actions.report, or, from a job\'s own container, the credential made for its run, orr_run_, which reports on that run alone and never carries a state). Every report says the run is alive, an empty body too: a run under way that is not heard from for the hub\'s time (ACTION_TIMEOUT_MINUTES) ends unknown. running starts a queued run; on a serial action it answers 409 while another run of its line is running. step starts a named step, as does a line "::step:: <name>" or a JSON line with a step; outputs sets named values (null takes one away), as does a line "::output:: <name>=<value>"; a run holds at most 50, and whoever may see the run sees them, so never a secret. A line "::refresh:: <field>=<json>" hands back a value of the run\'s entity, held until the run ends and written on it as its owning source once it succeeds, only for a field the action refreshes; anything else is dropped with a log line', security: bearer } },
-      '/v1/sign-in': { get: { summary: 'How an app signs a person in to call this surface as them: {issuer, scope}. No token needed; 404 when the hub takes none' } },
+      '/v1/sign-in': { get: { summary: 'How an app signs a person in to call this surface as them: {issuer, scope}. No token needed; 404 when the hub takes none', security: [] } },
       '/v1/ingest/runner/jobs': { get: { summary: 'Claim the queued action runs that name this runner, rendered as jobs (runner token). wait holds the call open, up to 30 seconds, until a job is queued; max is how many to claim, 1 to 50', security: bearer, parameters: [{ name: 'wait', in: 'query', schema: { type: 'integer' } }, { name: 'max', in: 'query', schema: { type: 'integer' } }] } },
       '/v1/ingest/runner/jobs/{id}/report': { post: { summary: 'Report on a job this runner claimed, same body as /v1/action-runs/{id}/report. A starter reports here on the job runs it claimed, and may say state: unknown when a run\'s job is gone and nobody saw how it ended', security: bearer } },
       '/v1/ingest/starter/jobs': { get: { summary: 'Claim the queued job runs that name this starter (runner token): {starter, jobs: [{run, action, try, template, image, command, args, env, token, ceilingMs}]}. Each run is marked running under the starter, which starts one container for it from its own template. template is the name the hub worked out for the run: the action\'s fixed one, or the one the run\'s entity names, read as the job is claimed. token is the credential made for that run alone, given here once: the job reports with it at /v1/action-runs/{run}/report and reads its run at /v1/action-runs/{run}. wait holds the call open, up to 30 seconds; max is how many to claim, 1 to 50', security: bearer, parameters: [{ name: 'wait', in: 'query', schema: { type: 'integer' } }, { name: 'max', in: 'query', schema: { type: 'integer' } }] } },
       '/v1/ingest/starter/runs': { post: { summary: 'How the runs this starter claimed stand (runner token): body {seen?: [run ids]}, the runs whose jobs it still finds on its platform, 1,000 at most. Answers {starter, runs: [{run, try, state, startedAt, ceilingMs, summary}]}: every run it holds that is still running, and each seen run it once claimed. A starter keeps no state: it says a running run is alive while its job is, reports how the job ended, and stops the job of a run that is cancelled', security: bearer } },
       '/mcp': { post: { summary: 'MCP server (streamable HTTP), same tools as the read API', security: bearer } },
       '/v1/ingest/runs': { post: { summary: 'Open a run (source token); the answer says sightings: true when this hub takes an entity named by its digest alone', security: bearer, requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { mode: { type: 'string', enum: ['snapshot', 'incremental'] }, scope: { type: 'string' }, write: { type: 'string', enum: ['upsert', 'enrich'] } }, required: ['mode', 'scope'] } } } } } },
+      '/v1/ingest/runs/{id}': { get: { summary: 'One run: {id, source, mode, scope, state, startedAt, finishedAt, counts, errors, massDrop} (source token)', security: bearer, parameters: idParam } },
       '/v1/ingest/runs/{id}/entities': { put: { summary: 'Write a batch into a run; updates apply at once, and a sighting the hub cannot take comes back in wanted, to be sent in full', security: bearer, requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { entities: { type: 'array', items: writeInput }, observedAt: { type: 'string', format: 'date-time' } }, required: ['entities'] } } } } } },
       '/v1/ingest/runs/{id}/commit': { post: { summary: 'Commit: a snapshot marks unseen entities in its scope missing', security: bearer } },
       '/v1/ingest/runs/{id}/fail': { post: { summary: 'Mark a run failed; it deletes nothing', security: bearer } },
@@ -385,6 +435,11 @@ export function openapi(serverUrl: string, version: string): Record<string, unkn
         put: { summary: 'Create or replace one entity', security: bearer },
         patch: { summary: 'Merge fields into one entity', security: bearer },
         delete: { summary: 'Explicit delete (needs a delete grant); blocks re-creation for 1h', security: bearer },
+      },
+      '/v1/ingest/pictures': { get: { summary: "The people's photos this source put: {pictures: [{address, sha256}]} (source token)", security: bearer } },
+      '/v1/ingest/pictures/{address}': {
+        put: { summary: "Put one person's photo, in two sizes: body {small, large}, each a base64 JPEG. Answers {address, sha256} (source token)", security: bearer, parameters: addressParam, requestBody: modelBody },
+        delete: { summary: "Remove one person's photo this source put (source token)", security: bearer, parameters: addressParam },
       },
       '/v1/ingest/heartbeat': { post: { summary: 'Mark the source alive without a run', security: bearer } },
       '/v1/ingest/alerts/alertmanager': {
@@ -476,8 +531,22 @@ export function openapi(serverUrl: string, version: string): Record<string, unkn
 type Operation = { operationId?: string; responses?: Record<string, unknown> } & Record<string, unknown>
 
 /**
- * Publishes every route, all under version 1, and leaves out the MCP
- * server, which is an API of its own. Names every operation and gives it the one error shape: an operationId
+ * The routes the hub serves that the definition leaves out, each with why.
+ * Every one is outside version 1: every route under /v1 is listed, and
+ * openapi.test.ts holds what the hub serves to that.
+ */
+export const UNLISTED: Readonly<Record<string, string>> = {
+  '/': 'The machine surface sends a caller on to this definition, and the session surface serves the web app: no operation of its own',
+  '/healthz': "The platform's liveness probe, not a call a client makes",
+  '/readyz': "The platform's readiness probe, not a call a client makes",
+  '/mcp': 'The MCP server, an API of its own',
+  '/.well-known/oauth-protected-resource': 'How an MCP client finds where to sign a person in (RFC 9728): part of the MCP server',
+  '/.well-known/oauth-protected-resource/mcp': 'How an MCP client finds where to sign a person in (RFC 9728): part of the MCP server',
+}
+
+/**
+ * Publishes every route under version 1 and none of the ones `UNLISTED`
+ * names. Names every operation and gives it the one error shape: an operationId
  * from its method and path (GET /v1/entities/{blueprint}/{key} is
  * getEntitiesByBlueprintKey), the name a generated client or tool calls it
  * by, and a default response of the shared Error.
@@ -485,7 +554,7 @@ type Operation = { operationId?: string; responses?: Record<string, unknown> } &
 export function finish(written: Record<string, Record<string, Operation>>): Record<string, Record<string, Operation>> {
   const paths: Record<string, Record<string, Operation>> = {}
   for (const [path, item] of Object.entries(written)) {
-    if (path !== '/mcp') paths[path] = item
+    if (!(path in UNLISTED)) paths[path] = item
   }
   for (const [path, item] of Object.entries(paths)) {
     for (const [method, op] of Object.entries(item)) {

@@ -122,14 +122,14 @@ features:
   area: catalog
   status: released
   surfaces:
-    api: ["POST /v1/entities", "PATCH /v1/entities/{blueprint}/{key}", "DELETE /v1/entities/{blueprint}/{key}", "POST /v1/entities/bulk", "PUT /v1/entities/{blueprint}/{key}/hidden", "GET /v1/export"]
+    api: ["POST /v1/entities", "PATCH /v1/entities/{blueprint}/{key}", "DELETE /v1/entities/{blueprint}/{key}", "POST /v1/entities/bulk", "PUT /v1/entities/{blueprint}/{key}/hidden", "GET /v1/export", "GET /v1/entities/refs", "POST /v1/entities/delete", "POST /v1/entities/{blueprint}/{key}/cleanup"]
     events: [Entity Created, Entity Updated, Entity Deleted, Entity Restored, Entity Hidden, Override Cleared]
 - id: icons-photos
   title: Icons and photos
   area: catalog
   status: released
   surfaces:
-    api: ["GET /v1/icons", "GET /v1/icons/{name}", "PUT /v1/icons/{name}", "DELETE /v1/icons/{name}"]
+    api: ["GET /v1/icons", "GET /v1/icons/{name}", "PUT /v1/icons/{name}", "DELETE /v1/icons/{name}", "GET /v1/photos/{sha}/{size}", "PUT /v1/mine/picture", "GET /v1/ingest/pictures", "PUT /v1/ingest/pictures/{address}", "DELETE /v1/ingest/pictures/{address}"]
     events: [Icon Changed, Icon Removed, Photo Changed, Photo Removed, Picture Picked]
 # Health
 - id: estate-status
@@ -137,7 +137,7 @@ features:
   area: health
   status: released
   surfaces:
-    api: ["GET /v1/wall", "GET /v1/summary"]
+    api: ["GET /v1/wall", "GET /v1/summary", "GET /v1/events"]
     pages: [Wall]
     tools: [estate_summary, get_status]
 - id: scorecards
@@ -161,14 +161,14 @@ features:
   area: health
   status: released
   surfaces:
-    api: ["GET /v1/alerts", "POST /v1/ingest/alerts/alertmanager", "PUT /v1/alert-rules/{id}", "PATCH /v1/alert-rules/{id}", "DELETE /v1/alert-rules/{id}"]
+    api: ["GET /v1/alerts", "POST /v1/ingest/alerts/alertmanager", "PUT /v1/alert-rules/{id}", "PATCH /v1/alert-rules/{id}", "DELETE /v1/alert-rules/{id}", "GET /v1/alert-rules"]
     events: [Alert Rule Changed]
 - id: findings
   title: Findings
   area: health
   status: released
   surfaces:
-    api: ["GET /v1/findings"]
+    api: ["GET /v1/findings", "POST /v1/findings/delete-now"]
     tools: [list_findings]
 # Model
 - id: blueprints
@@ -214,7 +214,7 @@ features:
   area: sources
   status: released
   surfaces:
-    api: ["GET /v1/sources", "GET /v1/sources/{id}", "PUT /v1/sources/{id}", "DELETE /v1/sources/{id}"]
+    api: ["GET /v1/sources", "GET /v1/sources/{id}", "PUT /v1/sources/{id}", "DELETE /v1/sources/{id}", "GET /v1/runs", "GET /v1/tokens", "POST /v1/tokens", "DELETE /v1/tokens/{id}", "GET /v1/secrets", "PUT /v1/secrets/{name}", "DELETE /v1/secrets/{name}"]
     pages: [Sources]
     events: [Source Changed, Secret Changed, Token Issued, Token Revoked, Token Rotated]
 - id: push
@@ -222,7 +222,7 @@ features:
   area: sources
   status: released
   surfaces:
-    api: ["PUT /v1/ingest/blueprints", "POST /v1/ingest/runs", "PUT /v1/ingest/runs/{id}/entities", "POST /v1/ingest/runs/{id}/commit", "POST /v1/ingest/runs/{id}/fail", "PUT /v1/ingest/entities/{blueprint}/{key}", "PATCH /v1/ingest/entities/{blueprint}/{key}", "DELETE /v1/ingest/entities/{blueprint}/{key}", "POST /v1/ingest/heartbeat"]
+    api: ["PUT /v1/ingest/blueprints", "POST /v1/ingest/runs", "PUT /v1/ingest/runs/{id}/entities", "POST /v1/ingest/runs/{id}/commit", "POST /v1/ingest/runs/{id}/fail", "PUT /v1/ingest/entities/{blueprint}/{key}", "PATCH /v1/ingest/entities/{blueprint}/{key}", "DELETE /v1/ingest/entities/{blueprint}/{key}", "POST /v1/ingest/heartbeat", "GET /v1/ingest/runs/{id}"]
     commands: [orrery push, orrery put, orrery patch, orrery delete, orrery heartbeat]
     jobs: [lifecycle]
 - id: git-sources
@@ -230,7 +230,7 @@ features:
   area: sources
   status: released
   surfaces:
-    api: ["POST /v1/ingest/sources/{id}/refresh"]
+    api: ["POST /v1/ingest/sources/{id}/refresh", "POST /v1/sources/{id}/refresh"]
     commands: [orrery refresh-git]
     jobs: [git]
     events: [Source Refreshed]
@@ -402,7 +402,7 @@ features:
   area: access
   status: released
   surfaces:
-    api: ["GET /v1/sign-in", "GET /v1/whoami"]
+    api: ["GET /v1/sign-in", "GET /v1/whoami", "GET /v1/openapi.json"]
     tools: [who_am_i]
     commands: [orrery login, orrery logout, orrery whoami, orrery version, orrery help]
 - id: people-roles
@@ -410,7 +410,7 @@ features:
   area: access
   status: released
   surfaces:
-    api: ["GET /v1/roles", "PUT /v1/roles/{id}", "DELETE /v1/roles/{id}", "GET /v1/users", "PUT /v1/users/{email}/roles"]
+    api: ["GET /v1/roles", "PUT /v1/roles/{id}", "DELETE /v1/roles/{id}", "GET /v1/users", "PUT /v1/users/{email}/roles", "POST /v1/users", "DELETE /v1/users/{email}"]
     pages: [Access]
     events: [Person Enrolled, Person Changed, Person Removed, Role Changed]
 - id: previews
@@ -425,21 +425,21 @@ features:
   area: access
   status: released
   surfaces:
-    api: ["GET /v1/me/agents", "DELETE /v1/me/agents/{id}"]
+    api: ["GET /v1/me/agents", "DELETE /v1/me/agents/{id}", "GET /v1/me/tokens", "POST /v1/me/tokens", "POST /v1/me/tokens/{id}/rotate", "DELETE /v1/me/tokens/{id}"]
     events: [Agent Connected, Agent Disconnected, Agent Tool Called]
 - id: access-rules
   title: Access rules
   area: access
   status: released
   surfaces:
-    api: ["GET /v1/posture/policy", "POST /v1/posture/policy", "POST /v1/posture/change", "PUT /v1/access/hub-blueprints/{id}", "POST /v1/access/lets-in"]
+    api: ["GET /v1/posture/policy", "POST /v1/posture/policy", "POST /v1/posture/change", "PUT /v1/access/hub-blueprints/{id}", "POST /v1/access/lets-in", "GET /v1/access", "PUT /v1/access/person"]
     events: [Access Rule Changed]
 - id: security-review
   title: Security posture and review
   area: access
   status: released
   surfaces:
-    api: ["GET /v1/posture", "GET /v1/posture/reach", "GET /v1/posture/edits", "GET /v1/posture/who", "POST /v1/posture/review"]
+    api: ["GET /v1/posture", "GET /v1/posture/reach", "GET /v1/posture/edits", "GET /v1/posture/who", "POST /v1/posture/review", "POST /v1/view-as"]
     pages: [Security]
     events: [Access Reviewed, View As Started]
 # Activity and load
@@ -465,7 +465,7 @@ features:
   area: audit
   status: released
   surfaces:
-    api: ["GET /v1/load", "GET /v1/budgets", "PUT /v1/budgets"]
+    api: ["GET /v1/load", "GET /v1/budgets", "PUT /v1/budgets", "POST /v1/telemetry"]
     pages: [Load]
     tools: [get_load, get_budgets, set_budgets]
     events: [Budgets Changed]
