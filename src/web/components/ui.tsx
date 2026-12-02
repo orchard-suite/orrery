@@ -1,7 +1,8 @@
 import { Check, ChevronRight, Copy, Download } from 'lucide-react'
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { valueColor, type FieldDef, type Layer, type StatusLevel, type ValueColor } from '../../shared/model.ts'
-import { href, onLinkClick, type Route } from '../router.ts'
+import { onLinkClick } from '../router.ts'
+import { href, type Route } from '../../shared/routes.ts'
 import { useZen } from '../zen.ts'
 
 export const LEVEL_TEXT: Record<StatusLevel, string> = { red: 'text-red', amber: 'text-amber', green: 'text-green', grey: 'text-ink-400' }

@@ -1,6 +1,6 @@
 import { CircleDot, FileChartColumn, Flame, Gauge, Globe, History, LayoutGrid, LayoutList, RadioTower, Search, ShieldCheck, Sprout, Star, TableProperties, Users, Waypoints, Zap } from 'lucide-react'
 import type { BlueprintNamer } from '../shared/model.ts'
-import type { Route } from './router.ts'
+import type { Route } from '../shared/routes.ts'
 
 /** What each page is called, in the top bar and in the window's title. */
 export const PAGE_TITLE: Record<Route['page'], string> = { now: 'Now', inventory: 'Catalog', entity: 'Catalog', model: 'Model', scorecards: 'Scorecards', actions: 'Self-service', 'action-run': 'Self-service', 'action-batch': 'Self-service', 'action-set': 'Self-service', 'action-schedules': 'Schedules', 'action-insights': 'Self-service insights', wall: 'Status', activity: 'Activity', query: 'Query', load: 'Load', sources: 'Sources', access: 'Access', security: 'Security', search: 'Search', favorites: 'Favorites', ground: 'Ground', map: 'Map', reports: 'Reports', report: 'Reports' }

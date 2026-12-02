@@ -1091,7 +1091,12 @@ never restate it.
     and the entity page reads the rest a page at a time.
     A query's answer as its view shows it is `shown` in `queries.ts`, the
     one shape `run_query` and `?shaped=true` on the query routes both
-    answer with.
+    answer with. A link a person shares is read by `open_link`: the page is
+    `parseRoute` in `src/shared/routes.ts`, the one reading of an address,
+    which the web app moves by too; a saved query, a thing, a run, a report,
+    and a scorecard are answered in place, and any other page names the
+    tool that reads it (`readWith`), or that none does. A new page an agent
+    could read is named there.
   - `metrics.ts` is every metric the hub sends over OTLP, and the only
     place an instrument is made. It times every Postgres statement where the
     pool opens a connection, so a query needs nothing to be counted. Time new
@@ -1264,7 +1269,8 @@ never restate it.
   one history of a tab: every visit is a step, one for each browser entry,
   whose id rides on `history.state`, so Back, Forward, a swipe, the
   breadcrumb, and the whole trail's list all move the browser and never a
-  copy of it. `navigate` in `router.ts` writes through it, and `useRoute`
+  copy of it. `navigate` in `router.ts` writes through it, over the pages
+  `src/shared/routes.ts` reads and writes as addresses, and `useRoute`
   reads the shown step, so a page and its step always move together. A page
   names what a step shows with `useHere` (a run's title, an entity's), which
   the breadcrumb and the window's title read; one that does not is named by

@@ -1,5 +1,5 @@
 import { useState, useSyncExternalStore } from 'react'
-import type { Route } from './router.ts'
+import type { Route } from '../shared/routes.ts'
 
 /**
  * Whether the rail along the left of a desk is folded to its icons. A

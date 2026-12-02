@@ -26,8 +26,13 @@ call that reads what it left out: follow it rather than asking for
 everything. To count, find the newest, or group, ask `run_query` once
 instead of paging.
 
+A link a person gives you to a page of a hub is read with `open_link`,
+never fetched: the page needs a browser's sign-in, and `open_link` reads it
+as the person you answer for.
+
 | Question | Tool |
 | --- | --- |
+| What a link to a hub page shows (a saved query, a thing, a run, a report) | `open_link` with the link, whole |
 | Who you answer for ("I", "my") and when their day began ("today") | `who_am_i` |
 | What is in this estate, and what is not green? | `estate_summary` |
 | What kinds of thing exist? | `describe_model` with no blueprint |

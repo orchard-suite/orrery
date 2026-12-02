@@ -970,7 +970,9 @@ server at `/mcp` expose the same tools: `who_am_i`, `modelling_guide`, `describe
 `estate_summary`, `search_entities`, `run_query`, `get_entity`, `traverse`, `get_status`,
 `list_findings`, `get_changes`, `get_scorecard`, `list_actions`,
 `run_action`, `get_action_run`, `get_report`, `check_report_layout`, `list_datasets`,
-`get_load`, `get_budgets`, and `set_budgets`. A caller the ground preview is open to is also given
+`open_link`, `get_load`, `get_budgets`, and `set_budgets`. `open_link` reads a link a
+person shares, such as a saved query's, as that person: the page's own answer, or
+the tool that reads it. A caller the ground preview is open to is also given
 `get_ground`.
 
 An agent changes the model as the person it answers for, the way the model

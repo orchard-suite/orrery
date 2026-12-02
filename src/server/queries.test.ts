@@ -193,6 +193,33 @@ describe('a query shared with an audience', () => {
     expect(opened).toMatchObject({ shared: true, audience: null })
     expect((await json<SavedQueriesResponse>(await dan('/v1/queries'))).queries.map((q) => q.title)).toEqual(['For readers'])
   })
+
+  it('is read from its link by the agent of whoever may open it, and by nobody else', async () => {
+    const saved = await json<SavedQuery>(await bob('/v1/queries', { method: 'POST', ...body({ title: 'Big nodes for readers', audience: 'readers', spec: { ...spec, view: { sort: [{ column: 'title', desc: true }] } } }) }))
+    const agentOf = async (owner: string) => {
+      const key = (await hub.sources.issueToken('personal', 'agent', { owner })).token
+      return async (name: string, args: Record<string, unknown>) => {
+        const res = await hub.app.request('/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${key}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) }, { surface: 'machine' })
+        const rpc = (await res.json()) as { result: { content: { text: string }[] } }
+        return JSON.parse(rpc.result.content[0]!.text) as Record<string, unknown>
+      }
+    }
+    const link = `http://localhost:8080/query/${saved.id}`
+    // A member of the audience reads it as the page shows it: its rows, in its own order.
+    const carols = await agentOf('carol@example.org')
+    const read = await carols('open_link', { url: link })
+    expect(read).toMatchObject({ page: 'query', url: link, query: { id: saved.id, title: 'Big nodes for readers' }, counts: { k8s_node: 2, k8s_cluster: 2 } })
+    expect((read.rows as { values: unknown[] }[]).map((r) => r.values[1])).toEqual(['n3', 'n2', 'lab', 'home'])
+    // Its path alone is the same link.
+    expect((await carols('open_link', { url: `/query/${saved.id}` })).query).toEqual(read.query)
+    // Someone it is not shared with is told there is no such query, as the page tells them.
+    expect((await (await agentOf('dan@example.org'))('open_link', { url: link })).error).toBe(`Unknown query "${saved.id}"`)
+    // A thing's link answers as get_entity, and a page another tool reads names that tool.
+    expect(await carols('open_link', { url: 'http://localhost:8080/entities/k8s_cluster/lab' })).toEqual(await carols('get_entity', { id: 'k8s_cluster:lab' }))
+    expect(await carols('open_link', { url: 'http://localhost:8080/inventory/k8s_node' })).toEqual({ page: 'inventory', url: 'http://localhost:8080/inventory/k8s_node', read: { tool: 'search_entities', args: { blueprint: 'k8s_node' } } })
+    // A link to anywhere else is not this hub's to read.
+    expect((await carols('open_link', { url: `https://elsewhere.example.org/query/${saved.id}` })).error).toContain('Not a link to this hub')
+  })
 })
 
 describe('a query with a home', () => {
