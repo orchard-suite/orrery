@@ -51,6 +51,33 @@ func warmPool(name, template string) *unstructured.Unstructured {
 	}}
 }
 
+// allowed is the agent-sandbox controller's check of a label in a claim's
+// additionalPodMetadata: its domain is in the allowlist, whose default, and
+// the AKS extension's, is sandbox.users.io with its subdomains.
+func allowed(key string) bool {
+	domain, _, ok := strings.Cut(key, "/")
+	return ok && (domain == "sandbox.users.io" || strings.HasSuffix(domain, ".sandbox.users.io"))
+}
+
+// starterPodLabels is what the starter put on a pod, by name, failing on any
+// label of the objects' domain, which the controller refuses.
+func starterPodLabels(t *testing.T, labels map[string]string) map[string]string {
+	t.Helper()
+	own := map[string]string{}
+	for k, v := range labels {
+		if strings.HasPrefix(k, "orrery/") {
+			t.Fatalf("pod label %q is outside the controller's allowlist: %v", k, labels)
+		}
+		if domain, name, _ := strings.Cut(k, "/"); domain == PodLabelDomain && allowed(k) {
+			own[name] = v
+		}
+	}
+	if own["starter"] != "sandboxes-estate" || own["run"] != "5Db7e019c2fa" || own["try"] != "1" || own["template"] != "desk" {
+		t.Fatalf("pod labels %v", labels)
+	}
+	return own
+}
+
 // sandboxes is the platform over a fake cluster holding the estate's template and pool.
 func sandboxes(t *testing.T, templates map[string]Template) (Sandboxes, *dynamicfake.FakeDynamicClient, *fake.Clientset) {
 	t.Helper()
@@ -165,7 +192,7 @@ func TestSandboxIsMadeFromTheEstatesTemplateUnderItsRuntimeClassAndHoldsNoCreden
 	if class, _, _ := unstructured.NestedString(pod, "spec", "runtimeClassName"); class != "kata-vm-isolation-v2" {
 		t.Fatalf("runtime class %q", class)
 	}
-	if labels, _, _ := unstructured.NestedStringMap(pod, "metadata", "labels"); labels["app"] != "agent" || labels[LabelRun] != "5Db7e019c2fa" {
+	if labels, _, _ := unstructured.NestedStringMap(pod, "metadata", "labels"); labels["app"] != "agent" || starterPodLabels(t, labels) == nil {
 		t.Fatalf("pod labels %v", labels)
 	}
 	c, _ := container(pod, p.Config.Templates["desk"])
@@ -238,8 +265,17 @@ func TestSandboxIsClaimedFromAWarmPoolThatRunsTheImageUnderTheRuntimeClass(t *te
 	if pool, _, _ := unstructured.NestedString(claim.Object, "spec", "warmPoolRef", "name"); pool != "agent-pool" {
 		t.Fatalf("pool %q", pool)
 	}
-	if labels, _, _ := unstructured.NestedStringMap(claim.Object, "spec", "additionalPodMetadata", "labels"); labels[LabelRun] != "5Db7e019c2fa" {
-		t.Fatalf("pod labels %v", labels)
+	// The controller refuses the whole claim for one label outside its allowlist.
+	labels, _, _ := unstructured.NestedStringMap(claim.Object, "spec", "additionalPodMetadata", "labels")
+	for k := range labels {
+		if !allowed(k) {
+			t.Fatalf("the controller refuses pod label %q: %v", k, labels)
+		}
+	}
+	starterPodLabels(t, labels)
+	// The claim itself is found by the objects' labels.
+	if l := claim.GetLabels(); l[LabelStarter] != "sandboxes-estate" || l[LabelRun] != "5Db7e019c2fa" {
+		t.Fatalf("claim labels %v", l)
 	}
 	env, _, _ := unstructured.NestedSlice(claim.Object, "spec", "env")
 	if len(env) != 1 || env[0].(map[string]any)["name"] != "ITEM" || env[0].(map[string]any)["containerName"] != "agent" {
@@ -386,12 +422,25 @@ func TestSandboxIsSuspendedByASnapshotAndTheSameOneIsBroughtBack(t *testing.T) {
 	if err := kube.CoreV1().Pods("agents").Delete(ctx, pod.Name, metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	// A spec kept by a starter before the pod's labels moved domain is brought back under the new one.
+	var kept map[string]any
+	if err := json.Unmarshal([]byte(trigger.GetAnnotations()[annotationSpec]), &kept); err != nil {
+		t.Fatal(err)
+	}
+	if err := unstructured.SetNestedStringMap(kept, map[string]string{"app": "agent", LabelStarter: "sandboxes-estate", LabelRun: "5Db7e019c2fa", LabelTry: "1", LabelTemplate: "desk"}, "podTemplate", "metadata", "labels"); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(kept)
+	trigger.SetAnnotations(map[string]string{annotationSpec: string(raw)})
+	if _, err := dyn.Resource(triggersGVR).Namespace("agents").Update(ctx, trigger, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
 	if err := p.Resume(ctx, only(t, p)); err != nil {
 		t.Fatal(err)
 	}
 	back := get(t, dyn, sandboxesGVR, "orrery-5db7e019c2fa-1")
 	podTemplate, _, _ := unstructured.NestedMap(back.Object, "spec", "podTemplate")
-	if labels, _, _ := unstructured.NestedStringMap(podTemplate, "metadata", "labels"); labels[labelRestore] != "true" || labels["app"] != "agent" || labels[LabelRun] != "5Db7e019c2fa" {
+	if labels, _, _ := unstructured.NestedStringMap(podTemplate, "metadata", "labels"); labels[labelRestore] != "true" || labels["app"] != "agent" || starterPodLabels(t, labels) == nil {
 		t.Fatalf("pod labels %v", labels)
 	}
 	if from, _, _ := unstructured.NestedString(podTemplate, "metadata", "annotations", annotationRestore); from != "orrery-5db7e019c2fa-1-snap1" {

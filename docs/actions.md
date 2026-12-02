@@ -3492,7 +3492,15 @@ From a `sandbox_template`, the starter reads the template's pod, puts the
 run's image, command, arguments, and environment on its container (the one
 `container` names, or the first), sets the template's `runtime_class`
 whatever the SandboxTemplate says, and makes a Sandbox named
-`orrery-<run>-<try>`, labelled as a Job is. The SandboxTemplate's
+`orrery-<run>-<try>`, labelled as a Job is. Its pod carries the same
+labels under the domain `orrery.sandbox.users.io` (`orrery.sandbox.users.io/run`,
+and so on), whether it is made, claimed, or brought back: the agent-sandbox
+controller refuses a claim whose pod labels are of a domain outside its
+`allowed-label-domains`, which is `sandbox.users.io` and its subdomains by
+default and always on the AKS extension; an estate that sets its own
+allowlist keeps `sandbox.users.io` in it. The starter finds what it made by
+the labels on its Sandboxes, claims, and snapshot triggers, which stay
+`orrery/*`. The SandboxTemplate's
 `service`, `volumeClaimTemplates`, and `failedPodPolicy` stand. Its
 `networkPolicy` is applied by the agent-sandbox controller to a warm pool's
 sandboxes, not to a Sandbox made this way: fence the namespace with its own
@@ -3539,7 +3547,9 @@ say so is refused a suspend. A suspend, a step a pass:
 
 A resume makes the sandbox again under its own name, `orrery-<run>-<try>`,
 from the kept spec, with `podsnapshot.aks.azure.com/restore: "true"` on its
-pod template's labels and `podsnapshot.aks.azure.com/restore-from: <the
+pod template's labels beside the pod's own `orrery.sandbox.users.io/*`
+labels (any `orrery/*` pod labels a spec kept before 3.14.1 holds are
+taken off), and `podsnapshot.aks.azure.com/restore-from: <the
 snapshot>` on its annotations, once the old sandbox and its pod are gone.
 The Pod snapshot extension restores the pod's memory and processes from the
 snapshot, so it is the same sandbox. A resume asked before a suspend is
@@ -3550,7 +3560,9 @@ template with a `snapshot_policy` hands no credential: it says
 
 The estate sets up the rest, once, in the namespace: a manual
 `PodSnapshotPolicy` (`triggerConfig.type: manual`) whose selector matches
-the sandboxes' pods, its `PodSnapshotStorageConfig`, and a Role that grants
+the sandboxes' pods (by the template's own labels, or by
+`orrery.sandbox.users.io/*`, never by `orrery/*`, which a pod no longer
+carries), its `PodSnapshotStorageConfig`, and a Role that grants
 the agent-sandbox controller (`agent-sandbox-controller` in
 `agent-sandbox-system`) the `restore` verb on `podsnapshots`. Restore asks
 for the same node size, image, containers, command, and arguments as the

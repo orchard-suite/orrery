@@ -41,6 +41,11 @@ const (
 	annotationRestore = "podsnapshot.aks.azure.com/restore-from"
 	// The legacy name of a warm pool sandbox's pod; a new sandbox's pod has the sandbox's name.
 	annotationPodName = "agents.x-k8s.io/pod-name"
+	// PodLabelDomain is the domain of the labels a sandbox's pod carries. The
+	// agent-sandbox controller refuses a claim whose pod labels are of a
+	// domain outside its allowlist, which by default, and always on the AKS
+	// extension, is sandbox.users.io and its subdomains.
+	PodLabelDomain = "orrery.sandbox.users.io"
 )
 
 // Sandboxes starts each run as one agent sandbox (ORY-4005): a SandboxClaim
@@ -65,6 +70,24 @@ func (Sandboxes) Suspends(t Template) bool { return t.SnapshotPolicy != "" }
 
 func (p Sandboxes) labels(t Template, run string, try int) map[string]string {
 	return map[string]string{LabelStarter: labelValue(p.Starter), LabelRun: labelValue(run), LabelTry: strconv.Itoa(try), LabelTemplate: labelValue(t.Name)}
+}
+
+// podLabels is what a try's pod carries, claimed, made, or brought back
+// alike: its labels under PodLabelDomain, laid over the pod's own, from which
+// the same labels under the objects' domain, as a sandbox made before kept
+// them, are taken off. The starter finds what it made by its objects'
+// labels, never by its pods'.
+func (p Sandboxes) podLabels(pod map[string]string, t Template, run string, try int) map[string]string {
+	out := map[string]string{}
+	for k, v := range pod {
+		out[k] = v
+	}
+	for k, v := range p.labels(t, run, try) {
+		delete(out, k)
+		_, name, _ := strings.Cut(k, "/")
+		out[PodLabelDomain+"/"+name] = v
+	}
+	return out
 }
 
 // Start claims a sandbox from the template's warm pool, or makes one from its
@@ -112,7 +135,7 @@ func (p Sandboxes) claim(ctx context.Context, t Template, j Job, name string) er
 	labels := p.labels(t, j.Run, j.Try)
 	spec := map[string]any{
 		"warmPoolRef":           map[string]any{"name": t.WarmPool},
-		"additionalPodMetadata": map[string]any{"labels": toAny(labels)},
+		"additionalPodMetadata": map[string]any{"labels": toAny(p.podLabels(nil, t, j.Run, j.Try))},
 	}
 	// Only the action's own environment, which the pool's template must let in; the run is known by its labels.
 	if len(j.Env) > 0 {
@@ -191,7 +214,7 @@ func (p Sandboxes) Build(t Template, j Job, tpl *unstructured.Unstructured) (*un
 	name := jobName(j.Run, j.Try)
 	labels := p.labels(t, j.Run, j.Try)
 	podLabels, _, _ := unstructured.NestedStringMap(pod, "metadata", "labels")
-	if err := unstructured.SetNestedStringMap(pod, merged(podLabels, labels), "metadata", "labels"); err != nil {
+	if err := unstructured.SetNestedStringMap(pod, p.podLabels(podLabels, t, j.Run, j.Try), "metadata", "labels"); err != nil {
 		return nil, err
 	}
 	if err := unstructured.SetNestedField(pod, t.RuntimeClass, "spec", "runtimeClassName"); err != nil {
@@ -666,7 +689,7 @@ func (p Sandboxes) Resume(ctx context.Context, s Seen) error {
 	labels := p.labels(t, h.run, h.try)
 	pod := spec["podTemplate"].(map[string]any)
 	podLabels, _, _ := unstructured.NestedStringMap(pod, "metadata", "labels")
-	restore := merged(podLabels, labels)
+	restore := p.podLabels(podLabels, t, h.run, h.try)
 	restore[labelRestore] = "true"
 	if err := unstructured.SetNestedStringMap(pod, restore, "metadata", "labels"); err != nil {
 		return err
