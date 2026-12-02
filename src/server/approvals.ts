@@ -55,6 +55,8 @@ const KINDS = ['action.set_requested', 'action.set_approved', 'action.set_reject
  */
 const MOVES_DECIDERS = ['action.changed', 'role.changed', 'user.enrolled', 'user.changed', 'user.removed', 'access.changed']
 const BATCH = 200
+/** How many times a pass tries again when another hub wrote one of its new records first. */
+const CLASH_TRIES = 5
 /** The source every record of the hub's own approvals is written as. */
 export const APPROVALS_SOURCE = 'hub'
 
@@ -191,7 +193,8 @@ export class Approvals {
    * that never waited for anyone are passed over. How many it wrote. One pass
    * runs at a time on a hub: a pass asked while one runs runs once after it,
    * however many were asked. Another hub writing the same new record at once
-   * is met by trying again.
+   * is met by trying again: each clash is a record the other hub committed,
+   * so each try gets further, and a few are enough.
    */
   pass(): Promise<number> {
     if (this.running) {
@@ -201,12 +204,19 @@ export class Approvals {
       })
       return this.next
     }
-    this.running = this.since()
-      .catch((error: unknown) => (isDuplicate(error) ? this.since() : Promise.reject(error)))
-      .finally(() => {
-        this.running = null
-      })
+    this.running = this.tried(CLASH_TRIES).finally(() => {
+      this.running = null
+    })
     return this.running
+  }
+
+  private async tried(left: number): Promise<number> {
+    try {
+      return await this.since()
+    } catch (error) {
+      if (left > 0 && isDuplicate(error)) return this.tried(left - 1)
+      throw error
+    }
   }
 
   private async since(): Promise<number> {
