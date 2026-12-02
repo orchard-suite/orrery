@@ -1595,6 +1595,40 @@ Sign-in decides who gets in. The hub decides what they may do.
     see is not green.
   - An alert the hub matched to no entity is seen only by those who see
     everything: its labels may name anything.
+  - A blueprint may be **held** (ORY-2005), so a new entry waits until a
+    person who knows it has looked, such as an agent template nobody has
+    vetted. The policy names the blueprint and one audience that vets it,
+    under `holds` in `config.access` or under **Held kinds** on the Access
+    page; nothing is held unless the estate says so.
+
+    ```yaml
+    holds:
+      - blueprint: agent_template
+        audience: platform
+    ```
+
+    An entity written after its blueprint is held starts held, whether a
+    source, git, or a person made it; one that existed before counts as
+    released. A held entity is seen by the vetting audience, admins, and
+    machine access tokens alone. Everyone else is shown no sign of it: not
+    on its page, in a grid, a search, a count, the summary, a query, an
+    export, a walk, an agent's tools, or a link from what points at it, and
+    a member that asks `POST /v1/access/lets-in` with the entity is told
+    the person is not let in. A field worked out through a held blueprint,
+    such as a mirror of a template's model on its runs, is hidden from a
+    reader while anything there is held from them, and a filter on a
+    relation into it is refused. An admin, or someone in the vetting
+    audience who holds `access.values`, releases an entry from the Access
+    page, or from Now, where it waits for the vetting audience: to everyone
+    its blueprint lets in, or to the audiences named. An agent never
+    releases one. Each release is one `access.released` row in the activity
+    log, with who, when, and to whom, and goes to Annals. A release never
+    opens an entry wider than its blueprint's own rule, and field rules and
+    classes still hold. A source may mark a write `vet: true`, such as a new
+    version of a template: on a held blueprint the entity is held again
+    until it is released. A source that keeps the version before open
+    writes the new one as an entity of its own, which starts held as any
+    new one does. Stop holding a blueprint and nothing of it is held back.
 - **What is yours.** Beside the person blueprint, an admin lists relation
   paths from a person's entity to what they own: `teams.<-team` reaches
   everything a team of theirs is named on, `<-person` everything that names

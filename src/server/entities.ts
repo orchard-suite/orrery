@@ -68,6 +68,12 @@ export interface WriteInput {
    * with nothing else but the reference, the item is a sighting: the entity sent again as it was last sent in full.
    */
   digest?: string
+  /**
+   * The write is a change to vet again, such as a new version of an agent
+   * template (ORY-2005): on a held blueprint, the entity is held until a
+   * person releases it. Elsewhere it changes nothing.
+   */
+  vet?: boolean
 }
 
 /** Whether an item names its entity by a digest alone, and sends nothing of it. */
@@ -81,6 +87,7 @@ interface Checked {
   relations: Map<string, EntityRef[] | null>
   file?: string
   digest?: string
+  vet?: boolean
 }
 
 /** An entity a write left as it was: `pushed` is its layer with newer observation times, when any moved, and `alive` says its owner saw it. */
@@ -106,6 +113,8 @@ interface Held {
   ends: EntityRef[]
   /** What a snapshot run's owner saw: kept for its commit, which marks the rest missing. */
   noted: EntityRef[]
+  /** New entities of a held blueprint, and ones a source marked to vet again: held with the rest of the batch. */
+  holds: EntityRef[]
 }
 
 export interface WriteOptions {
@@ -180,6 +189,8 @@ export class Entities {
   private foreign: (blueprint: string, names: string[]) => string | null = () => null
   /** Why a blueprint takes no new entity now, when its budget says so; set by the hub. */
   full: (blueprint: string) => string | null = () => null
+  /** Whether the access policy holds a blueprint's new entities for vetting (ORY-2005), and where they are held; set by the hub. */
+  holding: { held(blueprint: string): boolean; hold(client: pg.PoolClient, refs: EntityRef[], at: Date): Promise<void> } = { held: () => false, hold: async () => undefined }
 
   constructor(db: Db, blueprints: Blueprints, events: Events, writes: Writes, load: Pick<Load, 'note'>, log: Logger) {
     this.db = db
@@ -276,7 +287,7 @@ export class Entities {
       const refs = pending.map((p) => p.write.ref)
       const rows = await lockRows(client, refs)
       const relations = await relationsOf(client, refs, opts.layer, source.id)
-      const held: Held = { created: [], relations: [], seen: [], recording: new Recording(), ends: [], noted: [] }
+      const held: Held = { created: [], relations: [], seen: [], recording: new Recording(), ends: [], noted: [], holds: [] }
       if (sightings.length) await this.sight(client, sightings, opts, now, held, results)
       const done = new Set<string>()
       for (const { index, write } of pending) {
@@ -286,6 +297,7 @@ export class Entities {
         if (done.has(id)) {
           // Named twice in one batch: the second write reads what the first left.
           await flush(client, held, now, opts)
+          await this.holding.hold(client, held.holds.splice(0), now)
           row = await lockRow(client, write.ref)
           before = (await relationsOf(client, [write.ref], opts.layer, source.id)).get(id) ?? []
         }
@@ -295,6 +307,7 @@ export class Entities {
         results[index] = result
       }
       await flush(client, held, now, opts)
+      await this.holding.hold(client, held.holds.splice(0), now)
       await keepDigests(
         client,
         source.id,
@@ -397,7 +410,7 @@ export class Entities {
       relations.set(name, targets)
     }
     if (errors.length) return { outcome: 'rejected', errors }
-    return { ref, bp, fields, relations, file: input.file, digest: input.digest }
+    return { ref, bp, fields, relations, file: input.file, digest: input.digest, ...(input.vet ? { vet: true } : {}) }
   }
 
   /**
@@ -569,6 +582,12 @@ export class Entities {
       held.seen.push({ ...ref, pushed: observed ? JSON.stringify(layers.pushed) : null, alive: keepsAlive })
     }
 
+    // A new entity of a held blueprint waits to be vetted; so does a change its source marks to vet again (ORY-2005).
+    if (this.holding.held(ref.blueprint) && (outcome === 'created' || (write.vet && (outcome === 'updated' || outcome === 'restored')))) {
+      held.holds.push(ref)
+      if (outcome !== 'created') held.recording.add('entity.held', ref, source.id, null, { again: true, run: opts.runId ?? null }, now)
+      this.log.info(outcome === 'created' ? 'new entity of a held blueprint waits to be vetted' : 'source marked a change to vet again: the entity is held', { ...ref, source: source.id })
+    }
     if (outcome === 'created') {
       held.recording.add('entity.created', ref, source.id, null, { fields: Object.keys(fields), relations: [...relations.keys()], layer: opts.layer, run: opts.runId ?? null }, now)
     } else if (outcome === 'restored') {
@@ -607,6 +626,8 @@ export class Entities {
       } else {
         await client.query(`INSERT INTO entities (blueprint, key, title, state, owner, created_at, updated_at, last_seen_at) VALUES ($1,$2,$3,'active','ui',$4,$4,$4)`, [input.blueprint, input.key, title, now])
         await record(client, 'entity.created', input, 'ui', actor, { layer: 'ui' }, now)
+        // One a person makes waits to be vetted like any other (ORY-2005).
+        if (this.holding.held(input.blueprint)) await this.holding.hold(client, [{ blueprint: input.blueprint, key: input.key }], now)
       }
       // In the same transaction: a value the blueprint refuses leaves no entity behind.
       return this.applyEdit(client, bp, input, { fields: { ...(input.fields ?? {}), [TITLE_FIELD]: input.title ?? input.key, ...(input.icon !== undefined ? { [ICON_FIELD]: input.icon } : {}) }, relations: input.relations ?? {} }, actor, now, NO_NAMES)

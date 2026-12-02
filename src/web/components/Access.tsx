@@ -3,12 +3,13 @@ import { Eye, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { ADMIN_ROLE, PERMISSIONS, PERMISSION_FAMILIES, can, ownsPaths, type OwnsPath, type Permission, type PersonSetting, type PersonShown, type RoleDef, type User, type ValueColor } from '../../shared/model.ts'
 import { PREVIEWS, type PreviewName, type PreviewSetting } from '../../shared/api.ts'
-import { useAccessSettings, startViewingAs, useAddUser, useBlueprintName, useBlueprints, useCan, useDeleteRole, useIsAdmin, usePreview, usePreviews, useRemoveUser, useRoles, useSavePreviews, useSaveRole, useSetPerson, useSetUserRoles, useTokens, useUsers, useViewingAs, useWhoAmI } from '../api.ts'
+import { useAccessSettings, startViewingAs, useAddUser, useHeld, useBlueprintName, useBlueprints, useCan, useDeleteRole, useIsAdmin, usePreview, usePreviews, useRemoveUser, useRoles, useSavePreviews, useSaveRole, useSetPerson, useSetUserRoles, useTokens, useUsers, useViewingAs, useWhoAmI } from '../api.ts'
 import { ago, when } from '../format.ts'
 import { Drawer } from './Drawer.tsx'
 import { Icon } from '../icons.tsx'
 import { isPhoto } from '../../shared/icons.ts'
 import { WelcomeSettings } from './WelcomeSettings.tsx'
+import { HeldKinds, Waiting } from './Held.tsx'
 import { Badge, Button, Empty, ErrorNote, Fold, input, Kicker, Panel, swatch } from './ui.tsx'
 import { useVisit } from '../trail.ts'
 
@@ -24,17 +25,21 @@ export function Access() {
   const roles = useRoles()
   // The tour's settings are part of its preview.
   const welcome = usePreview('welcome')
+  // A member of a vetting audience releases what waits here, whether or not they manage people (ORY-2005).
+  const vets = (useHeld().data?.blueprints.length ?? 0) > 0
   // Everything here changes who may do what, and nothing is changed as someone else.
   if (useViewingAs()) return <Empty>Access is where people and roles are changed, and nothing is changed while viewing as someone else. Exit to manage it.</Empty>
-  if (!allowed && !admin) return <Empty>People and roles need the "users.manage" permission.</Empty>
+  if (!allowed && !admin && !vets) return <Empty>People and roles need the "users.manage" permission.</Empty>
   const list = roles.data?.roles ?? []
   return (
     <div className="space-y-8 py-6">
       {allowed ? <People roles={list} /> : <Heading />}
+      {vets && <Waiting quiet={false} />}
       {allowed && <RoleGrid roles={list} />}
       {admin && (
         <div className="space-y-2">
           <PersonEntity />
+          <HeldKinds />
           <PreviewsPanel />
           {welcome && <WelcomeSettings />}
         </div>

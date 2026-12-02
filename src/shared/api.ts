@@ -52,6 +52,43 @@ export interface PreviewsResponse {
   previews: Previews
 }
 
+/** One entity of a held blueprint that waits to be vetted (ORY-2005). */
+export interface HeldEntity {
+  blueprint: string
+  key: string
+  title: string
+  /** The source that owns it: a pusher, git, or `ui` for one a person made. */
+  owner: string
+  /** When it arrived, or was marked to be vetted again. */
+  heldAt: string
+}
+
+/** One held blueprint as the caller may act on it: its vetting audience, and whether the caller releases what waits there. */
+export interface HeldBlueprintView {
+  blueprint: string
+  audience: string
+  /** An admin, or a member of the vetting audience who holds `access.values`. */
+  releases: boolean
+}
+
+/** `GET /v1/access/holds`: what waits to be vetted on the held blueprints the caller vets, oldest first. Empty for anyone who vets none. */
+export interface HoldsResponse {
+  blueprints: HeldBlueprintView[]
+  waiting: HeldEntity[]
+  /** The audiences the caller may release to: every audience of the policy, by id and title. */
+  audiences: { id: string; title: string }[]
+}
+
+/** `POST /v1/access/holds/{blueprint}/{key}/release`: to everyone its blueprint lets in when `to` is left out, or to the audiences named. */
+export interface ReleaseRequest {
+  to?: string[]
+}
+
+/** `PUT /v1/access/holds`: which blueprints are held, and by whom they are vetted. An admin's alone, and refused while git declares the policy. */
+export interface HeldBlueprintsRequest {
+  holds: { blueprint: string; audience: string }[]
+}
+
 /** `GET /v1/map`: the entities a map can be drawn of, each one of a blueprint that names a map and no part of another. Only what the caller sees. */
 export interface MapIndexResponse {
   holders: MapIndexHolder[]

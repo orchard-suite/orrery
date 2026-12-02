@@ -91,10 +91,23 @@ export interface EditRule {
   owned?: ClassOwned
 }
 
+/**
+ * A blueprint whose new entities wait to be vetted (ORY-2005). An entity
+ * written after the blueprint is marked starts held: only the vetting
+ * audience, admins, and machine access tokens see it until a person releases
+ * it. One that existed before counts as released.
+ */
+export interface HeldBlueprint {
+  blueprint: string
+  /** The audience that vets what arrives: it sees what is held, and its holders of `access.values` release it. */
+  audience: string
+}
+
 export interface AccessPolicy {
   audiences: Audience[]
   classes: FieldClass[]
   edits: EditRule[]
+  holds: HeldBlueprint[]
 }
 
 /** The policy as the hub holds it: what it says, and the git source that declares it, while one does. */
@@ -104,7 +117,7 @@ export interface PolicyState {
   source: string | null
 }
 
-export const EMPTY_POLICY: AccessPolicy = { audiences: [], classes: [], edits: [] }
+export const EMPTY_POLICY: AccessPolicy = { audiences: [], classes: [], edits: [], holds: [] }
 
 export const POLICY_ID = /^[a-z][a-z0-9_-]{0,63}$/
 
@@ -272,11 +285,24 @@ export function policyProblems(policy: AccessPolicy): string[] {
     for (const id of r.audiences) if (!ids.has(id)) out.push(`Edit rule "${r.id}" names an audience that does not exist: "${id}"`)
     for (const rel of r.owned?.through ?? []) if (!/^[^.\s<:]+$/.test(rel)) out.push(`Edit rule "${r.id}": "${rel}" is not one relation: an owner opens an entity through a relation of its own, one hop`)
   }
+  const held = new Set<string>()
+  for (const h of policy.holds) {
+    if (!h.blueprint) out.push('A held blueprint needs a blueprint')
+    else if (h.blueprint.startsWith(RESERVED_PREFIX)) out.push(`"${h.blueprint}" is the hub's own blueprint, and none of it is held`)
+    if (held.has(h.blueprint)) out.push(`Blueprint "${h.blueprint}" is held twice`)
+    held.add(h.blueprint)
+    if (!ids.has(h.audience)) out.push(`Held blueprint "${h.blueprint}" names an audience that does not exist: "${h.audience}"`)
+  }
   return out
 }
 
+/** The hold on a blueprint, or null when its new entities are open as they arrive. */
+export function holdOn(policy: AccessPolicy, blueprint: string): HeldBlueprint | null {
+  return policy.holds.find((h) => h.blueprint === blueprint) ?? null
+}
+
 /** A policy with every list present and every name trimmed, from what a person or a file sent. */
-export function normalizePolicy(p: { audiences?: Partial<Audience>[]; classes?: Partial<FieldClass>[]; edits?: Partial<EditRule>[] }): AccessPolicy {
+export function normalizePolicy(p: { audiences?: Partial<Audience>[]; classes?: Partial<FieldClass>[]; edits?: Partial<EditRule>[]; holds?: Partial<HeldBlueprint>[] }): AccessPolicy {
   const names = (l: unknown): string[] => (Array.isArray(l) ? [...new Set(l.filter((x): x is string => typeof x === 'string').map((x) => x.trim()).filter(Boolean))] : [])
   return {
     audiences: (p.audiences ?? []).map((a) => ({
@@ -308,6 +334,7 @@ export function normalizePolicy(p: { audiences?: Partial<Audience>[]; classes?: 
       audiences: names(r.audiences),
       ...(r.owned ? { owned: { through: names(r.owned.through), roles: names(r.owned.roles) } } : {}),
     })),
+    holds: (p.holds ?? []).map((h) => ({ blueprint: String(h.blueprint ?? '').trim(), audience: String(h.audience ?? '').trim() })),
   }
 }
 
@@ -331,5 +358,6 @@ export function withCurrentIds(policy: AccessPolicy, resolve: (id: string) => st
       ...(c.blueprints ? { blueprints: c.blueprints.map((p) => (p.includes('*') ? p : resolve(p))) } : {}),
     })),
     edits: policy.edits.map((r) => ({ ...r, blueprints: r.blueprints.map((p) => (p.includes('*') ? p : resolve(p))) })),
+    holds: policy.holds.map((h) => ({ ...h, blueprint: resolve(h.blueprint) })),
   }
 }

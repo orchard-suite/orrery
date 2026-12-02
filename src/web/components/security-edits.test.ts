@@ -57,7 +57,7 @@ describe('the who edits tab', () => {
   })
 
   it('says who a rule lets in', () => {
-    const policy: AccessPolicy = { audiences: [{ id: 'desk', title: 'Desk', people: [], grants: [], audiences: [] }], classes: [], edits: [] }
+    const policy: AccessPolicy = { audiences: [{ id: 'desk', title: 'Desk', people: [], grants: [], audiences: [] }], classes: [], edits: [], holds: [] }
     const rule: EditRule = { id: 'r', title: 'R', blueprints: ['service'], fields: ['description'], relations: [], audiences: ['desk'], owned: { through: ['program'], roles: ['owner'] } }
     expect(ruleWho(rule, policy)).toBe('the Desk audience, on every entity and the owners of the entity as owner, or of what it points at through program')
     expect(ruleWho({ ...rule, audiences: [], owned: { through: [], roles: [] } }, policy)).toBe('the owners of the entity')

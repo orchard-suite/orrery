@@ -485,7 +485,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
       const ref = parseEntityId(id)
       if (!ref) return text({ error: `id must be blueprint:key. ${FIND_FIRST}` })
       if (!view.seesEntity(ref)) return text({ error: `no entity ${id}` })
-      const result = await reader.related(ref, direction, depth, only, (b) => view.seesBlueprint(b))
+      const result = await reader.related(ref, direction, depth, only, (b) => view.seesBlueprint(b), (r) => view.seesEntity(r))
       const seen = view.entities(result.nodes)
       // Nearest first: a node in the order the walk reached it, the start before all.
       const order = new Map<string, number>([[entityId(ref), 0]])
@@ -589,7 +589,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
       }
       if (id && !readable(id)) return text({ error: `no scorecard ${id}` })
       if (!id) return text(scorecards.list().filter((s) => readable(s.id)).map((s) => ({ id: s.id, title: s.title, description: s.description, levels: s.levels.map((l) => l.name), blueprints: partsOf(s).map((p) => ({ blueprint: p.blueprint, ...(p.where ? { where: p.where } : {}), rules: p.levels.flatMap((l) => l.rules.map((r) => ({ id: r.id, title: r.title, level: l.name }))) })) })))
-      const r = await scorecards.results(id)
+      const r = await scorecards.results(id, view.all ? undefined : (ref) => view.seesEntity(ref))
       // Each blueprint has its own top: the highest level with a rule for it.
       const rows = failingOnly ? r.rows.filter((x) => x.level < topOf(partFor(r.scorecard, x.entity.blueprint)!)) : r.rows
       return text({ scorecard: r.scorecard.id, levels: ['none', ...r.scorecard.levels.map((l) => l.name)], counts: r.counts, outOfScope: r.outOfScope, total: rows.length, ...(offset + limit < rows.length ? { more: { tool: 'get_scorecard', args: { id, failingOnly, limit, offset: offset + limit } } } : {}), entities: rows.slice(offset, offset + limit).map((x) => ({ id: `${x.entity.blueprint}:${x.entity.key}`, title: x.title, level: x.levelName, failing: Object.entries(x.rules).filter(([, ok]) => ok === false).map(([k]) => k), noData: Object.entries(x.rules).filter(([, ok]) => ok === null).map(([k]) => k) })) })
@@ -627,7 +627,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
       const ref = entity ? parseEntityId(entity) : undefined
       if (entity && !ref) return text({ error: 'entity must be blueprint:key' })
       const a = actions.get(action)
-      if (!a || !view.seesAction(a) || (ref && !view.seesBlueprint(ref.blueprint))) return text({ error: `no action ${action}` })
+      if (!a || !view.seesAction(a) || (ref && (!view.seesBlueprint(ref.blueprint) || !view.seesEntity(ref)))) return text({ error: `no action ${action}` })
       try {
         const run = await actions.request(action, { entity: ref ?? undefined, inputs }, identity, view)
         // A run that waits is decided by a person on its page: the agent hands them the link, and never decides it itself.
@@ -752,7 +752,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
     async ({ entity }) => {
       const ref = entity ? parseEntityId(entity) : null
       if (entity && !ref) return text({ error: 'entity must be blueprint:key' })
-      if (ref && !view.seesBlueprint(ref.blueprint)) return text([])
+      if (ref && (!view.seesBlueprint(ref.blueprint) || !view.seesEntity(ref))) return text([])
       return text(await actions.tools(identity, view, ref))
     },
   )
@@ -767,7 +767,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
       const ref = entity ? parseEntityId(entity) : undefined
       if (entity && !ref) return text({ error: 'entity must be blueprint:key' })
       const a = actions.get(tool)
-      if (!a?.tool || !view.seesAction(a) || (ref && !view.seesBlueprint(ref.blueprint))) return text({ error: `no tool ${tool}` })
+      if (!a?.tool || !view.seesAction(a) || (ref && (!view.seesBlueprint(ref.blueprint) || !view.seesEntity(ref)))) return text({ error: `no tool ${tool}` })
       try {
         const asked = await actions.call(tool, { ...(ref ? { entity: ref } : {}), inputs }, identity, view)
         const run = await actions.settled(asked.id, actions.waitOf(a, TOOL_WAIT_MS))

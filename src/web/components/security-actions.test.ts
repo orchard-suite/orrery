@@ -29,7 +29,7 @@ const data = (items: PostureItem[], extra: Partial<PostureResponse> = {}): Postu
   items,
   findings: [],
   teams: [],
-  policy: { policy: { audiences: [{ id: 'ops', title: 'Operations', people: [], grants: [], audiences: [] }, { id: 'dev', title: 'Developers', people: [], grants: [], audiences: ['ops'] }], classes: [], edits: [] }, source: null },
+  policy: { policy: { audiences: [{ id: 'ops', title: 'Operations', people: [], grants: [], audiences: [] }, { id: 'dev', title: 'Developers', people: [], grants: [], audiences: ['ops'] }], classes: [], edits: [], holds: [] }, source: null },
   audiences: [],
   classes: [],
   review: [],

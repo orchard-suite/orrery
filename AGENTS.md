@@ -36,7 +36,7 @@ never restate it.
   language (`expr.ts`: no assignment, no loops, nothing but the names it is
   given; a calculation field reads the entity's own fields with it, and an
   action's worked-out input reads the inputs above it), the access policy (`policy.ts`: audiences, field
-  classes, and how a rule resolves through them), the ground (`ground.ts`:
+  classes, held blueprints, and how a rule resolves through them), the ground (`ground.ts`:
   what a ground says of a blueprint's entities, worked out the same on
   either side), the change statement (`change.ts`: its check against the
   platform kit's schema and the rules its validator adds, its canonical
@@ -560,6 +560,11 @@ never restate it.
     seen by whoever sees its thing until an admin says otherwise. Removing a
     blueprint drops a hub blueprint's relation to it and is never refused for
     one.
+  - `holds.ts` keeps what is held (ORY-2005): the entities of held
+    blueprints that wait to be vetted or were released to some audiences
+    only, as one snapshot in memory, read again when another hub says
+    `entity_holds` moved; the release, which only a person makes (never an
+    agent); and the list of what waits, for the Access page and Now.
   - `access.ts` keeps the people the login proxy has let in and the roles
     given to them. `auth.ts` turns a request into an identity with
     permissions, and `allow` in it guards a route. The permissions are the
@@ -629,7 +634,22 @@ never restate it.
     blueprint (`aboutIds` in `read.ts`), the ids whose subject relations
     point at what the reader sees whole, owns, or sees as about something,
     and `oneByOne` is the one set every list, count, link, and the summary
-    filter by. It is read again when an entity of such a blueprint moves. `/v1/mine`
+    filter by. It is read again when an entity of such a blueprint moves.
+    A held blueprint (ORY-2005, `holds` in the policy) keeps its unvetted
+    entities from everyone but its vetting audience: `withheld` on the view
+    is the set kept from this reader, the entities that wait and those
+    released only to audiences they are not in, worked out from the
+    snapshot `holds.ts` keeps of `entity_holds` (replaced whole on each
+    change, and part of the view's `basis`). `seesEntity`, `oneByOne`, and
+    every link drop them; the SQL in `query.ts` leaves them out of every
+    list, count, group, and distribution; and `seesWhole` (the blueprint and
+    nothing of it withheld) is what a path a derived field or a relation
+    filter walks must reach, as `seesBlueprint` is for the rest. A route that
+    counts or reads rows of a blueprint itself, outside `query.ts` and the
+    view's own methods, subtracts `withheld` (`/v1/blueprints`, the summary,
+    the export). `entities.ts` holds a new entity of a held blueprint, and
+    one a source marks `vet`, in the writer's transaction through
+    `holding`, which the hub wires to `holds.ts`. `/v1/mine`
     reads what is theirs through the same `View`: each thing is counted by
     the level its stored row holds (`levelsOf` in `read.ts`), and only what
     the answer shows is read whole, so a person who owns thousands of green
@@ -1678,7 +1698,9 @@ never restate it.
   blueprint, `budget` on a field) is saved and read like the rest of the
   model, by whoever may read and change the model.
 - Every route that returns entity data, a count of it, or a blueprint goes
-  through the caller's `View`. A new read route that skips it leaks. A filter,
+  through the caller's `View`. A new read route that skips it leaks, and so
+  does one that reads rows of a blueprint it sees whole without leaving out
+  what `withheld` keeps from them. A filter,
   a sort, or a scorecard rule that reads a field the caller may not see is
   refused, never answered. What a person may not see is left out, never
   marked: no placeholder, no count of what was withheld, and no relation to

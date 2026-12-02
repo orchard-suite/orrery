@@ -388,17 +388,18 @@ export class Scorecards {
   }
 
   /** Scores every active entity of every blueprint the scorecard scores. */
-  async results(id: string): Promise<ScorecardResults> {
+  /** Every entity the scorecard scores, with the count at each level: of those `sees` keeps, such as a reader's view leaving out what is held from them. */
+  async results(id: string, sees: (ref: EntityRef) => boolean = () => true): Promise<ScorecardResults> {
     const sc = this.get(id)
     if (!sc) throw new ScorecardError(404, `Unknown scorecard "${id}"`)
-    const { rows, out } = await this.scoreAll(sc)
+    const { rows, out } = await this.scoreAll(sc, sees)
     const counts = new Array(sc.levels.length + 1).fill(0) as number[]
     for (const r of rows) counts[r.level + 1]!++
     return { scorecard: sc, rows, counts, outOfScope: out.length }
   }
 
   /** Every active entity of the scorecard's blueprints: a row for each in scope, and the refs of those it leaves out. */
-  private async scoreAll(sc: Scorecard): Promise<{ rows: ScorecardRow[]; out: EntityRef[] }> {
+  private async scoreAll(sc: Scorecard, sees: (ref: EntityRef) => boolean = () => true): Promise<{ rows: ScorecardRow[]; out: EntityRef[] }> {
     const rows: ScorecardRow[] = []
     const out: EntityRef[] = []
     for (const part of partsOf(sc)) {
@@ -408,6 +409,7 @@ export class Scorecards {
       for (let offset = 0; ; offset += SCORE_BLOCK) {
         const { entities, total } = await this.reader.list({ blueprint: part.blueprint, states: ['active'], limit: SCORE_BLOCK, offset, incoming: partUsesIncoming(part) })
         for (const e of entities) {
+          if (!sees(e)) continue
           const row = this.score(sc, e)
           if (row) (rows.push(row), scored++)
           else out.push({ blueprint: e.blueprint, key: e.key })
