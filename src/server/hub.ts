@@ -57,7 +57,9 @@ import { Sources } from './sources.ts'
 import { idTokenVerifier, type IdTokenVerifier } from './signin.ts'
 import { Behalf, parseDelegates } from './behalf.ts'
 import { identityFromEnv, type WorkloadIdentity } from './workload.ts'
+import { Holds } from './holds.ts'
 import { Visibility } from './visibility.ts'
+import { holdOn } from '../shared/policy.ts'
 import { Writes } from './writes.ts'
 import { ColumnStandards } from './standard.ts'
 import { Conventions } from './conventions.ts'
@@ -84,6 +86,7 @@ export interface Hub {
   cardinality: Cardinality
   budgets: Budgets
   previews: Previews
+  holds: Holds
   access: Access
   findings: Findings
   git: GitSources
@@ -197,6 +200,11 @@ export async function createHub(config: Config, version: string, opts: { reset?:
   observeHub({ queued: async () => Number((await db.query<{ n: string }>('SELECT count(*)::text AS n FROM derive_queue')).rows[0]?.n ?? 0), present: () => presence.count() }, version, log)
   const visibility = new Visibility(db, blueprints, reader, events, createLogger('visibility'))
   await visibility.load()
+  // Held entities (ORY-2005): the view leaves out what waits to be vetted, and a write holds what arrives on a held blueprint.
+  const holds = new Holds(db, createLogger('holds'))
+  await holds.load()
+  visibility.attachHolds(holds)
+  entities.holding = { held: (blueprint) => !!holdOn(visibility.accessPolicy(), blueprint), hold: (client, refs, at) => holds.hold(client, refs, at) }
   pictures.person = () => visibility.personSetting()
   pictures.peopleOf = async (address) => {
     const ref = await visibility.personOf(address)
@@ -264,7 +272,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
   const git = new GitSources({ db, blueprints, standards, conventions, welcome, entities, rules, runs, scorecards, alerts, actions, icons, sources, events, visibility, log: createLogger('git') }, dataDir)
   const idTokens = opts.idTokens ?? (config.AUTH_MODE === 'proxy' && config.AUTH_ISSUER ? idTokenVerifier(config.AUTH_ISSUER, config.AUTH_AUDIENCE ?? '', undefined, config.AUTH_API_SCOPE) : undefined)
   let draining = false
-  const app = createApp({ draining: () => draining, idTokens, config, db, blueprints, standards, conventions, welcome, entities, reader, runs, rules, sources, writes, load, cardinality, budgets, previews, access, findings, git, scorecards, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, verdicts, logWrites, events, visibility, lists, icons, pictures, presence, pins, stars, walks, preferences, log: createLogger('http'), version, webDir: existsSync(webDir) ? webDir : null })
+  const app = createApp({ draining: () => draining, idTokens, config, db, blueprints, standards, conventions, welcome, entities, reader, runs, rules, sources, writes, load, cardinality, budgets, previews, holds, access, findings, git, scorecards, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, verdicts, logWrites, events, visibility, lists, icons, pictures, presence, pins, stars, walks, preferences, log: createLogger('http'), version, webDir: existsSync(webDir) ? webDir : null })
   const tick = () => timed('lifecycle.tick', async () => {
     await runs.tick(config.TOMBSTONE_DAYS, config.RUN_DAYS, config.RELINK_MINUTES)
     await scorecards.recordHistory()
@@ -301,6 +309,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
     await alerts.load()
     await scorecards.load()
     await visibility.load()
+    await holds.load()
     await actions.load()
   }
   const catchUp = () => timed('hub.catch_up', async () => {
@@ -317,8 +326,9 @@ export async function createHub(config: Config, version: string, opts: { reset?:
     // The tables every run moves are read alone; any other change reads everything again, as taking the lead does.
     reload: (tables) =>
       timed('hub.reload', async () => {
-        const rest = [...tables].filter((t) => t !== 'sources' && t !== 'scope_seen' && t !== 'source_writes' && t !== 'pictures')
+        const rest = [...tables].filter((t) => t !== 'sources' && t !== 'scope_seen' && t !== 'source_writes' && t !== 'pictures' && t !== 'entity_holds')
         if (rest.length) return readAgain()
+        if (tables.has('entity_holds')) await holds.load()
         if (tables.has('pictures')) await pictures.load()
         if (tables.has('source_writes')) await writes.read()
         if (tables.has('sources')) await sources.load()
@@ -326,7 +336,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
       }),
     catchUp,
   })
-  return { people, app, db, blueprints, standards, conventions, welcome, preferences, entities, reader, rules, runs, sources, writes, load, cardinality, budgets, previews, access, findings, git, scorecards, history, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, scheduleRecords, safePaths, events, visibility, lists, icons, pictures, log, webDir: existsSync(webDir) ? webDir : null, deriver, tick, catchUp, bridge,
+  return { people, app, db, blueprints, standards, conventions, welcome, preferences, entities, reader, rules, runs, sources, writes, load, cardinality, budgets, previews, holds, access, findings, git, scorecards, history, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, scheduleRecords, safePaths, events, visibility, lists, icons, pictures, log, webDir: existsSync(webDir) ? webDir : null, deriver, tick, catchUp, bridge,
     drain: () => {
       draining = true
     },

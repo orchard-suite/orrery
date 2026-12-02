@@ -43,6 +43,7 @@ const POLICY: AccessPolicy = {
     { id: 'desk', title: 'Desk corrections', blueprints: ['serv*'], fields: ['name'], relations: [], audiences: ['desk'] },
     { id: 'self', title: 'About me', blueprints: ['user'], fields: ['bio'], relations: [], audiences: [], owned: { through: [], roles: ['self'] } },
   ],
+  holds: [],
 }
 
 const page = async (reader: typeof admin, blueprint: string, key: string) => json<EntityPageResponse>(await reader(`/v1/entities/${blueprint}/${encodeURIComponent(key)}`))

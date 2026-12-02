@@ -434,6 +434,14 @@ features:
   surfaces:
     api: ["GET /v1/posture/policy", "POST /v1/posture/policy", "POST /v1/posture/change", "PUT /v1/access/hub-blueprints/{id}", "POST /v1/access/lets-in", "GET /v1/access", "PUT /v1/access/person"]
     events: [Access Rule Changed]
+- id: held-entries
+  title: Held entries
+  area: access
+  status: released
+  surfaces:
+    api: ["GET /v1/access/holds", "PUT /v1/access/holds", "POST /v1/access/holds/{blueprint}/{key}/release"]
+    pages: [Access, Now]
+    events: [Entity Released]
 - id: security-review
   title: Security posture and review
   area: access

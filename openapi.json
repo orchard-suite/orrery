@@ -82,6 +82,10 @@
           "digest": {
             "type": "string",
             "description": "In a run: the sender's own stable fingerprint of what it sends of the entity. Beside a full write it is kept; alone with blueprint and key, the item is a sighting, taken as that full write sent again while the entity has not changed and its blueprint was not saved since, and answered in wanted otherwise"
+          },
+          "vet": {
+            "type": "boolean",
+            "description": "A change to vet again, such as a new version of an agent template: on a blueprint the access policy holds, the entity is held until a person releases it (ORY-2005). Elsewhere it changes nothing"
           }
         },
         "required": [
@@ -1136,6 +1140,10 @@
                   "digest": {
                     "type": "string",
                     "description": "In a run: the sender's own stable fingerprint of what it sends of the entity. Beside a full write it is kept; alone with blueprint and key, the item is a sighting, taken as that full write sent again while the entity has not changed and its blueprint was not saved since, and answered in wanted otherwise"
+                  },
+                  "vet": {
+                    "type": "boolean",
+                    "description": "A change to vet again, such as a new version of an agent template: on a blueprint the access policy holds, the entity is held until a person releases it (ORY-2005). Elsewhere it changes nothing"
                   }
                 },
                 "required": [
@@ -2479,7 +2487,7 @@
     },
     "/v1/posture/policy": {
       "get": {
-        "summary": "The audiences and field classes, and the git source that declares them, if one does (posture.read)",
+        "summary": "The audiences, field classes, edit rules, and held blueprints, and the git source that declares them, if one does (posture.read)",
         "security": [
           {
             "bearerAuth": []
@@ -2493,7 +2501,7 @@
         }
       },
       "post": {
-        "summary": "A new set of audiences, field classes, and edit rules, previewed (who gains and who loses sight of what) and saved when body.save is true: body {policy: {audiences, classes, edits}, save}; edits left out keeps the saved ones. Refused while a git source declares them (admins only)",
+        "summary": "A new set of audiences, field classes, edit rules, and held blueprints, previewed (who gains and who loses sight of what) and saved when body.save is true: body {policy: {audiences, classes, edits, holds}, save}; edits or holds left out keeps the saved ones. Refused while a git source declares them (admins only)",
         "security": [
           {
             "bearerAuth": []
@@ -3860,13 +3868,77 @@
     },
     "/v1/access/lets-in": {
       "post": {
-        "summary": "Whether grants let one person in, judged now on their own person entity as a rule's are: body {address, grants: [{path?, field?, values}]}, answered {letsIn}. For a product that names people by grants, such as a run's approvers or who holds one of its lanes, to check one person before it acts; a machine access token with actions.ask",
+        "summary": "Whether one person is let in, judged now on their own person entity as a rule's are: body {address, grants?: [{path?, field?, values}], entity?: blueprint:key}, answered {letsIn}. With grants, one of them must let the person in; with an entity, the person must also see it as the hub shows it to them, by its blueprint's rule and with no hold kept from them (ORY-2005). For a product that names people by grants, such as a run's approvers, or that offers a person an entry the catalog lists, to check one person before it acts; a machine access token with actions.ask",
         "security": [
           {
             "bearerAuth": []
           }
         ],
         "operationId": "postAccessLetsIn",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/access/holds": {
+      "get": {
+        "summary": "What waits to be vetted on the held blueprints the caller vets, oldest first: {blueprints: [{blueprint, audience, releases}], waiting: [{blueprint, key, title, owner, heldAt}], audiences: [{id, title}]}. A new entity of a held blueprint is seen only by its vetting audience, admins, and machine access tokens until a person releases it (ORY-2005); releases says whether the caller may. Empty for anyone who vets none",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "operationId": "getAccessHolds",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "put": {
+        "summary": "Which blueprints are held, and the audience that vets each: body {holds: [{blueprint, audience}]}. An entity written after its blueprint is held waits to be vetted; one that existed before counts as released. Writes an access.changed activity row when something changed. Refused while a git source declares the policy, which marks them under config.access holds (admins only)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "operationId": "putAccessHolds",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/access/holds/{blueprint}/{key}/release": {
+      "post": {
+        "summary": "Release one held entity: body {to?: [audience]}, to everyone its blueprint lets in when to is left out, or to the audiences named; answered {released, to}. It never widens past the blueprint's own rule, and field rules and classes still hold. An admin, or a person in the vetting audience who holds access.values; never an agent. Writes an access.released activity row, which goes to Annals",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "blueprint",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "operationId": "postAccessHoldsReleaseByBlueprintKey",
         "responses": {
           "default": {
             "$ref": "#/components/responses/Error"
@@ -5531,6 +5603,10 @@
                         "digest": {
                           "type": "string",
                           "description": "In a run: the sender's own stable fingerprint of what it sends of the entity. Beside a full write it is kept; alone with blueprint and key, the item is a sighting, taken as that full write sent again while the entity has not changed and its blueprint was not saved since, and answered in wanted otherwise"
+                        },
+                        "vet": {
+                          "type": "boolean",
+                          "description": "A change to vet again, such as a new version of an agent template: on a blueprint the access policy holds, the entity is held until a person releases it (ORY-2005). Elsewhere it changes nothing"
                         }
                       },
                       "required": [

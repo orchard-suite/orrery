@@ -597,7 +597,7 @@ export class Reader {
   }
 
   /** Walks relations from an entity. `blueprints` limits which nodes are followed and returned. */
-  async related(ref: EntityRef, direction: 'in' | 'out' | 'both', depth: number, blueprints?: string[], sees: (blueprint: string) => boolean = () => true): Promise<{ nodes: Entity[]; edges: { from: EntityRef; to: EntityRef; relation: string; declaredOn: string }[] }> {
+  async related(ref: EntityRef, direction: 'in' | 'out' | 'both', depth: number, blueprints?: string[], sees: (blueprint: string) => boolean = () => true, seesOne: (ref: EntityRef) => boolean = () => true): Promise<{ nodes: Entity[]; edges: { from: EntityRef; to: EntityRef; relation: string; declaredOn: string }[] }> {
     const seen = new Map<string, EntityRef>([[entityId(ref), ref]])
     const edges: { from: EntityRef; to: EntityRef; relation: string; declaredOn: string }[] = []
     const edgeKeys = new Set<string>()
@@ -611,7 +611,7 @@ export class Reader {
         const from = { blueprint: row.blueprint, key: row.key }
         for (const end of out.get(entityId(from)) ?? []) {
           if (blueprints && !blueprints.includes(end.target.blueprint)) continue
-          if (!sees(end.target.blueprint)) continue
+          if (!sees(end.target.blueprint) || !seesOne(end.target)) continue
           const k = `${entityId(from)}>${end.relation}>${entityId(end.target)}`
           if (!edgeKeys.has(k)) {
             edgeKeys.add(k)
@@ -625,7 +625,7 @@ export class Reader {
         if (direction !== 'out') {
           for (const end of into.get(entityId(from)) ?? []) {
             if (blueprints && !blueprints.includes(end.target.blueprint)) continue
-            if (!sees(end.target.blueprint)) continue
+            if (!sees(end.target.blueprint) || !seesOne(end.target)) continue
             const k = `${entityId(end.target)}>${end.relation}>${entityId(from)}`
             if (!edgeKeys.has(k)) {
               edgeKeys.add(k)
@@ -1220,7 +1220,8 @@ export class Reader {
     const out = this.wholeIncoming(blueprint)
     if (view && !view.all) {
       for (const bp of this.blueprints.list()) {
-        if (view.seesBlueprint(bp.id) || !view.oneByOne(bp.id)) continue
+        // A blueprint something is held from them in counts by what is left, as one seen one by one does.
+        if (view.seesBlueprint(bp.id) ? !view.withheld(bp.id) : !view.oneByOne(bp.id)) continue
         for (const [name, def] of Object.entries(bp.relations)) if (def.target === blueprint) out.add(`${bp.id}.${name}`)
       }
     }

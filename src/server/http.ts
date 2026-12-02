@@ -16,7 +16,7 @@ import { OUTPUT_IMAGE_MAX, OUTPUT_NAME, OUTPUT_VALUE_MAX, STEP_NAME_MAX, isImage
 import { modellingGuide } from './guide.ts'
 import { importModel, listTemplates, readTemplate } from './catalog.ts'
 import { isHubBlueprint, setHubAccess } from './builtin.ts'
-import { ACTION_RUN_STATES, BATCH_MAX, CHANGE_SET_MAX, ENTITY_STATES, FILTER_OPS, MOST_PINS, isFinished, PERMISSIONS, PIN_KINDS, RESERVED_PREFIX, SOURCE_BLUEPRINT, blueprintNamer, can, entityId, parseEntityId, type AccessGrant, type AccessRule, type ActionOrigin, type ScorecardOrigin, type ActionRunState, type Blueprint, type BlueprintNamer, type BlueprintInput, type Entity, type EntityRef, type FieldDef, type Filter, type Finding, type Identity, type Permission, type Pin, type StatusLevel, type User } from '../shared/model.ts'
+import { ACTION_RUN_STATES, BATCH_MAX, CHANGE_SET_MAX, ENTITY_STATES, FILTER_OPS, MOST_PINS, isFinished, PERMISSIONS, PIN_KINDS, RESERVED_PREFIX, SOURCE_BLUEPRINT, TITLE_FIELD, blueprintNamer, can, entityId, parseEntityId, type AccessGrant, type AccessRule, type ActionOrigin, type ScorecardOrigin, type ActionRunState, type Blueprint, type BlueprintNamer, type BlueprintInput, type Entity, type EntityRef, type FieldDef, type Filter, type Finding, type Identity, type Permission, type Pin, type StatusLevel, type User } from '../shared/model.ts'
 import { AccessError, type Access } from './access.ts'
 import { ActionError, CLAIM_MAX, RUNNER_WIDTH_MAX, STARTER_SEEN_MAX, TOOL_WAIT_MS, type Actions, type Lent } from './actions.ts'
 import { SignInAgain } from './behalf.ts'
@@ -38,7 +38,7 @@ import { ConventionError, type Conventions } from './conventions.ts'
 import type { Config } from './config.ts'
 import type { Db } from './db.ts'
 import { blank, WriteError, type Entities, type EntityRow, type WriteInput } from './entities.ts'
-import type { AgentsResponse, MineFillResponse, Scorecard } from '../shared/api.ts'
+import type { AgentsResponse, HeldBlueprintsRequest, HoldsResponse, MineFillResponse, ReleaseRequest, Scorecard, ScorecardTrend } from '../shared/api.ts'
 import type { Events } from './events.ts'
 import type { Findings } from './findings.ts'
 import type { GitSources } from './git.ts'
@@ -65,8 +65,8 @@ import { RunError, type Runs } from './runs.ts'
 import { SourceError, type Sources } from './sources.ts'
 import type { IdTokenVerifier } from './signin.ts'
 import { reachesOut, type Lists } from './lists.ts'
-import type { View, Visibility } from './visibility.ts'
-import { normalizePolicy, type AccessPolicy, type PolicyState } from '../shared/policy.ts'
+import { PolicyError, type View, type Visibility } from './visibility.ts'
+import { holdOn, normalizePolicy, type AccessPolicy, type PolicyState } from '../shared/policy.ts'
 import { tally, type Writes } from './writes.ts'
 import { recordRefusal, recordRequest, timed, working } from './metrics.ts'
 import { sendBrowser, sendUsage, telemetryOn, traced } from './telemetry.ts'
@@ -77,6 +77,7 @@ import { OverBudget, type Budgets } from './budgets.ts'
 import { Grounds } from './ground.ts'
 import { Maps } from './map.ts'
 import { previewsSchema, type Previews } from './previews.ts'
+import type { Holds } from './holds.ts'
 import type { Presence } from './presence.ts'
 import { PinsFull, isPinKind, type Pins } from './pins.ts'
 import type { Stars } from './stars.ts'
@@ -106,6 +107,7 @@ export interface HttpDeps {
   cardinality: Pick<Cardinality, 'read'>
   budgets: Budgets
   previews: Previews
+  holds: Holds
   access: Access
   findings: Findings
   git: GitSources
@@ -151,6 +153,7 @@ const writeInputSchema = z.object({
   fields: z.record(z.string(), z.unknown()).optional(),
   relations: z.record(z.string(), z.union([z.string(), z.array(z.string()), z.null()])).optional(),
   digest: z.string().min(1).max(128).optional(),
+  vet: z.boolean().optional(),
 })
 const batchSchema = z.object({ entities: z.array(writeInputSchema).max(1000), observedAt: z.string().optional() })
 const runOpenSchema = z.object({ mode: z.enum(['snapshot', 'incremental']), scope: z.string().min(1), write: z.enum(['upsert', 'enrich']).default('upsert') })
@@ -222,12 +225,15 @@ const reportSchema = z.object({
     )
     .optional(),
 }) satisfies z.ZodType<ActionReport>
+const heldBlueprintSchema = z.object({ blueprint: z.string().min(1), audience: z.string().min(1) })
 const policySchema = z.object({
   audiences: z.array(z.object({ id: z.string().min(1), title: z.string(), description: z.string().optional(), people: z.array(z.string()).default([]), grants: z.array(grantSchema).default([]), audiences: z.array(z.string()).default([]) })).max(200),
   classes: z.array(z.object({ id: z.string().min(1), title: z.string(), description: z.string().optional(), audiences: z.array(z.string()), match: z.array(z.string()).default([]), blueprints: z.array(z.string()).optional(), include: z.array(z.string()).default([]), exclude: z.array(z.object({ field: z.string(), reason: z.string() })).default([]), owned: z.object({ through: z.array(z.string().min(1)).default([]), roles: z.array(z.string().min(1)).default([]) }).optional() })).max(200),
   /** Left out by a page one release back, which knows none: the saved ones are then kept. */
   edits: z.array(z.object({ id: z.string().min(1), title: z.string(), description: z.string().optional(), blueprints: z.array(z.string()).default([]), fields: z.array(z.string()).default([]), relations: z.array(z.string()).default([]), audiences: z.array(z.string()).default([]), owned: z.object({ through: z.array(z.string().min(1)).default([]), roles: z.array(z.string().min(1)).default([]) }).optional() })).max(200).optional(),
-}) satisfies z.ZodType<Omit<AccessPolicy, 'edits'> & { edits?: AccessPolicy['edits'] }, unknown>
+  /** Left out by a page that does not change them: the saved ones are then kept. */
+  holds: z.array(heldBlueprintSchema).max(200).optional(),
+}) satisfies z.ZodType<Omit<AccessPolicy, 'edits' | 'holds'> & { edits?: AccessPolicy['edits']; holds?: AccessPolicy['holds'] }, unknown>
 const signalSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('event'), name: z.enum(BROWSER_EVENTS), props: z.record(z.string().regex(/^[a-zA-Z]{1,40}$/), z.string().max(TELEMETRY_LIMITS.propLength)).refine((p) => Object.keys(p).length <= TELEMETRY_LIMITS.props, `At most ${TELEMETRY_LIMITS.props} properties`).optional() }),
   z.object({ kind: z.literal('measure'), name: z.enum(BROWSER_MEASURES), page: z.string().regex(/^[A-Za-z -]{1,40}$/), value: z.number().min(0).max(3600) }),
@@ -452,10 +458,15 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const target = blueprints.get(blueprint)?.relations[relation]?.target
     return !target || !view.seesBlueprint(target)
   }
+  /** A condition whose value names an entity the caller may not see, such as one held from them, is left out with it. */
+  const namesUnseen = (view: View, value: unknown) => (Array.isArray(value) ? value : [value]).some((v) => {
+    const r = typeof v === 'string' ? parseEntityId(v) : null
+    return !!r && !!blueprints.get(r.blueprint) && !view.seesEntity(r)
+  })
   /** A grid's shared layout without the conditions the caller may not see, which name a field and a value kept in it, and without a sort on such a field. */
   const gridSeen = (view: View, blueprint: string, { filter, sort, ...layout }: GridLayout): GridLayout => ({
     ...layout,
-    ...(filter ? { filter: filter.filter((clause) => !unseen(view, blueprint, clause.field)) } : {}),
+    ...(filter ? { filter: filter.filter((clause) => !unseen(view, blueprint, clause.field) && !namesUnseen(view, clause.value)) } : {}),
     ...(sort && !unseen(view, blueprint, sort.replace(/^-/, '')) ? { sort } : {}),
   })
   /** A blueprint the caller may not see answers as if it did not exist. */
@@ -476,6 +487,8 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const view = await viewOf(c)
     for (const ref of refs) {
       seen(view, ref.blueprint)
+      // An entity held from them is not there for them (ORY-2005): no change to it is theirs.
+      if (!view.seesEntity(ref)) throw new Hidden(`Unknown entity "${ref.blueprint}:${ref.key}"`)
       const bp = blueprints.get(ref.blueprint)
       if (view.admin) continue
       const hidden = view.hiddenFields(ref.blueprint)
@@ -489,6 +502,11 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
       for (const name of Object.keys(patch?.relations ?? {})) {
         const target = bp?.relations[name]?.target
         if (target && !view.seesBlueprint(target)) throw new Hidden(`Blueprint "${ref.blueprint}" has no relation "${name}"`)
+        // A link to an entity held from them is a link to nothing they know of.
+        const given = patch?.relations?.[name]
+        for (const t of (Array.isArray(given) ? given : [given]).filter((x): x is string => typeof x === 'string')) {
+          if (target && !view.seesEntity(t.includes(':') ? (parseEntityId(t) ?? { blueprint: target, key: t }) : { blueprint: target, key: t })) throw new Hidden(`Unknown entity "${t}"`)
+        }
       }
     }
   }
@@ -607,7 +625,9 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   })
   app.get('/v1/blueprints', async (c) => {
     const view = await viewOf(c)
-    const rows = await db.query<{ blueprint: string; owner: string; n: string }>(`SELECT blueprint, owner, count(*)::text AS n FROM entities WHERE state = 'active' AND hidden = false GROUP BY blueprint, owner ORDER BY count(*) DESC, owner`)
+    // What is held from the reader is not counted for them (ORY-2005).
+    const kept = view.all ? [] : blueprints.list().flatMap((bp) => [...(view.withheld(bp.id) ?? [])])
+    const rows = await db.query<{ blueprint: string; owner: string; n: string }>(`SELECT blueprint, owner, count(*)::text AS n FROM entities WHERE state = 'active' AND hidden = false AND NOT ((blueprint || ':' || key) = ANY($1::text[])) GROUP BY blueprint, owner ORDER BY count(*) DESC, owner`, [kept])
     const list = blueprints.list().filter((bp) => view.seesSome(bp.id)).map((bp) => shown(bp, view, visibility))
     const counts: Record<string, number> = {}
     const held: Record<string, Record<string, number>> = {}
@@ -777,7 +797,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const exists = await reader.get(ref(c))
     if (!exists || !view.seesEntity(exists)) return c.json({ error: 'Unknown entity' }, 404)
     // A walk does not pass through what the reader may not see, so nothing beyond it is reached either.
-    const result = await reader.related(ref(c), direction, depth, only, (id) => view.seesBlueprint(id))
+    const result = await reader.related(ref(c), direction, depth, only, (id) => view.seesBlueprint(id), (r) => view.seesEntity(r))
     return c.json({ root: ref(c), nodes: view.entities(result.nodes), edges: result.edges })
   })
 
@@ -1119,13 +1139,17 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   app.get('/v1/scorecards/:id/results', async (c) => {
     const view = await viewOf(c)
     if (!scorecardSeen(view, c.req.param('id'))) return c.json({ error: 'Unknown scorecard' }, 404)
-    const results = await scorecards.results(c.req.param('id'))
+    // What is held from the reader is neither a row nor a count (ORY-2005).
+    const results = await scorecards.results(c.req.param('id'), view.all ? undefined : (r) => view.seesEntity(r))
     return c.json({ ...results, rows: await markYours(c, results.rows, (r) => [r.entity]) } satisfies ScorecardResults)
   })
   app.get('/v1/scorecards/:id/trend', async (c) => {
     const view = await viewOf(c)
     if (!scorecardSeen(view, c.req.param('id'))) return c.json({ error: 'Unknown scorecard' }, 404)
-    return c.json(await scorecards.trend(c.req.param('id'), Math.min(Number(c.req.query('days') ?? 30) || 30, 365)))
+    const trend = await scorecards.trend(c.req.param('id'), Math.min(Number(c.req.query('days') ?? 30) || 30, 365))
+    // The kept counts include what is held from the reader, and cannot be taken apart again: they read no past while anything there is held from them.
+    const whole = partsOf(scorecards.get(c.req.param('id'))!).every((part) => view.seesWhole(part.blueprint))
+    return c.json(whole ? trend : ({ ...trend, days: [], series: Object.fromEntries(Object.keys(trend.series).map((k) => [k, []])) } satisfies ScorecardTrend))
   })
   app.get('/v1/alerts', async (c) => c.json({ alerts: await markYours(c, (await viewOf(c)).alerts(await alerts.list()), (a) => [a.entity]) }))
   app.get('/v1/alert-rules', async (c) => {
@@ -1196,7 +1220,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const rows = await db.query<EntityRow>(`SELECT * FROM entities WHERE ${where.join(' AND ')} ORDER BY blueprint, key`, params)
     const out: unknown[] = []
     for (const row of rows.rows) {
-      if (!view.seesBlueprint(row.blueprint)) continue
+      if (!view.seesBlueprint(row.blueprint) || !view.seesEntity(row)) continue
       const hidden = view.hiddenFields(row.blueprint)
       const layers = layersOf(row)
       const authored = row.owner === 'ui' || Object.keys(layers.ui).length || Object.keys(layers.override).length
@@ -1207,7 +1231,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
       if (q.scope === 'all') for (const [k, v] of Object.entries(layers.pushed)) fields[k] ??= v.value
       const rels = await db.query<{ relation: string; target_blueprint: string; target_key: string }>(`SELECT relation, target_blueprint, target_key FROM relations WHERE blueprint = $1 AND key = $2 AND layer = 'ui'`, [row.blueprint, row.key])
       const relations: Record<string, string[]> = {}
-      for (const r of rels.rows) relations[r.relation] = [...(relations[r.relation] ?? []), `${r.target_blueprint}:${r.target_key}`]
+      for (const r of rels.rows) if (view.seesEntity({ blueprint: r.target_blueprint, key: r.target_key })) relations[r.relation] = [...(relations[r.relation] ?? []), `${r.target_blueprint}:${r.target_key}`]
       for (const name of hidden) delete fields[name]
       for (const name of Object.keys(relations)) {
         const target = blueprints.get(row.blueprint)?.relations[name]?.target
@@ -1648,9 +1672,19 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   // A product that names a run's approvers checks, as the hub judges it now, whether grants let one person in: a decider, before it acts on their decision.
   app.post('/v1/access/lets-in', async (c) => {
     await machineHolds(c, 'actions.ask')
-    const { address, grants } = z.object({ address: z.string().trim().min(1).max(320), grants: z.array(grantSchema).min(1).max(20) }).parse(await c.req.json())
-    const letsIn = await visibility.grantsLetIn(address, grants)
-    log.info(letsIn ? 'grants let the person in' : 'grants do not let the person in', { actor: actor(c), grants: grants.length })
+    const { address, grants, entity } = z
+      .object({ address: z.string().trim().min(1).max(320), grants: z.array(grantSchema).max(20).default([]), entity: z.string().min(3).max(512).optional() })
+      .refine((b) => b.grants.length > 0 || !!b.entity, 'name grants, an entity, or both')
+      .parse(await c.req.json())
+    // Grants judged alone, as every rule is; with an entity, the person must also see it as the hub would show it to them: its blueprint's rule, and no hold on it they are kept from (ORY-2005).
+    let letsIn = grants.length ? await visibility.grantsLetIn(address, grants) : true
+    if (letsIn && entity) {
+      const at = parseEntityId(entity)
+      const person = access.find(address)
+      const them = await visibility.view(person ? { kind: 'user', name: person.email, admin: person.admin, roles: person.roles, permissions: [] } : { kind: 'user', name: access.address(address), admin: false, roles: [], permissions: [] })
+      letsIn = !!at && !!blueprints.get(at.blueprint) && !!(await reader.get(at)) && them.seesEntity(at)
+    }
+    log.info(letsIn ? 'grants let the person in' : 'grants do not let the person in', { actor: actor(c), grants: grants.length, entity: entity ?? null })
     return c.json({ letsIn })
   })
   // No permission gates a run: the action itself names who may run it, and the check inside records a refusal.
@@ -2179,6 +2213,70 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     events.emit({ type: 'blueprints' })
     return c.json(await accessSettings())
   })
+  // Held entities (ORY-2005): what waits to be vetted on the held blueprints the caller vets, and its release.
+  /** Whether the caller releases what is held on a blueprint: an admin, or a person in its vetting audience who holds access.values. Never an agent: a release is a decision. */
+  const releases = (identity: Identity, view: View, blueprint: string) => !identity.agent && identity.kind === 'user' && (identity.admin || (view.vets(blueprint) && identity.permissions.includes('access.values')))
+  app.get('/v1/access/holds', async (c) => {
+    const identity = c.get('identity')
+    const view = await viewOf(c)
+    const policy = visibility.accessPolicy()
+    const vetted = policy.holds.filter((h) => blueprints.get(h.blueprint) && view.seesBlueprint(h.blueprint) && view.vets(h.blueprint))
+    // Only what the caller sees is listed: the blueprint's own rule still holds for its vetting audience.
+    const waiting = (await deps.holds.waiting(vetted.map((h) => h.blueprint))).filter((e) => view.seesEntity(e)).map((e) => (view.hiddenFields(e.blueprint).has(TITLE_FIELD) ? { ...e, title: e.key } : e))
+    log.debug('held entities listed', { actor: actor(c), blueprints: vetted.length, waiting: waiting.length })
+    return c.json({
+      blueprints: vetted.map((h) => ({ blueprint: h.blueprint, audience: h.audience, releases: releases(identity, view, h.blueprint) })),
+      waiting,
+      audiences: (identity.admin && !identity.agent) || vetted.some((h) => releases(identity, view, h.blueprint)) ? policy.audiences.map((a) => ({ id: a.id, title: a.title })) : [],
+    } satisfies HoldsResponse)
+  })
+  app.post('/v1/access/holds/:blueprint/:key/release', async (c) => {
+    const identity = c.get('identity')
+    const at = ref(c)
+    if (identity.agent) {
+      log.info('release refused: an agent never releases a held entity', { actor: actor(c), agent: identity.agent, ...at })
+      throw new AdminOnly('An agent never releases a held entity: a person decides what is vetted')
+    }
+    const view = await viewOf(c)
+    const hold = holdOn(visibility.accessPolicy(), at.blueprint)
+    if (!hold || !(await reader.get(at)) || !view.seesEntity(at)) throw new Hidden(`Unknown entity "${at.blueprint}:${at.key}"`)
+    if (!releases(identity, view, at.blueprint)) {
+      log.info('release refused: not an admin, or not a vetting member who holds access.values', { actor: actor(c), ...at, audience: hold.audience })
+      throw new AdminOnly(`Only an admin, or someone in the audience "${hold.audience}" who holds access.values, releases what is held on ${at.blueprint}`)
+    }
+    const { to } = z.object({ to: z.array(z.string().min(1).max(64)).min(1).max(50).optional() }).strict().parse(await c.req.json().catch(() => ({}))) satisfies ReleaseRequest
+    const known = new Set(visibility.accessPolicy().audiences.map((a) => a.id))
+    const unknown = (to ?? []).filter((a) => !known.has(a))
+    if (unknown.length) return c.json({ error: `No audience ${unknown.map((a) => `"${a}"`).join(', ')}` }, 400)
+    const released = await deps.holds.release(at, to ?? null, identity.name)
+    if (!released) {
+      log.info('release changed nothing: not held, or released the same way already', { actor: actor(c), ...at })
+      return c.json({ released: false })
+    }
+    await record(db, 'access.released', at, null, null, { to: released.to ?? 'everyone', heldAt: released.heldAt })
+    log.info('held entity released', { actor: actor(c), ...at, to: released.to ?? 'everyone' })
+    // Who sees it moved: every open page asks again, and every kept answer is built again.
+    events.emit({ type: 'access' })
+    events.emit({ type: 'entity', blueprint: at.blueprint, key: at.key, titled: true })
+    return c.json({ released: true, to: released.to })
+  })
+  /** Which blueprints are held, and who vets each. An admin's alone, and refused while git declares the policy: git marks them under config.access. */
+  app.put('/v1/access/holds', async (c) => {
+    onlyAdmin(c)
+    const { holds } = z.object({ holds: z.array(heldBlueprintSchema).max(200) }).strict().parse(await c.req.json()) satisfies HeldBlueprintsRequest
+    for (const h of holds) if (!blueprints.get(blueprints.resolve(h.blueprint))) return c.json({ error: `Unknown blueprint "${h.blueprint}"` }, 400)
+    const before = visibility.policyState().policy
+    try {
+      if (await visibility.setPolicy(normalizePolicy({ ...before, holds: holds.map((h) => ({ ...h, blueprint: blueprints.resolve(h.blueprint) })) }), null)) {
+        await record(db, 'access.changed', null, null, null, { holds: { before: before.holds, after: visibility.policyState().policy.holds } })
+        events.emit({ type: 'access' })
+      }
+    } catch (error) {
+      if (error instanceof PolicyError) return c.json({ error: error.message }, 400)
+      throw error
+    }
+    return c.json({ holds: visibility.policyState().policy.holds })
+  })
   // The blueprint the hub keeps its own approvals in, as records beside every other system's: an admin's to name.
   app.get('/v1/access/approvals', (c) => c.json({ approvals: approvals.setting() }))
   app.put('/v1/access/approvals', async (c) => {
@@ -2252,7 +2350,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   app.post('/v1/posture/policy', async (c) => {
     onlyAdmin(c)
     const { policy: sent, save } = z.object({ policy: policySchema, save: z.boolean().default(false) }).parse(await c.req.json())
-    const next = normalizePolicy({ ...sent, edits: sent.edits ?? visibility.policyState().policy.edits })
+    const next = normalizePolicy({ ...sent, edits: sent.edits ?? visibility.policyState().policy.edits, holds: sent.holds ?? visibility.policyState().policy.holds })
     const preview = await posture.previewPolicy(next)
     if (!save || preview.problems.length) return c.json(preview satisfies PolicyPreview)
     const person = visibility.personSetting()?.blueprint
@@ -2400,7 +2498,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   const single = (replace: boolean) => async (c: Context<AppEnv, '/v1/ingest/entities/:blueprint/:key'>) => {
     const source = heldSource(c)
     const body = singleWriteSchema.parse(await c.req.json())
-    const result = await entities.write({ ...ref(c), title: body.title, icon: body.icon, fields: body.fields, relations: body.relations }, { source, layer: source.class === 'git' ? 'git' : 'pushed', mode: body.mode, replace, observedAt: body.observedAt, scope: body.scope })
+    const result = await entities.write({ ...ref(c), title: body.title, icon: body.icon, fields: body.fields, relations: body.relations, ...(body.vet ? { vet: true } : {}) }, { source, layer: source.class === 'git' ? 'git' : 'pushed', mode: body.mode, replace, observedAt: body.observedAt, scope: body.scope })
     await sources.touch(source.id, { seen: new Date() })
     if (result.outcome === 'rejected') return c.json({ error: 'rejected', errors: result.errors }, 422)
     return c.json({ outcome: result.outcome }, result.outcome === 'created' ? 201 : 200)
@@ -2797,6 +2895,27 @@ async function summaryOfEstate(reader: Reader, blueprints: Blueprints, view: Vie
     if (level !== 'green') b.notGreen[level]++
     owned.set(l.ref.blueprint, b)
   }
+  // What is held from the reader is taken off the counts of the blueprints they see (ORY-2005), by the same reading of each one's level.
+  const keptRefs = seen.flatMap((bp) => [...(view.withheld(bp.id) ?? [])].map(parseEntityId).filter((r): r is EntityRef => !!r))
+  const keptLevels = keptRefs.length ? await reader.levelsOf(keptRefs) : []
+  const keptRead = keptLevels.length ? await reader.hydrated(keptLevels.filter((l) => l.level !== 'green').map((l) => l.ref)) : []
+  const keptLevel = new Map(keptLevels.map((l) => [entityId(l.ref), l.level]))
+  for (const e of keptRead) keptLevel.set(e.id, e.status.level)
+  const less = new Map<string, { active: number; missing: number; notGreen: NotGreenCounts }>()
+  for (const l of keptLevels) {
+    const b = less.get(l.ref.blueprint) ?? { active: 0, missing: 0, notGreen: { red: 0, amber: 0, grey: 0 } }
+    b[l.state]++
+    const level = keptLevel.get(entityId(l.ref)) ?? 'grey'
+    if (level !== 'green') b.notGreen[level]++
+    less.set(l.ref.blueprint, b)
+  }
+  const counted = (id: string) => {
+    const all = estate.byBlueprint.get(id) ?? { active: 0, missing: 0 }
+    const bad = estate.notGreen.get(id) ?? { red: 0, amber: 0, grey: 0 }
+    const off = less.get(id)
+    if (!off) return { ...all, notGreen: bad }
+    return { active: Math.max(0, all.active - off.active), missing: Math.max(0, all.missing - off.missing), notGreen: { red: Math.max(0, bad.red - off.notGreen.red), amber: Math.max(0, bad.amber - off.notGreen.amber), grey: Math.max(0, bad.grey - off.notGreen.grey) } }
+  }
   const notGreen = view
     .entities([...named100, ...ownRead].filter((e) => e.status.level !== 'green'))
     .sort((a, b) => severity[a.status.level] - severity[b.status.level] || (place.get(a.id) ?? Infinity) - (place.get(b.id) ?? Infinity) || a.title.localeCompare(b.title) || a.id.localeCompare(b.id))
@@ -2805,7 +2924,7 @@ async function summaryOfEstate(reader: Reader, blueprints: Blueprints, view: Vie
   const none = { active: 0, missing: 0, notGreen: { red: 0, amber: 0, grey: 0 } }
   return {
     blueprints: [
-      ...seen.map((bp) => ({ id: bp.id, title: named(bp), description: bp.description, ...(estate.byBlueprint.get(bp.id) ?? { active: 0, missing: 0 }), notGreen: estate.notGreen.get(bp.id) ?? { red: 0, amber: 0, grey: 0 } })),
+      ...seen.map((bp) => ({ id: bp.id, title: named(bp), description: bp.description, ...counted(bp.id) })),
       ...ownOnly.map((bp) => ({ id: bp.id, title: named(bp), description: bp.description, ...(owned.get(bp.id) ?? none) })),
     ],
     notGreen: notGreen.map((e) => ({ entity: { blueprint: e.blueprint, key: e.key }, title: e.title, level: e.status.level, reasons: e.status.reasons })),

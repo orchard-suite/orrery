@@ -165,10 +165,10 @@ describe('a query shared with an audience', () => {
   const carol = as('carol@example.org', 'User')
   const dan = as('dan@example.org', 'User')
   beforeAll(async () => {
-    await hub.visibility.setPolicy({ audiences: [{ id: 'readers', title: 'Readers', people: ['bob@example.org', 'carol@example.org'], grants: [], audiences: [] }, { id: 'others', title: 'Others', people: ['dan@example.org'], grants: [], audiences: [] }], classes: [], edits: [] }, null)
+    await hub.visibility.setPolicy({ audiences: [{ id: 'readers', title: 'Readers', people: ['bob@example.org', 'carol@example.org'], grants: [], audiences: [] }, { id: 'others', title: 'Others', people: ['dan@example.org'], grants: [], audiences: [] }], classes: [], edits: [], holds: [] }, null)
   })
   afterAll(async () => {
-    await hub.visibility.setPolicy({ audiences: [], classes: [], edits: [] }, null)
+    await hub.visibility.setPolicy({ audiences: [], classes: [], edits: [], holds: [] }, null)
   })
 
   it('lists only the audiences the caller is in', async () => {

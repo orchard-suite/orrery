@@ -210,10 +210,10 @@ export function PolicyDrawer({ data, edit, onClose }: { data: PostureResponse; e
       // A removed audience comes out of everything that holds it, so nothing is left naming one that is gone.
       const audiences = removing ? rest.map((a) => ({ ...a, audiences: a.audiences.filter((x) => x !== edit.id) })) : edit.id ? saved.audiences.map((a) => (a.id === edit.id ? audience : a)) : [...saved.audiences, audience]
       // An edit rule lets go of a removed audience the same way.
-      return { audiences, classes: saved.classes, edits: removing ? saved.edits.map((r) => ({ ...r, audiences: r.audiences.filter((x) => x !== edit.id) })) : saved.edits }
+      return { audiences, classes: saved.classes, edits: removing ? saved.edits.map((r) => ({ ...r, audiences: r.audiences.filter((x) => x !== edit.id) })) : saved.edits, holds: saved.holds ?? [] }
     }
     const classes = removing ? saved.classes.filter((c) => c.id !== edit.id) : edit.id ? saved.classes.map((c) => (c.id === edit.id ? cls : c)) : [...saved.classes, cls]
-    return { audiences: saved.audiences, classes, edits: saved.edits }
+    return { audiences: saved.audiences, classes, edits: saved.edits, holds: saved.holds ?? [] }
   }, [edit, saved, audience, cls, removing])
   const run = async (save: boolean) => {
     const result = await change.mutateAsync({ policy: next, save })

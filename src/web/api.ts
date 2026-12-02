@@ -1,7 +1,7 @@
 import { focusManager, keepPreviousData, useMutation, useMutationState, useQueries, useQuery, useQueryClient, type InvalidateQueryFilters, type QueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo } from 'react'
 import type { ColumnStandard } from '../shared/columns.ts'
-import type { ChangeSetApproval, ChangeSetResponse, ChangeSetSummary, ChangeSetsResponse, ActionInsights, DatasetsResponse, ReportsResponse, ActionSchedule, MyApprovals, ScheduleHistory, ScheduleRequest, SchedulesResponse, QueryAudiencesResponse, QueryResult, QuerySpec, SaveQueryRequest, SavedQueriesResponse, SavedQuery, ActionBatchResponse, ActionBatchSummary, ActionBatchesResponse, BatchAgainRequest, BatchApproval, BatchPreview, BatchRefusal, BatchRequest, Budgets, AccessSettingsResponse, ActionReport, ActionRunsResponse, ActionTargetsResponse, ActionsLayout, ActionsResponse, Alert, AlertRule, AssignedCheckView, BlueprintsResponse, BulkEditResponse, ChangesResponse, EntitiesResponse, LoadResponse, EntityPageResponse, EntityPatch, MineResponse, PinsOrderRequest, PinsResponse, StarResponse, StarsResponse, EntityQuery, IconsResponse, CatalogLayout, CatalogLayoutPatch, GridLayout, GridLayoutPatch, ImportReport, ModelLayout, ModelPlaceRequest, ModelPlacement, ModelTemplate, RolesResponse, RulesResponse, Scorecard, ScorecardResults, ScorecardTrend, ServerEvent, SourceDetailResponse, StreamHello, SourcesResponse, AgentsResponse, TokenIssued, TokenSummary, UsersResponse, WallResponse, WhoAmIResponse, SummaryResponse, GroundIndexResponse, GroundItemResponse, GroundResponse, MapIndexResponse, MapResponse, PreviewName, Previews, PreviewsResponse, WalkResponse, WalkStep, WalkStepRequest, MyPerson } from '../shared/api.ts'
+import type { ChangeSetApproval, ChangeSetResponse, ChangeSetSummary, ChangeSetsResponse, ActionInsights, DatasetsResponse, ReportsResponse, ActionSchedule, MyApprovals, ScheduleHistory, ScheduleRequest, SchedulesResponse, QueryAudiencesResponse, QueryResult, QuerySpec, SaveQueryRequest, SavedQueriesResponse, SavedQuery, ActionBatchResponse, ActionBatchSummary, ActionBatchesResponse, BatchAgainRequest, BatchApproval, BatchPreview, BatchRefusal, BatchRequest, Budgets, AccessSettingsResponse, ActionReport, ActionRunsResponse, ActionTargetsResponse, ActionsLayout, ActionsResponse, Alert, AlertRule, AssignedCheckView, BlueprintsResponse, BulkEditResponse, ChangesResponse, EntitiesResponse, LoadResponse, EntityPageResponse, EntityPatch, MineResponse, PinsOrderRequest, PinsResponse, StarResponse, StarsResponse, EntityQuery, IconsResponse, CatalogLayout, CatalogLayoutPatch, GridLayout, GridLayoutPatch, ImportReport, ModelLayout, ModelPlaceRequest, ModelPlacement, ModelTemplate, RolesResponse, RulesResponse, Scorecard, ScorecardResults, ScorecardTrend, ServerEvent, SourceDetailResponse, StreamHello, SourcesResponse, AgentsResponse, TokenIssued, TokenSummary, UsersResponse, WallResponse, WhoAmIResponse, SummaryResponse, GroundIndexResponse, GroundItemResponse, GroundResponse, MapIndexResponse, MapResponse, PreviewName, Previews, PreviewsResponse, HoldsResponse, HeldBlueprintsRequest, WalkResponse, WalkStep, WalkStepRequest, MyPerson } from '../shared/api.ts'
 import { TARGET_PAGE_MAX } from '../shared/api.ts'
 import type { LayoutIssue } from '../shared/report.ts'
 import { blueprintNamer, can, datasetBlueprint, entityId, parseEntityId, type AccessRule, type Action, type BlueprintNamer, type ActionRun, type Blueprint, type Entity, type EntityRef, type Filter, type Permission, type PersonSetting, type Pin, type RoleDef, type Run, type User, SOURCE_STANDING, REPORT_BLUEPRINT } from '../shared/model.ts'
@@ -116,6 +116,7 @@ export const keys = {
   icons: ['icons'] as const,
   alerts: ['alerts'] as const,
   previews: ['previews'] as const,
+  holds: ['holds'] as const,
   grounds: ['ground'] as const,
   ground: (blueprint: string) => ['ground', blueprint] as const,
   groundItem: (ref: EntityRef) => ['ground', ref.blueprint, ref.key] as const,
@@ -183,6 +184,27 @@ export function useSavePreviews() {
     onSuccess: (saved) => {
       client.setQueryData(keys.previews, saved)
       void client.invalidateQueries({ queryKey: keys.whoami })
+    },
+  })
+}
+/** What waits to be vetted on the held blueprints the reader vets (ORY-2005): empty for anyone who vets none. */
+export const useHeld = () => useQuery({ queryKey: keys.holds, queryFn: () => call<HoldsResponse>('/v1/access/holds'), staleTime: 10_000 })
+/** Releases one held entity: to everyone its blueprint lets in, or to the audiences named. */
+export function useRelease() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ ref, to }: { ref: EntityRef; to?: string[] }) => call<{ released: boolean }>(`/v1/access/holds/${enc(ref.blueprint)}/${enc(ref.key)}/release`, { method: 'POST', body: JSON.stringify(to?.length ? { to } : {}) }),
+    onSuccess: () => void client.invalidateQueries({ queryKey: keys.holds }),
+  })
+}
+/** Which blueprints are held, and who vets each. An admin's to set. */
+export function useSaveHolds() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (body: HeldBlueprintsRequest) => call<HeldBlueprintsRequest>('/v1/access/holds', { method: 'PUT', body: JSON.stringify(body) }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: keys.holds })
+      void client.invalidateQueries({ queryKey: ['posture'] })
     },
   })
 }
@@ -776,7 +798,7 @@ export function useLiveUpdates(client: QueryClient): void {
       }
       if (parsed.type === 'access') {
         // A role given or changed may be this person's own.
-        for (const queryKey of [keys.whoami, keys.roles, keys.users, keys.previews, ['changes']]) void markStale(client, { queryKey })
+        for (const queryKey of [keys.whoami, keys.roles, keys.users, keys.previews, keys.holds, ['changes']]) void markStale(client, { queryKey })
         return
       }
       if (moved) {

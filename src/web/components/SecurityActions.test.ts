@@ -35,7 +35,7 @@ const posture = (items: PostureItem[]): PostureResponse => ({
   items,
   findings: [],
   teams: [],
-  policy: { policy: { audiences: [{ id: 'ops', title: 'Operations', people: [], grants: [], audiences: [] }], classes: [], edits: [] }, source: null },
+  policy: { policy: { audiences: [{ id: 'ops', title: 'Operations', people: [], grants: [], audiences: [] }], classes: [], edits: [], holds: [] }, source: null },
   audiences: [],
   classes: [],
   review: [],

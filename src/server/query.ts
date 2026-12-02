@@ -20,11 +20,11 @@ import { headedOnly, JOIN } from './read.ts'
 import type { View } from './visibility.ts'
 
 /** What a query needs of the reader's view. */
-export type Sight = Pick<View, 'seesBlueprint' | 'hiddenFields' | 'summaries' | 'openedTo' | 'oneByOne'>
+export type Sight = Pick<View, 'seesBlueprint' | 'hiddenFields' | 'summaries' | 'openedTo' | 'oneByOne' | 'withheld'>
 
 const NONE: ReadonlySet<string> = new Set()
 /** The sight of a reader nothing is withheld from. */
-export const ALL: Sight = { seesBlueprint: () => true, hiddenFields: () => NONE, summaries: () => NONE, openedTo: () => [], oneByOne: () => null }
+export const ALL: Sight = { seesBlueprint: () => true, hiddenFields: () => NONE, summaries: () => NONE, openedTo: () => [], oneByOne: () => null, withheld: () => null }
 
 /** One grid's question, as SQL answers it. */
 export interface ListParams {
@@ -237,7 +237,8 @@ export class Query {
       if (v) columns.push({ id: `f:${name}`, raw: v, kind: 'field' })
     }
     for (const [name, rel] of Object.entries(bp.relations)) {
-      if (view.seesBlueprint(rel.target)) columns.push({ id: `r:${name}`, raw: `(d.relations->${q.add(name)}::text)`, kind: 'relation' })
+      // A relation column shares out by what it points at: one to a blueprint something is held from the reader in would name it.
+      if (view.seesBlueprint(rel.target) && !view.withheld(rel.target)) columns.push({ id: `r:${name}`, raw: `(d.relations->${q.add(name)}::text)`, kind: 'relation' })
     }
     // A stored row of any size is kept compressed, and each value read from `fields` would unpack all of it again:
     // seventeen microseconds a column a row. So each row's fields are unpacked once, in a step of its own the
@@ -330,6 +331,9 @@ export class Query {
       const mine = this.blueprints.list().flatMap((bp) => [...(view.oneByOne(bp.id) ?? [])])
       parts.push(mine.length ? `(e.blueprint = ANY(${q.add(this.seen(view))}::text[]) OR (e.blueprint || ':' || e.key) = ANY(${q.add(mine)}::text[]))` : `e.blueprint = ANY(${q.add(this.seen(view))}::text[])`)
     }
+    // What is held from the reader is not there for them (ORY-2005): no row, no count, no group, no share of a column.
+    const held = (p.blueprint ? [p.blueprint] : this.blueprints.list().map((bp) => bp.id)).flatMap((id) => [...(view.withheld(id) ?? [])])
+    if (held.length) parts.push(`NOT ((e.blueprint || ':' || e.key) = ANY(${q.add(held)}::text[]))`)
     // A filter saved before a rename, in an action or a query, still names the former id; it reaches the blueprint it became.
     if (p.filter) parts.push(this.predicate(this.blueprints.current(p.filter), p.blueprint ? this.blueprints.get(p.blueprint) : undefined, view, q))
     if (p.starredOnly) parts.push(p.starredBy ? STARRED(q.add(p.starredBy)) : 'FALSE')

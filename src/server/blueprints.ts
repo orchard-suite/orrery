@@ -998,7 +998,7 @@ export class Blueprints {
       // The derived rows of the old id go; every entity of the new id is derived again once the rename lands.
       await client.query('DELETE FROM derived WHERE blueprint = $1', [from])
       await client.query('DELETE FROM derive_queue WHERE blueprint = $1', [from])
-      for (const table of ['relations', 'changes', 'scorecard_history', 'field_history', 'check_results', 'alerts', 'relation_rules', 'alert_rules', 'grid_layouts', 'stars']) {
+      for (const table of ['relations', 'changes', 'scorecard_history', 'field_history', 'check_results', 'alerts', 'relation_rules', 'alert_rules', 'grid_layouts', 'stars', 'entity_holds']) {
         await client.query(`UPDATE ${table} SET blueprint = $2 WHERE blueprint = $1`, [from, to])
       }
       await client.query(`UPDATE relations SET target_blueprint = $2 WHERE target_blueprint = $1`, [from, to])

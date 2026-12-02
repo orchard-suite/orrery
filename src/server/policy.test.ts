@@ -40,6 +40,7 @@ const POLICY: AccessPolicy = {
   ],
   classes: [{ id: 'cost', title: 'Cost', audiences: ['cost'], match: ['cost_*'], include: ['project.budget'], exclude: [] }],
   edits: [],
+  holds: [],
 }
 
 const fieldsOf = async (reader: typeof admin, blueprint: string, key: string) => {
@@ -96,7 +97,7 @@ describe('audiences and field classes', () => {
   })
 
   it('refuse a policy that names an audience that does not exist', async () => {
-    const preview = await savePolicy({ audiences: [], classes: [{ id: 'cost', title: 'Cost', audiences: ['money'], match: ['cost_*'], include: [], exclude: [] }], edits: [] })
+    const preview = await savePolicy({ audiences: [], classes: [{ id: 'cost', title: 'Cost', audiences: ['money'], match: ['cost_*'], include: [], exclude: [] }], edits: [], holds: [] })
     expect(preview.saved).toBe(false)
     expect(preview.problems).toEqual(['Class "cost" names an audience that does not exist: "money"'])
   })

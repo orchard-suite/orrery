@@ -19,6 +19,7 @@ import { alertsOn, areasOf, bySize, elsewhereOf, firstArea, needsOf, numbered, o
 import { navigate, type Route } from '../router.ts'
 import { useCommand } from './Command.tsx'
 import { Sky } from './Sky.tsx'
+import { Waiting } from './Held.tsx'
 import { ErrorNote, Lamp, LEVEL_NAME, LEVEL_TEXT, Link, useDesk, useNarrow } from './ui.tsx'
 import { spot } from '../spots.ts'
 import { useZen } from '../zen.ts'
@@ -143,6 +144,8 @@ export function Now() {
         ) : (
           <NeedsList title={own ? 'Needs you' : 'Needs attention'} quiet={own ? 'Nothing of yours is failing or firing.' : 'Nothing is failing and nothing is firing.'} needs={needs} tally={tallyOf(subject, theirAlerts)} name={label} onLight={setLit} />
         )}
+        {/* What waits to be vetted, for a member of a vetting audience: nothing at all for anyone else, or while nothing waits. */}
+        {!zen && <Waiting />}
         {own && <Yours mine={mine.data} byId={byId} name={label} onLight={setLit} />}
         {own && <ToFill name={label} />}
         {elsewhere && !zen && <Elsewhere at={othersAt} shown={others} onShown={setOthers} seesAll={view.seesAll} needs={elsewhere.needs} tally={elsewhere.tally} name={label} onLight={setLit} />}

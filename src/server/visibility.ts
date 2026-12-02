@@ -9,9 +9,10 @@ import { fieldOf, parsePath, scorecardsIn, splitMirror } from '../shared/filter.
 import { templateReads } from '../shared/action-spec.ts'
 import { actionTargets, reservedForPeople, checksOf, addressKey, entityId, isDerived, ICON_FIELD, namesSelf, SELF_ROLE, TITLE_FIELD, inheritCases, inheritPaths, inputPicks, ownsPaths, type AccessGrant, type OwnsPath, type ActionRule, type RelationRule, type AccessRule, type Action, type ActionRun, type Blueprint, type Change, type Entity, type EntityDetail, type EntityRef, type FieldDef, type FieldProvenance, type Filter, type Finding, type Identity, type PersonSetting, type PersonShown, type RelatedRef, type RelationEnd } from '../shared/model.ts'
 import type { Alert, AssignedCheckView, ColumnDistribution, Scorecard } from '../shared/api.ts'
-import { actionGrants, actionGrantLists, audienceGrants, blueprintGrants, classFor, editCovers, editRulesFor, EMPTY_POLICY, ownedCounts, type EditRule, fieldRule, normalizePolicy, opensToOwners, policyGrants, policyProblems, resolveRule, withCurrentIds, type AccessPolicy, type ClassOwned, type PolicyState } from '../shared/policy.ts'
+import { actionGrants, actionGrantLists, audienceGrants, blueprintGrants, classFor, editCovers, editRulesFor, EMPTY_POLICY, holdOn, ownedCounts, type EditRule, fieldRule, normalizePolicy, opensToOwners, policyGrants, policyProblems, resolveRule, withCurrentIds, type AccessPolicy, type ClassOwned, type PolicyState } from '../shared/policy.ts'
 import { partFilters, partsOf } from '../shared/scorecard.ts'
 import type { Blueprints } from './blueprints.ts'
+import type { HoldSnapshot } from './holds.ts'
 import type { Db } from './db.ts'
 import type { Events } from './events.ts'
 import type { Logger } from './log.ts'
@@ -47,8 +48,19 @@ export interface View {
   oneByOne(blueprint: string): ReadonlySet<string> | null
   /** Whether the reader sees any of a blueprint: all of it, or the entities of it they see one by one. */
   seesSome(blueprint: string): boolean
-  /** Whether the reader sees one entity: its whole blueprint, or it one by one. */
+  /** Whether the reader sees one entity: its whole blueprint, or it one by one, and it is not held from them. */
   seesEntity(ref: EntityRef): boolean
+  /**
+   * The entities of a held blueprint kept from this reader (ORY-2005): those
+   * that wait to be vetted, and those released only to audiences they are not
+   * in. Null when nothing of it is kept from them. Every list, count, link,
+   * and search leaves them out, as if they were not there.
+   */
+  withheld(blueprint: string): ReadonlySet<string> | null
+  /** Whether the reader sees every entity of a blueprint they see: nothing of it is held from them. */
+  seesWhole(blueprint: string): boolean
+  /** Whether the reader is in the vetting audience of a held blueprint. */
+  vets(blueprint: string): boolean
   /** Whether a rule the model already holds lets this reader in; no rule lets everyone in. */
   lets(rule: AccessRule | undefined): boolean
   /** Whether the reader may read the timeline of a blueprint's entities, as its `timeline` rule says; no rule, whoever sees the entity. */
@@ -474,6 +486,7 @@ const OWNS_NOTHING: Owns = new Map()
 /** Of each blueprint whose rule names subjects and that a reader does not see whole, the ids of the entities about what they see. */
 type Abouts = ReadonlyMap<string, ReadonlySet<string>>
 const ABOUT_NOTHING: Abouts = new Map()
+const NO_HOLDS: HoldSnapshot = new Map()
 
 const sameAbouts = (a: Abouts, b: Abouts) => a.size === b.size && [...a].every(([bp, ids]) => {
   const other = b.get(bp)
@@ -578,8 +591,12 @@ export class Visibility {
   private readonly lastAbouts = new Map<string, Abouts>()
   /** The blueprints whose rule names subjects: an entity of one moving moves what is about what a reader sees. */
   private aboutReads = new Set<string>()
-  /** One basis per reach, owned set, and set of what is about what they see, so a kept page is rebuilt when any moves. */
-  private readonly bases = new WeakMap<Reached, WeakMap<Owns, WeakMap<Abouts, object>>>()
+  /** One basis per reach, owned set, set of what is about what they see, and what is held, so a kept page is rebuilt when any moves. */
+  private readonly bases = new WeakMap<Reached, WeakMap<Owns, WeakMap<Abouts, WeakMap<HoldSnapshot, object>>>>()
+  /** The held entities (ORY-2005). Attached once they exist. */
+  private held: { snapshot(): HoldSnapshot } = { snapshot: () => NO_HOLDS }
+  /** What was held when what is about each reader was last worked out. */
+  private aboutsHeld: HoldSnapshot = NO_HOLDS
   private person: PersonSetting | null = null
   private policy: PolicyState = { policy: EMPTY_POLICY, source: null }
   /** The policy as it reads today: a blueprint it names by a former id read as the one it has now. */
@@ -1033,16 +1050,18 @@ export class Visibility {
     const reached = await this.reach(identity.name)
     const owns = await this.ownsFor(identity.name, this.effective)
     const abouts = await this.aboutsFor(identity.name, reached, this.effective, owns)
-    return new Restricted(this, reached, this.effective, owns, abouts, this.basisOf(reached, owns, abouts))
+    const holds = this.held.snapshot()
+    return new Restricted(this, reached, this.effective, owns, abouts, this.basisOf(reached, owns, abouts, holds), holds)
   }
 
   /** What a reader sees one by one as about what they see, kept per reader like what they own. */
   private aboutsFor(address: string, reached: Reached, policy: AccessPolicy, owns: Owns): Promise<Abouts> {
     if (!this.aboutReads.size) return Promise.resolve(ABOUT_NOTHING)
+    this.aboutsFollowHolds()
     const key = address.toLowerCase()
     let hit = this.aboutsCache.get(key)
     if (!hit) {
-      hit = this.aboutOf(new Restricted(this, reached, policy, owns, ABOUT_NOTHING, {})).then((now) => this.keptAbouts(key, now)).catch((error: unknown) => {
+      hit = this.aboutOf(new Restricted(this, reached, policy, owns, ABOUT_NOTHING, {}, this.held.snapshot())).then((now) => this.keptAbouts(key, now)).catch((error: unknown) => {
         this.aboutsCache.delete(key)
         throw error
       })
@@ -1132,14 +1151,29 @@ export class Visibility {
     return now
   }
 
-  private basisOf(reached: Reached, owns: Owns, abouts: Abouts): object {
+  private basisOf(reached: Reached, owns: Owns, abouts: Abouts, holds: HoldSnapshot): object {
     let byOwns = this.bases.get(reached)
     if (!byOwns) this.bases.set(reached, (byOwns = new WeakMap()))
     let byAbouts = byOwns.get(owns)
     if (!byAbouts) byOwns.set(owns, (byAbouts = new WeakMap()))
-    let basis = byAbouts.get(abouts)
-    if (!basis) byAbouts.set(abouts, (basis = {}))
+    let byHolds = byAbouts.get(abouts)
+    if (!byHolds) byAbouts.set(abouts, (byHolds = new WeakMap()))
+    let basis = byHolds.get(holds)
+    if (!basis) byHolds.set(holds, (basis = {}))
     return basis
+  }
+
+  /** What is about what a reader sees is cut from what they own and see, which a hold moves: kept answers go when what is held does. */
+  private aboutsFollowHolds(): void {
+    const now = this.held.snapshot()
+    if (this.aboutsHeld === now) return
+    this.aboutsHeld = now
+    this.aboutsCache.clear()
+  }
+
+  /** The held entities, kept by `holds.ts`; attached once they exist. */
+  attachHolds(holds: { snapshot(): HoldSnapshot }): void {
+    this.held = holds
   }
 
   /** What a person would see were this policy saved, for a preview; nothing is cached. */
@@ -1148,8 +1182,9 @@ export class Visibility {
     const current = withCurrentIds(policy, (id) => this.blueprints.resolve(id))
     const reached = await this.reachFor(identity.name.toLowerCase(), policyGrants(current))
     const owns = await this.ownsFor(identity.name, current)
-    const abouts = this.aboutReads.size ? await this.aboutOf(new Restricted(this, reached, current, owns, ABOUT_NOTHING, {})) : ABOUT_NOTHING
-    return new Restricted(this, reached, current, owns, abouts, {})
+    const holds = this.held.snapshot()
+    const abouts = this.aboutReads.size ? await this.aboutOf(new Restricted(this, reached, current, owns, ABOUT_NOTHING, {}, holds)) : ABOUT_NOTHING
+    return new Restricted(this, reached, current, owns, abouts, {}, holds)
   }
 
   /**
@@ -1198,9 +1233,11 @@ export class Visibility {
   /** What is about what each reader sees, for many readers at once, kept the way `view` keeps one. */
   private async warmAbouts(addresses: string[]): Promise<void> {
     if (!this.aboutReads.size) return
+    this.aboutsFollowHolds()
     const todo = addresses.filter((a) => !this.aboutsCache.has(a))
     if (!todo.length) return
-    const probes = await Promise.all(todo.map(async (a) => new Restricted(this, await this.reach(a), this.effective, await this.ownsFor(a, this.effective), ABOUT_NOTHING, {})))
+    const holds = this.held.snapshot()
+    const probes = await Promise.all(todo.map(async (a) => new Restricted(this, await this.reach(a), this.effective, await this.ownsFor(a, this.effective), ABOUT_NOTHING, {}, holds)))
     const found = this.aboutMany(probes)
     todo.forEach((a, i) => {
       const hit = found.then((all) => this.keptAbouts(a, all[i]!))
@@ -1573,7 +1610,9 @@ class Everything implements View {
   readonly all = true
   readonly admin: boolean
   readonly basis = UNRESTRICTED
-  constructor(_v: Visibility, admin: boolean) {
+  private readonly v: Visibility
+  constructor(v: Visibility, admin: boolean) {
+    this.v = v
     this.admin = admin
   }
   seesBlueprint(): boolean {
@@ -1593,6 +1632,15 @@ class Everything implements View {
   }
   seesEntity(): boolean {
     return true
+  }
+  withheld(): null {
+    return null
+  }
+  seesWhole(): boolean {
+    return true
+  }
+  vets(blueprint: string): boolean {
+    return !!holdOn(this.v.accessPolicy(), blueprint)
   }
   lets(): boolean {
     return true
@@ -1670,15 +1718,48 @@ class Restricted implements View {
   private readonly policy: AccessPolicy
   private readonly owns: Owns
   private readonly abouts: Abouts
+  private readonly holds: HoldSnapshot
+  /** What each held blueprint keeps from this reader; filled when first asked. */
+  private readonly kept = new Map<string, ReadonlySet<string> | null>()
+  /** Of each blueprint seen one by one, what is about what they see less what is held from them. */
+  private readonly aboutKept = new Map<string, ReadonlySet<string> | null>()
   readonly basis: object
 
-  constructor(v: Visibility, reached: Reached, policy: AccessPolicy, owns: Owns, abouts: Abouts, basis: object) {
+  constructor(v: Visibility, reached: Reached, policy: AccessPolicy, owns: Owns, abouts: Abouts, basis: object, holds: HoldSnapshot = NO_HOLDS) {
     this.v = v
     this.reached = reached
     this.policy = policy
     this.owns = owns
     this.abouts = abouts
     this.basis = basis
+    this.holds = holds
+  }
+
+  vets(blueprint: string): boolean {
+    const hold = holdOn(this.policy, blueprint)
+    return !!hold && grantsAllow(this.reached, audienceGrants(this.policy, [hold.audience]))
+  }
+
+  withheld(blueprint: string): ReadonlySet<string> | null {
+    if (this.kept.has(blueprint)) return this.kept.get(blueprint)!
+    let out: Set<string> | null = null
+    const of = this.holds.get(blueprint)
+    // The hold follows the policy: a blueprint no longer held keeps nothing back, and its vetting audience sees all of it.
+    if (of?.size && holdOn(this.policy, blueprint) && !this.vets(blueprint)) {
+      const inAudience = new Map<string, boolean>()
+      const isIn = (id: string) => {
+        let yes = inAudience.get(id)
+        if (yes === undefined) inAudience.set(id, (yes = grantsAllow(this.reached, audienceGrants(this.policy, [id]))))
+        return yes
+      }
+      for (const [id, hold] of of) if (!hold.releasedTo || !hold.releasedTo.some(isIn)) (out ??= new Set()).add(id)
+    }
+    this.kept.set(blueprint, out)
+    return out
+  }
+
+  seesWhole(blueprint: string): boolean {
+    return this.seesBlueprint(blueprint) && !this.withheld(blueprint)
   }
 
   lets(rule: AccessRule | undefined): boolean {
@@ -1710,14 +1791,21 @@ class Restricted implements View {
     let ids: Set<string> | null = null
     if (owners) {
       const prefix = `${blueprint}:`
-      ids = new Set([...this.owns].filter(([id, roles]) => id.startsWith(prefix) && roles.some((r) => owners.roles.includes(r))).map(([id]) => id))
+      const held = this.withheld(blueprint)
+      ids = new Set([...this.owns].filter(([id, roles]) => id.startsWith(prefix) && roles.some((r) => owners.roles.includes(r)) && !held?.has(id)).map(([id]) => id))
     }
     this.theirs.set(blueprint, ids)
     return ids
   }
 
   aboutOnly(blueprint: string): ReadonlySet<string> | null {
-    return this.seesBlueprint(blueprint) ? null : (this.abouts.get(blueprint) ?? null)
+    if (this.seesBlueprint(blueprint)) return null
+    if (this.aboutKept.has(blueprint)) return this.aboutKept.get(blueprint)!
+    const about = this.abouts.get(blueprint) ?? null
+    const held = about && this.withheld(blueprint)
+    const out = held ? new Set([...about].filter((id) => !held.has(id))) : about
+    this.aboutKept.set(blueprint, out)
+    return out
   }
 
   oneByOne(blueprint: string): ReadonlySet<string> | null {
@@ -1733,8 +1821,8 @@ class Restricted implements View {
   }
 
   seesEntity(ref: EntityRef): boolean {
-    if (this.seesBlueprint(ref.blueprint)) return true
     const id = entityId(ref)
+    if (this.seesBlueprint(ref.blueprint)) return !this.withheld(ref.blueprint)?.has(id)
     return (this.ownedOnly(ref.blueprint)?.has(id) ?? false) || (this.aboutOnly(ref.blueprint)?.has(id) ?? false)
   }
 
@@ -1908,12 +1996,12 @@ class Restricted implements View {
       if (!at) return undefined
       if (hop.incoming) {
         const declaring = hop.from ? [this.bp(hop.from)].filter((b): b is Blueprint => !!b) : this.v.blueprintsModel().list().filter((b) => b.relations[hop.relation]?.target === at!.id)
-        if (declaring.some((d) => !this.seesBlueprint(d.id))) return null
+        if (declaring.some((d) => !this.seesWhole(d.id))) return null
         at = hop.from ? this.bp(hop.from) : undefined
       } else {
         const rel: Blueprint['relations'][string] | undefined = at.relations[hop.relation]
         if (!rel) return undefined
-        if (!this.seesBlueprint(rel.target)) return null
+        if (!this.seesWhole(rel.target)) return null
         at = this.bp(rel.target)
       }
     }
@@ -1940,8 +2028,8 @@ class Restricted implements View {
     const out: Record<string, RelatedRef[]> = {}
     for (const [k, list] of Object.entries(map)) {
       const bp = far(k)
-      if (!bp || this.seesBlueprint(bp)) out[k] = list
-      else if (this.oneByOne(bp)) {
+      if (!bp || this.seesWhole(bp)) out[k] = list
+      else if (this.seesBlueprint(bp) || this.oneByOne(bp)) {
         const mine = list.filter((r) => this.seesEntity(r))
         if (mine.length) out[k] = mine
       }
@@ -1949,9 +2037,9 @@ class Restricted implements View {
     return out
   }
 
-  /** True when the reader sees the blueprint an incoming key (`blueprint.relation`) is declared on. */
+  /** True when the reader sees every entity of the blueprint an incoming key (`blueprint.relation`) is declared on, so its count is theirs whole. */
   private seesIncoming(key: string): boolean {
-    return this.seesBlueprint(key.slice(0, key.indexOf('.')))
+    return this.seesWhole(key.slice(0, key.indexOf('.')))
   }
 
   entity(e: Entity): Entity | null {
@@ -1995,7 +2083,7 @@ class Restricted implements View {
     let withheld = false
     for (const r of e.status.reasons) {
       const bp = from?.get(r)
-      if ((bp && !this.seesBlueprint(bp)) || r === fieldReason || [...hidden].some((f) => r.startsWith(`${f}:`) || r.startsWith(`${f} from `))) withheld = true
+      if ((bp && !this.seesWhole(bp)) || r === fieldReason || [...hidden].some((f) => r.startsWith(`${f}:`) || r.startsWith(`${f} from `))) withheld = true
       else out.push(r)
     }
     if (withheld) out.push(ALL_REASON)
@@ -2053,7 +2141,7 @@ class Restricted implements View {
   }
 
   checks(list: AssignedCheckView[]): AssignedCheckView[] {
-    return list.filter((c) => this.seesBlueprint(c.entity.blueprint) && !this.hiddenFields(c.entity.blueprint).has(c.field))
+    return list.filter((c) => this.seesBlueprint(c.entity.blueprint) && this.seesEntity(c.entity) && !this.hiddenFields(c.entity.blueprint).has(c.field))
   }
 
   /** Counted over the rows as the view left them, so a field opened on the reader's own rows counts those alone. */
@@ -2067,7 +2155,7 @@ class Restricted implements View {
         if (k.startsWith('f:')) return !hidden.has(k.slice(2)) || opened.has(k.slice(2))
         if (k.startsWith('r:')) {
           const target = bp?.relations[k.slice(2)]?.target
-          return !target || this.seesBlueprint(target)
+          return !target || this.seesWhole(target)
         }
         return true
       }),
@@ -2108,13 +2196,14 @@ class Restricted implements View {
     if ('relation' in f) {
       const target = f.target ? (f.target.includes(':') ? f.target.slice(0, f.target.indexOf(':')) : undefined) : undefined
       if (target && !this.seesBlueprint(target)) return f.target!
+      if (target && !this.seesEntity({ blueprint: target, key: f.target!.slice(target.length + 1) })) return f.target!
       // A relation to, or from, a blueprint the reader may not see is not there for them: asking whether it is set would tell them.
       const from = blueprint ? this.bp(blueprint) : undefined
       if (from && this.through(from, f.relation) === null) return f.relation
       if (!f.where) return null
       // What it reaches is read for its values: each blueprint it may reach must be one the reader sees, and the filter on them one that reads nothing they may not see.
       for (const end of this.reachable(blueprint, f.relation)) {
-        if (!this.seesBlueprint(end)) return f.relation
+        if (!this.seesWhole(end)) return f.relation
         const refused = this.refused(end, f.where, perRow)
         if (refused) return refused
       }
