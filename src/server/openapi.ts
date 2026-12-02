@@ -537,6 +537,7 @@ type Operation = { operationId?: string; responses?: Record<string, unknown> } &
  */
 export const UNLISTED: Readonly<Record<string, string>> = {
   '/': 'The machine surface sends a caller on to this definition, and the session surface serves the web app: no operation of its own',
+  '/*': "The web app's page, for any other path on the session surface: served only where the hub has the built web app",
   '/healthz': "The platform's liveness probe, not a call a client makes",
   '/readyz': "The platform's readiness probe, not a call a client makes",
   '/mcp': 'The MCP server, an API of its own',
