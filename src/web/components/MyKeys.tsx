@@ -75,7 +75,7 @@ export function MyKeys({ onClose }: { onClose: () => void }) {
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm">{a.label}</div>
                   <div className="font-mono text-[10px] text-ink-500" title={when(a.createdAt)}>
-                    {a.via === 'key' ? 'with a key' : `signed in through ${a.client}`} · made {ago(a.createdAt)} · {a.lastUsedAt ? `last heard from ${ago(a.lastUsedAt)}` : 'never heard from'}
+                    {a.via === 'key' ? 'with a key' : a.via === 'oauth' ? 'signed in through the browser' : `signed in through ${a.client}`} · made {ago(a.createdAt)} · {a.lastUsedAt ? `last heard from ${ago(a.lastUsedAt)}` : 'never heard from'}
                   </div>
                 </div>
                 {a.keys.map((k) => (

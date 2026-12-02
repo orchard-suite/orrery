@@ -17,7 +17,7 @@ export interface SignInInfo {
 
 /**
  * `GET /.well-known/oauth-protected-resource/mcp` on the machine surface: the agent tools' resource, as an MCP client
- * reads it (RFC 9728). It names the issuer to sign a person in with and the scope to ask for, as `SignInInfo` does.
+ * reads it (RFC 9728). It names the hub itself as the authorization server (`oauth.ts`) and the one scope it grants.
  */
 export interface ProtectedResourceInfo {
   resource: string
@@ -674,8 +674,9 @@ export interface AgentsResponse {
 
 /**
  * An agent acting for one person (ORY-2003): the name it goes by, the client it came through, and the machine or
- * runtime it runs on. `via` says how it signs in: a personal key the person made, or a token the issuer signed for
- * its client, sent to the agent door. It reads as `label`, the way Vantage reads it.
+ * runtime it runs on. `via` says how it signs in: a personal key the person made, a token the issuer signed for
+ * its client, sent to the agent door, or the hub's own sign-in in the browser (`oauth`). It reads as `label`, the way
+ * Vantage reads it.
  */
 export interface AgentSummary {
   id: string
@@ -683,7 +684,7 @@ export interface AgentSummary {
   client: string
   host: string | null
   label: string
-  via: 'key' | 'issuer'
+  via: 'key' | 'issuer' | 'oauth'
   createdAt: string
   lastUsedAt: string | null
   /** Its keys, for one that signs in with a key. */

@@ -64,6 +64,7 @@ import type { Rules } from './rules.ts'
 import { RunError, type Runs } from './runs.ts'
 import { SourceError, type Sources } from './sources.ts'
 import type { IdTokenVerifier } from './signin.ts'
+import { MCP_SCOPE, oauthRoutes, type OAuth } from './oauth.ts'
 import { reachesOut, type Lists } from './lists.ts'
 import { PolicyError, type View, type Visibility } from './visibility.ts'
 import { holdOn, normalizePolicy, type AccessPolicy, type PolicyState } from '../shared/policy.ts'
@@ -143,6 +144,8 @@ export interface HttpDeps {
   draining: () => boolean
   /** Verifies the ID token the login proxy passes on. Set when `AUTH_ISSUER` is configured. */
   idTokens?: IdTokenVerifier
+  /** The hub's own sign-in for MCP clients (ORY-2006). */
+  oauth: OAuth
 }
 
 const writeInputSchema = z.object({
@@ -359,31 +362,31 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const info = signIn(c)
     return info ? c.json(info) : c.json(noSignIn, 404)
   })
-  // The same for an MCP client, in the shape it reads (RFC 9728): the agent tools are the resource, signed in to as the person.
+  // The agent tools as a resource an MCP client signs a person in to (RFC 9728): the hub itself is the authorization
+  // server (`oauth.ts`, ORY-2006), so a client needs no key and nothing registered at the estate's identity provider.
   const resourceMetadata = `/.well-known/oauth-protected-resource/mcp`
   for (const path of ['/.well-known/oauth-protected-resource', resourceMetadata]) {
     app.get(path, (c) => {
-      const info = signIn(c)
-      if (!info) return c.json(noSignIn, 404)
-      return c.json({ resource: `${origin(c)}/mcp`, authorization_servers: [info.issuer.replace(/\/$/, '')], scopes_supported: [info.scope], bearer_methods_supported: ['header'] } satisfies ProtectedResourceInfo)
+      if (c.env.surface !== 'machine') return c.json({ error: 'Not found' }, 404)
+      return c.json({ resource: `${origin(c)}/mcp`, authorization_servers: [origin(c)], scopes_supported: [MCP_SCOPE], bearer_methods_supported: ['header'] } satisfies ProtectedResourceInfo)
     })
   }
-  // An MCP client refused at /mcp is told where to sign the person in, when the hub takes that, and the person where to
-  // make a personal key: an agent's host shows the refusal's body to them, and a key works whether or not it can sign in.
-  const keyHelp = `Make a personal key at ${config.PUBLIC_URL}: open the menu under your name, then Your agents. Then give it to your agent: for the Orrery plugin in Claude Code, open /plugin and configure Orrery.`
+  // An MCP client refused at /mcp is told where to sign the person in, and the person what else works: an agent's
+  // host shows the refusal's body to them.
+  const keyHelp = `Sign in: your agent opens this hub in your browser to connect. Or make a personal key at ${config.PUBLIC_URL}: open the menu under your name, then Your agents, and give it to your agent: for the Orrery plugin in Claude Code, open /plugin and configure Orrery.`
   app.use('/mcp', async (c, next) => {
     await next()
     if (c.res.status !== 401 || c.env.surface !== 'machine') return
     const refused: unknown = await c.res.clone().json().catch(() => null)
     const headers = new Headers(c.res.headers)
-    const info = signIn(c)
-    if (info) headers.set('www-authenticate', `Bearer resource_metadata="${origin(c)}${resourceMetadata}", scope="${info.scope}"`)
+    headers.set('www-authenticate', `Bearer resource_metadata="${origin(c)}${resourceMetadata}", scope="${MCP_SCOPE}"`)
     headers.set('content-type', 'application/json')
     headers.delete('content-length')
     c.res = new Response(JSON.stringify({ ...(refused && typeof refused === 'object' ? refused : {}), help: keyHelp }), { status: 401, headers })
   })
 
-  const auth = authenticate(config, sources, access, log, deps.idTokens, (token) => actions.runOfToken(token))
+  const auth = authenticate(config, sources, access, log, deps.idTokens, (token) => actions.runOfToken(token), deps.oauth)
+  oauthRoutes(app, { oauth: deps.oauth, config, auth, origin, log })
   const { allow, ingest } = guards(db, log)
   const paths = ['/v1/*', '/mcp']
   // Every API call is counted under whoever made it, with its time and the bytes it answered with. A source's pushes

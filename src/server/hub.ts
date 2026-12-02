@@ -67,6 +67,7 @@ import { FieldHistory } from './history.ts'
 import { BROWSER_EVENTS, CHANGE_EVENTS, HUB_EVENTS } from '../shared/usage.ts'
 import { observeHub, observeRunners, seedCounts, timeQueries, timed } from './metrics.ts'
 import { changeJudge } from './judge.ts'
+import { OAuth } from './oauth.ts'
 
 export interface Hub {
   app: Hono<AppEnv>
@@ -270,9 +271,10 @@ export async function createHub(config: Config, version: string, opts: { reset?:
   const verdicts = new Verdicts({ db, actions, safePaths, log: createLogger('verdicts') })
   const logWrites = new LogWrites({ db, log: createLogger('log-writes') })
   const git = new GitSources({ db, blueprints, standards, conventions, welcome, entities, rules, runs, scorecards, alerts, actions, icons, sources, events, visibility, log: createLogger('git') }, dataDir)
+  const oauth = new OAuth(db, createLogger('oauth'))
   const idTokens = opts.idTokens ?? (config.AUTH_MODE === 'proxy' && config.AUTH_ISSUER ? idTokenVerifier(config.AUTH_ISSUER, config.AUTH_AUDIENCE ?? '', undefined, config.AUTH_API_SCOPE) : undefined)
   let draining = false
-  const app = createApp({ draining: () => draining, idTokens, config, db, blueprints, standards, conventions, welcome, entities, reader, runs, rules, sources, writes, load, cardinality, budgets, previews, holds, access, findings, git, scorecards, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, verdicts, logWrites, events, visibility, lists, icons, pictures, presence, pins, stars, walks, preferences, log: createLogger('http'), version, webDir: existsSync(webDir) ? webDir : null })
+  const app = createApp({ draining: () => draining, idTokens, oauth, config, db, blueprints, standards, conventions, welcome, entities, reader, runs, rules, sources, writes, load, cardinality, budgets, previews, holds, access, findings, git, scorecards, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, verdicts, logWrites, events, visibility, lists, icons, pictures, presence, pins, stars, walks, preferences, log: createLogger('http'), version, webDir: existsSync(webDir) ? webDir : null })
   const tick = () => timed('lifecycle.tick', async () => {
     await runs.tick(config.TOMBSTONE_DAYS, config.RUN_DAYS, config.RELINK_MINUTES)
     await scorecards.recordHistory()
@@ -287,6 +289,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
     await changeSets.ended()
     await pruneActivity(db, config.ACTIVITY_DAYS, log)
     await presence.prune()
+    await oauth.prune()
     await load.prune(config.LOAD_DAYS)
     await cardinality.measure()
     await deriver.reconcile()

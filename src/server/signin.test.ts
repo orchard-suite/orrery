@@ -108,16 +108,16 @@ describe('acting as a person through another app', () => {
     expect((await hub.app.request('/v1/sign-in', {}, { surface: 'session' })).status).toBe(404)
   })
 
-  it('tells an MCP client where to sign a person in, and points to it when /mcp refuses a call', async () => {
+  it('names the hub as where an MCP client signs a person in, and still takes the issuer\'s token at /mcp', async () => {
     for (const path of ['/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-protected-resource']) {
       const res = await hub.app.request(`https://hub.example.com${path}`, {}, { surface: 'machine' })
-      expect(await res.json()).toEqual({ resource: 'https://hub.example.com/mcp', authorization_servers: [ISSUER], scopes_supported: [`${AUDIENCE}/${SCOPE}`], bearer_methods_supported: ['header'] })
+      expect(await res.json()).toEqual({ resource: 'https://hub.example.com/mcp', authorization_servers: ['https://hub.example.com'], scopes_supported: ['mcp'], bearer_methods_supported: ['header'] })
       expect((await hub.app.request(path, {}, { surface: 'session' })).status).toBe(404)
     }
     const refused = await hub.app.request('https://hub.example.com/mcp', { method: 'POST' }, { surface: 'machine' })
     expect(refused.status).toBe(401)
-    expect(refused.headers.get('www-authenticate')).toBe(`Bearer resource_metadata="https://hub.example.com/.well-known/oauth-protected-resource/mcp", scope="${AUDIENCE}/${SCOPE}"`)
-    expect((await refused.json()).help).toMatch(/^Make a personal key at http.*Your agents/)
+    expect(refused.headers.get('www-authenticate')).toBe(`Bearer resource_metadata="https://hub.example.com/.well-known/oauth-protected-resource/mcp", scope="mcp"`)
+    expect((await refused.json()).help).toMatch(/^Sign in: .*personal key at http.*Your agents/)
     for (const authorization of ['Bearer', 'Bearer orr_not_a_key']) {
       const unknown = await hub.app.request('https://hub.example.com/mcp', { method: 'POST', headers: { authorization } }, { surface: 'machine' })
       expect(unknown.status).toBe(401)

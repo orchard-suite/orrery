@@ -552,6 +552,11 @@ export const UNLISTED: Readonly<Record<string, string>> = {
   '/mcp': 'The MCP server, an API of its own',
   '/.well-known/oauth-protected-resource': 'How an MCP client finds where to sign a person in (RFC 9728): part of the MCP server',
   '/.well-known/oauth-protected-resource/mcp': 'How an MCP client finds where to sign a person in (RFC 9728): part of the MCP server',
+  '/.well-known/oauth-authorization-server': "The hub as the MCP server's authorization server (RFC 8414): part of the MCP server",
+  '/.well-known/oauth-authorization-server/*': "The hub as the MCP server's authorization server (RFC 8414): part of the MCP server",
+  '/oauth/register': 'An MCP client registers itself to sign a person in (RFC 7591): part of the MCP server',
+  '/oauth/token': 'An MCP client trades a code or a refresh token for an access token (OAuth 2.1): part of the MCP server',
+  '/oauth/authorize': "The page a person approves an MCP client on, in the browser: part of the MCP server",
 }
 
 /**

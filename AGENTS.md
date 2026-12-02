@@ -993,6 +993,21 @@ never restate it.
     `checkMap` in `blueprints.ts` holds a map to relations of the right
     blueprints. Its routes, `/v1/map`, and its tool, `get_map`, are in the
     garden preview.
+  - `oauth.ts` is the hub as the OAuth 2.1 authorization server for its own
+    `/mcp` (ORY-2006), so an MCP client signs a person in with no key and
+    nothing registered at the estate's identity provider. The metadata,
+    registration (RFC 7591, public clients), and the token endpoint answer on
+    the machine port with no session; the approval (`/oauth/authorize`) is a
+    page the hub draws itself on the session port, behind the login proxy,
+    for a person signed in in the browser and never a token, and a post to it
+    from another site is refused. A loopback redirect may name any port. A
+    code is spent once with its PKCE verifier (S256 only). An approved code
+    makes one agent of its person (`via: oauth`) and one grant: an access
+    token that lasts `ACCESS_SECONDS` and a refresh token that changes on
+    every use and lapses after `REFRESH_DAYS` unused, both kept as hashes on
+    the grant. Its access token opens `/mcp` alone. A grant lives while its
+    agent does: disconnecting the agent, or the person's going, ends it, and
+    the lifecycle pass lets go of what lapsed (`prune`).
   - `behalf.ts` calls another API as the person who asked, for a webhook
     that names a delegate (`onBehalf`): it trades the access token their
     sign-in gave the hub for one the issuer makes for that API in their name,
@@ -1595,11 +1610,13 @@ never restate it.
 - `src/server/fixtures/model.yaml` is the model the tests import through
   `/v1/model/import`. It exercises the importer; it is not offered.
 - `.claude-plugin/`, `.mcp.json`, `skills/`, and `scripts/mcp-headers.sh` are
-  the agent plugin. The person's key is its `personal_key` setting
-  (`userConfig`), sent as a static header; Claude Code gives the header
-  script no setting values and lets what it prints win, so the script asks
-  `claude plugin configure --json` whether the key is set and prints nothing
-  when it is, else falls back to the tokens file. A skill reads the rules from the hub's `modelling_guide`
+  the agent plugin. With no key it sends no `Authorization`, so Claude Code
+  signs the person in through the hub (`oauth.ts`): a static
+  `Authorization`, even an empty one, turns that sign-in off, so never send
+  one. The person's key is its `personal_key` setting (`userConfig`), sent
+  in the static `x-orrery-key` header, which the hub reads first; the header
+  script prints the tokens file's key for the hub as `Authorization`, and
+  nothing else. A skill reads the rules from the hub's `modelling_guide`
   and never copies them; a change to a convention changes
   `docs/modelling.md`, and the skills only when what an agent does changes.
 - `sdk/` is the Go module every pusher, runner, and shell job uses. A pusher
@@ -1670,10 +1687,12 @@ never restate it.
 - Two surfaces, two ports. The session port takes the person from the login
   proxy: from the signed ID token it passes on when `AUTH_ISSUER` is set, and
   then never from a header; from its identity headers only when no issuer is
-  set. The machine port trusts only bearer tokens: the hub's own, and, with
-  `AUTH_API_SCOPE` set, an access token the issuer signed for an app to call
-  the hub as a person (`verifyAccess` in `signin.ts`). Never let a header
-  set identity on the machine port.
+  set. The machine port trusts only bearer tokens: the hub's own (in
+  `Authorization`, or in `x-orrery-key` first), one its own sign-in issued
+  (`oauth.ts`), at `/mcp` alone, and, with `AUTH_API_SCOPE` set, an access
+  token the issuer signed for an app to call the hub as a person
+  (`verifyAccess` in `signin.ts`). Never let a header set identity on the
+  machine port.
 - An admin may view the hub as another person, read-only, to check the access
   rules. `viewingAs` in `auth.ts` reads `x-orrery-view-as` (or `view_as` on a
   GET, for the event stream and downloads) on the session surface from a real

@@ -3,8 +3,10 @@
 // client it came through, and the machine or runtime it runs on. A personal
 // key belongs to one agent, made with it; a token the issuer signed for a
 // client, sent to the agent door, is the agent of that person and client,
-// made the first time it calls. Disconnecting one ends it at once: its keys
-// are deleted, and a token the issuer signed for it before then is refused.
+// made the first time it calls; a grant of the hub's own sign-in (`oauth.ts`)
+// signs in one agent, made when its person approves it. Disconnecting one
+// ends it at once: its keys are deleted, its grant ends, and a token the
+// issuer signed for it before then is refused.
 // Its reach is its person's, never more.
 
 import { randomBytes } from 'node:crypto'
@@ -19,7 +21,7 @@ export interface AgentRow {
   name: string
   client: string
   host: string | null
-  via: 'key' | 'issuer'
+  via: AgentSummary['via']
   created_at: Date
   last_used_at: Date | null
   revoked_at: Date | null

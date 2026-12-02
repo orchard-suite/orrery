@@ -16,6 +16,7 @@ import type { Db } from './db.ts'
 import type { Logger } from './log.ts'
 import { recordAuth } from './metrics.ts'
 import { SignInError, looksSigned, type IdTokenVerifier, type SignedIn } from './signin.ts'
+import { ACCESS_PREFIX, type OAuth } from './oauth.ts'
 import type { Sources } from './sources.ts'
 
 export type Surface = 'session' | 'machine'
@@ -34,6 +35,12 @@ export interface AppEnv {
 /** The header the login proxy passes the person's access token for the hub in, beside their ID token. */
 const ACCESS_TOKEN_HEADER = 'x-forwarded-access-token'
 
+/**
+ * The header a key may ride in on the machine port, before `Authorization`: an agent's host that sends a static
+ * `Authorization`, even an empty one, never signs the person in itself, so the plugin sends a key here (ORY-2006).
+ */
+export const KEY_HEADER = 'x-orrery-key'
+
 /** Where a caller without a working token is sent to learn the API. */
 const SPEC = '/v1/openapi.json'
 
@@ -46,7 +53,7 @@ const RUN_ROUTES = /^\/v1\/action-runs\/([^/]+)(\/report)?$/
 /** The name every run's job calls under: one name, so nothing that counts callers grows with the runs. */
 export const RUN_JOB = 'a run\'s own job'
 
-export function authenticate(config: Config, sources: Sources, access: Access, log: Logger, idTokens?: IdTokenVerifier, runOf?: (token: string) => Promise<string | null>): MiddlewareHandler<AppEnv> {
+export function authenticate(config: Config, sources: Sources, access: Access, log: Logger, idTokens?: IdTokenVerifier, runOf?: (token: string) => Promise<string | null>, oauth?: OAuth): MiddlewareHandler<AppEnv> {
   const adminGroups = split(config.ROLE_GROUP_ADMIN)
   const userGroups = split(config.ROLE_GROUP_USER)
   const warned = new Set<string>()
@@ -96,7 +103,8 @@ export function authenticate(config: Config, sources: Sources, access: Access, l
     return { stale: true }
   }
   return async (c, next) => {
-    const header = c.req.header('authorization')
+    const key = c.env.surface === 'machine' ? c.req.header(KEY_HEADER)?.trim() : undefined
+    const header = key ? `Bearer ${key}` : c.req.header('authorization')
     if (header?.toLowerCase().startsWith('bearer ') && !(verified && c.env.surface === 'session')) {
       const token = header.slice(7).trim()
       // On the machine port a signed token is a person's, given to an app that acts for them; the hub's own tokens never look like one.
@@ -141,6 +149,22 @@ export function authenticate(config: Config, sources: Sources, access: Access, l
         }
         log.debug('run credential let in for its own run', { run, method: c.req.method })
         c.set('identity', { ...nobody, kind: 'run', name: RUN_JOB, run, permissions: ['actions.report'] })
+        recordAuth(c.env.surface, 'ok')
+        return next()
+      }
+      // A token of the hub's own sign-in (ORY-2006) is its person's agent, at the agent door alone.
+      if (token.startsWith(ACCESS_PREFIX) && oauth) {
+        const signedIn = c.env.surface === 'machine' && c.req.path === '/mcp' ? await oauth.authenticate(token) : null
+        // A hub that asks nobody to sign in approves as its one local admin, who is no stored person.
+        const local = config.AUTH_MODE === 'none' && signedIn?.owner === LOCAL.name
+        const user = signedIn && !local ? access.find(signedIn.owner) : null
+        if (!signedIn || (!user && !local)) {
+          log.warn('rejected sign-in token', { surface: c.env.surface, path: c.req.path, reason: c.req.path !== '/mcp' ? 'it opens /mcp alone' : !signedIn ? 'unknown, expired, or its agent was disconnected' : 'its person is no longer here' })
+          recordAuth(c.env.surface, 'refused')
+          return c.json({ error: c.req.path === '/mcp' ? 'Unknown token' : 'This token opens the agent tools at /mcp alone', docs: SPEC }, 401)
+        }
+        c.set('identity', { ...(user ? identityOf(user, access) : LOCAL), token: signedIn.grant, agent: agentLabel(signedIn.agent), agentId: signedIn.agent.id })
+        if (user) await access.touch(user.email)
         recordAuth(c.env.surface, 'ok')
         return next()
       }

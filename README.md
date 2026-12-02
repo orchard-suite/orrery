@@ -1005,9 +1005,23 @@ blueprint or kind on request; `list_actions` lists the actions briefly and
 reads one in full. `orrery.agent.answer.size` records how big each answer
 was, by tool.
 
-Agents authenticate with a bearer token on the ingest host. There are two
-kinds:
+Agents authenticate with a bearer token on the ingest host. There are three
+ways to get one:
 
+- **Signing in through the hub** is the default for an MCP client (ORY-2006).
+  The hub is its own OAuth 2.1 authorization server for `/mcp`: its
+  `/.well-known/oauth-protected-resource/mcp` names the hub itself, and
+  `/.well-known/oauth-authorization-server` names a registration endpoint
+  (RFC 7591), so a client registers itself as a public client and needs no
+  key and no client ID. The client opens the hub's `/oauth/authorize` in the
+  person's browser, on the hub's own address behind its login proxy, which
+  signs them in as for any page. The person approves the client once, and the
+  client trades the code (PKCE, S256) for an access token that lasts an hour
+  and a refresh token that changes on every use and lapses after 30 days
+  unused. The grant is one agent of its person, named after the client and
+  listed under **Your agents**; disconnecting it ends the grant. Its token
+  opens `/mcp` alone. An estate configures nothing for it: the sign-in rides
+  the login proxy the hub already has.
 - A **personal key** is made for one agent of the person who made it
   (ORY-2003). Anyone who signs in makes one from their name in the top bar,
   **Your agents**, names the agent and the machine it runs on, and can rotate
@@ -1015,12 +1029,14 @@ kinds:
   sees and may do what their roles allow. What it does is recorded as the
   agent, for its person: `<name> on <host>`, as Vantage reads one. It never
   decides a run, and never runs an action reserved for people. A personal key
-  cannot make, rotate, or delete keys.
+  cannot make, rotate, or delete keys. It goes in `Authorization`, or in
+  `x-orrery-key`, which the hub reads first on the ingest host.
 - An app that signs a person in through the issuer and calls `/mcp` with the
   token is that person's agent too, named by the app, made the first time it
   calls, and listed and disconnected in the same place. Disconnected, every
   token the issuer signed for it before then is refused; a new sign-in is a
-  new agent. The same token on the API is the person through an app.
+  new agent. The same token on the API is the person through an app. `GET
+  /v1/sign-in` names the issuer and the scope to ask for.
 - An **access token** is for a machine. It is bound to a role, reads
   everything, and may do what its role allows. It is issued on the Sources
   page.
@@ -1061,44 +1077,44 @@ the zip's sha256 is the artifact's single layer digest. The zip holds the
 plugin alone: the manifest, the skills, the MCP wiring, and the one script
 the wiring calls.
 
-It needs the hub and your personal key:
+It needs only the hub:
 
 - `ORRERY_MCP_URL`, the hub's ingest host such as
   `https://orrery-ingest.example.org`, set in the shell or in Claude Code's
   `env` settings (per project when projects use different hubs). The name
   differs from an app's `ORRERY_URL` on purpose, so an app run from the same
   shell never writes to a hub as a person.
-- The personal key, the plugin's `personal_key` setting. Make one on the hub
-  from the menu under your name in the top bar, Your agents. Claude Code asks for it when you turn the plugin on from
-  `/plugin`; to set or change it later, run
-  `/plugin configure orrery@<marketplace>` in Claude Code. It is kept in the
+
+Then sign in. The first time Claude Code connects, the hub answers that it
+needs a sign-in, and `/mcp` marks the server as needing authentication.
+Choose it there and pick **Authenticate**: Claude Code opens the hub in the
+browser, the login proxy signs you in as for any page, and the hub asks you
+to connect Claude Code as you. Pick **Connect**, and the browser goes back to
+Claude Code, which keeps the refresh token in the system's secure store and
+renews the sign-in itself, across restarts, until the token lapses after 30
+days unused or you disconnect the agent under **Your agents**.
+
+A key wins when one is set, and then no sign-in is asked for:
+
+- The plugin's `personal_key` setting. Make a key on the hub from the menu
+  under your name in the top bar, Your agents. Set it from `/plugin`, or with
+  `/plugin configure orrery@<marketplace>` in Claude Code; it is kept in the
   system's secure store (the macOS keychain), never in a settings file. From
   a script, pipe it in: `claude plugin configure orrery@<marketplace>
-  --values-stdin` reads `{"personal_key": "..."}`.
-
-With no key set, the plugin uses the hub's line in `~/.config/orrery/tokens`
-(or the file `ORRERY_TOKENS_FILE` names), the sign-in the command line keeps:
-one line per hub, its ingest host and a command that prints a personal key,
-usually a vault read. Name the vault's subscription in the command, so the
-read does not depend on the CLI's current default. A key that is set wins
-over the file.
+  --values-stdin` reads `{"personal_key": "..."}`. It rides the
+  `x-orrery-key` header, never `Authorization`: Claude Code turns its own
+  sign-in off for a server that names a static `Authorization` header, even
+  an empty one.
+- Else the hub's line in `~/.config/orrery/tokens` (or the file
+  `ORRERY_TOKENS_FILE` names), the sign-in the command line keeps: one line
+  per hub, its ingest host and a command that prints a personal key, usually
+  a vault read. Name the vault's subscription in the command, so the read
+  does not depend on the CLI's current default. When the command prints
+  nothing, the plugin falls back to signing in.
 
 ```
 https://orrery-ingest.example.org  az keyvault secret show --subscription Ops --vault-name ops -n orrery-key --query value -o tsv
 ```
-
-When neither gives a key, the hub answers 401 and the server fails to
-connect. `/mcp` in Claude Code shows the hub's answer as its error detail,
-and the hub's `help` there names where to make a key: the hub's own address,
-the menu under your name, Your agents. Set the key with `/plugin`, or run
-the file's command by hand to see the real error.
-
-The plugin cannot use Claude Code's own sign-in. Claude Code turns it off for
-any server that names an `Authorization` header, and the personal key reaches
-the server only that way: neither the header script nor a server's `env`
-block is given the plugin's settings. Signing in straight against Entra ID
-fails anyway: MCP clients send the `resource` parameter (RFC 8707), which
-Entra's v2.0 endpoint refuses (AADSTS9010010).
 
 An estate with more than one hub, or with rules of its own for the catalog,
 writes them in `~/.toolkit/config/orrery.md` on the machines its agents work
