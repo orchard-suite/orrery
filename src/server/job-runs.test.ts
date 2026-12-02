@@ -191,7 +191,7 @@ describe('a job run', () => {
     expect((await hub.app.request(`/v1/action-runs/${asked.id}`, { headers: { authorization: `Bearer ${job!.token}` } }, { surface: 'session' })).status).toBe(401)
 
     // The starter is told what it holds, says the run is alive, and reports how the container ended.
-    expect(await held()).toEqual([{ run: asked.id, try: 1, state: 'running', startedAt: going.startedAt, ceilingMs: 12 * 3_600_000, summary: '3 changes applied' }])
+    expect(await held()).toEqual([{ run: asked.id, try: 1, state: 'running', startedAt: going.startedAt, ceilingMs: 12 * 3_600_000, summary: '3 changes applied', suspend: false, outputs: { changes: '3' } }])
     expect((await says(asked.id, {})).status).toBe(200)
     expect((await says(asked.id, { state: 'succeeded' }, other)).status).toBe(403)
     expect((await says(asked.id, { state: 'succeeded', log: ['the job ended: exit 0'] })).status).toBe(200)
@@ -484,5 +484,129 @@ describe('an agent that asks for a run and stops', () => {
     expect((later.log as { message: string }[]).map((l) => l.message)).toContain('applied')
     await session(`/v1/action-runs/${String(waits.run)}/withdraw`, post({}))
     await session(`/v1/action-runs/${String(mine.run)}/withdraw`, post({}))
+  })
+})
+
+describe('a job run a product asked for (ORY-4005)', () => {
+  let desk = ''
+  let otherDesk = ''
+  const product = (bearer: () => string) => (path: string, init?: RequestInit) => machine(path, init, bearer())
+  const asDesk = product(() => desk)
+  const asOther = product(() => otherDesk)
+  const changes = async (kind: string, id: string) => (await json<{ changes: { actor: string | null; detail: Record<string, unknown> }[] }>(await session(`/v1/changes?kind=${kind}`))).changes.filter((c) => c.detail.run === id)
+
+  beforeAll(async () => {
+    const admin = { admin: true, permissions: [] as never[], kind: 'user' as const, name: 'local', roles: [] }
+    await hub.access.saveRole('desk', { title: 'Desk', permissions: ['actions.list', 'actions.ask'] }, admin)
+    desk = (await hub.sources.issueToken('access', 'desk', { role: 'desk' })).token
+    otherDesk = (await hub.sources.issueToken('access', 'other-desk', { role: 'desk' })).token
+  })
+
+  /** A run the desk asked as itself for a person, claimed by its starter. */
+  const started = async (action = 'apply_workspace') => {
+    const asked = await json<ActionRun>(await asDesk(`/v1/actions/${action}/run`, post({ inputs: { workspace: 'network' }, requestedFor: 'ada@example.org' })))
+    expect(asked).toMatchObject({ by: 'desk', requestedFor: 'ada@example.org', state: 'queued' })
+    const [job] = await claim()
+    expect(job!.run).toBe(asked.id)
+    return { asked, job: job! }
+  }
+
+  it('is ended by the product that asked, succeeded with what it says, and its starter is told to stop the job', async () => {
+    const { asked, job } = await started()
+    // Nobody else ends it: not another product, not the person it was asked for, not an admin.
+    expect((await asOther(`/v1/action-runs/${asked.id}/end`, post({ state: 'succeeded' }))).status).toBe(403)
+    expect((await ada(`/v1/action-runs/${asked.id}/end`, post({ state: 'succeeded' }))).status).toBe(403)
+    expect((await session(`/v1/action-runs/${asked.id}/end`, post({ state: 'succeeded' }))).status).toBe(403)
+    // It ends as succeeded or failed, never another way.
+    expect((await asDesk(`/v1/action-runs/${asked.id}/end`, post({ state: 'cancelled' }))).status).toBe(400)
+    const ended = await json<ActionRun>(await asDesk(`/v1/action-runs/${asked.id}/end`, post({ state: 'succeeded', summary: 'the session closed: 4 files written' })))
+    expect(ended).toMatchObject({ state: 'succeeded', summary: 'the session closed: 4 files written' })
+    expect(messages(ended).slice(-2)).toEqual(['succeeded: the session closed: 4 files written', 'ended by desk, who asked for it; its job is stopped by starter jobs as it next asks how its runs stand'])
+    // Its starter finds it ended, and stops the job; its credential ended with it.
+    expect((await held([asked.id])).map((r) => [r.run, r.state])).toEqual([[asked.id, 'succeeded']])
+    expect((await machine(`/v1/action-runs/${asked.id}`, undefined, job.token)).status).toBe(401)
+    expect((await says(asked.id, { state: 'failed' })).status).toBe(409)
+    expect((await asDesk(`/v1/action-runs/${asked.id}/end`, post({ state: 'failed' }))).status).toBe(409)
+    // The activity log says who ended it.
+    const [finished] = await changes('action.finished', asked.id)
+    expect(finished).toMatchObject({ actor: 'desk', detail: { state: 'succeeded', summary: 'the session closed: 4 files written', endedBy: 'asker', requestedBy: 'desk' } })
+  })
+
+  it('is ended failed by the product that asked, and never tried again, whatever its action retries', async () => {
+    await define('apply_retry_desk', apply({ retry: { tries: 3, backoff: '1s' } }))
+    const { asked } = await started('apply_retry_desk')
+    const ended = await json<ActionRun>(await asDesk(`/v1/action-runs/${asked.id}/end`, post({ state: 'failed', summary: 'the person gave up on it' })))
+    expect(ended).toMatchObject({ state: 'failed', summary: 'the person gave up on it', attempt: 1, retryAt: null })
+    expect(await claim()).toEqual([])
+  })
+
+  it('is ended by whoever asked only while it is a job\'s run under way', async () => {
+    // Not started yet: it is withdrawn.
+    await define('apply_held', apply({ approval: true }))
+    const waiting = await json<ActionRun>(await asDesk('/v1/actions/apply_held/run', post({ inputs: { workspace: 'network' }, requestedFor: 'ada@example.org' })))
+    const early = await asDesk(`/v1/action-runs/${waiting.id}/end`, post({ state: 'succeeded' }))
+    expect(early.status).toBe(409)
+    expect((await json(early)).error).toContain('only a run under way is ended by whoever asked for it')
+    await asDesk(`/v1/action-runs/${waiting.id}/withdraw`, post({}))
+    // Another backend says how its own runs end.
+    const caller = await json<ActionRun>(await asDesk('/v1/actions/long_work/run', post({ inputs: {}, requestedFor: 'ada@example.org' })))
+    await machine(`/v1/action-runs/${caller.id}/report`, post({ state: 'running' }), reporter)
+    const other = await asDesk(`/v1/action-runs/${caller.id}/end`, post({ state: 'succeeded' }))
+    expect(other.status).toBe(409)
+    expect((await json(other)).error).toContain('only a job\'s run is ended by whoever asked for it')
+    await machine(`/v1/action-runs/${caller.id}/report`, post({ state: 'succeeded' }), reporter)
+  })
+
+  it('has its job suspended and brought back by the product that asked, where its starter said it can', async () => {
+    const { asked, job } = await started()
+    // Its starter has not said its platform can suspend the job: the ask is refused.
+    const cannot = await asDesk(`/v1/action-runs/${asked.id}/suspend`, post({}))
+    expect(cannot.status).toBe(409)
+    expect((await json(cannot)).error).toBe(`Run "${asked.id}" cannot be suspended: its starter jobs said its platform cannot suspend its job`)
+    // Only its starter says it can: not the job, not a backend's token.
+    expect((await machine(`/v1/action-runs/${asked.id}/report`, post({ suspends: true }), job.token)).status).toBe(400)
+    expect((await machine(`/v1/action-runs/${asked.id}/report`, post({ suspends: true }), reporter)).status).toBe(400)
+    expect((await says(asked.id, { suspends: true, label: 'sandbox agents/orrery-x-1' })).status).toBe(200)
+    expect((await run(asked.id)).suspends).toBe(true)
+    // Only the product that asked asks for it.
+    expect((await asOther(`/v1/action-runs/${asked.id}/suspend`, post({}))).status).toBe(403)
+    expect((await ada(`/v1/action-runs/${asked.id}/suspend`, post({}))).status).toBe(403)
+    expect((await asDesk(`/v1/action-runs/${asked.id}/resume`, post({}))).status).toBe(409)
+    const suspended = await json<ActionRun>(await asDesk(`/v1/action-runs/${asked.id}/suspend`, post({})))
+    expect(suspended).toMatchObject({ state: 'running', suspends: true, suspend: true })
+    expect(messages(suspended).at(-1)).toBe('suspend asked by desk; starter jobs suspends its job as it next asks how its runs stand')
+    expect((await asDesk(`/v1/action-runs/${asked.id}/suspend`, post({}))).status).toBe(409)
+    // Its starter is told, and reports where the job stands as outputs.
+    expect((await held()).find((r) => r.run === asked.id)).toMatchObject({ suspend: true, state: 'running' })
+    expect((await says(asked.id, { outputs: { sandbox: 'suspended', address: null } })).status).toBe(200)
+    // Suspended, it stays under way while its starter says so, past the hub's time, up to its ceiling.
+    await aged(asked.id, `started_at = now() - interval '3 days', heard_at = now() - interval '2 hours'`)
+    expect((await says(asked.id, {})).status).toBe(200)
+    expect(await hub.actions.expire()).toBe(0)
+    expect((await run(asked.id)).state).toBe('running')
+    const resumed = await json<ActionRun>(await asDesk(`/v1/action-runs/${asked.id}/resume`, post({})))
+    expect(resumed).toMatchObject({ state: 'running', suspend: false })
+    expect(messages(resumed).at(-1)).toBe('resume asked by desk; starter jobs brings back its job as it next asks how its runs stand')
+    expect((await held()).find((r) => r.run === asked.id)).toMatchObject({ suspend: false, outputs: { sandbox: 'suspended' } })
+    expect((await asDesk(`/v1/action-runs/${asked.id}/resume`, post({}))).status).toBe(409)
+    // Each ask is in the activity log, under the product that asked.
+    expect((await changes('action.suspended', asked.id)).map((c) => c.actor)).toEqual(['desk'])
+    expect((await changes('action.resumed', asked.id)).map((c) => c.actor)).toEqual(['desk'])
+    // A run that ended is neither suspended nor resumed.
+    await asDesk(`/v1/action-runs/${asked.id}/end`, post({ state: 'succeeded' }))
+    expect((await asDesk(`/v1/action-runs/${asked.id}/suspend`, post({}))).status).toBe(409)
+  })
+
+  it('forgets what its starter said of a try once it is tried again', async () => {
+    await define('apply_retry_suspend', apply({ retry: { tries: 2, backoff: '1s' } }))
+    const { asked } = await started('apply_retry_suspend')
+    await says(asked.id, { suspends: true })
+    await asDesk(`/v1/action-runs/${asked.id}/suspend`, post({}))
+    expect((await says(asked.id, { state: 'failed', summary: 'exit 1' })).status).toBe(200)
+    expect(await run(asked.id)).toMatchObject({ state: 'queued', suspends: false, suspend: false })
+    await aged(asked.id, `retry_at = now() - interval '1 second'`)
+    await hub.actions.retryDue()
+    await claim()
+    await says(asked.id, { state: 'succeeded' })
   })
 })

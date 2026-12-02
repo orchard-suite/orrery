@@ -6,7 +6,7 @@
 
 import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
-import type { GridClause, ActionReport, ActionTargetsResponse, RunActionRequest, RunnerJob, ServerEvent, StarterJob, StarterRun, ToolCaller, ToolCallRequest, ToolSummary } from '../shared/api.ts'
+import type { GridClause, ActionReport, EndRunRequest, ActionTargetsResponse, RunActionRequest, RunnerJob, ServerEvent, StarterJob, StarterRun, ToolCaller, ToolCallRequest, ToolSummary } from '../shared/api.ts'
 import { checkAction, jobTemplate, narrowedBy, narrowValue, templateReads, unbatchable, type ActionSpec } from '../shared/action-spec.ts'
 import { isAsked, workedOut } from '../shared/asked.ts'
 import { changeInput, countError, INPUT_KINDS, inputEmpty, listOf, twiceIn, withoutAttached } from '../shared/input-kinds.ts'
@@ -266,6 +266,10 @@ interface RunRow {
   routed: ChangeRouting | null
   /** What its route asks beside the action's own approval; null when it asks nothing more. */
   route_asks: RouteAsks | null
+  /** Whether its starter said it can suspend its job. */
+  suspends: boolean | null
+  /** Whether whoever asked for it asked that its job be suspended. */
+  suspend: boolean | null
 }
 
 /** What a change to a run replaces on its row. */
@@ -281,10 +285,10 @@ interface NextTry {
 
 /**
  * Who is reporting on a run: a runner source, which may only report the job it claimed (a starter is one, for the job
- * runs it claimed); a person or access token; or a job run's own container, with the credential made for that run,
- * which says what it does and never how it ended.
+ * runs it claimed); a person or access token; a job run's own container, with the credential made for that run,
+ * which says what it does and never how it ended; or whoever asked for a job's run, ending it (ORY-4005).
  */
-export type Reporter = { kind: 'runner'; source: string } | { kind: 'caller'; name: string } | { kind: 'job'; run: string }
+export type Reporter = { kind: 'runner'; source: string } | { kind: 'caller'; name: string } | { kind: 'job'; run: string } | { kind: 'asker'; name: string }
 
 /** What a run asks of the hub's reports, each judged as the person's own change would be (`reports.ts`). */
 export interface ReportControl {
@@ -1687,6 +1691,41 @@ export class Actions {
     return this.requireRun(id)
   }
 
+  /**
+   * Ends a job's run under way as whoever asked for it says (ORY-4005):
+   * `succeeded` or `failed`, with what they say of it, and never tried again.
+   * The hub stops nothing: the run's starter finds it ended and stops its job.
+   */
+  async end(id: string, identity: Identity, end: EndRunRequest): Promise<ActionRun> {
+    return this.report(id, { state: end.state, ...(end.summary !== undefined ? { summary: end.summary } : {}) }, { kind: 'asker', name: identity.name })
+  }
+
+  /**
+   * Asks that a job's run under way have its job suspended (`on`), or brought
+   * back: whoever asked for the run alone, and only where its starter said
+   * its platform can (ORY-4005). The hub suspends nothing: the starter reads
+   * the ask as it next asks how its runs stand, and its outputs say where the
+   * job is. The run stays under way meanwhile, kept by its starter's word and
+   * ended by its ceiling.
+   */
+  async suspend(id: string, identity: Identity, on: boolean): Promise<ActionRun> {
+    const run = await this.requireRun(id)
+    const verb = on ? 'suspended' : 'resumed'
+    if (run.by !== identity.name) throw new ActionError(`Only whoever asked for run "${id}" asks for its job to be ${verb}`, 403)
+    if (!this.stoppable(run)) throw new ActionError(`Run "${id}" is no job's run: only a job is suspended and resumed`, 409)
+    if (run.state !== 'running') throw new ActionError(`Run "${id}" is ${run.state}: only a run under way has its job ${verb}`, 409)
+    if (!run.suspends) throw new ActionError(`Run "${id}" cannot be suspended: its starter ${run.claimedBy ?? 'unknown'} said its platform cannot suspend its job`, 409)
+    if (!!run.suspend === on) throw new ActionError(on ? `Run "${id}" was already asked to be suspended` : `Run "${id}" was not asked to be suspended`, 409)
+    const at = new Date()
+    const line = `${on ? 'suspend' : 'resume'} asked by ${identity.name}; starter ${run.claimedBy ?? 'unknown'} ${on ? 'suspends' : 'brings back'} its job as it next asks how its runs stand`
+    const done = await this.deps.db.query(`UPDATE action_runs SET suspend = $2, log = log || $3::jsonb WHERE id = $1 AND state = 'running' AND suspend <> $2`, [id, on, JSON.stringify([{ at: at.toISOString(), message: line }])])
+    if (!done.rowCount) throw new ActionError(`Run "${id}" ended or changed while it was asked`, 409)
+    this.deps.events.emit({ type: 'action_run', id })
+    await record(this.deps.db, on ? 'action.suspended' : 'action.resumed', run.entity, null, identity.name, { action: run.action, run: id, requestedBy: run.by, starter: run.claimedBy, ...(run.batch ? { batch: run.batch } : {}), ...setOf(run) })
+    this.deps.log.info(on ? 'action run asked to be suspended' : 'action run asked to be resumed', { run: id, action: run.action, by: identity.name, starter: run.claimedBy })
+    return this.requireRun(id)
+  }
+
   /** The runs of the line `inputs` on `entity` belong to, in the given states, oldest first. None for an action that is not serial. */
   private async inLine(action: Action, entity: EntityRef | null, inputs: Record<string, unknown>, states: ActionRunState[]): Promise<ActionRun[]> {
     if (!action.serial) return []
@@ -2358,6 +2397,13 @@ export class Actions {
     if (by.kind === 'job' && by.run !== id) throw new ActionError(`A run's own credential reports on that run alone, not on "${id}"`, 403)
     // How a job's run ended is read from how its container ended, by the starter that sees it: the job says what it does.
     if (by.kind === 'job' && report.state) throw new ActionError('A job says what it does, never how its run ended: its starter reports that from how the container exits, 0 for succeeded. Leave state out', 400)
+    // Only the starter that started a job says what its platform can do with it.
+    if (report.suspends !== undefined && !(by.kind === 'runner' && this.stoppable(asked))) throw new ActionError('Only the starter that claimed a job\'s run says whether its job can be suspended: leave suspends out', 400)
+    if (by.kind === 'asker') {
+      if (asked.by !== by.name) throw new ActionError(`Only whoever asked for run "${id}" ends it`, 403)
+      if (!this.stoppable(asked)) throw new ActionError(`Run "${id}" is no job's run: only a job's run is ended by whoever asked for it, and its backend says how any other ends`, 409)
+      if (asked.state !== 'running' && asked.state !== 'unknown') throw new ActionError(`Run "${id}" is ${asked.state}: only a run under way is ended by whoever asked for it, and one not started yet is withdrawn`, 409)
+    }
     // Only whoever held the work alone can say nobody saw how it ended.
     if (report.state === 'unknown' && !(by.kind === 'runner' && this.stoppable(asked))) throw new ActionError('Only the starter that claimed a job\'s run says its outcome is unknown, when its job is gone: report succeeded or failed', 400)
     if (isFinished(asked.state) && asked.state !== 'unknown') throw new ActionError(`Run "${id}" is already ${asked.state}`, 409)
@@ -2391,6 +2437,7 @@ export class Actions {
         if (!run.startedAt) patch.startedAt = at
         if (isFinished(report.state)) patch.finishedAt = at
       }
+      if (report.suspends !== undefined) await client.query('UPDATE action_runs SET suspends = $2 WHERE id = $1', [id, report.suspends])
       // The outputs the report names itself: null takes one away, anything else is kept.
       const named = Object.entries(report.outputs ?? {})
       const dropped = named.filter(([, value]) => value === null).map(([name]) => name)
@@ -2413,8 +2460,8 @@ export class Actions {
       for (const message of back.lines) read.log.push({ at: stamp, message })
       if (back.lines.length) this.deps.log.info('run handed back values its action does not refresh', { run: id, action: run.action, dropped: Object.keys(read.refresh).filter((f) => !(f in back.kept)) })
       if (Object.keys(back.kept).length) await client.query(`UPDATE action_runs SET refresh = refresh || $2::jsonb WHERE id = $1`, [id, JSON.stringify(back.kept)])
-      // A failed try of an action that retries is tried again in this run, unless the backend called it final.
-      const again = report.state === 'failed' ? this.nextTry(run, held.final || read.final) : null
+      // A failed try of an action that retries is tried again in this run, unless the backend called it final; whoever asked ending it is final.
+      const again = report.state === 'failed' ? this.nextTry(run, held.final || read.final || by.kind === 'asker') : null
       if (again) {
         delete patch.state
         delete patch.finishedAt
@@ -2426,6 +2473,7 @@ export class Actions {
       if (again) log.push({ at: stamp, message: again.line(report.summary ?? null) })
       else if (report.state && report.state !== run.state) log.push({ at: stamp, message: report.summary ? `${report.state}: ${report.summary}` : report.state })
       else if (report.summary !== undefined && report.summary !== run.summary) log.push(read.under === null ? { at: stamp, message: report.summary } : { at: stamp, message: report.summary, step: read.under })
+      if (by.kind === 'asker') log.push({ at: stamp, message: `ended by ${by.name}, who asked for it; its job is stopped by starter ${run.claimedBy ?? 'unknown'} as it next asks how its runs stand` })
       await this.write(client, id, patch, { log, steps: [...steps, ...read.steps], outputs: { ...outputs, ...read.outputs }, dropped: dropped.filter((name) => !(name in read.outputs)) })
       if (again) await this.requeue(client, id, again.at)
       else if (read.final) await client.query('UPDATE action_runs SET final = true WHERE id = $1', [id])
@@ -2437,8 +2485,8 @@ export class Actions {
       return this.requireRun(id)
     }
     if (report.state && isFinished(report.state)) {
-      await this.finished(run, by.kind === 'runner' ? by.source : null, by.kind === 'caller' ? by.name : null, { action: run.action, run: id, state: report.state, summary: report.summary ?? null, ...(report.state === 'unknown' ? { gone: true } : {}) }, report.state === 'failed' ? 'failed' : 'ok')
-      this.deps.log.info('action run finished', { run: id, action: run.action, state: report.state, reportedBy: by.kind === 'runner' ? by.source : by.kind === 'job' ? 'its own job' : by.name })
+      await this.finished(run, by.kind === 'runner' ? by.source : null, by.kind === 'caller' || by.kind === 'asker' ? by.name : null, { action: run.action, run: id, state: report.state, summary: report.summary ?? null, ...(report.state === 'unknown' ? { gone: true } : {}), ...(by.kind === 'asker' ? { endedBy: 'asker' } : {}) }, report.state === 'failed' ? 'failed' : 'ok')
+      this.deps.log.info('action run finished', { run: id, action: run.action, state: report.state, reportedBy: by.kind === 'runner' ? by.source : by.kind === 'job' ? 'its own job' : by.name, ...(by.kind === 'asker' ? { endedBy: 'asker' } : {}) })
     }
     return this.requireRun(id)
   }
@@ -2518,7 +2566,7 @@ export class Actions {
       const action = this.get(row.action)
       // A run of an action gone since is still its starter's to end; one a runner's own job claimed is not a job's run.
       if (action && action.backend.type !== 'job') return []
-      return [{ run: row.id, try: row.attempt ?? 1, state: row.state, startedAt: row.started_at?.toISOString() ?? null, ceilingMs: jobCeiling(action), summary: row.summary }]
+      return [{ run: row.id, try: row.attempt ?? 1, state: row.state, startedAt: row.started_at?.toISOString() ?? null, ceilingMs: jobCeiling(action), summary: row.summary, suspend: row.suspend ?? false, outputs: row.outputs ?? {} }]
     })
   }
 
@@ -3355,7 +3403,7 @@ export class Actions {
   /** Puts a failed try back in the queue for its next one, due at `at`: the try's runner, start, summary, and outputs are the next try's to set. */
   private async requeue(db: { query: (text: string, params: unknown[]) => Promise<unknown> }, id: string, at: Date): Promise<void> {
     await db.query('DELETE FROM action_run_images WHERE run = $1', [id])
-    await db.query(`UPDATE action_runs SET state = 'queued', attempt = attempt + 1, final = false, retry_at = $2, claimed_by = NULL, started_at = NULL, heard_at = NULL, job_token = NULL, summary = NULL, watch_url = NULL, outputs = '{}', images = '{}', refresh = '{}', behalf_grant = NULL WHERE id = $1`, [id, at])
+    await db.query(`UPDATE action_runs SET state = 'queued', attempt = attempt + 1, final = false, retry_at = $2, claimed_by = NULL, started_at = NULL, heard_at = NULL, job_token = NULL, summary = NULL, watch_url = NULL, outputs = '{}', images = '{}', refresh = '{}', behalf_grant = NULL, suspends = false, suspend = false WHERE id = $1`, [id, at])
   }
 
   /** Says a run is tried again: in the activity log and the hub's own log. */
@@ -3745,6 +3793,8 @@ function toRun(r: RunRow): ActionRun {
     approvers: r.approvers ?? null,
     requestedFor: r.requested_for ?? null,
     requesterDecides: r.requester_decides ?? false,
+    suspends: r.suspends ?? false,
+    suspend: r.suspend ?? false,
     agent: r.agent ?? null,
     byAddress: r.by_address ?? null,
     ...(r.current ? { current: r.current } : {}),

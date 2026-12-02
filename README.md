@@ -1284,8 +1284,9 @@ it. `docs/actions.md` (Starting Azure Container Apps jobs) has the role it
 needs.
 
 `cmd/job-starter` starts one container for each run of a `job` action: a
-Kubernetes Job, or an execution of an Azure Container Apps job, from a
-template the estate owns. It claims a run the moment it is approved, says
+Kubernetes Job, an execution of an Azure Container Apps job, or an agent
+sandbox of the Kubernetes agent-sandbox API, from a template the estate
+owns. It claims a run the moment it is approved, says
 while the job runs that it does, and reports how the container ended, so
 long work and work that waits for a person is never held by whoever asked.
 It keeps no state, and holds one right on its platform: start a job, see
@@ -1293,8 +1294,13 @@ it, and stop it. One action serves many templates, each with an identity of
 its own, when a locked field of the entity the run is on names which: the
 hub works the name out, and nobody who may run the action chooses it. The
 `orrery-job-starter` image holds it and nothing else.
-`docs/actions.md` (One container for each run) has its config and the role
-each platform needs.
+An agent sandbox is for a session a product drives: the starter reports the
+sandbox's address as an output of the run, a template may hand the sandbox
+no credential, the product that asked ends the run `succeeded` or `failed`,
+and it may have the sandbox suspended and the same one brought back, through
+the AKS Pod snapshot extension, where the template names a snapshot policy.
+`docs/actions.md` (One container for each run) has its config, the role
+each platform needs, and the calls a product makes.
 
 `cmd/telemetry-query` reads log lines from Loki and series from Prometheus
 for a tool a runner carries out, so an agent is lent "read the logs" and
@@ -2254,7 +2260,8 @@ Four backends do the work outside the hub: a `webhook` that takes the
 rendered body, a `github_workflow` dispatched with rendered inputs, a
 `runner` job that the named runner claims, executes, and streams back, and
 a `job`, one container for the run, which a starter you run starts on
-Kubernetes or Azure Container Apps the moment the run is approved, so long
+Kubernetes, Azure Container Apps, or as an agent sandbox the moment the run
+is approved, so long
 work and work that waits for a person is never held by whoever asked. A run
 under way lives by being heard from: one that keeps reporting is never
 given up, and one the hub has not heard from for `ACTION_TIMEOUT_MINUTES`
@@ -2401,7 +2408,7 @@ cmd/azure-job-start starts an Azure Container Apps job, for a runner job
 cmd/telemetry-query reads logs from Loki and metrics from Prometheus, for a runner's tool
 cmd/annals-read  reads a table Annals publishes, for a runner's tool
 cmd/vantage-read reads a table Vantage publishes, for a runner's tool
-cmd/job-starter starts one container for each run of a job action, on Kubernetes or Azure Container Apps
+cmd/job-starter starts one container for each run of a job action, on Kubernetes, Azure Container Apps, or as an agent sandbox
 cmd/kube-action makes one change to a Kubernetes cluster, for a job action's container
 cmd/log-reader reads one activity log (Azure, Cloudflare, or a cluster's audit log) and posts its writes
 cmd/internal   workload identity sign-in, the Microsoft Graph client the Entra commands share, the Container Apps jobs client, and the reading of the keys workloads hold through the External Secrets Operator
