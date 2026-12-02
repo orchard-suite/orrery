@@ -40,6 +40,24 @@ deploys:                                # optional: how it deploys, where the fo
   environment: production               # where those runs deploy; production when left out
   argocd:                               # the sources its Argo CD apps read their manifests from
     - https://gitlab.example.com/ops/gitops/-/tree/main/apps/tally
+areas:                                  # product areas: each becomes an area <service>/<id>
+  - id: costs
+    title: Costs
+    doc: platform/tally#costs           # optional: its documentation section
+features:                               # each becomes a feature <service>/<id> in its area
+  - id: cost-by-namespace
+    title: Cost by namespace
+    area: costs
+    status: released                    # preview, released, or retiring
+    since: 1.4.0                        # optional: the release it arrived in
+    doc: platform/tally#cost-by-namespace
+    surfaces:                           # where a person or agent can use it; patterns allowed
+      api: ["GET /v1/costs/**"]
+      pages: [Costs]
+      tools: [get_costs]
+      commands: [tally costs]
+      jobs: [cost-sync]
+      events: [Cost Viewed]
 ```
 
 `service` is the repository's own key (`<forge>/<owner>/<repo>`) or a folder
@@ -74,6 +92,27 @@ sources sit in. In a repository of several services, the forge reader also
 places a deployment by its environment or job naming a component the
 estate's reader is set to read from `fields` (for example
 `deploy_component`), else by the folders the deployed changes touched.
+
+`areas` and `features` say what the service lets people and agents do
+(Orchard decision 1011). A feature is a named group of **surfaces**: the
+places a person or an agent can choose to do something, registered by name
+in the code. They are API operations (`METHOD /path`, from the API
+definition), pages (by the names the page reports), agent tools, CLI
+commands, named jobs (by task name), and usage events (by name). Functions
+and files never count. A page, a route, and a tool are doors to one
+feature, so a feature lists every door to it. A feature is something a
+person would name as one capability and could fix, remove, or tell people
+about as a unit, with one section of documentation. Every feature sits in
+one area; the levels are fixed. An id never changes, so a retiring feature
+keeps its id until it is gone.
+
+**Keep it true in the same commit.** When a change adds, removes, or
+renames a surface, change `features` in that commit: place a new surface in
+an existing feature or a new one, and take a removed one out. The
+repository's check fails on a surface in no feature or in two, a feature in
+no area, or a surface that no longer exists, so no conversation needs to
+recheck the file. Each repository's `vantage.yaml` lists `orrery.yaml` in
+its `watch`, so its documents follow.
 
 The logo is an svg, png, or webp of at most 256 KiB, its name lowercase
 letters, digits, and underscores, never a name the built-in icon set has.

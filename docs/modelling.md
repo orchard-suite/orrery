@@ -797,6 +797,9 @@ costs, and how it is doing belong to the estate.
 at its root, or beside each service when it builds several: its key, the APIs it `provides`, and the API keys it `consumes`
 and `will_consume`; its logo under `icon:`, a custom icon name and a file in
 the repository (`icon: { name: tally, file: logo.svg }`, both or neither);
+its product `areas` and the `features` in them, each feature a named group
+of the surfaces people and agents use it through (the describe skill gives
+the shape);
 and, when the software belongs to one estate, its place in that estate's
 scheme under `fields:` and `relations:`, written onto its service as they
 are. Software meant for any estate leaves them out, and each estate places it
