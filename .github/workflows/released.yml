@@ -28,7 +28,6 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ inputs.ref }}
-          fetch-depth: 0
       # package.json is the version of record; the images are tagged with it,
       # without a v. The images are the ones this ref's build signs.
       - name: Read the version and the images
@@ -67,11 +66,20 @@ jobs:
               --certificate-identity-regexp '^https://github.com/${{ github.repository }}/' > /dev/null
             echo "signed $ref"
           done
-      # A plain push: the branch only ever moves forward.
+      # Through the API, not git push: a workflow's token may not push a
+      # branch whose commits change workflow files. `force=false` makes the
+      # server refuse any move that is not a fast-forward, so the branch only
+      # ever moves forward.
       - name: Move the branch
         env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
           COMMIT: ${{ steps.pin.outputs.commit }}
           VERSION: ${{ steps.pin.outputs.version }}
         run: |
-          git push origin "${COMMIT}:refs/heads/released"
+          if gh api "repos/${REPO}/git/ref/heads/released" > /dev/null 2>&1; then
+            gh api -X PATCH "repos/${REPO}/git/refs/heads/released" -f sha="$COMMIT" -F force=false > /dev/null
+          else
+            gh api "repos/${REPO}/git/refs" -f ref=refs/heads/released -f sha="$COMMIT" > /dev/null
+          fi
           echo "released is now ${COMMIT}, version ${VERSION}"
