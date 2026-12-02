@@ -1836,6 +1836,15 @@ API with that scope and sends it to the ingest host. The hub checks the
 issuer's signature, the audience, and the scope, then gives the person the
 roles the token names, as at sign-in. An ID token never passes there.
 
+A phone or a desktop fetches the app's icon and manifest with no session,
+when a person adds the hub to a Home Screen or installs it. The hub serves
+them to anyone, so the login proxy must too: let `/favicon.svg`,
+`/apple-touch-icon.png`, `/manifest.webmanifest`, `/icon-192.png`, and
+`/icon-512.png` through without a sign-in (oauth2-proxy
+`--skip-auth-route`, as `GET=^/(favicon\.svg|apple-touch-icon\.png|manifest\.webmanifest|icon-(192|512)\.png)$`).
+Behind a proxy that sends them to sign in, the icon a person adds is a
+blank letter.
+
 ### Releases without downtime
 
 Roll the hub out with the new pod beside the old one: a surge of one, none
