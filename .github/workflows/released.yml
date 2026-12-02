@@ -66,10 +66,11 @@ jobs:
               --certificate-identity-regexp '^https://github.com/${{ github.repository }}/' > /dev/null
             echo "signed $ref"
           done
-      # Through the API, not git push: a workflow's token may not push a
-      # branch whose commits change workflow files. `force=false` makes the
-      # server refuse any move that is not a fast-forward, so the branch only
-      # ever moves forward.
+      # `force=false` makes the server refuse any move that is not a
+      # fast-forward, so the branch only ever moves forward. GitHub refuses
+      # this workflow's token a move to a commit whose workflow files differ
+      # from main's, so a hand run moves it only to such a commit; a
+      # release's own run always can.
       - name: Move the branch
         env:
           GH_TOKEN: ${{ github.token }}
