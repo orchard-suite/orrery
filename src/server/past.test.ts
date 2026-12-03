@@ -6,7 +6,8 @@ import type { BackfillResponse, QueryAnswer, QueryResult, QuerySpec } from '../s
 import { loadConfig } from './config.ts'
 import { loadFixtureCatalog } from './fixtures/load.ts'
 import { createHub, type Hub } from './hub.ts'
-import { reachable } from './past.ts'
+import { createLogger } from './log.ts'
+import { Past, PastTooLarge, pastReads, reachable } from './past.ts'
 import { monthsBefore } from './value-history.ts'
 
 const DATABASE_URL = process.env.DATABASE_URL ?? 'postgres://orrery:orrery@localhost:5433/orrery'
@@ -98,10 +99,25 @@ describe('the catalog as of a moment', () => {
     expect((await admin(`/v1/query?asOf=${new Date(Date.now() + 86_400_000).toISOString()}`, { method: 'POST', ...body(nodes) })).status).toBe(400)
   })
 
-  it('reaches only the blueprints a relation joins to what is read', () => {
-    const reach = reachable(hub.blueprints.list(), ['k8s_node'])
-    expect(reach).toContain('k8s_cluster')
-    expect(reach).toContain('k8s_node')
+  it('builds only the kinds the query reads, not every kind a relation reaches', () => {
+    const all = hub.blueprints.list()
+    const plain = pastReads(hub.reader, all, [{ blueprint: 'k8s_node' }], ['key', 'cpu'])
+    const withPath = pastReads(hub.reader, all, [{ blueprint: 'k8s_node' }], ['key', 'r:cluster'])
+    const byCondition = pastReads(hub.reader, all, [{ blueprint: 'k8s_node', filter: { relation: 'cluster', where: { field: 'title', op: 'eq', value: 'home' } } }], ['key'])
+    expect(withPath).toContain('k8s_cluster')
+    expect(byCondition).toContain('k8s_cluster')
+    // A cluster counts its nodes, so a read of clusters builds the nodes it counts.
+    expect(pastReads(hub.reader, all, [{ blueprint: 'k8s_cluster' }], ['key', 'nodes'])).toContain('k8s_node')
+    const reach = reachable(all, ['k8s_node'])
+    for (const read of [plain, withPath, byCondition]) for (const id of read) expect(reach).toContain(id)
+    expect(withPath.length).toBeLessThan(reach.length)
+  })
+
+  it('refuses a past larger than one read builds, before any of it is read into the hub', async () => {
+    const small = new Past({ db: hub.db, blueprints: hub.blueprints, sources: hub.sources, icons: hub.icons, history: hub.values, model: hub.reader, most: 1, log: createLogger('past') })
+    await expect(small.read(t2, [{ blueprint: 'k8s_node' }], ['key'], async () => 'read')).rejects.toBeInstanceOf(PastTooLarge)
+    // The hub's own bound is far above this estate.
+    expect((await admin(`/v1/query?asOf=${t2.toISOString()}`, { method: 'POST', ...body(nodes) })).status).toBe(200)
   })
 })
 
@@ -159,6 +175,57 @@ describe('a backfill', () => {
     const out = await json<BackfillResponse>(res)
     expect(out.kept).toBe(1)
     expect(out.errors.map((e) => e.index)).toEqual([0, 1, 2, 3, 4])
+  })
+
+  it('says what an entity linked to then, so a path and an aggregation read the links of the past', async () => {
+    const since = await hub.values.since()
+    const day = (n: number) => new Date(since.getTime() - n * 86_400_000)
+    const [b0, b1, b2] = [day(60), day(50), day(45)]
+    const backfill = async (observations: unknown[]) => json<BackfillResponse>(await push('/v1/ingest/history', { method: 'POST', ...body({ observations }) }))
+    expect(await backfill([
+      { blueprint: 'k8s_cluster', key: 'home', at: b0.toISOString(), title: 'home' },
+      { blueprint: 'k8s_cluster', key: 'lab', at: b0.toISOString(), title: 'lab' },
+      { blueprint: 'k8s_node', key: 'home/n1', at: b1.toISOString(), title: 'n1', fields: { cpu: 2 }, relations: { cluster: 'home' } },
+    ])).toEqual({ kept: 3, points: 5, errors: [] })
+    // A later set names the whole relation then: the node moved, so home is no longer linked.
+    expect((await backfill([{ blueprint: 'k8s_node', key: 'home/n1', at: b2.toISOString(), relations: { cluster: 'k8s_cluster:lab' } }])).kept).toBe(1)
+    // An earlier set sent last still ends where the next one begins.
+    expect((await backfill([{ blueprint: 'k8s_node', key: 'home/n1', at: b0.toISOString(), title: 'n1', relations: { cluster: ['lab'] } }])).kept).toBe(1)
+    const links: QuerySpec = { sources: [{ blueprint: 'k8s_node', clauses: [] }], columns: ['key', 'r:cluster'] }
+    expect(byKey(await query(links, b0))).toEqual({ 'home/n1': [['lab']] })
+    expect(byKey(await query(links, b1))).toEqual({ 'home/n1': [['home']] })
+    expect(byKey(await query(links, b2))).toEqual({ 'home/n1': [['lab']] })
+    expect(byKey(await query(clusters, b1))).toEqual({ home: [1], lab: [0] })
+    expect(byKey(await query(clusters, b2))).toEqual({ home: [0], lab: [1] })
+    // Sending a moment's set again replaces it.
+    await backfill([{ blueprint: 'k8s_node', key: 'home/n1', at: b1.toISOString(), relations: { cluster: null } }])
+    expect(byKey(await query(links, b1))).toEqual({ 'home/n1': [null] })
+    await backfill([{ blueprint: 'k8s_node', key: 'home/n1', at: b1.toISOString(), relations: { cluster: 'home' } }])
+    expect(byKey(await query(links, b1))).toEqual({ 'home/n1': [['home']] })
+    // What the hub saw itself, from when it kept links, still stands.
+    expect(byKey(await query(nodes, t1))['home/n1']).toEqual([4, ['home']])
+    expect(byKey(await query(nodes, t2))['home/n1']).toEqual([8, ['lab']])
+    const marked = await hub.db.query<{ n: number }>(`SELECT count(*)::int AS n FROM relation_history WHERE blueprint = 'k8s_node' AND key = 'home/n1' AND backfill AND at > $1`, [since])
+    expect(marked.rows[0]!.n).toBe(0)
+  })
+
+  it('refuses links it cannot take: after the hub kept links, a relation the blueprint lacks, a target of another kind', async () => {
+    const since = await hub.values.since()
+    const res = await push('/v1/ingest/history', {
+      method: 'POST',
+      ...body({
+        observations: [
+          { blueprint: 'k8s_node', key: 'home/n1', at: new Date(Math.max(since.getTime(), Date.now() - 1000)).toISOString(), relations: { cluster: 'home' } },
+          { blueprint: 'k8s_node', key: 'home/n1', at: new Date(since.getTime() - 86_400_000).toISOString(), relations: { nope: 'home' } },
+          { blueprint: 'k8s_node', key: 'home/n1', at: new Date(since.getTime() - 86_400_000).toISOString(), relations: { cluster: 'k8s_node:home/n2' } },
+        ],
+      }),
+    })
+    expect(res.status).toBe(207)
+    const out = await json<BackfillResponse>(res)
+    expect(out.kept).toBe(0)
+    expect(out.errors.map((e) => e.index)).toEqual([0, 1, 2])
+    expect(out.errors[0]!.reason).toContain('when the hub began keeping links')
   })
 
   it('takes only the blueprints its source is registered for', async () => {

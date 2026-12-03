@@ -3,18 +3,16 @@
 // a row when an entity's state moved, and a row each time a link comes or
 // goes. This keeps the rest: it seeds once what stood before the triggers
 // began, takes a source's dated observations of the past (a backfill), lets
-// go of what retention no longer keeps, and reads the rows the catalog held
-// at a moment for `past.ts`. It keeps layers, never which one wins: `resolve`
-// in `values.ts` works that out as the past is read.
+// go of what retention no longer keeps, and builds, in Postgres, the rows the
+// catalog held at a moment for `past.ts`. It keeps layers, never which one
+// wins: that is worked out as the past is read.
 
 import type { BackfillResponse, HistoryObservation } from '../shared/api.ts'
 import { TITLE_FIELD, type EntityRef, type EntityState, type RunError, type Source } from '../shared/model.ts'
 import type { Db } from './db.ts'
 import type { Runner } from './derive.ts'
-import type { EntityRow } from './entities.ts'
 import type { Logger } from './log.ts'
 import { timed } from './metrics.ts'
-import { emptyLayers, resolve, type Layers } from './values.ts'
 
 /** The most observations one backfill call carries. */
 export const BACKFILL_MAX = 5000
@@ -191,13 +189,18 @@ export class ValueHistory {
    * current value moves. Each is checked as a write of its values would be
    * (`check`), and must fall inside what the history keeps and before now. An
    * observation of a field at a moment replaces one the source gave before for
-   * that field and moment, so a backfill runs again safely; it never replaces
-   * what the hub saw as it happened.
+   * that field and moment, and so does a relation's set of links
+   * (`backfillLinks`), so a backfill runs again safely; it never replaces what
+   * the hub saw as it happened. Links are taken only for a moment before the
+   * hub kept them.
    */
-  async backfill(source: Source, observations: readonly Observation[], check: (o: Observation) => Promise<{ ref: EntityRef; fields: Record<string, unknown> } | { errors: RunError[] }>, now = new Date()): Promise<BackfillResult> {
+  async backfill(source: Source, observations: readonly Observation[], check: (o: Observation) => Promise<{ ref: EntityRef; fields: Record<string, unknown>; relations: Map<string, EntityRef[] | null> } | { errors: RunError[] }>, now = new Date()): Promise<BackfillResult> {
     const horizon = this.horizon(now)
+    const since = await this.since()
     const errors: BackfillResult['errors'] = []
     const rows = { blueprint: [] as string[], key: [] as string[], field: [] as string[], layer: [] as string[], at: [] as string[], entry: [] as string[] }
+    const sets = { blueprint: [] as string[], key: [] as string[], relation: [] as string[], at: [] as string[] }
+    const links = { blueprint: [] as string[], key: [] as string[], relation: [] as string[], at: [] as string[], targetBlueprint: [] as string[], targetKey: [] as string[] }
     let kept = 0
     let points = 0
     for (const [index, o] of observations.entries()) {
@@ -219,6 +222,10 @@ export class ValueHistory {
         refuse(`state is one of ${STATES.join(', ')}`)
         continue
       }
+      if (o.relations && Object.keys(o.relations).length && at >= since) {
+        refuse(`relations are backfilled only before ${since.toISOString()}, when the hub began keeping links: from then on it saw each link itself`)
+        continue
+      }
       const checked = await check(o)
       if ('errors' in checked) {
         for (const e of checked.errors) refuse(e.reason, e.field)
@@ -237,82 +244,143 @@ export class ValueHistory {
         push(field, 'pushed', { value, source: source.id })
         points++
       }
+      for (const [relation, targets] of checked.relations) {
+        sets.blueprint.push(checked.ref.blueprint)
+        sets.key.push(checked.ref.key)
+        sets.relation.push(relation)
+        sets.at.push(at.toISOString())
+        for (const t of targets ?? []) {
+          links.blueprint.push(checked.ref.blueprint)
+          links.key.push(checked.ref.key)
+          links.relation.push(relation)
+          links.at.push(at.toISOString())
+          links.targetBlueprint.push(t.blueprint)
+          links.targetKey.push(t.key)
+          points++
+        }
+      }
       kept++
     }
-    if (rows.blueprint.length) {
-      await this.deps.db.query(
-        `INSERT INTO value_history (blueprint, key, field, layer, at, entry, backfill)
-         SELECT * , true FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::timestamptz[], $6::jsonb[])
-         ON CONFLICT (blueprint, key, field, layer, at) DO UPDATE SET entry = EXCLUDED.entry WHERE value_history.backfill`,
-        [rows.blueprint, rows.key, rows.field, rows.layer, rows.at, rows.entry],
-      )
-    }
-    this.deps.log.info('history backfilled', { source: source.id, observations: observations.length, kept, points, refused: errors.length })
+    await this.deps.db.tx(async (client) => {
+      if (rows.blueprint.length) {
+        await client.query(
+          `INSERT INTO value_history (blueprint, key, field, layer, at, entry, backfill)
+           SELECT * , true FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::timestamptz[], $6::jsonb[])
+           ON CONFLICT (blueprint, key, field, layer, at) DO UPDATE SET entry = EXCLUDED.entry WHERE value_history.backfill`,
+          [rows.blueprint, rows.key, rows.field, rows.layer, rows.at, rows.entry],
+        )
+      }
+      if (sets.blueprint.length) await this.backfillLinks(client, source.id, sets, links, since)
+    })
+    this.deps.log.info('history backfilled', { source: source.id, observations: observations.length, kept, points, relations: sets.blueprint.length, refused: errors.length })
     return { kept, points, errors }
   }
 
   /**
-   * The entity rows the catalog held at a moment, for these blueprints: each
-   * layer as its newest point at or before the moment left it, the title as
-   * `resolve` reads it, and the state its newest state point says. An entity
-   * with no state point then did not exist then. Read through `client`, the
-   * tables named in full, so it reads the real history beside a past built in
-   * temporary tables of the same names.
+   * Keeps a backfill's links. Each relation an observation names is the whole
+   * relation at that moment: a set, kept as one marker row (no target) beside
+   * a present row for each target it names. Sending a set again replaces the
+   * one given for that moment. A link is a series of its own for each target,
+   * so a set also says, for every other target the relation ever held, that
+   * it was not linked then, and the last set before the history began ends
+   * at `since`, from when the hub saw every link itself. What the hub kept
+   * itself is never replaced, and never contradicted where it says a link
+   * stood: worked out again for the whole relation on every backfill, so the
+   * order sets arrive in changes nothing.
    */
-  async rowsAt(client: Runner, blueprints: readonly string[], moment: Date): Promise<EntityRow[]> {
-    const points = await client.query<{ blueprint: string; key: string; field: string; layer: string; at: Date; entry: unknown; backfill: boolean }>(
-      `SELECT DISTINCT ON (blueprint, key, field, layer) blueprint, key, field, layer, at, entry, backfill
-       FROM public.value_history WHERE blueprint = ANY($1::text[]) AND at <= $2
-       ORDER BY blueprint, key, field, layer, at DESC`,
-      [blueprints, moment],
+  private async backfillLinks(client: Runner, source: string, sets: { blueprint: string[]; key: string[]; relation: string[]; at: string[] }, links: { blueprint: string[]; key: string[]; relation: string[]; at: string[]; targetBlueprint: string[]; targetKey: string[] }, since: Date): Promise<void> {
+    const series = `unnest($1::text[], $2::text[], $3::text[], $4::timestamptz[]) AS s(blueprint, key, relation, at)`
+    await client.query(
+      `DELETE FROM relation_history h USING ${series}
+       WHERE h.blueprint = s.blueprint AND h.key = s.key AND h.relation = s.relation AND h.layer = 'pushed' AND h.source = $5 AND h.at = s.at AND h.backfill`,
+      [sets.blueprint, sets.key, sets.relation, sets.at, source],
     )
-    const firsts = await client.query<{ blueprint: string; key: string; first: Date }>(
-      `SELECT blueprint, key, min(at) AS first FROM public.value_history WHERE blueprint = ANY($1::text[]) AND layer = 'state' AND at <= $2 GROUP BY blueprint, key`,
-      [blueprints, moment],
+    await client.query(
+      `INSERT INTO relation_history (blueprint, key, relation, layer, source, target_blueprint, target_key, at, present, backfill)
+       SELECT DISTINCT s.blueprint, s.key, s.relation, 'pushed', $5, '', '', s.at, false, true FROM ${series}
+       ON CONFLICT DO NOTHING`,
+      [sets.blueprint, sets.key, sets.relation, sets.at, source],
     )
-    const now = await client.query<{ blueprint: string; key: string; owner: string; scope: string | null; hidden: boolean }>(
-      `SELECT blueprint, key, owner, scope, hidden FROM public.entities WHERE blueprint = ANY($1::text[])`,
-      [blueprints],
-    )
-    const first = new Map(firsts.rows.map((r) => [`${r.blueprint}:${r.key}`, r.first]))
-    const current = new Map(now.rows.map((r) => [`${r.blueprint}:${r.key}`, r]))
-    const built = new Map<string, { ref: EntityRef; state: EntityState | null; layers: Layers; latest: Date }>()
-    for (const p of points.rows) {
-      const id = `${p.blueprint}:${p.key}`
-      let e = built.get(id)
-      if (!e) built.set(id, (e = { ref: { blueprint: p.blueprint, key: p.key }, state: null, layers: emptyLayers(), latest: p.at }))
-      if (p.at > e.latest) e.latest = p.at
-      if (p.layer === 'state') {
-        e.state = typeof p.entry === 'string' && (STATES as readonly string[]).includes(p.entry) ? (p.entry as EntityState) : null
-        continue
-      }
-      if (p.entry === null || typeof p.entry !== 'object' || !(LAYERS as readonly string[]).includes(p.layer)) continue
-      const entry = { ...(p.entry as Record<string, unknown>), at: p.at.toISOString(), ...(p.backfill ? { backfilled: true } : {}) }
-      ;(e.layers[p.layer as (typeof LAYERS)[number]] as Record<string, unknown>)[p.field] = entry
+    if (links.blueprint.length) {
+      await client.query(
+        `INSERT INTO relation_history (blueprint, key, relation, layer, source, target_blueprint, target_key, at, present, backfill)
+         SELECT DISTINCT l.blueprint, l.key, l.relation, 'pushed', $7, l.target_blueprint, l.target_key, l.at, true, true
+         FROM unnest($1::text[], $2::text[], $3::text[], $4::timestamptz[], $5::text[], $6::text[]) AS l(blueprint, key, relation, at, target_blueprint, target_key)
+         ON CONFLICT DO NOTHING`,
+        [links.blueprint, links.key, links.relation, links.at, links.targetBlueprint, links.targetKey, source],
+      )
     }
-    const rows: EntityRow[] = []
-    for (const [id, e] of built) {
-      if (!e.state) continue
-      const held = current.get(id)
-      const created = first.get(id) ?? e.latest
-      rows.push({
-        ...e.ref,
-        title: String(resolve(TITLE_FIELD, e.layers, undefined)?.value ?? e.ref.key),
-        state: e.state,
-        owner: held?.owner ?? 'history',
-        scope: held?.scope ?? null,
-        hidden: held?.hidden ?? false,
-        ...e.layers,
-        created_at: created,
-        updated_at: e.latest,
-        last_seen_at: e.latest,
-        missing_since: e.state === 'missing' ? e.latest : null,
-        missing_runs: 0,
-        grace_until: null,
-        deleted_at: e.state === 'deleted' ? e.latest : null,
-        blocked_until: null,
-      })
-    }
-    return rows
+    // Every moment a set was given, and the moment the hub began seeing links, says each target it does not name was not linked then.
+    await client.query(
+      `WITH series AS (SELECT DISTINCT blueprint, key, relation FROM unnest($1::text[], $2::text[], $3::text[]) AS s(blueprint, key, relation)),
+       mine AS (
+         SELECT h.* FROM relation_history h JOIN series s ON h.blueprint = s.blueprint AND h.key = s.key AND h.relation = s.relation
+         WHERE h.layer = 'pushed' AND h.source = $4
+       ),
+       targets AS (SELECT DISTINCT blueprint, key, relation, target_blueprint, target_key FROM mine WHERE target_key <> ''),
+       moments AS (
+         SELECT DISTINCT blueprint, key, relation, at FROM mine WHERE backfill AND target_key = ''
+         UNION SELECT blueprint, key, relation, $5::timestamptz FROM series
+       )
+       INSERT INTO relation_history (blueprint, key, relation, layer, source, target_blueprint, target_key, at, present, backfill)
+       SELECT t.blueprint, t.key, t.relation, 'pushed', $4, t.target_blueprint, t.target_key, m.at, false, true
+       FROM targets t JOIN moments m ON m.blueprint = t.blueprint AND m.key = t.key AND m.relation = t.relation
+       WHERE NOT COALESCE((
+         SELECT x.present FROM mine x
+         WHERE x.blueprint = t.blueprint AND x.key = t.key AND x.relation = t.relation AND x.target_blueprint = t.target_blueprint AND x.target_key = t.target_key
+           AND NOT x.backfill AND x.at <= m.at
+         ORDER BY x.at DESC LIMIT 1), false)
+       ON CONFLICT DO NOTHING`,
+      [sets.blueprint, sets.key, sets.relation, source, since],
+    )
+  }
+
+  /**
+   * Fills `pg_temp.entities` with the entity rows the catalog held at a
+   * moment, for these blueprints, inside Postgres: each layer as its newest
+   * point at or before the moment left it, the title as `resolve` in
+   * `values.ts` reads it, and the state its newest state point says. An entity
+   * with no state point then did not exist then. Nothing of the history passes
+   * through the hub's memory, so a read costs the same heap whatever the
+   * history holds. The real tables are named in full, so it reads them beside
+   * temporary tables of the same names. Answers how many entities it wrote.
+   */
+  async build(client: Runner, blueprints: readonly string[], moment: Date): Promise<number> {
+    const entry = (layer: string) =>
+      `COALESCE(jsonb_object_agg(p.field, p.entry || jsonb_build_object('at', to_char(p.at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+         || CASE WHEN p.backfill THEN '{"backfilled": true}'::jsonb ELSE '{}'::jsonb END) FILTER (WHERE p.layer = '${layer}' AND jsonb_typeof(p.entry) = 'object'), '{}'::jsonb) AS ${layer}`
+    const res = await client.query(
+      `WITH points AS (
+         SELECT DISTINCT ON (blueprint, key, field, layer) blueprint, key, field, layer, at, entry, backfill
+         FROM public.value_history WHERE blueprint = ANY($1::text[]) AND at <= $2
+         ORDER BY blueprint, key, field, layer, at DESC
+       ), held AS (
+         SELECT p.blueprint, p.key, max(p.at) AS latest,
+           (array_agg(p.entry #>> '{}') FILTER (WHERE p.layer = 'state'))[1] AS state,
+           ${LAYERS.map(entry).join(', ')}
+         FROM points p GROUP BY p.blueprint, p.key
+       ), firsts AS (
+         SELECT blueprint, key, min(at) AS first FROM public.value_history
+         WHERE blueprint = ANY($1::text[]) AND layer = 'state' AND at <= $2 GROUP BY blueprint, key
+       )
+       INSERT INTO pg_temp.entities (blueprint, key, title, state, owner, scope, hidden, ui, pushed, override, git,
+         created_at, updated_at, last_seen_at, missing_since, missing_runs, grace_until, deleted_at, blocked_until)
+       SELECT h.blueprint, h.key,
+         COALESCE(CASE
+           WHEN h.git ? $3 THEN h.git -> $3 ->> 'value'
+           WHEN h.override ? $3 AND h.pushed ? $3 AND h.override -> $3 -> 'basis' = h.pushed -> $3 -> 'value' THEN h.override -> $3 ->> 'value'
+           WHEN h.pushed ? $3 THEN h.pushed -> $3 ->> 'value'
+           WHEN h.ui ? $3 THEN h.ui -> $3 ->> 'value'
+         END, h.key),
+         h.state, COALESCE(n.owner, 'history'), n.scope, COALESCE(n.hidden, false), h.ui, h.pushed, h.override, h.git,
+         COALESCE(f.first, h.latest), h.latest, h.latest,
+         CASE WHEN h.state = 'missing' THEN h.latest END, 0, NULL, CASE WHEN h.state = 'deleted' THEN h.latest END, NULL
+       FROM held h
+       LEFT JOIN firsts f ON f.blueprint = h.blueprint AND f.key = h.key
+       LEFT JOIN public.entities n ON n.blueprint = h.blueprint AND n.key = h.key
+       WHERE h.state = ANY($4::text[])`,
+      [blueprints, moment, TITLE_FIELD, STATES],
+    )
+    return res.rowCount ?? 0
   }
 }

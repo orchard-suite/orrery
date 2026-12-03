@@ -106,6 +106,8 @@ const schema = z.object({
   HISTORY_MONTHS: z.coerce.number().int().positive().default(25),
   /** Days every change of a value is kept; older, only the last change of each day is (ORY-3004). */
   HISTORY_FINE_DAYS: z.coerce.number().int().positive().default(35),
+  /** The most entities one read of the past builds (ORY-3004): a read past it is refused, so no read takes the hub's memory. */
+  PAST_ENTITIES_MAX: z.coerce.number().int().positive().default(250_000),
   /** Days a finished run's row is kept, for the source's history and the findings that read it. */
   RUN_DAYS: z.coerce.number().positive().default(30),
   /** Days the activity log is kept. */

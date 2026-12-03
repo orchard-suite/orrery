@@ -745,7 +745,12 @@ a check's result and a scorecard level are not kept, so they read as no
 signal. Who may see what is judged by the rules as they stand now. The
 answer says `asOf: {at, wholeFrom, partial}`. Before `wholeFrom`, an empty
 value may be one the hub never kept: its row lists it in `noHistory`, and
-its column is marked `estimated`.
+its column is marked `estimated`. The past is built in the database for the
+kinds the query reads (its sources, the kinds its relation columns and
+conditions step through, and what their derived fields read), never for
+every kind a relation could reach. A read whose past holds more than
+`PAST_ENTITIES_MAX` entities (250,000) is refused with a 400 that says so:
+read fewer kinds or fewer relation columns.
 
 **Backfill.** A source that knows what an entity held before the hub kept
 it posts dated observations to `POST /v1/ingest/history`, with its own
@@ -753,10 +758,26 @@ token, 5,000 at a time:
 
 ```json
 { "observations": [
-  { "blueprint": "service", "key": "billing", "at": "2026-01-31T23:59:00Z", "title": "Billing", "fields": { "monthly_cost": 4210 } },
+  { "blueprint": "service", "key": "billing", "at": "2026-01-31T23:59:00Z", "title": "Billing", "fields": { "monthly_cost": 4210 }, "relations": { "team": "payments", "depends_on": ["ledger", "auth"] } },
   { "blueprint": "service", "key": "legacy", "at": "2026-01-31T23:59:00Z", "state": "deleted" }
 ] }
 ```
+
+**Links in a backfill.** `relations` says what the entity linked to at that
+moment, beside its fields, so a mirror, an aggregation, and a path column
+read the past's links: a device counts toward the program it belonged to
+then. Each relation names a target's key (or `blueprint:key`), a list of
+them, or `null`, and is checked as a write of the source would be. Each is
+the whole relation at that moment: a target it does not name was not linked
+then, and `null` or `[]` says nothing was. A link stands until the next
+moment the source gives that relation, or until the hub began keeping links
+(`wholeFrom` on a fresh hub), from when it saw every link itself; so links
+are taken only for a moment before that, and the order observations arrive
+in does not matter. Sending a moment's relation again replaces it.
+
+A link the hub kept itself is dated when its row was made, and a source that
+sends the same link on every run leaves that date alone: the link reads as
+standing from when it was first made, never from the last write.
 
 Each is held to what a write of the source would be (a blueprint it is
 registered for, no field access is decided from on what it does not own),

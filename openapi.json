@@ -5840,7 +5840,7 @@
     },
     "/v1/ingest/history": {
       "post": {
-        "summary": "Dated observations of entities this source writes, from before the hub kept their history (ORY-3004; source token): body {observations: [{blueprint, key, at, title?, fields?, state?}]}, 5,000 at most. Each is kept in the history as what the source said at that moment, marked backfilled, and never changes the entity as it is now or a point the hub kept itself; sending one again replaces it. at is an ISO time, not in the future and not before the history is kept to; state is active (the default), missing, or deleted. Answers {kept, points, errors: [{index, ...}]}, 207 when some were refused",
+        "summary": "Dated observations of entities this source writes, from before the hub kept their history (ORY-3004; source token): body {observations: [{blueprint, key, at, title?, fields?, relations?, state?}]}, 5,000 at most. Each is kept in the history as what the source said at that moment, marked backfilled, and never changes the entity as it is now or a point the hub kept itself; sending one again replaces it. at is an ISO time, not in the future and not before the history is kept to; state is active (the default), missing, or deleted. relations is {<relation>: <target key or blueprint:key, or a list of them, or null>}, held to the same checks as a write of the source: each is the whole relation at that moment (a target it does not name was not linked then; null or [] is none), taken only before the hub began keeping links. Answers {kept, points, errors: [{index, ...}]}, points counting each value and each link, 207 when some were refused",
         "security": [
           {
             "bearerAuth": []

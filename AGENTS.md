@@ -1216,15 +1216,26 @@ never restate it.
     `seed` writes, once, a point for everything older; `compact`, on its
     job, keeps every change for `HISTORY_FINE_DAYS`, a day's last before
     that, and nothing past `HISTORY_MONTHS`. `backfill` takes a source's dated
-    observations (`/v1/ingest/history`), held by `Entities.checkPast` to what
-    a write of the source may say, and never replaces a point the hub kept
-    itself. `past.ts` reads it back: one transaction builds the past in
-    temporary tables named `entities`, `relations`, and `derived`, which
-    Postgres reads before the real ones on that connection, for the
-    blueprints a read's sources reach by relations (`reachable`), derives
-    them with a `Reader` whose clock is the moment, and hands that reader to
-    whoever asked, so a past read is the ordinary read side with no branch of
-    its own. Never write to the real tables inside it. A value that is empty
+    observations (`/v1/ingest/history`), values and links, held by
+    `Entities.checkPast` to what a write of the source may say, and never
+    replaces a point the hub kept itself. A relation an observation names is
+    its whole set at that moment, kept as a marker row with no target beside
+    a present row a target (`backfillLinks`): every other target the relation
+    held is written absent then, and at `since`, worked out again for the
+    whole relation on each backfill, so a backfilled link ends where the next
+    set or the hub's own record begins, whatever order sets arrive in. Links
+    are taken only before `since`. `past.ts` reads it back: one transaction
+    builds the past in temporary tables named `entities`, `relations`, and
+    `derived`, which Postgres reads before the real ones on that connection,
+    for the blueprints the read reads (`pastReads`: its sources, what their
+    derived fields read by `readsFor`, and what its path columns and
+    relation conditions step through), derives them a page at a time with a
+    `Reader` whose clock is the moment, and hands that reader to whoever
+    asked, so a past read is the ordinary read side with no branch of its
+    own. The rows are built in Postgres (`build` in `value-history.ts`):
+    never read the history into the hub, whose heap would then grow with it.
+    A past of more than `PAST_ENTITIES_MAX` entities is refused before any of
+    it is read (`PastTooLarge`, a 400). Never write to the real tables inside it. A value that is empty
     before `wholeFrom` is unknown: `noHistory` in `queries.ts` names it on its
     row and marks its column `estimated`.
   - `telemetry.ts` is what the hub tells Application Insights about how it
@@ -2062,6 +2073,12 @@ to owners through a relation path (`owners.through`), as a person who owns
 two of its fifty programs, cold, warm, and after a push moves a link, and
 fails when a warm read takes over half a second. Run it when you change what
 `owners.through` or `ownership.ts` reads. It uses `orrery_bench_through`.
+
+`bench/past.ts` reads the catalog as of a moment over a history of about a
+million points (`BENCH_SCALE` multiplies it), and the same reads now, and
+fails when a read of the past grows the heap by more than 64 MB over what
+the same read now takes. Run it with `node --expose-gc` when you change
+what a read of the past builds or reads. It uses `orrery_bench_past`.
 
 `bench/fleet.ts` runs hubs as separate processes on one database
 (`FLEET_API` serving, `FLEET_WORKERS` deriving), pushes the same estate

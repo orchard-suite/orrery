@@ -1435,6 +1435,9 @@ issue it a token from the Sources page, then point a pusher at
 | `TOMBSTONE_DAYS` | `90` | How long a deleted entity is kept for a return, where its blueprint's `lifecycle.keepDeleted` says nothing |
 | `RUN_KEEP_DAYS` | `365` | How long an ended action run is kept, with its log and outputs; its batch goes with its last run |
 | `REPORT_KEEP_DAYS` | `730` | How long a report's edition is kept from when it was published: its record, its body, and its data |
+| `HISTORY_MONTHS` | `25` | How long the history of stored values and links is kept: how far back a query or a report reads the past |
+| `HISTORY_FINE_DAYS` | `35` | How long every change of a value is kept; older, only the last change of each day is |
+| `PAST_ENTITIES_MAX` | `250000` | The most entities one read of the past builds, across every kind it reads; a read past it is refused, so no read takes the hub's memory |
 | `RUN_IMAGE_DAYS` | `30` | How long the pictures runs reported are kept: most of what runs weigh |
 | `RUN_DAYS` | `30` | How long a finished run's row is kept. An open run is never removed |
 | `ACTIVITY_DAYS` | `90` | How long the activity log is kept |

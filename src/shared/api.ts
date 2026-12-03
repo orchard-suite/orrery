@@ -2078,6 +2078,14 @@ export interface HistoryObservation {
   at: string
   title?: string
   fields?: Record<string, unknown>
+  /**
+   * What it linked to then, by relation: a target's key (or `blueprint:key`),
+   * or a list of them. The list is the whole relation at that moment: a target
+   * it names nowhere is not linked then, and null or an empty list says it
+   * linked to nothing. Only before the hub kept links (`wholeFrom`'s start):
+   * from then on it saw every link itself.
+   */
+  relations?: Record<string, string | string[] | null>
   /** Whether it was there; active when left out. */
   state?: EntityState
 }
@@ -2091,7 +2099,7 @@ export interface BackfillRequest {
 export interface BackfillResponse {
   /** How many observations were kept. */
   kept: number
-  /** How many values they gave, a field a value. */
+  /** How many values they gave: a field a value, and a link a value. */
   points: number
   errors: (RunError & { index: number })[]
 }

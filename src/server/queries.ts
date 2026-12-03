@@ -22,7 +22,7 @@ import type { Blueprints } from './blueprints.ts'
 import { DatasetError, type DatasetRead, type Datasets } from './datasets.ts'
 import type { Db } from './db.ts'
 import type { Logger } from './log.ts'
-import type { Past } from './past.ts'
+import { PastTooLarge, type Past } from './past.ts'
 import type { Reader } from './read.ts'
 import type { View, Visibility } from './visibility.ts'
 import { text, workbook, type Sheet } from './xlsx.ts'
@@ -185,7 +185,10 @@ export class Queries {
     const past = this.deps.past
     const asOf = at.asOf
     const read = await past.describe(asOf)
-    const result = await past.read(asOf, catalog.map((s) => s.blueprint), (reader) => this.read(reader, filled, columns, view, identity, at))
+    const result = await past.read(asOf, catalog, columns, (reader) => this.read(reader, filled, columns, view, identity, at)).catch((error: unknown) => {
+      if (error instanceof PastTooLarge) throw new QueryError(error.message, 400)
+      throw error
+    })
     const flagged = read.partial ? noHistory(result) : result
     return { ...flagged, asOf: { at: asOf.toISOString(), wholeFrom: read.wholeFrom.toISOString(), partial: read.partial } }
   }

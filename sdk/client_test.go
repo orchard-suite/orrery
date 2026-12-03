@@ -283,7 +283,7 @@ func TestBackfillSendsDatedObservationsAndReadsWhatWasRefused(t *testing.T) {
 	defer srv.Close()
 	at := time.Date(2026, 3, 10, 7, 0, 0, 0, time.FixedZone("x", -5*3600))
 	out, err := New(srv.URL, "tok", WithRetries(0)).Backfill(context.Background(), []Observation{
-		{Blueprint: "member", Key: "ada", At: at, Fields: map[string]any{"things": 3}},
+		{Blueprint: "member", Key: "ada", At: at, Fields: map[string]any{"things": 3}, Relations: map[string][]string{"team": {"core"}, "mentors": {}}},
 		{Blueprint: "member", Key: "eve", At: at, State: "missing"},
 	})
 	if err != nil {
@@ -291,6 +291,11 @@ func TestBackfillSendsDatedObservationsAndReadsWhatWasRefused(t *testing.T) {
 	}
 	if got.path != "/v1/ingest/history" || got.body["observations"][0]["at"] != "2026-03-10T12:00:00Z" || got.body["observations"][1]["state"] != "missing" {
 		t.Fatalf("sent %s %+v", got.path, got.body)
+	}
+	// A relation is sent whole, an empty one as none; an observation with no relations sends none.
+	relations, _ := json.Marshal(got.body["observations"][0]["relations"])
+	if string(relations) != `{"mentors":[],"team":["core"]}` || got.body["observations"][1]["relations"] != nil {
+		t.Fatalf("sent relations %s and %+v", relations, got.body["observations"][1]["relations"])
 	}
 	if out.Kept != 1 || len(out.Errors) != 1 || out.Errors[0].Index != 1 || out.Errors[0].Reason != "not registered" {
 		t.Fatalf("read %+v", out)

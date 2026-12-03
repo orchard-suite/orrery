@@ -296,6 +296,7 @@ const backfillSchema = z.object({
     at: z.string().min(1),
     title: z.string().optional(),
     fields: z.record(z.string(), z.unknown()).optional(),
+    relations: z.record(z.string(), z.union([z.string(), z.array(z.string()), z.null()])).optional(),
     state: z.enum(['active', 'missing', 'deleted']).optional(),
   })).min(1).max(BACKFILL_MAX),
 })

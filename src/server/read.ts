@@ -1291,6 +1291,14 @@ export class Reader {
     return out
   }
 
+  /** The blueprints a relation path reaches from `from`, hop by hop; none where it cannot be read. */
+  kindsAlong(from: string, path: string): Set<string>[] {
+    const out: Set<string>[] = []
+    let at = new Set([from])
+    for (const hop of this.hops(path)) out.push((at = this.step(at, hop)))
+    return out
+  }
+
   /** The blueprints one hop leads to from any of `at`. */
   private step(at: ReadonlySet<string>, hop: Hop): Set<string> {
     const next = new Set<string>()
