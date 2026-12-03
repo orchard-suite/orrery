@@ -145,11 +145,11 @@ describe('the catalog as of a moment', () => {
 
   it('waits its turn, refuses past the line, and stops when its caller goes', async () => {
     const past = new Past({ db: hub.db, blueprints: hub.blueprints, sources: hub.sources, icons: hub.icons, history: hub.values, model: hub.reader, most: 1000, atOnce: 1, waiting: 1, log: createLogger('past') })
-    // The line is the order of the calls, however long the database takes to answer what comes before a turn.
+    // The line is the order of the calls, however long the database takes to start each: the first and the held one here start slowly.
     const wholeFrom = hub.values.wholeFrom.bind(hub.values)
     let asked = 0
     const slow = vi.spyOn(hub.values, 'wholeFrom').mockImplementation(async (now) => {
-      if (asked++ === 0) await new Promise((r) => setTimeout(r, 200))
+      if (asked++ % 2 === 0) await new Promise((r) => setTimeout(r, 200))
       return wholeFrom(now)
     })
     onTestFinished(() => slow.mockRestore())
@@ -171,7 +171,8 @@ describe('the catalog as of a moment', () => {
     await expect(past.read(t2, [{ blueprint: 'k8s_node' }], ['key'], async () => null, { signal: gone.signal })).rejects.toBeInstanceOf(PastGone)
     // A caller that goes while it waits leaves the line, and the next takes its turn.
     let free = () => {}
-    const busy = past.at(t2, () => new Promise<void>((r) => (free = r)))
+    const kept = new Promise<void>((r) => (free = r))
+    const busy = past.at(t2, () => kept)
     onTestFinished(() => free())
     await tick()
     const leaving = new AbortController()
