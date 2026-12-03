@@ -244,6 +244,9 @@ const SOURCES = {
   yaml: 'si:yaml',
   amd: 'si:amd',
   sqlite: 'devicon:sqlite',
+  orrery: 'suite:orrery',
+  vantage: 'suite:vantage',
+  graft: 'suite:graft',
 }
 
 /** Marks drawn partly in black for a white page, whose dark parts are repainted in each theme's ink. */
@@ -266,6 +269,8 @@ const dark = (hex) => luminance(hex) < 0.05
 function svgOf(name, ink) {
   const source = SOURCES[name] ?? `logos:${name.replaceAll('_', '-')}`
   const [, set, id, tint] = /^([a-z0-9]+):([^#]+)(#[0-9a-f]{6})?$/.exec(source)
+  // The suite's own tools: each one's logo, copied from its repository into scripts/suite-icons.
+  if (set === 'suite') return readFileSync(resolve(root, 'scripts/suite-icons', `${id}.svg`), 'utf8').trim()
   if (set === 'azure') {
     if (!azure.has(id)) throw new Error(`${name}: azure has no "${id}"`)
     return azure.get(id)

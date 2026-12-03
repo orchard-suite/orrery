@@ -8,7 +8,7 @@
 
 import { formatCurrency } from './currency.ts'
 import type { FieldFormat } from './model.ts'
-import { amountOf, changeOf, formatNumber, type ChartPoint, type EditionBlock, type EditionContent, type EditionStat, type FlowEdge, type FlowNode, type ScoreRow, type Tone } from './report.ts'
+import { amountOf, changeOf, formatNumber, type ChartPoint, type EditionBlock, type EditionContent, type EditionIcon, type EditionLink, type EditionStat, type FlowEdge, type FlowNode, type ScoreRow, type Tone } from './report.ts'
 
 export type DrawProfile = 'web' | 'email'
 
@@ -324,7 +324,7 @@ function flowRows(b: Pick<Flow, 'nodes' | 'links'>): { from: string; to: string;
  * with.
  */
 export function drawEdition(content: EditionContent, profile: DrawProfile, link?: string): string {
-  const body = content.blocks.map((b) => (profile === 'web' ? webBlock(b, content.zone) : mailBlock(b, content.zone))).join('\n')
+  const body = content.blocks.map((b) => (profile === 'web' ? webBlock(b, content.zone, content.icons ?? {}) : mailBlock(b, content.zone))).join('\n')
   const covers = coversOf(content)
   if (profile === 'web') return `<article class="rp">${covers ? `<p class="rp-note">${escapeHtml(covers)}</p>` : ''}${body}</article>`
   const foot = link ? `<p style="margin:24px 0 0;font-size:13px;color:${MAIL.soft}"><a href="${escapeHtml(link)}" style="color:${MAIL.accent}">Open this edition</a> to read it whole and compare it with others.</p>` : ''
@@ -354,6 +354,22 @@ function webMark(tone: Tone): string {
   return `<span class="rp-mark rp-tone-${tone}" role="img" aria-label="${MARK[tone].name}" title="${MARK[tone].name}">${MARK[tone].shape}</span>`
 }
 
+/** Whether an address may be followed from a page: a web address, never a script or a file. */
+function followable(url: string): boolean {
+  return /^https?:\/\//i.test(url)
+}
+
+/**
+ * A link on the page, said by the place it points into and wearing that
+ * place's picture: the light theme's own where it has one.
+ */
+function webLink(l: EditionLink, icons: Record<string, EditionIcon>): string {
+  const icon = l.icon ? icons[l.icon] : undefined
+  const picture = icon ? (icon.light ? `<img class="rp-link-icon rp-on-dark" src="${escapeHtml(icon.dark)}" alt=""><img class="rp-link-icon rp-on-light" src="${escapeHtml(icon.light)}" alt="">` : `<img class="rp-link-icon" src="${escapeHtml(icon.dark)}" alt="">`) : ''
+  if (!followable(l.url)) return `<span class="rp-link">${picture}${escapeHtml(l.label)}</span>`
+  return `<a class="rp-link" href="${escapeHtml(l.url)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(l.url)}">${picture}${escapeHtml(l.label)}</a>`
+}
+
 /** A cell, marked and coloured where it was judged. */
 function webCell(text: string, tone?: Tone | null): string {
   return tone ? `<td class="rp-tone-${tone}">${webMark(tone)} ${escapeHtml(text)}</td>` : `<td>${escapeHtml(text)}</td>`
@@ -368,7 +384,7 @@ function webScorecard(b: Extract<EditionBlock, { kind: 'scorecard' }>): string {
   return `<div class="rp-scroll"><table class="rp-table rp-score"><thead><tr><th>${escapeHtml(b.label)}</th>${b.columns.map((c) => `<th>${escapeHtml(c)}</th>`).join('')}${b.trend ? `<th>${escapeHtml(b.trend)}</th>` : ''}</tr></thead><tbody>${rows.join('')}</tbody></table></div>${b.total > b.rows.length ? `<p class="rp-note">${b.rows.length} of ${b.total.toLocaleString('en-US')} rows</p>` : ''}`
 }
 
-function webBlock(b: EditionBlock, zone?: string): string {
+function webBlock(b: EditionBlock, zone: string | undefined, icons: Record<string, EditionIcon>): string {
   switch (b.kind) {
     case 'heading':
       return `<h${b.level + 1} class="rp-h${b.level + 1}">${escapeHtml(b.text)}</h${b.level + 1}>`
@@ -379,7 +395,7 @@ function webBlock(b: EditionBlock, zone?: string): string {
     case 'narrative':
       return `<section class="rp-block">${webTitle(b.title)}${b.text ? `<div class="rp-prose${b.lead ? ' rp-lead' : ''}">${prose(b.text, WEB_PROSE)}</div>` : ''}${webGap(b.gap)}</section>`
     case 'table':
-      return `<section class="rp-block">${webTitle(b.title)}${b.columns.length ? `<div class="rp-scroll"><table class="rp-table"><thead><tr>${b.columns.map((c) => `<th>${escapeHtml(c)}</th>`).join('')}</tr></thead><tbody>${b.rows.map((r, i) => `<tr>${r.map((c, k) => webCell(c, b.tones?.[i]?.[k])).join('')}</tr>`).join('')}</tbody></table></div>${b.total > b.rows.length ? `<p class="rp-note">${b.rows.length} of ${b.total.toLocaleString('en-US')} rows</p>` : ''}` : ''}${webGap(b.gap)}</section>`
+      return `<section class="rp-block">${webTitle(b.title)}${b.columns.length ? `<div class="rp-scroll"><table class="rp-table"><thead><tr>${b.columns.map((c) => `<th>${escapeHtml(c)}</th>`).join('')}</tr></thead><tbody>${b.rows.map((r, i) => `<tr>${r.map((c, k) => { const links = b.links?.[i]?.[k]; return links ? `<td>${links.map((l) => webLink(l, icons)).join(' ')}</td>` : webCell(c, b.tones?.[i]?.[k]) }).join('')}</tr>`).join('')}</tbody></table></div>${b.total > b.rows.length ? `<p class="rp-note">${b.rows.length} of ${b.total.toLocaleString('en-US')} rows</p>` : ''}` : ''}${webGap(b.gap)}</section>`
     case 'scorecard':
       return `<section class="rp-block">${webTitle(b.title)}${b.rows.length ? webScorecard(b) : ''}${webGap(b.gap)}</section>`
     case 'chart':
@@ -449,6 +465,11 @@ const MAIL_TD = `padding:6px 8px;border-bottom:1px solid ${MAIL.edge};font-size:
 const MAIL_TH = `padding:6px 8px;border-bottom:2px solid ${MAIL.edge};font-size:12px;color:${MAIL.soft}`
 
 /** A cell of a mail's table, marked and coloured where it was judged. */
+/** A link in a mail, said by the place it points into. A mail client draws no picture it was not sent, so it wears none. */
+function mailLink(l: EditionLink): string {
+  return followable(l.url) ? `<a href="${escapeHtml(l.url)}" style="color:${MAIL.accent}">${escapeHtml(l.label)}</a>` : escapeHtml(l.label)
+}
+
 function mailCell(text: string, tone?: Tone | null): string {
   return tone ? `<td style="${MAIL_TD};color:${MAIL[tone]};font-weight:600">${mailMark(tone)} ${escapeHtml(text)}</td>` : `<td style="${MAIL_TD}">${escapeHtml(text)}</td>`
 }
@@ -540,7 +561,7 @@ function mailBlock(b: EditionBlock, zone?: string): string {
     case 'table': {
       if (!b.columns.length) return `${mailTitle(b.title)}${mailGap(b.gap)}`
       const th = b.columns.map((c) => `<th align="left" style="${MAIL_TH}">${escapeHtml(c)}</th>`).join('')
-      const trs = b.rows.map((r, i) => `<tr>${r.map((c, k) => mailCell(c, b.tones?.[i]?.[k])).join('')}</tr>`).join('')
+      const trs = b.rows.map((r, i) => `<tr>${r.map((c, k) => { const links = b.links?.[i]?.[k]; return links ? `<td style="${MAIL_TD}">${links.map(mailLink).join(' ')}</td>` : mailCell(c, b.tones?.[i]?.[k]) }).join('')}</tr>`).join('')
       const more = b.total > b.rows.length ? `<p style="margin:4px 0;font-size:12px;color:${MAIL.soft}">${b.rows.length} of ${b.total.toLocaleString('en-US')} rows</p>` : ''
       return `${mailTitle(b.title)}<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%"><tr>${th}</tr>${trs}</table>${more}${mailGap(b.gap)}`
     }

@@ -124,6 +124,22 @@ export function columnFormat(column: Pick<QueryColumn, 'from'>, blueprints: read
   return format
 }
 
+/**
+ * Whether a column's cells are links: every blueprint that fills it gives
+ * it a url field. It wears the icon the first of them names; undefined for
+ * any other column.
+ */
+export function columnLink(column: Pick<QueryColumn, 'from'>, blueprints: readonly Readable[]): { icon?: string | false } | undefined {
+  let link: { icon?: string | false } | undefined
+  for (const [bp, id] of Object.entries(column.from)) {
+    const readable = blueprints.find((b) => b.id === bp)
+    const def = readable ? defIn(readable, id, blueprints) : undefined
+    if (def?.type !== 'url') return undefined
+    link ??= def.icon !== undefined ? { icon: def.icon } : {}
+  }
+  return link
+}
+
 /** What a column holds across the blueprints that fill it: their one kind when they agree, text when they do not. */
 export function columnKind(column: Pick<QueryColumn, 'from'>, blueprints: readonly Readable[]): ColumnKind {
   const kinds = new Set<ColumnKind>()

@@ -1718,8 +1718,8 @@ export interface QueryAnswerGroup {
 export interface QueryAnswer {
   /** How many each source matched, by blueprint, as read, before the view. */
   counts: Record<string, number>
-  /** Each column, with how its numbers are shown where every blueprint that fills it agrees. */
-  columns: (QueryColumn & { format?: FieldFormat })[]
+  /** Each column, with how its numbers are shown where every blueprint that fills it agrees, and whether its cells are links. */
+  columns: (QueryColumn & { format?: FieldFormat; link?: { icon?: string | false } })[]
   /** How many rows the view keeps. */
   kept: number
   rows: QueryRow[]

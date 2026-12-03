@@ -581,6 +581,14 @@ A saved query's columns bring their own titles, and their fields' money
 format: in each row, and in a total that is a sum, mean, least, or most of
 the column.
 
+A saved query's column of url fields is a column of links. A table shows
+each link by the place it points into, never its address: the tool's name
+with its logo (Vantage, GitHub, Grafana), the field's own `icon` where it
+names one, else the link's host. Name the column for what the link is (a
+field titled `Log`, `Item`, or `Orrery run`), since the cell says only
+where it goes. An edition keeps each logo it draws inside itself, so it
+draws the same wherever it is read; a mail shows the place's name alone.
+
 A column is named by its id or its title. Numbers always come from data
 sets; only a narrative block reaches a model, and only with the data the run
 read.

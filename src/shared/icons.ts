@@ -55,6 +55,8 @@ export const BRAND_ICONS = [
   'grafana', 'prometheus', 'loki', 'jaeger', 'victoriametrics', 'opentelemetry', 'datadog', 'new_relic', 'dynatrace', 'sentry', 'splunk', 'appdynamics', 'graylog', 'fluentd', 'zabbix', 'icinga', 'rollbar', 'bugsnag', 'pagerduty', 'opsgenie', 'statuspage', 'uptime_kuma', 'snyk', 'sonarqube', 'sonarcloud', 'trivy', 'falco', 'sigstore', 'hackerone', 'okta', 'auth0', 'keycloak', 'authentik', 'teleport', 'onepassword', 'bitwarden', 'vaultwarden', 'lets_encrypt',
   // Work
   'jira', 'confluence', 'atlassian', 'trello', 'linear', 'asana', 'monday', 'clickup', 'youtrack', 'lucid', 'notion', 'obsidian', 'airtable', 'slack', 'discord', 'zoom', 'telegram', 'whatsapp', 'signal', 'mattermost', 'rocket_chat', 'zulip', 'dropbox', 'figma', 'miro', 'loom', 'zendesk', 'intercom', 'hubspot', 'twilio', 'sendgrid', 'mailchimp', 'mailgun', 'stripe', 'paypal', 'shopify', 'zapier', 'n8n', 'ifttt', 'youtube', 'x', 'facebook', 'instagram', 'reddit', 'twitch', 'spotify', 'medium', 'stackoverflow',
+  // The suite's own tools
+  'orrery', 'vantage', 'graft',
   // AI
   'anthropic', 'claude', 'claude_code', 'openai', 'gemini', 'mistral', 'perplexity', 'deepseek', 'grok', 'meta', 'hugging_face', 'ollama', 'langchain', 'cursor', 'mcp', 'elevenlabs', 'midjourney', 'replit', 'nvidia',
   // Network, hardware, and home
@@ -194,6 +196,7 @@ const SELF_HOSTED: Readonly<Record<string, BrandIcon>> = Object.fromEntries(
       ['harbor', 'harbor'], ['rancher', 'rancher'], ['portainer', 'portainer'], ['youtrack', 'youtrack'], ['jira', 'jira'], ['confluence', 'confluence'],
       ['sentry', 'sentry'], ['keycloak', 'keycloak'], ['authentik', 'authentik'], ['minio', 'minio'], ['zabbix', 'zabbix'], ['graylog', 'graylog'],
       ['backstage', 'backstage'], ['n8n', 'n8n'], ['mattermost', 'mattermost'], ['proxmox', 'proxmox'], ['traefik', 'traefik'],
+      ['orrery', 'orrery'], ['vantage', 'vantage'], ['graft', 'graft'],
     ] as const
   ).filter(([, icon]) => (BRAND_ICONS as readonly string[]).includes(icon)),
 )
@@ -218,6 +221,30 @@ export function siteIcon(url: string): BrandIcon | null {
     if (icon) return icon
   }
   return null
+}
+
+/** How a site's name is written, where its icon's name in words would read wrong. */
+const SITE_TITLES: Partial<Record<BrandIcon, string>> = {
+  aws: 'AWS', gcp: 'Google Cloud', azure_devops: 'Azure DevOps', github: 'GitHub', gitlab: 'GitLab', digitalocean: 'DigitalOcean',
+  google_calendar: 'Google Calendar', google_drive: 'Google Drive', google_meet: 'Google Meet', hubspot: 'HubSpot', linkedin: 'LinkedIn',
+  new_relic: 'New Relic', npm: 'npm', nuget: 'NuGet', onedrive: 'OneDrive', openai: 'ChatGPT', opsgenie: 'Opsgenie', pagerduty: 'PagerDuty',
+  power_apps: 'Power Apps', power_automate: 'Power Automate', power_bi: 'Power BI', pypi: 'PyPI', sharepoint: 'SharePoint',
+  sonarcloud: 'SonarCloud', sonarqube: 'SonarQube', stackoverflow: 'Stack Overflow', youtrack: 'YouTrack', youtube: 'YouTube',
+  argocd: 'Argo CD', clickup: 'ClickUp', n8n: 'n8n', minio: 'MinIO', 'office': 'Microsoft 365',
+}
+
+/**
+ * What a link is called where only its place is said: the name of the site
+ * it points into, else its host, else the address as it is.
+ */
+export function siteName(url: string): string {
+  const icon = siteIcon(url)
+  if (icon) return SITE_TITLES[icon] ?? icon.split('_').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ')
+  try {
+    return new URL(url).host || url
+  } catch {
+    return url
+  }
 }
 
 /** The mark a link is drawn as where there is no room for its address: its icon, or a plain link. Null only when the field turned icons off. */

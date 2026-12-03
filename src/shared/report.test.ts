@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildContent, cellOf, changeOf, draftOf, leadOf, formatNumber, gap, headlineOf, parseLayout, printLayout, tableOf, toneOf, writerData, WRITER_DATA_MAX, type DataSet, type EditionBlock } from './report.ts'
+import { buildContent, cellOf, changeOf, draftOf, leadOf, formatNumber, gap, headlineOf, iconsOf, parseLayout, printLayout, tableOf, toneOf, writerData, WRITER_DATA_MAX, type DataSet, type EditionBlock } from './report.ts'
 import { axisLabels, coversOf, drawEdition, whenOf } from './report-draw.ts'
 
 const front = '---\nwriter: write_prose\ndata:\n  runs: { query: q1 }\n  flaky: { tool: flaky_tests, entity: repo:api, inputs: { days: 7 } }\n---\n'
@@ -487,5 +487,33 @@ describe('a column shown as money', () => {
   it('is said as money in a table, and a tool may say so of its column', () => {
     expect(cellOf(123456, { id: 'c', title: 'Cost', format: { kind: 'currency', currency: 'USD', minor: true } })).toBe('$1,234.56')
     expect(tableOf(JSON.stringify({ columns: [{ id: 'c', format: { kind: 'currency', currency: 'EUR' } }, { id: 'd', format: { kind: 'currency', currency: 'nope' } }], rows: [[5, 6]] })).columns).toEqual([{ id: 'c', title: 'c', format: { kind: 'currency', currency: 'EUR' } }, { id: 'd', title: 'd' }])
+  })
+})
+
+describe('a table of links', () => {
+  const runs: DataSet = {
+    columns: [{ id: 'template', title: 'Template' }, { id: 'item', title: 'Item', link: {} }, { id: 'log_url', title: 'Graft', link: { icon: 'dashboard' } }],
+    rows: [['test', 'https://vantage.example.org/w/team/work/PLAN-7', 'https://graft.example.org/api/requests/abc/log'], ['test', 'javascript:alert(1)', null]],
+    total: 2,
+    truncated: false,
+  }
+  const content = buildContent(parseLayout('---\ndata:\n  runs: { query: q }\n---\n```table\ndata: runs\n```').layout!, { runs }, new Map(), null, { title: 'T', number: 1, publishedAt: '2026-11-18T12:00:00Z' })
+  const table = content.blocks[0] as Extract<EditionBlock, { kind: 'table' }>
+
+  it('keeps each link by its place, with the icon it wears, and only in its link columns', () => {
+    expect(table.links?.[0]).toEqual([null, [{ url: 'https://vantage.example.org/w/team/work/PLAN-7', label: 'Vantage', icon: 'vantage' }], [{ url: 'https://graft.example.org/api/requests/abc/log', label: 'Graft', icon: 'dashboard' }]])
+    expect(table.links?.[1]?.[2]).toEqual([])
+    expect(iconsOf(content).sort()).toEqual(['dashboard', 'vantage'])
+  })
+
+  it('draws a link by its place and picture, never its address, and follows only a web address', () => {
+    const web = drawEdition({ ...content, icons: { vantage: { dark: 'data:image/svg+xml;base64,AAA' } } }, 'web')
+    expect(web).toContain('href="https://vantage.example.org/w/team/work/PLAN-7"')
+    expect(web).toMatch(/<img class="rp-link-icon" src="data:image\/svg\+xml;base64,AAA" alt="">Vantage<\/a>/)
+    expect(web).not.toContain('>https://vantage.example.org')
+    expect(web).not.toContain('href="javascript:')
+    const mail = drawEdition(content, 'email')
+    expect(mail).toContain('>Vantage</a>')
+    expect(mail).not.toContain('<img')
   })
 })

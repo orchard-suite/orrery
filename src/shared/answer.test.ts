@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { QueryColumn, QueryRow } from './api.ts'
-import { cellMeets, columnFormat, columnKind, kindIn, keptRows, metaIn, pathColumn, pathEnd, shape, spread, viewProblem, type ColumnKind, type Readable } from './answer.ts'
+import { cellMeets, columnFormat, columnKind, columnLink, kindIn, keptRows, metaIn, pathColumn, pathEnd, shape, spread, viewProblem, type ColumnKind, type Readable } from './answer.ts'
 
 const team: Readable = { id: 'team', fields: { name: { type: 'string' } }, relations: { department: { target: 'department', many: false } } }
 const department: Readable = { id: 'department', fields: { cost: { type: 'number' } }, relations: {} }
@@ -175,6 +175,22 @@ describe('a column shown as money', () => {
   it('reads the field at the end of a path', () => {
     expect(columnFormat({ from: { app: 'r:team@spend' } }, blueprints)).toEqual(usd)
     expect(columnFormat({ from: { app: 'r:team' } }, blueprints)).toBeUndefined()
+  })
+})
+
+describe('a column of links', () => {
+  const run: Readable = { id: 'run', fields: { item: { type: 'url' }, log: { type: 'url', icon: 'dashboard' }, note: { type: 'string' } }, relations: {} }
+  const job: Readable = { id: 'job', fields: { item: { type: 'url', icon: false } }, relations: {} }
+
+  it('is one where every blueprint that fills it gives it a url field, wearing the first one\'s icon', () => {
+    expect(columnLink({ from: { run: 'item' } }, [run, job])).toEqual({})
+    expect(columnLink({ from: { run: 'log' } }, [run, job])).toEqual({ icon: 'dashboard' })
+    expect(columnLink({ from: { job: 'item', run: 'item' } }, [run, job])).toEqual({ icon: false })
+  })
+
+  it('is not, where one fills it with anything else', () => {
+    expect(columnLink({ from: { run: 'note' } }, [run])).toBeUndefined()
+    expect(columnLink({ from: { run: 'item', job: 'missing' } }, [run, job])).toBeUndefined()
   })
 })
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { existsSync } from 'node:fs'
-import { AZURE_ICONS, BRAND_ICONS, linkIcon, linkLabel, linkMark, linksOf, siteIcon } from './icons.ts'
+import { AZURE_ICONS, BRAND_ICONS, linkIcon, linkLabel, linkMark, linksOf, siteIcon, siteName } from './icons.ts'
 
 describe('a link', () => {
   it("wears the logo of the console it points into, and not of a host an app is served from", () => {
@@ -63,5 +63,21 @@ describe('the vendored icons', () => {
     const missing = [...BRAND_ICONS, ...AZURE_ICONS].filter((name) => !existsSync(new URL(`../web/public/icons/${name}.svg`, import.meta.url)))
     expect(missing).toEqual([])
     expect(AZURE_ICONS).toEqual(expect.arrayContaining(['azure_app_services', 'azure_virtual_machine', 'azure_storage_accounts', 'azure_api_management_services', 'azure_front_door_and_cdn_profiles', 'azure_service_bus', 'azure_event_grid_topics']))
+  })
+})
+
+describe('a link said by its place', () => {
+  it('is called by the tool it points into, the suite\'s own among them', () => {
+    expect(siteName('https://vantage.example.org/w/team/work/PLAN-7')).toBe('Vantage')
+    expect(siteName('https://graft.example.org/api/requests/abc/log')).toBe('Graft')
+    expect(siteName('https://orrery.example.org/actions/runs/58fa')).toBe('Orrery')
+    expect(siteIcon('https://vantage.example.org/w/team')).toBe('vantage')
+  })
+
+  it('writes a name as its owner does, and else says the host', () => {
+    expect(siteName('https://github.com/acme/web')).toBe('GitHub')
+    expect(siteName('https://grafana.example.org/d/app')).toBe('Grafana')
+    expect(siteName('https://wiki.example.org/runbook')).toBe('wiki.example.org')
+    expect(siteName('not a link')).toBe('not a link')
   })
 })

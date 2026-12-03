@@ -18,7 +18,7 @@
 // edition's record, and writes the activity row the notice forwarder tells
 // the recipients from, each only while they may see the report.
 
-import { type ReportVerb, buildContent, capped, DATA_ROWS_MAX, amountOf, gap, headlineOf, parseLayout, tableOf, writerData, type Before, type DataSet, type EditionContent, type LayoutIssue, type Prose, type ReportLayout } from '../shared/report.ts'
+import { type ReportVerb, buildContent, capped, DATA_ROWS_MAX, amountOf, gap, headlineOf, iconsOf, parseLayout, tableOf, writerData, type Before, type DataSet, type EditionContent, type EditionIcon, type LayoutIssue, type Prose, type ReportLayout } from '../shared/report.ts'
 import { drawEdition } from '../shared/report-draw.ts'
 import { cadenceWords, type Cadence } from '../shared/cadence.ts'
 import { EDITION_BLUEPRINT, entityId, isFinished, parseEntityId, REPORT_BLUEPRINT, type ActionRun, type Entity, type EntityRef, type Identity } from '../shared/model.ts'
@@ -31,6 +31,7 @@ import { ensureHubBlueprints, HOME_OF, reportRelations } from './builtin.ts'
 import type { Db } from './db.ts'
 import type { Entities } from './entities.ts'
 import type { Events } from './events.ts'
+import type { IconImage } from './icons.ts'
 import type { Logger } from './log.ts'
 import type { Queries } from './queries.ts'
 import type { Reader } from './read.ts'
@@ -89,6 +90,8 @@ export interface ReportsDeps {
   /** Whether the person owns this entity, in any way the person setting's `owns` paths say. */
   owns: (identity: Identity, home: string) => Promise<boolean>
   publicUrl: string
+  /** The picture an icon name is drawn as in a theme, or null for one with no picture of its own. */
+  icon: (name: string, theme: 'dark' | 'light') => Promise<IconImage | null>
   log: Logger
 }
 
@@ -165,6 +168,18 @@ export class Reports {
   }
 
   /** A report as this person may see it, or a 404. */
+  /** The edition with the pictures its links wear kept in it, as data, so it draws the same wherever it is read. A name with no picture draws its link bare. */
+  private async withIcons(content: EditionContent): Promise<EditionContent> {
+    const icons: Record<string, EditionIcon> = {}
+    const uri = (image: IconImage) => `data:${image.type};base64,${Buffer.from(image.data).toString('base64')}`
+    for (const name of iconsOf(content)) {
+      const [dark, light] = await Promise.all([this.deps.icon(name, 'dark'), this.deps.icon(name, 'light')])
+      if (!dark) continue
+      icons[name] = { dark: uri(dark), ...(light && light.sha256 !== dark.sha256 ? { light: uri(light) } : {}) }
+    }
+    return Object.keys(icons).length ? { ...content, icons } : content
+  }
+
   private async seen(key: string, who: Identity, view?: View): Promise<Entity> {
     const e = await this.deps.reader.get({ blueprint: REPORT_BLUEPRINT, key })
     const shown = e && e.state !== 'deleted' ? (view ?? (await this.deps.viewOf(who))).entity(e) : null
@@ -434,7 +449,7 @@ export class Reports {
       await pen.line('text' in got ? `narrative on line ${b.line}: ${got.text.length.toLocaleString('en-US')} characters` : `narrative on line ${b.line}: ${got.gap}`)
     }
     await pen.step('Draw')
-    const content = buildContent(layout, data, prose, before, head)
+    const content = await this.withIcons(buildContent(layout, data, prose, before, head))
     const outputs: Record<string, OutputValue> = Object.fromEntries(Object.entries(headline).flatMap(([name, value]) => (value === null ? [] : [[name, value]])))
     const summary = summaryOf(content)
     if (preview) {
@@ -715,6 +730,11 @@ export function dataOfAnswer(answer: QueryAnswer, view: QueryView | undefined): 
     const format = answer.columns.find((c) => c.id === id)?.format
     return format && (how === undefined || KEEPS_FORMAT.has(how)) ? { format } : {}
   }
+  // A column of links stays links in its own rows and where rows are grouped by it; a total of it is a count.
+  const linkOf = (id: string) => {
+    const link = answer.columns.find((c) => c.id === id)?.link
+    return link ? { link } : {}
+  }
   // In the answer's own column order: the order a view's totals were kept in is the database's, not the author's.
   const placeOf = (id: string) => answer.columns.findIndex((c) => c.id === id)
   const added = Object.entries(view?.totals ?? {}).filter(([id]) => placeOf(id) >= 0).sort(([a], [b]) => placeOf(a) - placeOf(b))
@@ -722,7 +742,7 @@ export function dataOfAnswer(answer: QueryAnswer, view: QueryView | undefined): 
   const totals = added.map(([id, how]) => ({ name: id, title: totalTitle(id, how), value: numberOrNull(answer.totals?.[id]), ...formatOf(id, how) }))
   const shape = totals.length ? { totals } : {}
   if (!answer.groups) {
-    const set = capped(answer.columns.map((c) => ({ id: c.id, title: c.title, ...formatOf(c.id) })), answer.rows.map((r) => r.values), answer.kept)
+    const set = capped(answer.columns.map((c) => ({ id: c.id, title: c.title, ...formatOf(c.id), ...linkOf(c.id) })), answer.rows.map((r) => r.values), answer.kept)
     return totals.length ? { ...set, shape } : set
   }
   const by: string[] = []
@@ -736,7 +756,7 @@ export function dataOfAnswer(answer: QueryAnswer, view: QueryView | undefined): 
     }
   }
   walk(answer.groups, [], 0)
-  const columns = [...by.map((id) => ({ id, title: titleOf(id), ...formatOf(id) })), { id: 'rows', title: 'Rows' }, ...added.map(([id, how]) => ({ id: `${id}_${how}`, title: totalTitle(id, how), ...formatOf(id, how) }))]
+  const columns = [...by.map((id) => ({ id, title: titleOf(id), ...formatOf(id), ...linkOf(id) })), { id: 'rows', title: 'Rows' }, ...added.map(([id, how]) => ({ id: `${id}_${how}`, title: totalTitle(id, how), ...formatOf(id, how) }))]
   // The chart draws the column the query's own chart draws, when it adds one up; else the first it adds up, else how many rows.
   const picked = added.find(([id]) => id === view?.chart?.column) ?? added[0]
   const y = picked ? `${picked[0]}_${picked[1]}` : 'rows'

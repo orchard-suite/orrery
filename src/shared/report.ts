@@ -15,6 +15,7 @@
 
 import { LineCounter, parseDocument, isMap, isScalar, isSeq, stringify, type YAMLMap } from 'yaml'
 import { formatCurrency } from './currency.ts'
+import { linkIcon, linksOf, siteName } from './icons.ts'
 import type { FieldFormat } from './model.ts'
 
 /** An id of a data set, a stat, or a column a layout names. */
@@ -653,6 +654,8 @@ export interface DataColumn {
   decimals?: number
   /** How its numbers are shown, such as money: a saved query's column brings its field's. It wins over `unit` and `decimals`. */
   format?: FieldFormat
+  /** Its cells are links: a saved query's column of a url field brings this, with the field's own `icon`. */
+  link?: { icon?: string | false }
 }
 
 /** The rows of one data set as one run read them: what an edition keeps of it. */
@@ -808,6 +811,22 @@ export function cellText(v: unknown): string {
   return String(v)
 }
 
+/** A link column's cell as its links, each said by its place; null for a column of anything else. */
+function linksIn(v: unknown, column: DataColumn): EditionLink[] | null {
+  if (!column.link) return null
+  return linksOf(v).map((url) => {
+    const icon = linkIcon(column.link, url)
+    return { url, label: siteName(url), ...(icon ? { icon } : {}) }
+  })
+}
+
+/** Every icon an edition's links wear. */
+export function iconsOf(content: Pick<EditionContent, 'blocks'>): string[] {
+  const names = new Set<string>()
+  for (const b of content.blocks) if (b.kind === 'table') for (const row of b.links ?? []) for (const cell of row) for (const l of cell ?? []) if (l.icon) names.add(l.icon)
+  return [...names]
+}
+
 /** One stat's number over a data set, or null with why. */
 export function statOf(item: StatItem, set: DataSet): { value: number | null; gap?: string } {
   if (set.error) return { value: null, gap: set.error }
@@ -887,11 +906,24 @@ export type EditionBlock =
   | { kind: 'chart'; type: ChartType; title?: string; x: string; series: { name: string; points: ChartPoint[] }[]; format?: FieldFormat; gap?: string }
   /** `format` is how every amount is said, where every list of links reads a column of one format; `below` counts the rows left out for flowing less than nothing. */
   | { kind: 'flow'; title?: string; nodes: FlowNode[]; links: FlowEdge[]; format?: FieldFormat; below?: number; gap?: string }
-  /** `tones` lies over `rows`, cell for cell, when the layout judged a column. */
-  | { kind: 'table'; title?: string; columns: string[]; rows: string[][]; tones?: (Tone | null)[][]; total: number; gap?: string }
+  /** `tones` lies over `rows`, cell for cell, when the layout judged a column; `links` does, where a column's cells are links. */
+  | { kind: 'table'; title?: string; columns: string[]; rows: string[][]; tones?: (Tone | null)[][]; links?: (EditionLink[] | null)[][]; total: number; gap?: string }
   | { kind: 'scorecard'; title?: string; label: string; columns: string[]; trend?: string; rows: ScoreRow[]; total: number; gap?: string }
   /** `lead` marks the one paragraph that stands before the rest of its prose, which a later block draws. */
   | { kind: 'narrative'; title?: string; text: string | null; gap?: string; lead?: boolean }
+
+/** A link a cell holds, said by the place it points into, never its address; `icon` names the picture it wears, kept in the edition's `icons`. */
+export interface EditionLink {
+  url: string
+  label: string
+  icon?: string
+}
+
+/** A picture an edition draws, as a data URI: `light` where the light theme draws it in another ink. */
+export interface EditionIcon {
+  dark: string
+  light?: string
+}
 
 export interface EditionContent {
   title: string
@@ -904,6 +936,8 @@ export interface EditionContent {
   /** How many days it covers, its publish day the last. */
   covers?: number
   blocks: EditionBlock[]
+  /** The pictures its links wear, by icon name, so drawing reads nothing again. */
+  icons?: Record<string, EditionIcon>
 }
 
 /** What the edition before this one kept, for a change since then. */
@@ -976,7 +1010,8 @@ export function buildContent(layout: ReportLayout, data: Record<string, DataSet>
         const marks = marksOf(b.health, set, idx)
         if ('gap' in marks) return { kind: 'table', columns: [], rows: [], total: set.total, gap: marks.gap, ...title }
         const rows = set.rows.slice(0, b.limit)
-        return { kind: 'table', columns: idx.map((i) => set.columns[i]!.title), rows: rows.map((r) => idx.map((i) => cellOf(r[i], set.columns[i]))), ...(b.health ? { tones: rows.map((r) => idx.map((i, k) => (marks.by[k] ? toneOf(numberOf(r[i]), marks.by[k]) : null))) } : {}), total: set.total, ...title }
+        const linked = idx.some((i) => set.columns[i]!.link)
+        return { kind: 'table', columns: idx.map((i) => set.columns[i]!.title), rows: rows.map((r) => idx.map((i) => cellOf(r[i], set.columns[i]))), ...(b.health ? { tones: rows.map((r) => idx.map((i, k) => (marks.by[k] ? toneOf(numberOf(r[i]), marks.by[k]) : null))) } : {}), ...(linked ? { links: rows.map((r) => idx.map((i) => linksIn(r[i], set.columns[i]!))) } : {}), total: set.total, ...title }
       }
       case 'scorecard': {
         const set = data[b.data] ?? gap('not read')

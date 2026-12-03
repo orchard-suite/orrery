@@ -11,7 +11,7 @@
 
 import { randomBytes } from 'node:crypto'
 import { RUN_COLUMNS, RUNS_SOURCE, type GridClause, type QueryAnswer, type QueryAnswerGroup, type QueryAudiencesResponse, type QueryColumn, type QueryColumnSpec, type QueryResult, type QueryRow, type QuerySpec, type QueryView, type SaveQueryRequest, type SavedQuery } from '../shared/api.ts'
-import { columnFormat, columnKind, keptRows, labelOf, META_COLUMNS, metaIn, pathColumn, shape, viewProblem, type AnswerGroup } from '../shared/answer.ts'
+import { columnFormat, columnKind, columnLink, keptRows, labelOf, META_COLUMNS, metaIn, pathColumn, shape, viewProblem, type AnswerGroup } from '../shared/answer.ts'
 import { sheetMoney } from '../shared/currency.ts'
 import { matches, parsePath } from '../shared/filter.ts'
 import { datasetOf, entityId, parseEntityId, type ActionRun, type Blueprint, type Entity, type EntityRef, type EntityState, type Filter, type Identity } from '../shared/model.ts'
@@ -260,7 +260,8 @@ export class Queries {
     // A column shown as money says so, so its stored minor units are read as the amounts they are.
     const columns = result.columns.map((c) => {
       const format = columnFormat(c, bps)
-      return format ? { ...c, format } : c
+      const link = columnLink(c, bps)
+      return { ...c, ...(format ? { format } : {}), ...(link ? { link } : {}) }
     })
     return { counts: result.counts, columns, kept: shaped.rows.length, rows: shaped.rows.slice(0, limit), shown: Math.min(limit, shaped.rows.length), truncated: result.truncated, ...(shaped.groups ? { groups: shaped.groups.map(groupSummary) } : {}), ...(Object.keys(shaped.totals).length ? { totals: shaped.totals } : {}) }
   }
