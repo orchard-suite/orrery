@@ -591,9 +591,10 @@ export class Past {
    */
   async at<T>(at: Date, fn: (moment: PastMoment) => Promise<T>, opts: PastOptions = {}): Promise<T> {
     const { signal } = opts
-    const described = await this.describe(at, opts.carry ?? true)
+    // The turn is taken as the call is made, so the line keeps the order of the calls.
     await this.turn(signal)
     try {
+      const described = await this.describe(at, opts.carry ?? true)
       return await timed('history.past', () => this.deps.db.tx(async (client) => {
         const building = new Building(this.deps, client, at, described.carried, signal)
         // A caller that goes stops the statement under way; the steps after it stop on their own.

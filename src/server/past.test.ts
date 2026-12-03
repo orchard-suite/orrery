@@ -1,7 +1,7 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { BackfillResponse, QueryAnswer, QueryResult, QuerySpec } from '../shared/api.ts'
 import { loadConfig } from './config.ts'
 import { loadFixtureCatalog } from './fixtures/load.ts'
@@ -145,8 +145,17 @@ describe('the catalog as of a moment', () => {
 
   it('waits its turn, refuses past the line, and stops when its caller goes', async () => {
     const past = new Past({ db: hub.db, blueprints: hub.blueprints, sources: hub.sources, icons: hub.icons, history: hub.values, model: hub.reader, most: 1000, atOnce: 1, waiting: 1, log: createLogger('past') })
+    // The line is the order of the calls, however long the database takes to answer what comes before a turn.
+    const wholeFrom = hub.values.wholeFrom.bind(hub.values)
+    let asked = 0
+    const slow = vi.spyOn(hub.values, 'wholeFrom').mockImplementation(async (now) => {
+      if (asked++ === 0) await new Promise((r) => setTimeout(r, 200))
+      return wholeFrom(now)
+    })
+    onTestFinished(() => slow.mockRestore())
     let release = () => {}
     const held = new Promise<void>((r) => (release = r))
+    onTestFinished(() => release())
     const first = past.at(t2, () => held)
     await tick()
     const order: string[] = []
@@ -163,6 +172,7 @@ describe('the catalog as of a moment', () => {
     // A caller that goes while it waits leaves the line, and the next takes its turn.
     let free = () => {}
     const busy = past.at(t2, () => new Promise<void>((r) => (free = r)))
+    onTestFinished(() => free())
     await tick()
     const leaving = new AbortController()
     const waiting = past.at(t2, async () => 'never', { signal: leaving.signal })
