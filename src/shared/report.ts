@@ -121,6 +121,13 @@ export interface ReportLayout {
    * by name, the one that last closed unless it names another (ORY-5012).
    */
   covers?: number | PeriodKind
+  /**
+   * False: a past period reads only what the hub's history kept. Unset, a
+   * period before the history is whole reads each entity's earliest known
+   * state carried back to it, and the edition marks what rests on it as an
+   * estimate (ORY-3005).
+   */
+  carry?: false
   data: Record<string, DataSetDef>
   blocks: LayoutBlock[]
 }
@@ -235,6 +242,7 @@ export type DraftBlock = LayoutBlock extends infer B ? (B extends unknown ? Omit
 export interface LayoutDraft {
   writer?: string
   covers?: number | PeriodKind
+  carry?: false
   data: Record<string, DataSetDef>
   blocks: DraftBlock[]
 }
@@ -247,7 +255,7 @@ export interface LayoutDraft {
 export function printLayout(draft: LayoutDraft): string {
   const yaml = (v: unknown) => stringify(v, { lineWidth: 0 }).trimEnd()
   const out: string[] = []
-  const front = { ...(draft.writer ? { writer: draft.writer } : {}), ...(draft.covers ? { covers: draft.covers } : {}), ...(Object.keys(draft.data).length ? { data: draft.data } : {}) }
+  const front = { ...(draft.writer ? { writer: draft.writer } : {}), ...(draft.covers ? { covers: draft.covers } : {}), ...(draft.carry === false ? { carry: false } : {}), ...(Object.keys(draft.data).length ? { data: draft.data } : {}) }
   if (Object.keys(front).length) out.push(`---\n${yaml(front)}\n---`)
   const titled = (b: { title?: string }) => (b.title ? { title: b.title } : {})
   for (const b of draft.blocks) {
@@ -266,7 +274,7 @@ export function printLayout(draft: LayoutDraft): string {
 
 /** A layout read from text, as a form holds it. */
 export function draftOf(layout: ReportLayout): LayoutDraft {
-  return { ...(layout.writer ? { writer: layout.writer } : {}), ...(layout.covers ? { covers: layout.covers } : {}), data: layout.data, blocks: layout.blocks.map(({ line: _line, ...b }) => b as DraftBlock) }
+  return { ...(layout.writer ? { writer: layout.writer } : {}), ...(layout.covers ? { covers: layout.covers } : {}), ...(layout.carry === false ? { carry: false } : {}), data: layout.data, blocks: layout.blocks.map(({ line: _line, ...b }) => b as DraftBlock) }
 }
 
 /** Whether a name reads back as itself, written bare as a value in a one-line map. */
@@ -328,7 +336,11 @@ function readFront(body: string[], first: number, layout: ReportLayout, say: Say
   const read = yamlMap(body, first, 'front matter', say)
   if (!read) return
   const { map, lineOf, named } = read
-  onlyKeys(map, ['writer', 'covers', 'data'], 'front matter', lineOf, say)
+  onlyKeys(map, ['writer', 'covers', 'carry', 'data'], 'front matter', lineOf, say)
+  if (map.carry !== undefined) {
+    if (map.carry === false) layout.carry = false
+    else if (map.carry !== true) say(lineOf('carry'), 'carry is true or false: false reads a past period only from what the history kept, never an estimate carried back')
+  }
   if (map.covers !== undefined) {
     if (typeof map.covers === 'string' && (PERIOD_KINDS as readonly string[]).includes(map.covers)) layout.covers = map.covers as PeriodKind
     else if (typeof map.covers !== 'number' || !Number.isInteger(map.covers) || map.covers < 1 || map.covers > COVERS_MAX) say(lineOf('covers'), `covers is what each edition covers: ${PERIOD_KINDS.join(', ')}, or a whole number of days from 1 to ${COVERS_MAX.toLocaleString('en-US')}`)
@@ -677,7 +689,7 @@ export interface DataSet {
   error?: string
   /** What its source already worked out of it: a saved query's totals and chart. */
   shape?: DataShape
-  /** Read from the past where the history was not whole (ORY-3004): the columns it could not fill, the rows (by index) with a value it could not tell, and why. */
+  /** Read from the past where the history was not whole (ORY-3004, ORY-3005): the columns it could not fill or filled by carrying the earliest known state back, the rows (by index) that hold such a value, and why. */
   estimated?: { columns: string[]; rows: number[]; why: string }
 }
 

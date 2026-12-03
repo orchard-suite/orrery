@@ -344,21 +344,46 @@ export class ValueHistory {
    * through the hub's memory, so a read costs the same heap whatever the
    * history holds. The real tables are named in full, so it reads them beside
    * temporary tables of the same names. Answers how many entities it wrote.
+   *
+   * With `carry`, a moment before the history is whole reads each entity's
+   * earliest known state back (ORY-3005): a field with no point at or before
+   * the moment, in any layer, takes its earliest point after it, and so does
+   * the state of an entity no source backfilled. A backfill is a known
+   * beginning: an entity a source backfilled did not exist before its
+   * earliest backfilled point, and nothing is carried past it. Every part
+   * carried is named in `pg_temp.carried` (`state`, a field, or `r:` and a
+   * relation, by `carryLinks`), which `past.ts` reads to mark what rests on it.
    */
-  async build(client: Runner, blueprints: readonly string[], moment: Date): Promise<number> {
+  async build(client: Runner, blueprints: readonly string[], moment: Date, carry = false): Promise<number> {
+    await client.query(`CREATE TEMPORARY TABLE carried (blueprint TEXT NOT NULL, key TEXT NOT NULL, part TEXT NOT NULL, PRIMARY KEY (blueprint, key, part)) ON COMMIT DROP`)
+    await client.query(
+      `CREATE TEMPORARY TABLE past_points ON COMMIT DROP AS
+       WITH known AS (
+         SELECT DISTINCT ON (blueprint, key, field, layer) blueprint, key, field, layer, at, entry, backfill, false AS carried
+         FROM public.value_history WHERE blueprint = ANY($1::text[]) AND at <= $2
+         ORDER BY blueprint, key, field, layer, at DESC
+       ), began AS (
+         SELECT DISTINCT blueprint, key FROM public.value_history WHERE $3 AND blueprint = ANY($1::text[]) AND backfill
+       ), earliest AS (
+         SELECT DISTINCT ON (v.blueprint, v.key, v.field, v.layer) v.blueprint, v.key, v.field, v.layer, v.at, v.entry, v.backfill, true AS carried
+         FROM public.value_history v
+         WHERE $3 AND v.blueprint = ANY($1::text[]) AND v.at > $2
+           AND NOT EXISTS (SELECT 1 FROM known k WHERE k.blueprint = v.blueprint AND k.key = v.key AND k.field = v.field AND (k.layer = 'state') = (v.layer = 'state'))
+           AND (v.layer <> 'state' OR NOT EXISTS (SELECT 1 FROM began b WHERE b.blueprint = v.blueprint AND b.key = v.key))
+         ORDER BY v.blueprint, v.key, v.field, v.layer, v.at
+       )
+       SELECT * FROM known UNION ALL SELECT * FROM earliest`,
+      [blueprints, moment, carry],
+    )
     const entry = (layer: string) =>
       `COALESCE(jsonb_object_agg(p.field, p.entry || jsonb_build_object('at', to_char(p.at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
          || CASE WHEN p.backfill THEN '{"backfilled": true}'::jsonb ELSE '{}'::jsonb END) FILTER (WHERE p.layer = '${layer}' AND jsonb_typeof(p.entry) = 'object'), '{}'::jsonb) AS ${layer}`
     const res = await client.query(
-      `WITH points AS (
-         SELECT DISTINCT ON (blueprint, key, field, layer) blueprint, key, field, layer, at, entry, backfill
-         FROM public.value_history WHERE blueprint = ANY($1::text[]) AND at <= $2
-         ORDER BY blueprint, key, field, layer, at DESC
-       ), held AS (
-         SELECT p.blueprint, p.key, max(p.at) AS latest,
+      `WITH held AS (
+         SELECT p.blueprint, p.key, max(p.at) FILTER (WHERE NOT p.carried) AS latest,
            (array_agg(p.entry #>> '{}') FILTER (WHERE p.layer = 'state'))[1] AS state,
            ${LAYERS.map(entry).join(', ')}
-         FROM points p GROUP BY p.blueprint, p.key
+         FROM pg_temp.past_points p GROUP BY p.blueprint, p.key
        ), firsts AS (
          SELECT blueprint, key, min(at) AS first FROM public.value_history
          WHERE blueprint = ANY($1::text[]) AND layer = 'state' AND at <= $2 GROUP BY blueprint, key
@@ -373,14 +398,82 @@ export class ValueHistory {
            WHEN h.ui ? $3 THEN h.ui -> $3 ->> 'value'
          END, h.key),
          h.state, COALESCE(n.owner, 'history'), n.scope, COALESCE(n.hidden, false), h.ui, h.pushed, h.override, h.git,
-         COALESCE(f.first, h.latest), h.latest, h.latest,
-         CASE WHEN h.state = 'missing' THEN h.latest END, 0, NULL, CASE WHEN h.state = 'deleted' THEN h.latest END, NULL
+         COALESCE(f.first, h.latest, $2), COALESCE(h.latest, $2), COALESCE(h.latest, $2),
+         CASE WHEN h.state = 'missing' THEN COALESCE(h.latest, $2) END, 0, NULL, CASE WHEN h.state = 'deleted' THEN COALESCE(h.latest, $2) END, NULL
        FROM held h
        LEFT JOIN firsts f ON f.blueprint = h.blueprint AND f.key = h.key
        LEFT JOIN public.entities n ON n.blueprint = h.blueprint AND n.key = h.key
        WHERE h.state = ANY($4::text[])`,
       [blueprints, moment, TITLE_FIELD, STATES],
     )
+    if (carry) {
+      await client.query(
+        `INSERT INTO pg_temp.carried (blueprint, key, part)
+         SELECT DISTINCT p.blueprint, p.key, CASE WHEN p.layer = 'state' THEN 'state' ELSE p.field END
+         FROM pg_temp.past_points p JOIN pg_temp.entities e ON e.blueprint = p.blueprint AND e.key = p.key
+         WHERE p.carried
+         ON CONFLICT DO NOTHING`,
+      )
+    }
     return res.rowCount ?? 0
+  }
+
+  /**
+   * Fills `pg_temp.relations` with the links that stood at a moment, for the
+   * entities `build` wrote: each link's newest point at or before it. With
+   * `carry`, a relation of an entity with no point at all at or before the
+   * moment takes its earliest known set (ORY-3005): the set its earliest
+   * backfilled set names, where a source backfilled one; else the links the
+   * hub saw before the first of them went (every link it saw, if none went),
+   * a set that stood. Each relation carried is named in `pg_temp.carried`.
+   */
+  async buildLinks(client: Runner, blueprints: readonly string[], moment: Date, carry = false): Promise<void> {
+    await client.query(
+      `INSERT INTO pg_temp.relations (blueprint, key, relation, layer, source, target_blueprint, target_key, at)
+       SELECT blueprint, key, relation, layer, source, target_blueprint, target_key, at FROM (
+         SELECT DISTINCT ON (blueprint, key, relation, layer, source, target_blueprint, target_key) *
+         FROM public.relation_history WHERE blueprint = ANY($1::text[]) AND at <= $2
+         ORDER BY blueprint, key, relation, layer, source, target_blueprint, target_key, at DESC
+       ) h WHERE present
+       ON CONFLICT DO NOTHING`,
+      [blueprints, moment],
+    )
+    if (!carry) return
+    await client.query(
+      `CREATE TEMPORARY TABLE past_links ON COMMIT DROP AS
+       WITH later AS (
+         SELECT r.* FROM public.relation_history r
+         JOIN pg_temp.entities e ON e.blueprint = r.blueprint AND e.key = r.key
+         WHERE r.blueprint = ANY($1::text[]) AND r.at > $2
+           AND NOT EXISTS (SELECT 1 FROM public.relation_history k WHERE k.blueprint = r.blueprint AND k.key = r.key AND k.relation = r.relation AND k.at <= $2)
+       ), marked AS (
+         SELECT blueprint, key, relation, min(at) AS at FROM later WHERE backfill AND target_key = '' GROUP BY blueprint, key, relation
+       ), went AS (
+         SELECT blueprint, key, relation, min(at) AS at FROM later WHERE NOT present AND target_key <> '' GROUP BY blueprint, key, relation
+       ), firsts AS (
+         SELECT DISTINCT ON (blueprint, key, relation, layer, source, target_blueprint, target_key) *
+         FROM later WHERE target_key <> ''
+         ORDER BY blueprint, key, relation, layer, source, target_blueprint, target_key, at
+       )
+       SELECT l.blueprint, l.key, l.relation, l.layer, l.source, l.target_blueprint, l.target_key, l.at
+       FROM later l JOIN marked m ON m.blueprint = l.blueprint AND m.key = l.key AND m.relation = l.relation
+       WHERE l.at = m.at AND l.present AND l.target_key <> ''
+       UNION ALL
+       SELECT f.blueprint, f.key, f.relation, f.layer, f.source, f.target_blueprint, f.target_key, f.at
+       FROM firsts f LEFT JOIN went w ON w.blueprint = f.blueprint AND w.key = f.key AND w.relation = f.relation
+       WHERE f.present AND (w.at IS NULL OR f.at < w.at)
+         AND NOT EXISTS (SELECT 1 FROM marked m WHERE m.blueprint = f.blueprint AND m.key = f.key AND m.relation = f.relation)`,
+      [blueprints, moment],
+    )
+    await client.query(
+      `INSERT INTO pg_temp.relations (blueprint, key, relation, layer, source, target_blueprint, target_key, at)
+       SELECT blueprint, key, relation, layer, source, target_blueprint, target_key, at FROM pg_temp.past_links
+       ON CONFLICT DO NOTHING`,
+    )
+    await client.query(
+      `INSERT INTO pg_temp.carried (blueprint, key, part)
+       SELECT DISTINCT blueprint, key, 'r:' || relation FROM pg_temp.past_links
+       ON CONFLICT DO NOTHING`,
+    )
   }
 }

@@ -216,6 +216,8 @@ export function QueryGrid({ result, shaped, view, kinds, formats, hues, sourceTi
                       </span>
                       {line.row.values.map((value, i) => {
                         const on = keyed && cursor?.line === v.index && cursor.col === i
+                        // A value carried back from the earliest the hub knew is an estimate, and says so (ORY-3005).
+                        const guessed = line.row.estimated?.includes(columns[i]!.id) ? <span className="mr-1 text-ink-400" title="Estimated: the earliest value the hub knew, carried back to this moment">≈<span className="sr-only"> estimated:</span></span> : null
                         return (
                           <div
                             key={i}
@@ -229,6 +231,7 @@ export function QueryGrid({ result, shaped, view, kinds, formats, hues, sourceTi
                             className={`px-2.5 py-1.5 break-words text-ink-200 ${i === titleAt ? `${pin} bg-ink-950 group-hover:bg-ink-850` : 'cursor-pointer group-hover:bg-ink-850/60'} ${cellClass(i)} ${on ? 'outline-2 -outline-offset-2 outline-orbit' : ''}`}
                             style={{ width: widths[i], flex: 'none', ...(i === titleAt ? { left: pinLeft } : {}) }}
                           >
+                            {guessed}
                             {i === titleAt && datasetOf(line.row.blueprint) !== null ? (
                               <span className="text-ink-50">{cellText(value) || line.row.key}</span>
                             ) : i === titleAt ? (
@@ -320,7 +323,7 @@ function Header({ column, width, right, pinned, left, sort, grouped, sources, hu
       <button type="button" aria-haspopup="menu" onClick={(e) => onOpen(e.currentTarget)} className={`flex w-full flex-col px-2.5 pt-2 pb-1.5 text-left hover:bg-ink-850 ${right ? 'items-end text-right' : ''}`}>
         <span className={`flex items-center gap-1 text-[12px] font-medium break-words ${sort || grouped ? 'text-ink-50' : 'text-ink-300'}`}>
           {column.title}
-          {column.estimated && <span className="text-[11px] font-normal text-ink-400" title="Some values are from before the hub kept history: an empty one is unknown, not empty">≈ estimated</span>}
+          {column.estimated && <span className="text-[11px] font-normal text-ink-400" title="Some values are from before the hub kept history: a value marked ≈ is the earliest the hub knew, carried back, and an empty one may be unknown">≈ estimated</span>}
           {sort === 'ascending' && <ArrowUp aria-label="low to high" className="size-3 shrink-0" />}
           {sort === 'descending' && <ArrowDown aria-label="high to low" className="size-3 shrink-0" />}
           {grouped && <span className="text-[11px] font-normal text-ink-400">grouped</span>}

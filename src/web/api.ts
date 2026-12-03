@@ -1322,9 +1322,11 @@ export const useSavedQuery = (id: string | null) => useQuery({ queryKey: ['query
  * query keeps its answer. Its view shapes the answer in the page and asks
  * nothing of the hub. It is read again only when asked to.
  */
-/** What a query answers, read as of `asOf` when it names a moment (ORY-3004). */
-export function useQueryAnswer(read: string | null, asOf: string | null = null) {
-  return useQuery({ queryKey: ['query-answer', viewingAs(), read, asOf] as const, queryFn: () => call<QueryResult>(`/v1/query${asOf ? `?asOf=${enc(asOf)}` : ''}`, { method: 'POST', body: read! }), enabled: read !== null, staleTime: Infinity, gcTime: 30 * 60_000, refetchOnWindowFocus: false, retry: false })
+/** The words that ask for a moment: `asOf`, and `carry=false` where the earliest known state is not to be carried back (ORY-3004, ORY-3005). */
+const momentOf = (asOf: string | null, carry: boolean) => (asOf ? `?asOf=${enc(asOf)}${carry ? '' : '&carry=false'}` : '')
+/** What a query answers, read as of `asOf` when it names a moment (ORY-3004), carrying each entity's earliest known state back unless `carry` is false (ORY-3005). */
+export function useQueryAnswer(read: string | null, asOf: string | null = null, carry = true) {
+  return useQuery({ queryKey: ['query-answer', viewingAs(), read, asOf, carry] as const, queryFn: () => call<QueryResult>(`/v1/query${momentOf(asOf, carry)}`, { method: 'POST', body: read! }), enabled: read !== null, staleTime: Infinity, gcTime: 30 * 60_000, refetchOnWindowFocus: false, retry: false })
 }
 /** Saves a query as new, or changes the one named. */
 export function useSaveQuery() {
@@ -1342,9 +1344,9 @@ export function useDeleteQuery() {
   return useMutation({ mutationFn: (id: string) => call<null>(`/v1/queries/${enc(id)}`, { method: 'DELETE' }).catch((e: unknown) => (e instanceof SyntaxError ? null : Promise.reject(e))), onSuccess: () => void client.invalidateQueries({ queryKey: ['queries'] }) })
 }
 /** Asks for a query as a workbook and saves it where the browser saves downloads. */
-export async function exportQuery(spec: QuerySpec, title: string, asOf: string | null = null): Promise<void> {
+export async function exportQuery(spec: QuerySpec, title: string, asOf: string | null = null, carry = true): Promise<void> {
   const as = viewingAs()
-  const response = await fetch(`/v1/query/export${asOf ? `?asOf=${enc(asOf)}` : ''}`, { method: 'POST', headers: { 'content-type': 'application/json', [SESSION_HEADER]: session, ...(as ? { [VIEW_AS_HEADER]: as } : {}) }, body: JSON.stringify({ spec, title }) })
+  const response = await fetch(`/v1/query/export${momentOf(asOf, carry)}`, { method: 'POST', headers: { 'content-type': 'application/json', [SESSION_HEADER]: session, ...(as ? { [VIEW_AS_HEADER]: as } : {}) }, body: JSON.stringify({ spec, title }) })
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as { error?: string } | null
     throw new CallError(body?.error ?? `${response.status} ${response.statusText}`, response.status)

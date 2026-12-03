@@ -706,9 +706,12 @@ the clock of the schedule that fired the publish, else of its owner.
   revision and shows the newest. A backfill reruns cleanly this way.
 - **Before.** An edition's change since the one before reads the newest
   revision of the previous period.
-- **Estimates.** Where a period is older than the history the hub keeps, a
-  value it never kept is unknown, not empty. The block says it is an
-  estimate, and a table marks each such row with ≈.
+- **Estimates.** Where a period is older than the history the hub keeps,
+  each thing is read as the hub first knew it, carried back to the period
+  (below, under History). The block says it is an estimate, and a table
+  marks each row that rests on one with ≈. A layout that says `carry: false`
+  in its front matter reads only what the history kept: then a value it
+  never kept is unknown, not empty, and marked the same way.
 - **Schedules.** A monthly report is scheduled on a fixed day after its
   sources settle: the publish action with a cadence of
   `{ every: month, day: 3, at: "07:00", tz: <zone> }`, its period left
@@ -745,7 +748,22 @@ a check's result and a scorecard level are not kept, so they read as no
 signal. Who may see what is judged by the rules as they stand now. The
 answer says `asOf: {at, wholeFrom, partial}`. Before `wholeFrom`, an empty
 value may be one the hub never kept: its row lists it in `noHistory`, and
-its column is marked `estimated`. The past is built in the database for the
+its column is marked `estimated`.
+
+**Carrying back.** Before `wholeFrom`, the hub reads each entity as it first
+knew it, carried back to the moment (ORY-3005), so a month before the hub
+was installed is an estimate, not an empty catalog. An entity exists then
+with each field's earliest value and each relation's earliest whole set of
+links: the links it saw before the first of them went. A source's backfill
+is a known beginning: an entity it backfilled did not exist before its
+earliest backfilled moment, and a backfilled value wins over a carried one.
+So a source that writes one entity a period (a month's cost) backfills each
+at its own period, and it stays out of the months before. Each row names
+the columns that rest on what was carried in `estimated`, those columns are
+marked `estimated`, and the answer says `carried: true`. `carry=false` on
+the query routes, `carry: false` on `run_query`, `--no-carry` on `orrery
+query`, and **Estimate before history** on the Query page read only what the
+history kept. The past is built in the database for the
 kinds the query reads (its sources, the kinds its relation columns and
 conditions step through, and what their derived fields read), never for
 every kind a relation could reach. A read whose past holds more than

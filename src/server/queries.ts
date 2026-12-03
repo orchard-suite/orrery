@@ -14,7 +14,7 @@ import { RUN_COLUMNS, RUNS_SOURCE, type GridClause, type QueryAnswer, type Query
 import { columnFormat, columnKind, columnLink, keptRows, labelOf, META_COLUMNS, metaIn, pathColumn, shape, viewProblem, type AnswerGroup } from '../shared/answer.ts'
 import { sheetMoney } from '../shared/currency.ts'
 import { matches, parsePath } from '../shared/filter.ts'
-import { datasetOf, entityId, parseEntityId, type ActionRun, type Blueprint, type Entity, type EntityRef, type EntityState, type Filter, type Identity } from '../shared/model.ts'
+import { datasetOf, entityId, isDerived, parseEntityId, type ActionRun, type Blueprint, type Entity, type EntityRef, type EntityState, type Filter, type Identity } from '../shared/model.ts'
 import { audienceGrants } from '../shared/policy.ts'
 import { PERIOD_COLUMNS, periodColumnValue, withPeriod, type Period } from '../shared/period.ts'
 import type { Actions } from './actions.ts'
@@ -22,7 +22,7 @@ import type { Blueprints } from './blueprints.ts'
 import { DatasetError, type DatasetRead, type Datasets } from './datasets.ts'
 import type { Db } from './db.ts'
 import type { Logger } from './log.ts'
-import { PastTooLarge, type Past } from './past.ts'
+import { PastTooLarge, type Carried, type Past } from './past.ts'
 import type { Reader } from './read.ts'
 import type { View, Visibility } from './visibility.ts'
 import { text, workbook, type Sheet } from './xlsx.ts'
@@ -127,6 +127,53 @@ export interface QueriesDeps {
 export interface QueryMoment {
   asOf?: Date
   period?: Period
+  /**
+   * Whether a moment before the history is whole carries each entity's
+   * earliest known state back to it (ORY-3005). On unless a caller turns it
+   * off: an estimated past, marked, says more than an empty one.
+   */
+  carry?: boolean
+}
+
+/** The columns that name what a row is, never what it held: known whenever the row is. */
+const NAMES_ROW = new Set(['$key', 'key', '$type', 'type', 'blueprint'])
+
+/**
+ * An answer read from a past that carried state back (ORY-3005), with each
+ * row naming, in `estimated`, the columns whose value rests on something
+ * carried, and each such column marked estimated. A row whose entity exists
+ * only by carrying rests on it whole, but for what names it. Otherwise a
+ * stored field rests on it where that field was carried; a relation column,
+ * where its first relation was or a value worked out for it reads something
+ * carried; a worked-out field, where anything of its entity was carried or
+ * it reads something that was; and the title, where it was carried.
+ */
+export function carriedMarks(result: QueryResult, carried: ReadonlyMap<string, Carried>, derived: (blueprint: string, field: string) => boolean): QueryResult {
+  if (!carried.size) return result
+  const marked = new Set<number>()
+  const rests = (id: string, blueprint: string, c: Carried): boolean => {
+    if (NAMES_ROW.has(id)) return false
+    if (c.parts.has('state')) return true
+    if (id === 'title') return c.parts.has('title')
+    if (id.startsWith('$') || id === 'state') return false
+    const path = pathColumn(id)
+    if (path) {
+      const [first] = parsePath(path.path)
+      return c.reads || (!!first && !first.incoming && c.parts.has(`r:${first.relation}`))
+    }
+    if (derived(blueprint, id)) return c.reads || c.parts.size > 0
+    return c.parts.has(id)
+  }
+  const rows = result.rows.map((r) => {
+    const c = carried.get(`${r.blueprint}:${r.key}`)
+    if (!c) return r
+    const estimated = result.columns.flatMap((col, i) => {
+      const id = col.from[r.blueprint]
+      return id && rests(id, r.blueprint, c) ? (marked.add(i), [col.id]) : []
+    })
+    return estimated.length ? { ...r, estimated } : r
+  })
+  return { ...result, rows, columns: result.columns.map((c, i) => (marked.has(i) ? { ...c, estimated: true } : c)) }
 }
 
 /**
@@ -176,7 +223,9 @@ export class Queries {
    * Every row the sources match, as the reader may see it, with the columns
    * asked for. Given a moment (`at.asOf`), the catalog's sources are read as
    * they stood then, through `past.ts` (ORY-3004); given a period, its names
-   * in a condition and its columns are filled in (ORY-5012).
+   * in a condition and its columns are filled in (ORY-5012). Before the
+   * history is whole, each entity's earliest known state is carried back
+   * unless `at.carry` is false, and what rests on it is marked (ORY-3005).
    */
   async run(sources: readonly ReadSource[], columns: QuerySpec['columns'], view: View, identity?: Identity, at: QueryMoment = {}): Promise<QueryResult> {
     const filled = at.period ? sources.map((s) => (s.filter ? { ...s, filter: withPeriod(s.filter, at.period!) } : s)) : sources
@@ -184,13 +233,19 @@ export class Queries {
     if (!at.asOf || !catalog.length || !this.deps.past) return this.read(this.deps.reader, filled, columns, view, identity, at)
     const past = this.deps.past
     const asOf = at.asOf
-    const read = await past.describe(asOf)
-    const result = await past.read(asOf, catalog, columns, (reader) => this.read(reader, filled, columns, view, identity, at)).catch((error: unknown) => {
+    const derived = (blueprint: string, field: string) => {
+      const def = this.deps.blueprints.get(blueprint)?.fields[field]
+      return !!def && isDerived(def)
+    }
+    const { result, read } = await past.read(asOf, catalog, columns, async (reader, built) => {
+      const answer = await this.read(reader, filled, columns, view, identity, at)
+      return { result: carriedMarks(answer, await built.carried(answer.rows), derived), read: built.read }
+    }, at.carry ?? true).catch((error: unknown) => {
       if (error instanceof PastTooLarge) throw new QueryError(error.message, 400)
       throw error
     })
     const flagged = read.partial ? noHistory(result) : result
-    return { ...flagged, asOf: { at: asOf.toISOString(), wholeFrom: read.wholeFrom.toISOString(), partial: read.partial } }
+    return { ...flagged, asOf: { at: asOf.toISOString(), wholeFrom: read.wholeFrom.toISOString(), partial: read.partial, carried: read.carried } }
   }
 
   /** `run` over one reader: the catalog as it is, or as it stood. */

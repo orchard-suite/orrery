@@ -4669,7 +4669,16 @@
               "type": "string",
               "format": "date-time"
             },
-            "description": "Reads the catalog as it stood at this moment, from the history the hub keeps (ORY-3004); never in the future. The answer then carries asOf: {at, wholeFrom, partial}; before wholeFrom an empty value may be one the hub never kept, its row says so in noHistory, and its column is marked estimated"
+            "description": "Reads the catalog as it stood at this moment, from the history the hub keeps (ORY-3004); never in the future. The answer then carries asOf: {at, wholeFrom, partial, carried}; before wholeFrom an empty value may be one the hub never kept, its row says so in noHistory, and its column is marked estimated"
+          },
+          {
+            "name": "carry",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": true
+            },
+            "description": "With asOf before wholeFrom: carries each entity's earliest known state back to the moment (ORY-3005), so an entity the hub first saw later still exists then, with its earliest values and links. A source's backfill is a known beginning: nothing is carried before an entity's earliest backfilled point, and a backfilled value wins. Each row names the columns resting on a carried value in estimated, and those columns are marked estimated. false reads only what the history kept"
           }
         ],
         "operationId": "postQuery",
@@ -4696,7 +4705,16 @@
               "type": "string",
               "format": "date-time"
             },
-            "description": "Reads the catalog as it stood at this moment, from the history the hub keeps (ORY-3004); never in the future. The answer then carries asOf: {at, wholeFrom, partial}; before wholeFrom an empty value may be one the hub never kept, its row says so in noHistory, and its column is marked estimated"
+            "description": "Reads the catalog as it stood at this moment, from the history the hub keeps (ORY-3004); never in the future. The answer then carries asOf: {at, wholeFrom, partial, carried}; before wholeFrom an empty value may be one the hub never kept, its row says so in noHistory, and its column is marked estimated"
+          },
+          {
+            "name": "carry",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": true
+            },
+            "description": "With asOf before wholeFrom: carries each entity's earliest known state back to the moment (ORY-3005), so an entity the hub first saw later still exists then, with its earliest values and links. A source's backfill is a known beginning: nothing is carried before an entity's earliest backfilled point, and a backfilled value wins. Each row names the columns resting on a carried value in estimated, and those columns are marked estimated. false reads only what the history kept"
           }
         ],
         "operationId": "postQueryExport",
@@ -4813,7 +4831,16 @@
               "type": "string",
               "format": "date-time"
             },
-            "description": "Reads the catalog as it stood at this moment, from the history the hub keeps (ORY-3004); never in the future. The answer then carries asOf: {at, wholeFrom, partial}; before wholeFrom an empty value may be one the hub never kept, its row says so in noHistory, and its column is marked estimated"
+            "description": "Reads the catalog as it stood at this moment, from the history the hub keeps (ORY-3004); never in the future. The answer then carries asOf: {at, wholeFrom, partial, carried}; before wholeFrom an empty value may be one the hub never kept, its row says so in noHistory, and its column is marked estimated"
+          },
+          {
+            "name": "carry",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": true
+            },
+            "description": "With asOf before wholeFrom: carries each entity's earliest known state back to the moment (ORY-3005), so an entity the hub first saw later still exists then, with its earliest values and links. A source's backfill is a known beginning: nothing is carried before an entity's earliest backfilled point, and a backfilled value wins. Each row names the columns resting on a carried value in estimated, and those columns are marked estimated. false reads only what the history kept"
           }
         ],
         "operationId": "getQueriesRunById",
@@ -4840,7 +4867,16 @@
               "type": "string",
               "format": "date-time"
             },
-            "description": "Reads the catalog as it stood at this moment, from the history the hub keeps (ORY-3004); never in the future. The answer then carries asOf: {at, wholeFrom, partial}; before wholeFrom an empty value may be one the hub never kept, its row says so in noHistory, and its column is marked estimated"
+            "description": "Reads the catalog as it stood at this moment, from the history the hub keeps (ORY-3004); never in the future. The answer then carries asOf: {at, wholeFrom, partial, carried}; before wholeFrom an empty value may be one the hub never kept, its row says so in noHistory, and its column is marked estimated"
+          },
+          {
+            "name": "carry",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": true
+            },
+            "description": "With asOf before wholeFrom: carries each entity's earliest known state back to the moment (ORY-3005), so an entity the hub first saw later still exists then, with its earliest values and links. A source's backfill is a known beginning: nothing is carried before an entity's earliest backfilled point, and a backfilled value wins. Each row names the columns resting on a carried value in estimated, and those columns are marked estimated. false reads only what the history kept"
           }
         ],
         "operationId": "getQueriesExportById",

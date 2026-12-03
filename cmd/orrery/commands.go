@@ -129,6 +129,7 @@ func (c *cli) person(args []string) error {
 	action := fs.String("action", "", "one action's runs")
 	file := fs.String("file", "", "a query as JSON, or - for standard input")
 	asOf := fs.String("as-of", "", "read the catalog as it stood at this ISO time")
+	noCarry := fs.Bool("no-carry", false, "with --as-of, read only what the history kept: carry no earliest known state back")
 	if err := parse("entity", "limit", "blueprint", "filter", "fields", "sort", "after", "action", "file", "as-of"); err != nil {
 		return helped(err)
 	}
@@ -248,6 +249,9 @@ func (c *cli) person(args []string) error {
 		query := url.Values{"shaped": {"true"}, "limit": {strconv.Itoa(orDefault(*limit, 200))}}
 		if *asOf != "" {
 			query.Set("asOf", *asOf)
+			if *noCarry {
+				query.Set("carry", "false")
+			}
 		}
 		var raw json.RawMessage
 		switch {

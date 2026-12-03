@@ -193,8 +193,8 @@ a filter, or by both together.
 The saved queries you may open: your own and the ones shared with you. Run
 one with orrery query <id>.` + whichHub,
 
-	"query": `orrery query <id> [--limit 200] [--as-of <time>] [-o json]
-orrery query --file <query.json | -> [--limit 200] [--as-of <time>] [-o json]
+	"query": `orrery query <id> [--limit 200] [--as-of <time> [--no-carry]] [-o json]
+orrery query --file <query.json | -> [--limit 200] [--as-of <time> [--no-carry]] [-o json]
 
 Runs a saved query by its id, or a query written as JSON (- reads it from
 standard input), and prints the answer as one table across blueprints. The
@@ -210,11 +210,16 @@ the spec of every saved query, to copy from.
 
 --as-of reads the catalog as it stood at an ISO time, such as
 2026-03-31T23:59:59Z, from the history the hub keeps: values, links, and
-what existed then. Before the hub kept history, an empty value is unknown:
-the hub says so under the table, and marks such a column ESTIMATED.
+what existed then. Before the hub kept history, each thing shows the
+earliest the hub knew of it, carried back: such a value is marked ≈, its
+column ESTIMATED, and the hub says so under the table. A source's backfill
+is a known beginning, and nothing is carried back past it. --no-carry reads
+only what the history kept: then an empty value is unknown, and its column
+says ESTIMATED.
 
   orrery query q_8f2k1
   orrery query q_8f2k1 --as-of 2026-03-31T23:59:59Z
+  orrery query q_8f2k1 --as-of 2026-03-31T23:59:59Z --no-carry
   orrery query --file gold-services.json -o json | jq '.rows[].values'` + whichHub,
 }
 

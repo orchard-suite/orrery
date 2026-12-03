@@ -39,7 +39,7 @@ as the person you answer for.
 | What one kind holds and how it connects | `describe_model` with that blueprint |
 | Find things by a person's words (`q`, across every kind) or a filter | `search_entities` |
 | How many, the newest, the most, or grouped, across every match, as one table of the columns you pick | `run_query` |
-| What something held, or how many there were, at an earlier moment | `run_query` with `asOf` (an ISO time); an `estimated` column means the hub kept no history that far back, so an empty value there is unknown |
+| What something held, or how many there were, at an earlier moment | `run_query` with `asOf` (an ISO time); an `estimated` column means the hub kept no history that far back: a row's `estimated` names the values carried back from the earliest the hub knew, and `noHistory` the empty values that are unknown. Say they are estimates |
 | One thing: its values, and each way it is linked with how many | `get_entity` |
 | What it runs on, what runs on it, what it calls | `traverse` |
 | What is not green, and why | `get_status` (counts; one blueprint to list them) |

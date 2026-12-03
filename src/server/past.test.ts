@@ -8,6 +8,7 @@ import { loadFixtureCatalog } from './fixtures/load.ts'
 import { createHub, type Hub } from './hub.ts'
 import { createLogger } from './log.ts'
 import { Past, PastTooLarge, pastReads, reachable } from './past.ts'
+import { carriedMarks } from './queries.ts'
 import { monthsBefore } from './value-history.ts'
 
 const DATABASE_URL = process.env.DATABASE_URL ?? 'postgres://orrery:orrery@localhost:5433/orrery'
@@ -33,8 +34,9 @@ const moment = async () => {
 const put = async (bp: string, key: string, v: unknown) => expect((await push(`/v1/ingest/entities/${bp}/${encodeURIComponent(key)}`, { method: 'PUT', ...body(v) })).status).toBeLessThan(300)
 const nodes: QuerySpec = { sources: [{ blueprint: 'k8s_node', clauses: [] }], columns: ['key', 'cpu', 'r:cluster'] }
 const clusters: QuerySpec = { sources: [{ blueprint: 'k8s_cluster', clauses: [] }], columns: ['key', 'nodes'] }
-const query = async (spec: QuerySpec, at?: Date) => {
-  const res = await admin(`/v1/query${at ? `?asOf=${at.toISOString()}` : ''}`, { method: 'POST', ...body(spec) })
+/** A query's answer, as of a moment when one is given; `carry: false` reads only what the history kept (ORY-3005). */
+const query = async (spec: QuerySpec, at?: Date, carry = true) => {
+  const res = await admin(`/v1/query${at ? `?asOf=${at.toISOString()}${carry ? '' : '&carry=false'}` : ''}`, { method: 'POST', ...body(spec) })
   expect(res.status).toBe(200)
   return json<QueryResult>(res)
 }
@@ -121,17 +123,98 @@ describe('the catalog as of a moment', () => {
   })
 })
 
+describe('carrying the past back', () => {
+  it('marks a cell by what it rests on: a carried field, a carried first link, or a worked-out value that reads something carried', () => {
+    const result: QueryResult = {
+      columns: ['$key', 'title', 'cpu', 'size', 'r:cluster', 'r:cluster.zone@name', 'r:<-pod:node', 'nodes', '$state'].map((id) => ({ id, title: id, from: { k8s_node: id } })),
+      rows: [
+        { blueprint: 'k8s_node', key: 'whole', values: [] },
+        { blueprint: 'k8s_node', key: 'cpu', values: [] },
+        { blueprint: 'k8s_node', key: 'link', values: [] },
+        { blueprint: 'k8s_node', key: 'reads', values: [] },
+        { blueprint: 'k8s_node', key: 'none', values: [] },
+      ],
+      counts: { k8s_node: 5 },
+      truncated: false,
+    }
+    const carried = new Map([
+      ['k8s_node:whole', { parts: new Set(['state']), reads: false }],
+      ['k8s_node:cpu', { parts: new Set(['cpu']), reads: false }],
+      ['k8s_node:link', { parts: new Set(['r:cluster']), reads: false }],
+      ['k8s_node:reads', { parts: new Set<string>(), reads: true }],
+    ])
+    const marked = carriedMarks(result, carried, (_bp, field) => field === 'nodes')
+    const of = (key: string) => marked.rows.find((r) => r.key === key)!.estimated
+    expect(of('whole')).toEqual(['title', 'cpu', 'size', 'r:cluster', 'r:cluster.zone@name', 'r:<-pod:node', 'nodes', '$state'])
+    expect(of('cpu')).toEqual(['cpu', 'nodes'])
+    expect(of('link')).toEqual(['r:cluster', 'r:cluster.zone@name', 'nodes'])
+    expect(of('reads')).toEqual(['r:cluster', 'r:cluster.zone@name', 'r:<-pod:node', 'nodes'])
+    expect(of('none')).toBeUndefined()
+    expect(marked.columns.filter((c) => c.estimated).map((c) => c.id)).not.toContain('$key')
+    expect(carriedMarks(result, new Map(), () => false)).toBe(result)
+  })
+
+  const daysBefore = async (n: number) => new Date((await hub.values.since()).getTime() - n * 86_400_000)
+
+  it('reads each entity as the hub first knew it, before the history began, marked estimated', async () => {
+    const march = await daysBefore(10)
+    const then = await query(nodes, march)
+    // Each node's earliest value and its earliest whole set of links: n1 linked to home before it moved to lab, and n2 exists though it is gone now.
+    expect(byKey(then)).toEqual({ 'home/n1': [4, ['home']], 'home/n2': [16, ['home']] })
+    expect(then.asOf).toMatchObject({ partial: true, carried: true })
+    for (const row of then.rows) expect(row.estimated).toEqual(['cpu', 'r:cluster'])
+    expect(then.columns.filter((c) => c.estimated).map((c) => c.id)).toEqual(['cpu', 'r:cluster'])
+    // An aggregation reads the links carried back.
+    const counted = await query(clusters, march)
+    expect(byKey(counted)).toEqual({ home: [2], lab: [0] })
+    expect(counted.rows.every((r) => r.estimated?.includes('nodes'))).toBe(true)
+  })
+
+  it('reads only what the history kept when asked not to carry, and never carries once the history is whole', async () => {
+    const off = await query(nodes, await daysBefore(10), false)
+    expect(off.rows).toEqual([])
+    expect(off.asOf).toMatchObject({ partial: true, carried: false })
+    const whole = await query(nodes, t1)
+    expect(whole.asOf).toMatchObject({ partial: false, carried: false })
+    expect(whole.rows.some((r) => r.estimated)).toBe(false)
+    expect((await admin(`/v1/query?asOf=${t1.toISOString()}&carry=perhaps`, { method: 'POST', ...body(nodes) })).status).toBe(400)
+  })
+
+  it('takes a backfill as a known beginning: an entity of a period is absent before its own period, and a backfilled value wins', async () => {
+    expect((await admin('/v1/blueprints/spend', { method: 'PUT', ...body({ title: 'Spend', fields: { amount: { type: 'number' }, note: { type: 'string' } } }) })).status).toBe(200)
+    const [early, late, between, before] = [await daysBefore(40), await daysBefore(20), await daysBefore(30), await daysBefore(50)]
+    // What the hub sees today: each month's spend, and one it never was told the beginning of.
+    await put('spend', 'm1', { title: 'm1', fields: { amount: 70, note: 'seen' } })
+    await put('spend', 'm2', { title: 'm2', fields: { amount: 80 } })
+    await put('spend', 'open', { title: 'open', fields: { amount: 9 } })
+    // Its source knows each month's spend at its own month.
+    const res = await push('/v1/ingest/history', { method: 'POST', ...body({ observations: [
+      { blueprint: 'spend', key: 'm1', at: early.toISOString(), title: 'm1', fields: { amount: 5 } },
+      { blueprint: 'spend', key: 'm2', at: late.toISOString(), title: 'm2', fields: { amount: 6 } },
+    ] }) })
+    expect((await json<BackfillResponse>(res)).errors).toEqual([])
+    const spend: QuerySpec = { sources: [{ blueprint: 'spend', clauses: [] }], columns: ['key', 'amount', 'note'] }
+    // Between the two months: m1 stands with its backfilled amount, a measure, and its note, never backfilled, carried back; m2 has not begun.
+    const mid = await query(spend, between)
+    expect(byKey(mid)).toEqual({ m1: [5, 'seen'], open: [9, null] })
+    expect(mid.rows.find((r) => r.key === 'm1')!.estimated).toEqual(['note'])
+    expect(mid.rows.find((r) => r.key === 'open')!.estimated).toEqual(['amount', 'note'])
+    // Before either began, neither exists; only what nothing dates is carried.
+    expect(Object.keys(byKey(await query(spend, before)))).toEqual(['open'])
+  })
+})
+
 describe('a backfill', () => {
   it('fills a moment before the history began, marked backfilled, and changes no current value', async () => {
     const since = await hub.values.since()
     const before = new Date(since.getTime() - 40 * 86_400_000)
     const spec: QuerySpec = { sources: [{ blueprint: 'k8s_node', clauses: [] }], columns: ['key', 'cpu', 'version'] }
-    // Before the history began, nothing is known: the node did not exist as far as the hub can tell.
-    expect((await query(spec, before)).rows).toEqual([])
+    // Before the history began, the history alone knows nothing: the node did not exist as far as it can tell.
+    expect((await query(spec, before, false)).rows).toEqual([])
     const res = await push('/v1/ingest/history', { method: 'POST', ...body({ observations: [{ blueprint: 'k8s_node', key: 'home/n1', at: before.toISOString(), title: 'n1', fields: { cpu: 2 } }] }) })
     expect(res.status).toBe(200)
     expect(await json<BackfillResponse>(res)).toEqual({ kept: 1, points: 2, errors: [] })
-    const then = await query(spec, before)
+    const then = await query(spec, before, false)
     expect(byKey(then)).toEqual({ 'home/n1': [2, null] })
     expect(then.asOf?.partial).toBe(true)
     // A value the history could not fill is unknown, not empty.
@@ -145,7 +228,7 @@ describe('a backfill', () => {
     const at = new Date((await hub.values.since()).getTime() - 40 * 86_400_000).toISOString()
     const res = await push('/v1/ingest/history', { method: 'POST', ...body({ observations: [{ blueprint: 'k8s_node', key: 'home/n1', at, fields: { cpu: 3 } }] }) })
     expect((await json<BackfillResponse>(res)).kept).toBe(1)
-    expect(byKey(await query({ sources: [{ blueprint: 'k8s_node', clauses: [] }], columns: ['key', 'cpu'] }, new Date(at)))).toEqual({ 'home/n1': [3] })
+    expect(byKey(await query({ sources: [{ blueprint: 'k8s_node', clauses: [] }], columns: ['key', 'cpu'] }, new Date(at), false))).toEqual({ 'home/n1': [3] })
     const rows = await hub.db.query(`SELECT count(*)::int AS n FROM value_history WHERE blueprint = 'k8s_node' AND key = 'home/n1' AND field = 'cpu' AND at = $1`, [at])
     expect(rows.rows[0]!.n).toBe(1)
   })
@@ -153,7 +236,7 @@ describe('a backfill', () => {
   it('never replaces what the hub saw as it happened', async () => {
     const seen = (await hub.db.query<{ at: Date }>(`SELECT at FROM value_history WHERE blueprint = 'k8s_node' AND key = 'home/n1' AND field = 'cpu' AND NOT backfill ORDER BY at LIMIT 1`)).rows[0]!.at
     await push('/v1/ingest/history', { method: 'POST', ...body({ observations: [{ blueprint: 'k8s_node', key: 'home/n1', at: seen.toISOString(), fields: { cpu: 99 } }] }) })
-    expect(byKey(await query({ sources: [{ blueprint: 'k8s_node', clauses: [] }], columns: ['key', 'cpu'] }, seen))).toEqual({ 'home/n1': [4] })
+    expect(byKey(await query({ sources: [{ blueprint: 'k8s_node', clauses: [] }], columns: ['key', 'cpu'] }, seen, false))).toEqual({ 'home/n1': [4] })
   })
 
   it('refuses each observation it cannot take, by its place, and keeps the rest', async () => {
@@ -192,16 +275,16 @@ describe('a backfill', () => {
     // An earlier set sent last still ends where the next one begins.
     expect((await backfill([{ blueprint: 'k8s_node', key: 'home/n1', at: b0.toISOString(), title: 'n1', relations: { cluster: ['lab'] } }])).kept).toBe(1)
     const links: QuerySpec = { sources: [{ blueprint: 'k8s_node', clauses: [] }], columns: ['key', 'r:cluster'] }
-    expect(byKey(await query(links, b0))).toEqual({ 'home/n1': [['lab']] })
-    expect(byKey(await query(links, b1))).toEqual({ 'home/n1': [['home']] })
-    expect(byKey(await query(links, b2))).toEqual({ 'home/n1': [['lab']] })
-    expect(byKey(await query(clusters, b1))).toEqual({ home: [1], lab: [0] })
-    expect(byKey(await query(clusters, b2))).toEqual({ home: [0], lab: [1] })
+    expect(byKey(await query(links, b0, false))).toEqual({ 'home/n1': [['lab']] })
+    expect(byKey(await query(links, b1, false))).toEqual({ 'home/n1': [['home']] })
+    expect(byKey(await query(links, b2, false))).toEqual({ 'home/n1': [['lab']] })
+    expect(byKey(await query(clusters, b1, false))).toEqual({ home: [1], lab: [0] })
+    expect(byKey(await query(clusters, b2, false))).toEqual({ home: [0], lab: [1] })
     // Sending a moment's set again replaces it.
     await backfill([{ blueprint: 'k8s_node', key: 'home/n1', at: b1.toISOString(), relations: { cluster: null } }])
-    expect(byKey(await query(links, b1))).toEqual({ 'home/n1': [null] })
+    expect(byKey(await query(links, b1, false))).toEqual({ 'home/n1': [null] })
     await backfill([{ blueprint: 'k8s_node', key: 'home/n1', at: b1.toISOString(), relations: { cluster: 'home' } }])
-    expect(byKey(await query(links, b1))).toEqual({ 'home/n1': [['home']] })
+    expect(byKey(await query(links, b1, false))).toEqual({ 'home/n1': [['home']] })
     // What the hub saw itself, from when it kept links, still stands.
     expect(byKey(await query(nodes, t1))['home/n1']).toEqual([4, ['home']])
     expect(byKey(await query(nodes, t2))['home/n1']).toEqual([8, ['lab']])

@@ -495,7 +495,7 @@ export class Reports {
     const data: Record<string, DataSet> = {}
     for (const [name, def] of Object.entries(layout.data)) {
       const kept = keptOf.has(name) ? last?.data[name] : undefined
-      data[name] = kept && !kept.error ? kept : await this.read(name, def, report, owner, ownerView, period)
+      data[name] = kept && !kept.error ? kept : await this.read(name, def, report, owner, ownerView, period, layout.carry !== false)
       const said = data[name].error ? `${name}: ${data[name].error}` : `${name}: ${data[name].total.toLocaleString('en-US')} rows${data[name].truncated ? `, the first ${data[name].rows.length.toLocaleString('en-US')} kept` : ''}`
       await pen.line(kept && !kept.error ? `${said}, as edition ${last!.number} read them` : said)
       if (data[name].estimated) await pen.line(`${name}: estimated, ${data[name].estimated!.why}`)
@@ -547,14 +547,15 @@ export class Reports {
   }
 
   /** Reads one data set as the report's owner. What cannot be read is a gap that says why, never a failed publish. */
-  private async read(name: string, def: ReportLayout['data'][string], report: Entity, owner: Identity, view: View, period: Period | null): Promise<DataSet> {
+  private async read(name: string, def: ReportLayout['data'][string], report: Entity, owner: Identity, view: View, period: Period | null, carry: boolean): Promise<DataSet> {
     try {
       if ('query' in def) {
         const saved = await this.deps.queries.get(def.query, owner)
-        // A query that names the period reads the catalog as it is, the period filled in; any other reads it as it stood when the period ended (ORY-5012).
+        // A query that names the period reads the catalog as it is, the period filled in; any other reads it as it stood when the period ended (ORY-5012),
+        // carrying each entity's earliest known state back where the history began later, unless the layout says `carry: false` (ORY-3005).
         const spec = period ? withPeriod(saved.spec, period) : saved.spec
         const live = !period || namesPeriod(saved.spec) || !closed(period, new Date())
-        const at = period ? { period, ...(live ? {} : { asOf: new Date(period.end.getTime() - 1) }) } : {}
+        const at = period ? { period, ...(live ? {} : { asOf: new Date(period.end.getTime() - 1), carry }) } : {}
         const result = await this.deps.queries.run(this.deps.queries.sources(spec, view), spec.columns, view, owner, at)
         return dataOfAnswer(this.deps.queries.shown(result, spec.view, DATA_ROWS_MAX), spec.view)
       }
@@ -901,13 +902,23 @@ export function dataOfAnswer(answer: QueryAnswer, view: QueryView | undefined): 
 }
 
 /**
- * What an answer read from the past could not fill (ORY-3004): its estimated
- * columns, the rows it shows that hold a value it could not tell, and why, as
- * the edition says it. Null when it filled everything.
+ * What an answer read from the past could not fill, or filled by carrying the
+ * earliest known state back (ORY-3004, ORY-3005): its estimated columns, the
+ * rows it shows that hold such a value, and why, as the edition says it. Null
+ * when it filled everything from what the hub kept.
  */
 export function estimateOf(answer: QueryAnswer): DataSet['estimated'] | null {
   const columns = answer.columns.filter((c) => c.estimated).map((c) => c.title)
   if (!answer.asOf?.partial || !columns.length) return null
-  const rows = answer.rows.flatMap((r, i) => (r.noHistory?.length ? [i] : []))
-  return { columns, rows, why: `the hub kept no history of ${columns.join(', ')} before ${answer.asOf.wholeFrom.slice(0, 10)}, so ${rows.length === 1 ? 'one row reads' : `${rows.length.toLocaleString('en-US')} rows read`} a value it could not tell as empty.` }
+  const rows = answer.rows.flatMap((r, i) => (r.noHistory?.length || r.estimated?.length ? [i] : []))
+  const since = answer.asOf.wholeFrom.slice(0, 10)
+  const unknown = answer.rows.some((r) => r.noHistory?.length)
+  const carried = answer.rows.some((r) => r.estimated?.length) || (answer.asOf.carried && !unknown)
+  const reads = rows.length === 1 ? 'one row reads' : `${rows.length.toLocaleString('en-US')} rows read`
+  const why = carried && unknown
+    ? `the hub kept no history of ${columns.join(', ')} before ${since}, so ${reads} the earliest value it knew, carried back, or a value it could not tell as empty.`
+    : carried
+      ? `the hub kept no history of ${columns.join(', ')} before ${since}, so ${reads} the earliest value it knew, carried back.`
+      : `the hub kept no history of ${columns.join(', ')} before ${since}, so ${reads} a value it could not tell as empty.`
+  return { columns, rows, why }
 }

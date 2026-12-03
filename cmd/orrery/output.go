@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -451,7 +452,8 @@ func printAnswer(out, note io.Writer, raw json.RawMessage) error {
 			Estimated bool `json:"estimated"`
 		} `json:"columns"`
 		Rows []struct {
-			Values []any `json:"values"`
+			Values    []any    `json:"values"`
+			Estimated []string `json:"estimated"`
 		} `json:"rows"`
 		Kept      *int           `json:"kept"`
 		Truncated bool           `json:"truncated"`
@@ -461,6 +463,7 @@ func printAnswer(out, note io.Writer, raw json.RawMessage) error {
 			At        string `json:"at"`
 			WholeFrom string `json:"wholeFrom"`
 			Partial   bool   `json:"partial"`
+			Carried   bool   `json:"carried"`
 		} `json:"asOf"`
 	}
 	if err := json.Unmarshal(raw, &answer); err != nil {
@@ -485,6 +488,10 @@ func printAnswer(out, note io.Writer, raw json.RawMessage) error {
 		for i := range header {
 			if i < len(r.Values) {
 				row[i] = cell(r.Values[i])
+				// A value carried back from the earliest the hub knew is an estimate, and says so.
+				if slices.Contains(r.Estimated, answer.Columns[i].ID) {
+					row[i] = "≈ " + row[i]
+				}
 			}
 		}
 		rows = append(rows, row)
@@ -511,7 +518,10 @@ func printAnswer(out, note io.Writer, raw json.RawMessage) error {
 	}
 	if answer.AsOf != nil {
 		fmt.Fprintf(note, "read as the catalog stood at %s\n", answer.AsOf.At)
-		if answer.AsOf.Partial {
+		switch {
+		case answer.AsOf.Partial && answer.AsOf.Carried:
+			fmt.Fprintf(note, "the hub keeps history from %s: before then each thing shows the earliest the hub knew of it, carried back and marked ≈, and its column says ESTIMATED\n", answer.AsOf.WholeFrom)
+		case answer.AsOf.Partial:
 			fmt.Fprintf(note, "the hub keeps history from %s: an empty value before then is unknown, and its column says ESTIMATED\n", answer.AsOf.WholeFrom)
 		}
 	}

@@ -41,6 +41,8 @@ export interface Tab {
   ran: string | null
   /** The moment it reads the catalog as of (ORY-3004), as an ISO time, or null for the catalog as it is. Held in memory alone, as the tab is. */
   asOf: string | null
+  /** Whether a moment before the history is whole carries each entity's earliest known state back (ORY-3005). */
+  carry: boolean
 }
 
 let tabs: Tab[] = []
@@ -56,7 +58,7 @@ function changed(): void {
 
 function fresh(id: string | null): Tab {
   made++
-  return { key: `t${made}`, id, draft: blankDraft(), kept: blankDraft(), loaded: id === null, ran: null, asOf: null }
+  return { key: `t${made}`, id, draft: blankDraft(), kept: blankDraft(), loaded: id === null, ran: null, asOf: null, carry: true }
 }
 
 /** Whether a tab holds nothing a person would lose: not saved, and nothing picked. */

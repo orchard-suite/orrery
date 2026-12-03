@@ -1680,7 +1680,7 @@ export interface QueryColumn {
   title: string
   /** For each blueprint read, what fills the column there; a blueprint left out leaves it empty, or reads nothing the reader may see by that name. */
   from: Record<string, string>
-  /** Read from the past where the history could not fill some of its values: what it shows there may be missing, not empty (ORY-3004). */
+  /** Read from the past where the history could not fill some of its values, or filled them by carrying the earliest known state back: what it shows there may be missing, not empty, or an estimate (ORY-3004, ORY-3005). */
   estimated?: true
 }
 
@@ -1691,6 +1691,8 @@ export interface QueryRow {
   values: unknown[]
   /** Read from the past: the columns, by id, whose empty value here the history could not tell from an unknown one (ORY-3004). */
   noHistory?: string[]
+  /** Read from a past that carried state back: the columns, by id, whose value here rests on the earliest state the hub knew, carried back to the moment (ORY-3005). */
+  estimated?: string[]
 }
 
 /** A query read as of a moment (ORY-3004): when, and from when its history is whole. */
@@ -1700,6 +1702,8 @@ export interface QueryAsOf {
   wholeFrom: string
   /** The moment read is before `wholeFrom`: some empty values are unknown, and their rows say which. */
   partial: boolean
+  /** Each entity's earliest known state was carried back to the moment, and each row names what rests on it in `estimated` (ORY-3005). */
+  carried?: boolean
 }
 
 /** A query's answer: every row that matched, up to `QUERY_ROWS_MAX`, and how many each source matched. */

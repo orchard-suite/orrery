@@ -1237,7 +1237,17 @@ never restate it.
     A past of more than `PAST_ENTITIES_MAX` entities is refused before any of
     it is read (`PastTooLarge`, a 400). Never write to the real tables inside it. A value that is empty
     before `wholeFrom` is unknown: `noHistory` in `queries.ts` names it on its
-    row and marks its column `estimated`.
+    row and marks its column `estimated`. Before `wholeFrom` a read also
+    carries each entity's earliest known state back unless it is asked not
+    to (ORY-3005; `carry` on a query, `carry: false` on a layout): `build`
+    and `buildLinks` in `value-history.ts` are the one reading of what is
+    carried (a field with no point then in any layer takes its earliest; an
+    entity's state too, unless a source backfilled it, whose earliest
+    backfilled point is its beginning; a relation with no point then takes
+    its earliest backfilled set, else the links before the first went), and
+    name each part in `pg_temp.carried`. `carriedMarks` in `queries.ts` is
+    the one reading of which cells rest on it (`estimated` on the row), and
+    `estimateOf` in `reports.ts` says so on an edition.
   - `telemetry.ts` is what the hub tells Application Insights about how it
     is used, on when `APPLICATIONINSIGHTS_CONNECTION_STRING` is set: a span
     for each API call, with who made it, and the usage events. Every event

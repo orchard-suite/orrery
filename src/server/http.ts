@@ -1777,14 +1777,17 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   // `shaped=true` answers as the query's view shows it (the rows it keeps, in its order, up to `limit`, with its groups and
   // totals), for a caller that does not shape the answer itself. Without it the answer is every row read, for the page to shape.
   const shapedAsked = (c: Context<AppEnv>) => c.req.query('shaped') === 'true'
-  // `asOf` (an ISO time in the past) reads the catalog as it stood then, through the history (ORY-3004).
-  const asOfAsked = (c: Context<AppEnv>): { asOf?: Date } => {
+  // `asOf` (an ISO time in the past) reads the catalog as it stood then, through the history (ORY-3004). Before the history
+  // is whole it carries each entity's earliest known state back, marked, unless `carry=false` (ORY-3005).
+  const asOfAsked = (c: Context<AppEnv>): { asOf?: Date; carry?: boolean } => {
     const raw = c.req.query('asOf')
+    const carry = c.req.query('carry')
+    if (carry !== undefined && carry !== 'true' && carry !== 'false') throw new HTTPException(400, { message: 'carry is true or false: whether a moment before the history is whole carries each entity\'s earliest known state back' })
     if (!raw) return {}
     const at = new Date(raw)
     if (Number.isNaN(at.getTime())) throw new HTTPException(400, { message: 'asOf is an ISO time, such as 2026-03-31T23:59:59Z' })
     if (at.getTime() > Date.now()) throw new HTTPException(400, { message: 'asOf is in the future: leave it out to read the catalog as it is' })
-    return { asOf: at }
+    return { asOf: at, ...(carry === 'false' ? { carry: false } : {}) }
   }
   const shownLimit = (c: Context<AppEnv>) => Math.min(Math.max(Math.trunc(Number(c.req.query('limit'))) || 200, 1), 2000)
   app.post('/v1/query', async (c) => {

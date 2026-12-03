@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { ReportEditionRead, ReportPage, SavedQuery } from '../shared/api.ts'
 import { REPORT_BLUEPRINT, isFinished, type ActionRun } from '../shared/model.ts'
 import { lastClosed } from '../shared/period.ts'
-import { parseLayout, type EditionBlock } from '../shared/report.ts'
+import { draftOf, parseLayout, printLayout, type EditionBlock } from '../shared/report.ts'
 import { loadConfig } from './config.ts'
 import { createHub, type Hub } from './hub.ts'
 
@@ -14,6 +14,7 @@ const DATABASE_URL = process.env.DATABASE_URL ?? 'postgres://orrery:orrery@local
 let hub: Hub
 let pusher = ''
 let reportKey = ''
+let layoutText = ''
 
 const ops = (path: string, init?: RequestInit) => Promise.resolve(hub.app.request(path, { ...init, headers: { 'content-type': 'application/json', 'x-forwarded-email': 'ops@example.org', 'x-forwarded-groups': 'Admin', ...init?.headers } }, { surface: 'session' }))
 const machine = (path: string, init: RequestInit) => Promise.resolve(hub.app.request(path, { ...init, headers: { 'content-type': 'application/json', authorization: `Bearer ${pusher}`, ...init.headers } }, { surface: 'machine' }))
@@ -87,6 +88,7 @@ data: named
 limit: 10
 \`\`\`
 `
+  layoutText = layout
   const made = await ops('/v1/actions/orrery_report_new/run', post({ inputs: { title: 'Monthly crew', home: 'crew:builders', layout, recipients: [] } }))
   expect(made.status, await made.clone().text()).toBeLessThan(300)
   for (let i = 0; i < 100 && !reportKey; i++) {
@@ -108,6 +110,16 @@ describe('a layout that covers a period', () => {
     expect(front('30').layout?.covers).toBe(30)
     expect(front('year').issues[0]?.message).toContain('week, month, quarter')
   })
+
+  it('carries the earliest known state back unless it says carry: false', () => {
+    const front = (more: string) => parseLayout(`---\ncovers: month\n${more}data:\n  d: { query: q1 }\n---\n# Title\n\n\`\`\`table\ndata: d\n\`\`\`\n`)
+    expect(front('').layout?.carry).toBeUndefined()
+    expect(front('carry: true\n').layout?.carry).toBeUndefined()
+    const off = front('carry: false\n').layout!
+    expect(off.carry).toBe(false)
+    expect(printLayout(draftOf(off))).toContain('carry: false')
+    expect(front('carry: maybe\n').issues[0]?.message).toContain('carry is true or false')
+  })
 })
 
 describe('publishing a period', () => {
@@ -116,18 +128,19 @@ describe('publishing a period', () => {
     expect(done.state, done.log.join('\n')).toBe('succeeded')
     const read = await json<ReportEditionRead>(await ops(`/v1/reports/${reportKey}/periods/2026-03`))
     expect(read.content).toMatchObject({ period: '2026-03', revision: 1, covers: 'month' })
-    // Two members stood in March, ada with 3; cy did not exist yet.
-    expect(statOf(read.content.blocks, 'members')?.value).toBe(2)
-    expect(statOf(read.content.blocks, 'total')?.value).toBe(3)
-    expect(tableOf(read.content.blocks).rows.map((r) => r[0])).toEqual(['ada', 'eve'])
+    // Ada and eve stood in March, ada with 3. Eve's March count was never kept, so the earliest the hub knew of it, April's 6, is carried back; nothing says when cy began, so cy's 1 is too.
+    expect(statOf(read.content.blocks, 'members')?.value).toBe(3)
+    expect(statOf(read.content.blocks, 'total')?.value).toBe(10)
+    expect(tableOf(read.content.blocks).rows.map((r) => r[0])).toEqual(['ada', 'cy', 'eve'])
   })
 
-  it('marks what the hub never kept as an estimate, on the block and on its rows', async () => {
+  it('marks what the hub never kept, and what it carried back, as an estimate, on the block and on its rows', async () => {
     const read = await json<ReportEditionRead>(await ops(`/v1/reports/${reportKey}/periods/2026-03`))
     const table = tableOf(read.content.blocks)
     expect(table.estimated).toContain('Estimated')
-    // Eve's count in March is unknown: her row is the one marked.
-    expect(table.marked).toEqual([1])
+    expect(table.estimated).toContain('carried back')
+    // Cy's row and eve's count rest on what was carried back: both are marked; ada's backfill is a measure.
+    expect(table.marked).toEqual([1, 2])
   })
 
   it('fills the period into a query that names it, reading the catalog as it is', async () => {
@@ -149,9 +162,9 @@ describe('publishing a period', () => {
   it('compares a period with the newest revision of the one before it', async () => {
     expect((await run('orrery_report_publish', { period: '2026-04' })).state).toBe('succeeded')
     const april = await json<ReportEditionRead>(await ops(`/v1/reports/${reportKey}/periods/2026-04`))
-    expect(statOf(april.content.blocks, 'total')).toMatchObject({ value: 11, was: 3 })
-    // April's history is whole for the people it names, so nothing in it is an estimate.
-    expect(tableOf(april.content.blocks).marked).toBeUndefined()
+    expect(statOf(april.content.blocks, 'total')).toMatchObject({ value: 12, was: 10 })
+    // April's history is whole for the people a source backfilled; cy's is still carried back.
+    expect(tableOf(april.content.blocks).marked).toEqual([1])
   })
 
   it('publishes the period that last closed when none is named', async () => {
@@ -165,5 +178,18 @@ describe('publishing a period', () => {
     const res = await ops('/v1/actions/orrery_report_publish/run', post({ entity: { blueprint: REPORT_BLUEPRINT, key: reportKey }, inputs: { period: '2026-13' } }))
     expect(res.status).toBe(400)
     expect((await ops(`/v1/reports/${reportKey}/periods/2025-01`)).status).toBe(404)
+  })
+
+  it('reads only what the history kept when the layout says carry: false', async () => {
+    const strict = layoutText.replace('covers: month\n', 'covers: month\ncarry: false\n')
+    expect((await run('orrery_report_edit', { layout: strict })).state).toBe('succeeded')
+    expect((await run('orrery_report_publish', { period: '2026-03' })).state).toBe('succeeded')
+    const read = await json<ReportEditionRead>(await ops(`/v1/reports/${reportKey}/periods/2026-03`))
+    // Cy did not exist as far as the history can tell, and eve's count is unknown: her row alone is marked.
+    expect(statOf(read.content.blocks, 'members')?.value).toBe(2)
+    expect(statOf(read.content.blocks, 'total')?.value).toBe(3)
+    expect(tableOf(read.content.blocks).rows.map((r) => r[0])).toEqual(['ada', 'eve'])
+    expect(tableOf(read.content.blocks).marked).toEqual([1])
+    expect(tableOf(read.content.blocks).estimated).not.toContain('carried back')
   })
 })
