@@ -3537,7 +3537,7 @@ sandbox itself.
 
 | Output | What it holds |
 |---|---|
-| `sandbox` | `starting` (not ready yet, or not ready again), `ready`, `suspending`, `suspended`, or `resuming` |
+| `sandbox` | `starting` (not ready yet, or not ready again), `ready`, `suspending`, `suspended`, `suspend-failed` (still running; its suspend failed), or `resuming` |
 | `address` | While `ready`: the sandbox's service name (`status.serviceFQDN`), or else its pod's first address, with the template's `port`. Taken away at any other time |
 
 On every run it starts, a Job's or a sandbox's, the starter also keeps the
@@ -3575,6 +3575,19 @@ say so is refused a suspend. A suspend, a step a pass:
    whose `Ready` condition is true, deletes the sandbox (its claim, for a
    warm pool's), so a suspended sandbox holds no compute.
 
+A trigger whose `Triggered` condition turns false for the reason `Failed`
+is a failed suspend. The extension tries such a trigger again every minute
+or two and never succeeds by itself, so on the pass that sees it the
+starter reports `sandbox: suspend-failed`, writes the condition's reason and
+message to the run's log, and logs a warning. The sandbox keeps running.
+The starter then gives the suspend up: it writes the reason on the sandbox
+as the annotation `orrery/suspend-failed`, and deletes the trigger and
+every `PodSnapshot` it began, found by the annotation
+`podsnapshot.aks.azure.com/triggered-by`. It asks no new suspend while
+whoever asked still wants one. When they no longer do, it takes the
+annotation off and the sandbox is `ready` again; a later suspend starts
+afresh.
+
 A resume makes the sandbox again under its own name, `orrery-<run>-<try>`,
 from the kept spec, with `podsnapshot.aks.azure.com/restore: "true"` on its
 pod template's labels beside the pod's own `orrery.sandbox.users.io/*`
@@ -3583,7 +3596,7 @@ taken off), and `podsnapshot.aks.azure.com/restore-from: <the
 snapshot>` on its annotations, once the old sandbox and its pod are gone.
 The Pod snapshot extension restores the pod's memory and processes from the
 snapshot, so it is the same sandbox. A resume asked before a suspend is
-done calls the suspend off: the trigger and any snapshot go, and the
+done calls the suspend off: the trigger and every snapshot it made go, and the
 sandbox stays. A snapshot holds what the sandbox held in memory, so a
 template with a `snapshot_policy` hands no credential: it says
 `credential: none`, or the config is refused.
@@ -3607,11 +3620,11 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: { name: orrery-job-starter, namespace: agents }
 rules:
-  - { apiGroups: [agents.x-k8s.io], resources: [sandboxes], verbs: [create, get, list, delete] }
+  - { apiGroups: [agents.x-k8s.io], resources: [sandboxes], verbs: [create, get, list, patch, delete] }   # patch: a failed suspend's reason
   - { apiGroups: [extensions.agents.x-k8s.io], resources: [sandboxclaims], verbs: [create, list, delete] }
   - { apiGroups: [extensions.agents.x-k8s.io], resources: [sandboxtemplates, sandboxwarmpools], verbs: [get] }
   - { apiGroups: [podsnapshot.aks.azure.com], resources: [podsnapshotmanualtriggers], verbs: [create, list, delete] }
-  - { apiGroups: [podsnapshot.aks.azure.com], resources: [podsnapshots], verbs: [get, delete] }
+  - { apiGroups: [podsnapshot.aks.azure.com], resources: [podsnapshots], verbs: [get, list, delete] }   # list: the snapshots a failed trigger began
   - { apiGroups: [""], resources: [pods], verbs: [get] }
   - { apiGroups: [""], resources: [secrets], verbs: [create] }   # only for a template that hands the credential
   - { apiGroups: [metrics.k8s.io], resources: [pods], verbs: [list] }   # its runs' peak memory and CPU
