@@ -70,7 +70,7 @@ function Card({ report }: { report: ReportLine }) {
       <span>
         <span className="block text-[14px] font-semibold break-words text-ink-50">{report.title}</span>
         <span className="block text-[12px] text-ink-400">
-          {report.home ? `${report.home.title} · ` : ''}Edition {latest.number} · {ago(latest.publishedAt)}
+          {report.home ? `${report.home.title} · ` : report.reader ? 'Shared with you · ' : ''}Edition {latest.number} · {ago(latest.publishedAt)}
         </span>
       </span>
       {latest.stats.length > 0 && (
@@ -103,12 +103,13 @@ function Rows({ title, reports }: { title: string; reports: ReportLine[] }) {
             <div className="min-w-0 flex-1 basis-56">
               <Link to={{ page: 'report', key: r.key }} className="text-[14px] font-medium break-words text-ink-50 hover:underline">{r.title}</Link>
               <p className="text-[12px] text-ink-400">
-                {r.home ? `${r.home.title} · ` : ''}
+                {r.home ? `${r.home.title} · ` : r.reader ? 'Shared with you · ' : ''}
                 {r.latest ? `Edition ${r.latest.number}, ${ago(r.latest.publishedAt)}` : 'Never published'}
               </p>
             </div>
-            <p className="text-[12px] text-ink-300">{nextOf(r)}</p>
-            <Link to={{ page: 'entity', blueprint: REPORT_BLUEPRINT, key: r.key }} className="text-[13px] text-ink-300 hover:text-ink-100 hover:underline">Settings</Link>
+            {/* A named reader reads the editions alone: no schedule, and no record to open. */}
+            {!r.reader && <p className="text-[12px] text-ink-300">{nextOf(r)}</p>}
+            {!r.reader && <Link to={{ page: 'entity', blueprint: REPORT_BLUEPRINT, key: r.key }} className="text-[13px] text-ink-300 hover:text-ink-100 hover:underline">Settings</Link>}
           </div>
         ))}
       </Panel>

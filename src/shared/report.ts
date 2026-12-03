@@ -620,7 +620,7 @@ function readTrend(raw: unknown, line: number, say: Say): TrendDef | null {
 // What a report run asks -----------------------------------------------------
 
 /** What a run of an action with the `report` backend asks of the hub. Its inputs, each by its fixed name, are checked by the action's own kinds first. */
-export const REPORT_VERBS = ['create', 'edit', 'recipients', 'hand', 'remove', 'publish', 'preview'] as const
+export const REPORT_VERBS = ['create', 'edit', 'recipients', 'readers', 'hand', 'remove', 'publish', 'preview'] as const
 export type ReportVerb = (typeof REPORT_VERBS)[number]
 
 /** The inputs each verb reads, by name, and whether it needs them. */
@@ -638,6 +638,7 @@ export const REPORT_INPUTS: Record<ReportVerb, { name: string; required: boolean
     { name: 'note', required: false, kinds: ['string', 'text', 'markdown'] },
   ],
   recipients: [{ name: 'recipients', required: true, kinds: ['email'] }],
+  readers: [{ name: 'readers', required: true, kinds: ['email'] }],
   hand: [{ name: 'owner', required: true, kinds: ['email'] }],
   remove: [],
   publish: [],

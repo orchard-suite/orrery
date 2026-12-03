@@ -17,6 +17,13 @@
 // works out the edition's blocks, keeps them with the data, writes the
 // edition's record, and writes the activity row the notice forwarder tells
 // the recipients from, each only while they may see the report.
+//
+// A report may name readers (ORY-2007): people who read its published editions though
+// they may not see its home or the data behind it. The edition is the
+// boundary: a reader is shown the editions as published, and the report's
+// record cut to what an edition already says. Never its layout, its versions,
+// a preview, its schedules, or its home, and nothing an edition links to
+// opens for them: those keep the reader's own view.
 
 import { type ReportVerb, buildContent, capped, DATA_ROWS_MAX, amountOf, gap, headlineOf, iconsOf, parseLayout, tableOf, writerData, type Before, type DataSet, type EditionContent, type EditionIcon, type LayoutIssue, type Prose, type ReportLayout } from '../shared/report.ts'
 import { drawEdition } from '../shared/report-draw.ts'
@@ -41,6 +48,10 @@ import type { View } from './visibility.ts'
 
 /** The most people one report is sent to: what one event to the notification desk addresses. A wider audience subscribes to the report on the desk. */
 export const RECIPIENTS_MAX = 20
+/** The most people one report names as readers. */
+export const READERS_MAX = 50
+/** The fields of a report's record a reader is shown: what its published editions already say, and who owns it. */
+const READER_FIELDS = ['owner', 'editions', 'last_published_at', 'summary', 'headline', 'status', 'url', 'created_at'] as const
 /** The most reports one list holds. */
 const REPORTS_MAX = 200
 /** The most headline numbers a report shows in a list. */
@@ -164,6 +175,11 @@ export class Reports {
       if (wrong) return { input: 'recipients', message: `"${wrong}" is not an address` }
       if (listOf(inputs.recipients).length > RECIPIENTS_MAX) return { input: 'recipients', message: `a report is sent to at most ${RECIPIENTS_MAX} people` }
     }
+    if (verb === 'readers') {
+      const wrong = listOf(inputs.readers).find((a) => !ADDRESS.test(a))
+      if (wrong) return { input: 'readers', message: `"${wrong}" is not an address` }
+      if (listOf(inputs.readers).length > READERS_MAX) return { input: 'readers', message: `a report names at most ${READERS_MAX} readers` }
+    }
     return null
   }
 
@@ -185,6 +201,23 @@ export class Reports {
     const shown = e && e.state !== 'deleted' ? (view ?? (await this.deps.viewOf(who))).entity(e) : null
     if (!shown) throw new ReportError(`Unknown report "${key}"`, 404)
     return shown
+  }
+
+  /**
+   * A report as this person reads it: whole when their view sees it, else, when
+   * the report names them as a reader, cut to what its editions already say.
+   */
+  private async readable(key: string, who: Identity): Promise<{ report: Entity; reader: boolean }> {
+    const e = await this.deps.reader.get({ blueprint: REPORT_BLUEPRINT, key })
+    if (!e || e.state === 'deleted') throw new ReportError(`Unknown report "${key}"`, 404)
+    const shown = (await this.deps.viewOf(who)).entity(e)
+    if (shown) return { report: shown, reader: false }
+    if (namesReader(e, who.kind === 'user' ? who.name : null)) {
+      this.deps.log.debug('report read by a named reader: editions alone', { report: key, by: who.name })
+      return { report: asReader(e), reader: true }
+    }
+    this.deps.log.debug('report not shown: the reader may not see it and is not among its readers', { report: key, by: who.name })
+    throw new ReportError(`Unknown report "${key}"`, 404)
   }
 
   /** The home of a report, as its entity id, or null. */
@@ -307,6 +340,26 @@ export class Reports {
   }
 
   /**
+   * Sets the people who read the report's published editions though they may
+   * not see its home. Who was added and who taken off is kept in its history.
+   */
+  async setReaders(key: string, readers: string[], who: Identity): Promise<{ added: string[]; removed: string[] }> {
+    const e = await this.changeable(key, who)
+    const next = [...new Set(readers.map((r) => r.trim().toLowerCase()).filter(Boolean))].sort()
+    const held = new Set(listOf(e.fields.readers).map((r) => r.toLowerCase()))
+    const added = next.filter((r) => !held.has(r))
+    const removed = [...held].filter((r) => !next.includes(r)).sort()
+    if (!added.length && !removed.length) {
+      this.deps.log.info('report readers unchanged', { report: key, by: who.name, readers: next.length })
+      return { added, removed }
+    }
+    await this.write(key, undefined, { readers: next })
+    await record(this.deps.db, 'report.changed', { blueprint: REPORT_BLUEPRINT, key }, null, who.name, { report: key, readers: next.length, added, removed })
+    this.deps.log.info('report readers changed', { report: key, by: who.name, readers: next.length, added: added.length, removed: removed.length })
+    return { added, removed }
+  }
+
+  /**
    * Hands a report to a new owner, with every schedule that publishes it: its
    * data is read as them from then on. Refused, saying what, when they may not
    * see the report or cannot read something its layout names.
@@ -385,6 +438,11 @@ export class Reports {
     if (verb === 'recipients') {
       const changed = await this.setRecipients(key, listOf(inputs.recipients), who)
       return { summary: changed ? `report ${key} is sent to ${listOf(inputs.recipients).length} people` : `report ${key} already had those recipients`, link: this.pageUrl(key) }
+    }
+    if (verb === 'readers') {
+      const { added, removed } = await this.setReaders(key, listOf(inputs.readers), who)
+      const said = [added.length ? `added ${added.length}` : '', removed.length ? `removed ${removed.length}` : ''].filter(Boolean).join(' and ')
+      return { summary: said ? `report ${key} readers: ${said}` : `report ${key} already had those readers`, link: this.pageUrl(key) }
     }
     if (verb === 'hand') {
       const { changed, schedules } = await this.hand(key, String(inputs.owner ?? ''), who)
@@ -562,10 +620,10 @@ export class Reports {
     for (const address of listOf(report.fields.recipients)) {
       // Someone who never signed in is judged as they would be on arriving: the rules decide, not whether they have visited.
       const who = this.deps.identityFor(address) ?? this.deps.arriving(address)
-      const sees = !!(await this.deps.viewOf(who)).entity(report)
+      const sees = !!(await this.deps.viewOf(who)).entity(report) || namesReader(report, address)
       ;(sees ? sent : left).push(address)
     }
-    if (left.length) this.deps.log.info('report recipients left out: they may not see it', { report: report.key, left: left.length })
+    if (left.length) this.deps.log.info('report recipients left out: they may not see it and are not among its readers', { report: report.key, left: left.length })
     else this.deps.log.debug('every report recipient may see it', { report: report.key, sent: sent.length })
     return { sent, left }
   }
@@ -581,10 +639,17 @@ export class Reports {
     const view = await this.deps.viewOf(who)
     const { entities, total } = await this.deps.reader.list({ blueprint: REPORT_BLUEPRINT, view, limit: REPORTS_MAX, sort: 'title' })
     const seen = home ? entities.filter((e) => this.homeOf(e) === home) : entities
-    const keys = seen.map((e) => e.key)
+    // The reports that name the person as a reader, which their view does not show: never by home, which they may not see.
+    const shown = new Set(seen.map((e) => e.key))
+    const named = home || who.kind !== 'user' ? [] : (await this.deps.reader.list({ blueprint: REPORT_BLUEPRINT, filter: { field: 'readers', op: 'contains', value: who.name.toLowerCase() }, limit: REPORTS_MAX, sort: 'title' })).entities.filter((e) => !shown.has(e.key) && namesReader(e, who.name))
+    const keys = [...seen, ...named].map((e) => e.key)
     const newest = new Map((await this.deps.db.query<{ report: string; number: number; published_at: Date; content: EditionContent }>('SELECT DISTINCT ON (report) report, number, published_at, content FROM report_editions WHERE report = ANY($1) ORDER BY report, number DESC', [keys])).rows.map((r) => [r.report, r]))
-    const schedules = await this.schedulesOf(keys)
+    const schedules = await this.schedulesOf(seen.map((e) => e.key))
     const reports: ReportLine[] = []
+    for (const e of named) {
+      const last = newest.get(e.key)
+      reports.push({ key: e.key, title: e.title, owner: String(e.fields.owner ?? ''), home: null, yours: false, reader: true, status: String(e.fields.status ?? 'grey'), statusReason: null, editions: Number(e.fields.editions ?? 0), latest: last ? latestOf(last) : null, schedules: [] })
+    }
     for (const e of seen) {
       const at = Object.entries(e.relations).find(([name, refs]) => name.startsWith(HOME_OF) && refs[0])?.[1][0]
       const last = newest.get(e.key)
@@ -597,12 +662,12 @@ export class Reports {
         status: String(e.fields.status ?? 'grey'),
         statusReason: textOrNull(e.fields.status_reason),
         editions: Number(e.fields.editions ?? 0),
-        latest: last ? { number: last.number, publishedAt: last.published_at.toISOString(), summary: summaryOf(last.content), stats: last.content.blocks.flatMap((b) => (b.kind === 'stats' ? b.items : [])).slice(0, LINE_STATS) } : null,
+        latest: last ? latestOf(last) : null,
         schedules: schedules.get(e.key) ?? [],
       })
     }
     reports.sort((a, b) => (b.latest?.publishedAt ?? '').localeCompare(a.latest?.publishedAt ?? '') || a.title.localeCompare(b.title))
-    return { reports, total: home ? reports.length : total }
+    return { reports, total: home ? reports.length : total + named.length }
   }
 
   /** The live schedules that publish each of these reports, by report key: the next to fire first. */
@@ -615,18 +680,20 @@ export class Reports {
 
   /** A report as one person reads it: its record, its versions, and its editions, newest first, with their numbers. */
   async page(key: string, who: Identity): Promise<ReportPage> {
-    const report = await this.seen(key, who)
+    const { report, reader } = await this.readable(key, who)
     const versions = await this.deps.db.query<{ version: number; note: string | null; by: string; at: Date; restored_from: number | null }>('SELECT version, note, by, at, restored_from FROM report_versions WHERE report = $1 ORDER BY version DESC', [key])
     const editions = await this.deps.db.query<{ number: number; published_at: Date; content: EditionContent }>('SELECT number, published_at, content FROM report_editions WHERE report = $1 ORDER BY number DESC', [key])
     const lines: ReportEditionLine[] = editions.rows.map((r) => ({ number: r.number, publishedAt: r.published_at.toISOString(), summary: summaryOf(r.content), headline: headlineOf(r.content.blocks) }))
     const stats = editions.rows[0]?.content.blocks.flatMap((b) => (b.kind === 'stats' ? b.items.map((i) => ({ name: i.name, title: i.title, ...(i.unit !== undefined ? { unit: i.unit } : {}), ...(i.decimals !== undefined ? { decimals: i.decimals } : {}), ...(i.format ? { format: i.format } : {}), ...(i.better ? { better: i.better } : {}) })) : [])) ?? []
     const vs: ReportVersion[] = versions.rows.map((r) => ({ version: r.version, note: r.note, by: r.by, at: r.at.toISOString(), restoredFrom: r.restored_from }))
+    // A reader is shown the editions alone: no layout versions, and no schedules.
+    if (reader) return { report, canChange: false, reader: true, versions: [], editions: lines, stats, schedules: [] }
     return { report, canChange: await this.mayChange(report, who), versions: vs, editions: lines, stats, schedules: (await this.schedulesOf([key])).get(key) ?? [] }
   }
 
-  /** One edition as one person reads it, whole. */
+  /** One edition as one person reads it, whole, as it was published: whoever sees the report, and its readers. */
   async edition(key: string, number: number, who: Identity): Promise<ReportEditionRead> {
-    await this.seen(key, who)
+    await this.readable(key, who)
     const row = (await this.deps.db.query<{ content: EditionContent; data: Record<string, DataSet> }>('SELECT content, data FROM report_editions WHERE report = $1 AND number = $2', [key, number])).rows[0]
     if (!row) throw new ReportError(`Report "${key}" has no edition ${number}`, 404)
     return { content: row.content, data: row.data }
@@ -698,6 +765,24 @@ function tableOfAnswer(text: string): DataSet {
   const trimmed = text.trim()
   const starts = ['[', '{'].map((c) => trimmed.indexOf(c)).filter((i) => i >= 0)
   return starts.length ? tableOf(trimmed.slice(Math.min(...starts))) : gap('the tool did not answer with JSON')
+}
+
+/** Whether a report names this address among its readers. */
+function namesReader(report: Entity, address: string | null): boolean {
+  if (!address) return false
+  const a = address.toLowerCase()
+  return listOf(report.fields.readers).some((r) => r.toLowerCase() === a)
+}
+
+/** A report's record as a reader is shown it: what its editions already say, with no home, layout, or why it last failed. */
+function asReader(e: Entity): Entity {
+  const fields = Object.fromEntries(READER_FIELDS.filter((f) => e.fields[f] !== undefined).map((f) => [f, e.fields[f]]))
+  return { id: e.id, blueprint: e.blueprint, key: e.key, title: e.title, icon: e.icon, state: e.state, hidden: e.hidden, fields, relations: {}, owner: e.owner, scope: e.scope, createdAt: e.createdAt, updatedAt: e.updatedAt, lastSeenAt: e.lastSeenAt, missingSince: e.missingSince, deletedAt: e.deletedAt, status: { level: e.status.level, reasons: [] } }
+}
+
+/** What a list says of a report's newest edition. */
+function latestOf(last: { number: number; published_at: Date; content: EditionContent }): NonNullable<ReportLine['latest']> {
+  return { number: last.number, publishedAt: last.published_at.toISOString(), summary: summaryOf(last.content), stats: last.content.blocks.flatMap((b) => (b.kind === 'stats' ? b.items : [])).slice(0, LINE_STATS) }
 }
 
 function listOf(v: unknown): string[] {

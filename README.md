@@ -2407,13 +2407,20 @@ page to forward by mail. Only a narrative block's prose comes from a model,
 written by the report's writer, a runner tool; the hub calls no model.
 
 Everything a report does is an action with the `report` backend: create,
-edit, put a version back, preview, publish, change recipients, hand over,
-remove. The hub brings these actions itself. So who may do it, who approves
+edit, put a version back, preview, publish, change recipients, change
+readers, hand over, remove. The hub brings these actions itself. So who may do it, who approves
 it, and its history are the actions engine's. Handing a report over moves
 its schedules with it.
 Run now, pause, and resume are the publish action's schedule. A publish
 tells the report's recipients through the notification desk, each only
-while they may see it.
+while they may see it or are among its readers.
+
+A report may name readers: people who read that one report's published
+editions though they may not see its home or its data. A reader sees each
+edition as it was published and nothing live: no layout, saved query,
+preview, schedule, or home, and what an edition links to keeps its own
+access. Taking a reader off ends it at once, and every change is in the
+report's history.
 
 `/reports` lists what the reader's teams published, newest first, and their
 own reports; **New report** opens a form that picks saved queries, orders

@@ -19,6 +19,11 @@ export interface ReleaseNote {
 /** Newest first. */
 export const NOTES: ReleaseNote[] = [
   {
+    after: '3.20.1',
+    title: 'Share one report with one person',
+    text: 'A report can now name **readers**: people who read that one report though they may not see its team or the data behind it. Open the report and choose **Change readers**. A reader sees each edition as it was published, on the report\'s page and in their Reports list, and nothing live: no layout, saved query, preview, or schedule. Take someone off and they lose it at once.',
+  },
+  {
     after: '3.18.0',
     title: 'Calm by default, fire when you want it',
     text: 'The hub now opens in **zen mode** for everyone: quiet colours, and no alarms while you browse the catalog. The pages made for health still show it. Want every failure and warning back, in full colour, everywhere? Press the **flame** at the top of the side bar for **fire mode**. Press it again to go back to zen.',

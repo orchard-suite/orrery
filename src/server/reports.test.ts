@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { QueryAnswer, ReportEditionRead, ReportPage, RunnerJob, SavedQuery } from '../shared/api.ts'
+import type { QueryAnswer, ReportEditionRead, ReportPage, ReportsResponse, RunnerJob, SavedQuery, TokenIssued } from '../shared/api.ts'
 import { EDITION_BLUEPRINT, REPORT_BLUEPRINT, isFinished, type ActionRun, type Entity } from '../shared/model.ts'
 import { loadConfig } from './config.ts'
 import { createHub, type Hub } from './hub.ts'
@@ -264,6 +264,82 @@ describe('a report', () => {
     expect(html).toContain('https://hub.example.org/reports/weekly-crew?edition=1')
     expect(html).not.toContain('<svg')
     expect(html).not.toContain('<script')
+  })
+
+  it('is read by a named reader who may not see its home: its editions as published, and nothing live', async () => {
+    const entity = { blueprint: REPORT_BLUEPRINT, key }
+    // Kim is in none of the crew's grants, so the report's home, and so the report, is closed to them.
+    const kim = as('kim@example.org')
+    await kim('/v1/whoami')
+    expect((await kim(`/v1/reports/${key}`)).status).toBe(404)
+    // Only who may change the report names its readers.
+    const refused = await carried(bob, 'orrery_report_readers', entity, { readers: ['kim@example.org'] })
+    expect(refused.state).toBe('failed')
+    expect(refused.log.at(-1)?.message).toContain('Only the owner')
+    expect((await report(key)).fields.readers ?? []).toEqual([])
+    const named = await carried(ada, 'orrery_report_readers', entity, { readers: ['Kim@example.org'] })
+    expect(named.state, named.log.map((l) => l.message).join('\n')).toBe('succeeded')
+    expect((await report(key)).fields.readers).toEqual(['kim@example.org'])
+
+    // The page: its editions, and a record cut to what they say.
+    const page = await json<ReportPage>(await kim(`/v1/reports/${key}`))
+    expect(page).toMatchObject({ reader: true, canChange: false, versions: [], schedules: [], editions: [{ number: 2 }, { number: 1 }] })
+    expect(page.report.relations).toEqual({})
+    expect(page.report.fields).toMatchObject({ owner: 'ada@example.org', editions: 2 })
+    for (const hidden of ['layout', 'version', 'data_sets', 'writer', 'recipients', 'readers', 'status_reason']) expect(page.report.fields[hidden], hidden).toBeUndefined()
+    const one = await json<ReportEditionRead>(await kim(`/v1/reports/${key}/editions/1`))
+    expect(one.content.blocks.find((b) => b.kind === 'narrative')).toMatchObject({ text: 'The crew grew. Nothing broke.' })
+    expect(Object.keys(one.data)).toEqual(expect.arrayContaining(['crew', 'counts']))
+    expect((await kim(`/v1/reports/${key}/editions/1/body`)).status).toBe(200)
+    expect((await kim(`/v1/reports/${key}/editions/1/data`)).status).toBe(200)
+
+    // Nothing live: no layout version, no preview, no saved query, no record, and no entity its rows point at.
+    const previewed = (await hub.db.query<{ id: string }>(`SELECT id FROM action_runs WHERE action = 'preview_report' LIMIT 1`)).rows[0]!.id
+    expect((await kim(`/v1/reports/${key}/versions/1`)).status).toBe(404)
+    expect((await kim(`/v1/reports/${key}/previews/${previewed}`)).status).toBe(404)
+    expect((await kim(`/v1/queries/${query.id}`)).status).toBe(404)
+    expect((await kim(`/v1/entities/${REPORT_BLUEPRINT}/${key}`)).status).toBe(404)
+    expect((await kim(`/v1/entities/${EDITION_BLUEPRINT}/${key}%2F0001`)).status).toBe(404)
+    expect((await kim('/v1/entities/crew/builders')).status).toBe(404)
+    expect((await kim('/v1/actions/orrery_report_preview/run', post({ entity, inputs: {} }))).status).toBe(404)
+
+    // It is on their Reports page, read as theirs to read alone.
+    const list = await json<ReportsResponse>(await kim('/v1/reports'))
+    expect(list.reports).toEqual([expect.objectContaining({ key, reader: true, yours: false, home: null, schedules: [], latest: expect.objectContaining({ number: 2 }) })])
+
+    // Their agent reads the same: the editions alone.
+    const agent = (await json<TokenIssued>(await kim('/v1/me/tokens', post({ name: 'agent' })))).token
+    const tool = async (name: string, args: Record<string, unknown>) => {
+      const res = await hub.app.request('/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${agent}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) }, { surface: 'machine' })
+      const sent = await res.text()
+      const line = sent.split('\n').find((l) => l.startsWith('data:'))
+      return JSON.parse((JSON.parse(line ? line.slice(5) : sent) as { result: { content: { text: string }[] } }).result.content[0]!.text) as Record<string, unknown>
+    }
+    const read = await tool('get_report', { report: key, layout: true })
+    expect(read).toMatchObject({ report: { reader: expect.any(String), canChange: false }, edition: { number: 2 } })
+    expect(read.report).not.toHaveProperty('home')
+    expect(read.report).not.toHaveProperty('dataSets')
+    expect(read).not.toHaveProperty('layout')
+    expect(await tool('open_link', { url: `https://hub.example.org/reports/${key}?edition=1` })).toMatchObject({ edition: { number: 1 } })
+    expect(await tool('list_actions', { entity: `${REPORT_BLUEPRINT}:${key}` })).toEqual([])
+
+    // A reader who is a recipient too is sent each edition.
+    expect((await carried(ada, 'report_recipients', entity, { recipients: ['eve@example.org', 'kim@example.org'] })).state).toBe('succeeded')
+    expect((await carried(ada, 'publish_report', entity)).state).toBe('succeeded')
+    const told = (await hub.db.query<{ detail: { to: string[]; edition: number } }>(`SELECT detail FROM changes WHERE kind = 'report.published' ORDER BY id DESC LIMIT 1`)).rows[0]!.detail
+    expect(told).toMatchObject({ edition: 3, to: ['eve@example.org', 'kim@example.org'] })
+
+    // Taken off, they read nothing of it at once.
+    expect((await carried(ada, 'orrery_report_readers', entity, { readers: [] })).state).toBe('succeeded')
+    expect((await kim(`/v1/reports/${key}`)).status).toBe(404)
+    expect((await kim(`/v1/reports/${key}/editions/1`)).status).toBe(404)
+    expect((await json<ReportsResponse>(await kim('/v1/reports'))).reports).toEqual([])
+    expect((await tool('get_report', { report: key })).error).toContain('Unknown report')
+
+    // Every change to its readers is in its history, with who made it.
+    const history = (await hub.db.query<{ actor: string; at: Date; detail: Record<string, unknown> }>(`SELECT actor, at, detail FROM changes WHERE kind = 'report.changed' AND key = $1 AND detail ? 'added' ORDER BY id`, [key])).rows
+    expect(history.map((h) => [h.actor, h.detail.added, h.detail.removed])).toEqual([['ada@example.org', ['kim@example.org'], []], ['ada@example.org', [], ['kim@example.org']]])
+    expect(history.every((h) => h.at instanceof Date)).toBe(true)
   })
 
   it('is handed over only to someone who signs in and can read everything it names, and takes its schedules with it', async () => {

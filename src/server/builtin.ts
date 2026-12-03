@@ -94,7 +94,7 @@ const HUB_BLUEPRINTS: BlueprintSpec[] = [
     title: 'Report',
     group: 'Orrery',
     description:
-      'Inventory: a report a team keeps, such as a weekly summary of test runs. Its layout is a short Markdown document of blocks (stats, chart, flow, table, scorecard, narrative) over named data sets: saved queries read as its owner, and runner tools called as them. Each publish keeps an edition (Report edition) that people read and compare later. It belongs to one home, usually a team, through a `home_<blueprint>` relation; whoever owns the home, and its owner, change and publish it, and anyone who may see the home reads it. Its schedules are the schedules of its publish action, listed under Schedules. Status is green while its last publish worked, red when it failed, and grey before the first. The hub writes it: change it with its actions, never by hand.',
+      'Inventory: a report a team keeps, such as a weekly summary of test runs. Its layout is a short Markdown document of blocks (stats, chart, flow, table, scorecard, narrative) over named data sets: saved queries read as its owner, and runner tools called as them. Each publish keeps an edition (Report edition) that people read and compare later. It belongs to one home, usually a team, through a `home_<blueprint>` relation; whoever owns the home, and its owner, change and publish it, and anyone who may see the home reads it. It may also name readers: people who read its published editions, exactly as published, though they may not see its home or its data; a reader sees no layout, query, preview, or schedule of it. Its schedules are the schedules of its publish action, listed under Schedules. Status is green while its last publish worked, red when it failed, and grey before the first. The hub writes it: change it with its actions, never by hand.',
     icon: 'chart',
     standalone: true,
     status: { field: 'status' },
@@ -104,7 +104,8 @@ const HUB_BLUEPRINTS: BlueprintSpec[] = [
       version: { type: 'number', title: 'Version', description: 'The number of the current layout. Every edit, and every restore, makes the next.', overridable: false },
       data_sets: { type: 'array', title: 'Data sets', description: 'What its blocks read, each as name: query <id> or name: tool <id>.', overridable: false, spread: false },
       writer: { type: 'string', title: 'Writer', description: 'The runner tool that writes the prose of its narrative blocks.', overridable: false },
-      recipients: { type: 'array', title: 'Recipients', description: 'Who is sent each edition, by sign-in address. Only those who may see the report are sent it.', overridable: false, spread: false },
+      recipients: { type: 'array', title: 'Recipients', description: 'Who is sent each edition, by sign-in address. Only those who may see the report, or are among its readers, are sent it.', overridable: false, spread: false },
+      readers: { type: 'array', title: 'Readers', description: 'People, by sign-in address, who read its published editions though they may not see its home or the data behind it. A reader sees the editions as published and nothing live: no layout, query, preview, schedule, or entity its rows point at that they may not see already.', overridable: false, spread: false },
       editions: { type: 'number', title: 'Editions', description: 'How many editions it has published.', overridable: false },
       last_published_at: { type: 'datetime', title: 'Last published', overridable: false },
       summary: { type: 'string', title: 'Summary', description: 'What the newest edition says, in a line.', overridable: false },
@@ -121,7 +122,7 @@ const HUB_BLUEPRINTS: BlueprintSpec[] = [
     title: 'Report edition',
     group: 'Orrery',
     description:
-      'History: one published copy of a report, kept for people to read and compare, counted from when it was published and let go when that is older than the hub keeps editions (two years unless the estate says otherwise). It holds what the edition said in a line, its headline numbers, the layout version it used, and who or what started it. Its body and its data, as read then, are kept by the hub beside it and read from its page. Whoever may see the report sees its editions. A run that published nothing is no edition.',
+      'History: one published copy of a report, kept for people to read and compare, counted from when it was published and let go when that is older than the hub keeps editions (two years unless the estate says otherwise). It holds what the edition said in a line, its headline numbers, the layout version it used, and who or what started it. Its body and its data, as read then, are kept by the hub beside it and read from its page. Whoever may see the report sees its editions, and a reader the report names reads them on the report\'s page. A run that published nothing is no edition.',
     icon: 'history',
     fields: {
       number: { type: 'number', title: 'Edition', overridable: false },
@@ -402,6 +403,17 @@ export const HUB_ACTIONS: Record<string, unknown>[] = [
     access: { everyone: true },
     inputs: { recipients: { type: 'email', many: true, required: true, title: 'Recipients', default: '{{ entity.fields.recipients }}' } },
     backend: { type: 'report', verb: 'recipients' },
+  },
+  {
+    id: 'orrery_report_readers',
+    title: 'Change readers',
+    description: 'Sets the people who read the report\'s published editions though they may not see its home or its data. A reader sees the editions as published and nothing live.',
+    icon: 'eye',
+    blueprint: REPORT_BLUEPRINT,
+    listed: false,
+    access: { everyone: true },
+    inputs: { readers: { type: 'email', many: true, title: 'Readers', description: 'Their sign-in addresses. Leave it empty to name no reader.', current: '{{ entity.fields.readers }}' } },
+    backend: { type: 'report', verb: 'readers' },
   },
   {
     id: 'orrery_report_hand',

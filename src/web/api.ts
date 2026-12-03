@@ -330,7 +330,8 @@ export const useSearch = (query: string) =>
     staleTime: 10_000,
     placeholderData: (prev) => prev,
   })
-export const useEntity = (ref: EntityRef) => useQuery({ queryKey: keys.entity(ref), queryFn: () => call<EntityPageResponse>(`${entityPath(ref)}?provenance=true`) })
+/** One entity's page; `enabled` false waits, for a page that learns first whether its reader may see it. */
+export const useEntity = (ref: EntityRef, enabled = true) => useQuery({ queryKey: keys.entity(ref), queryFn: () => call<EntityPageResponse>(`${entityPath(ref)}?provenance=true`), enabled })
 export const useChanges = (params: URLSearchParams, enabled: boolean) => useQuery({ queryKey: keys.changes(params.toString()), queryFn: () => call<ChangesResponse>(`/v1/changes?${params.toString()}`), staleTime: 5_000, placeholderData: (prev) => prev, enabled })
 /** What costs the hub over the last hours. It moves with every call, so it is read again each minute while it is on screen. */
 export const useLoad = (hours: number, enabled: boolean) => useQuery({ queryKey: keys.load(hours), queryFn: () => call<LoadResponse>(`/v1/load?hours=${hours}`), staleTime: 30_000, refetchInterval: 60_000, placeholderData: (prev) => prev, enabled })

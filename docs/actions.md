@@ -1257,6 +1257,7 @@ when it lacks one or names it with another kind:
 | `create` | nothing | `title` (string or text), `home` (entity, or a string holding `blueprint:key`), `layout` (markdown), `recipients` (email, many; optional), `note` (optional) |
 | `edit` | `orrery_report` | `layout` (markdown), or `version` (number) to put that version back; `version` wins when both are sent; `note` (optional) |
 | `recipients` | `orrery_report` | `recipients` (email, many) |
+| `readers` | `orrery_report` | `readers` (email, many): the whole list of named readers; empty names none |
 | `hand` | `orrery_report` | `owner` (email): the new owner's sign-in address |
 | `preview` | `orrery_report` | `fresh` (boolean; optional): read every tool again |
 | `publish` | `orrery_report` | none |
@@ -1268,7 +1269,7 @@ A layout that does not read is refused before the run is written, naming
 The hub brings a whole set itself, under ids no estate may take:
 `orrery_report_new`, `orrery_report_edit`, `orrery_report_restore`,
 `orrery_report_preview`, `orrery_report_publish`, `orrery_report_recipients`,
-`orrery_report_hand`, and `orrery_report_remove`. Each is open to everyone,
+`orrery_report_readers`, `orrery_report_hand`, and `orrery_report_remove`. Each is open to everyone,
 since the backend judges who may change the report, and none is a tile on
 the self-service page: the Reports page and a report's own page offer them.
 Nobody else changes or removes one, and no other action takes an id
@@ -1321,6 +1322,13 @@ they lack, such as an approval. The same set, as an estate would write it:
   access: { everyone: true }
   inputs: { recipients: { type: email, many: true, required: true } }
   backend: { type: report, verb: recipients }
+- id: report_readers
+  title: Change readers
+  blueprint: orrery_report
+  listed: false
+  access: { everyone: true }
+  inputs: { readers: { type: email, many: true, current: "{{ entity.fields.readers }}" } }
+  backend: { type: report, verb: readers }
 ```
 
 Approvals, rules, and quorums work as on any action: put `approval: true`
@@ -1338,9 +1346,15 @@ owner has signed in, may see the report, and can read every saved query and
 call every tool its layout names: the report's data is read as them from
 then on.
 
+A `readers` run sets the report's named readers to the list it is given, at
+most 50 addresses: people who read its published editions though they may
+not see its home (docs/modelling.md, Reports). Its activity row says who was
+added and who taken off, and who changed it. Taking someone off ends what
+they read at once.
+
 A publish tells the notification desk once, as `report.published`, naming
-the recipients who sign in and may see the report then: at most 20, what
-one event addresses. A wider audience subscribes to the report on the desk.
+the recipients who may see the report then, or are among its readers: at
+most 20, what one event addresses. A wider audience subscribes to the report on the desk.
 
 ## Reporting back
 

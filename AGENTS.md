@@ -831,8 +831,13 @@ never restate it.
     in `report_editions`, let go once its record expires; a preview's in
     `report_previews`, with its run. A publish reads every data set as the
     report's owner, never as the hub or the asker, calls the report's writer
-    (a runner tool) for prose, and tells the recipients who may see it
-    through a `report.published` row the notice forwarder sends. The
+    (a runner tool) for prose, and tells the recipients who may see it, or
+    are among its readers, through a `report.published` row the notice
+    forwarder sends. A report's `readers` (ORY-2007) read it without seeing its home:
+    `readable` is the one place they are let in, on its page, its list, and
+    its editions alone, with the record cut to what an edition says
+    (`asReader`); its versions, previews, record, and schedules keep the
+    reader's own view, so the edition is the boundary. The
     forwarder sends the edition drawn for mail with it (`mailOf`), so the
     desk's letter is the report; a recipient who never signed in is judged
     as a person arriving with no role (`arriving`), never left out for

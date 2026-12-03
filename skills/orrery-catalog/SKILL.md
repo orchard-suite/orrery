@@ -46,7 +46,7 @@ as the person you answer for.
 | What is wrong with the catalog itself | `list_findings` (counts; one kind to list them) |
 | How well something meets a standard | `get_scorecard` |
 | What a person or agent may do here | `list_actions` (with `entity` for one thing), `list_actions` with `action` to read one in full, then `run_action` (or `propose_changes` for many changes to approve at once) and `get_action_run` |
-| What a team's report said, an older edition, or two editions side by side | `get_report` (find the report with `search_entities` first); to define or change one, read the guide's Reports section, check the layout with `check_report_layout`, then run the report's actions with `run_action` |
+| What a team's report said, an older edition, or two editions side by side | `get_report` (find the report with `search_entities` first; one shared with the person as a named reader is not in the catalog, so read its link with `open_link`, and it answers its editions alone); to define or change one, read the guide's Reports section, check the layout with `check_report_layout`, then run the report's actions with `run_action` |
 | What a table published from outside the catalog holds, such as a warehouse view | `list_datasets`, then `run_query` with the source `$data:<id>` and its column ids |
 | What a thing looks like right now, from its own systems | `list_tools` (with `entity`), then `call_tool`; the answer is what the tool printed |
 | How each thing of a kind stands against the budgets its estate set, worst first | `get_ground`, when the hub lists it (the ground is in preview) |

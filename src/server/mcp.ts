@@ -713,12 +713,15 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
       const r = page.report
       const homes = Object.entries(r.relations).flatMap(([name, refs]) => (name.startsWith('home_') ? refs.map((ref) => `${ref.blueprint}:${ref.key}`) : []))
       return text({
-        report: { id: r.id, title: r.title, owner: r.fields.owner ?? null, home: homes[0] ?? null, version: r.fields.version ?? null, dataSets: r.fields.data_sets ?? [], writer: r.fields.writer ?? null, recipients: r.fields.recipients ?? [], status: r.status, url: r.fields.url ?? null, canChange: page.canChange },
+        // A named reader is shown the editions alone: nothing of how the report is made.
+        report: page.reader
+          ? { id: r.id, title: r.title, owner: r.fields.owner ?? null, status: r.status, url: r.fields.url ?? null, canChange: false, reader: 'you are one of its named readers: you read its published editions, and nothing live behind them' }
+          : { id: r.id, title: r.title, owner: r.fields.owner ?? null, home: homes[0] ?? null, version: r.fields.version ?? null, dataSets: r.fields.data_sets ?? [], writer: r.fields.writer ?? null, recipients: r.fields.recipients ?? [], readers: r.fields.readers ?? [], status: r.status, url: r.fields.url ?? null, canChange: page.canChange },
         editions: lines,
         ...(page.editions.length > lines.length ? { more: { editions: page.editions.length, how: 'get_report with edition: <number> reads any of them' } } : {}),
         ...(read ? { edition: { number: read.content.number, publishedAt: read.content.publishedAt, blocks: read.content.blocks.map((b) => (b.kind === 'table' || b.kind === 'scorecard' ? { ...b, rows: b.rows.slice(0, REPORT_TABLE_ROWS), ...('tones' in b && b.tones ? { tones: b.tones.slice(0, REPORT_TABLE_ROWS) } : {}), ...(b.rows.length > REPORT_TABLE_ROWS ? { cut: `${REPORT_TABLE_ROWS} of ${b.rows.length} rows shown; the data link has every row kept` } : {}) } : b)), data: `/v1/reports/${encodeURIComponent(key)}/editions/${read.content.number}/data` } } : { edition: null }),
         ...(read && other ? { compare: compared(read, other) } : {}),
-        ...(layout ? { layout: r.fields.layout ?? null, versions: page.versions } : {}),
+        ...(layout && !page.reader ? { layout: r.fields.layout ?? null, versions: page.versions } : {}),
       })
     } catch (error) {
       if (error instanceof ReportError) return text({ error: error.message })
@@ -729,7 +732,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
   server.registerTool(
     'get_report',
     {
-      description: 'One report: what it is (owner, home, layout version, data sets, recipients), its editions newest first with what each said in a line and its headline numbers, and one edition read whole: its blocks, with each table cut to its first rows and a link to its data. Give edition for an older one, and compare for a second edition to read beside it: their headline numbers side by side, and how many rows each data set held. Give layout: true for the current layout and its versions.',
+      description: 'One report: what it is (owner, home, layout version, data sets, recipients, readers), its editions newest first with what each said in a line and its headline numbers, and one edition read whole: its blocks, with each table cut to its first rows and a link to its data. Give edition for an older one, and compare for a second edition to read beside it: their headline numbers side by side, and how many rows each data set held. Give layout: true for the current layout and its versions. A person the report names as a reader is answered its editions alone: no home, layout, data sets, or versions.',
       inputSchema: { report: z.string().optional().describe('The report key, or orrery_report:key'), edition: z.number().int().min(1).optional(), compare: z.number().int().min(1).optional(), layout: z.boolean().optional() },
     },
     (args) => getReport(args),

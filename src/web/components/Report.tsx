@@ -25,7 +25,8 @@ const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: '
 
 export function ReportPage({ reportKey, edition, compare, preview }: { reportKey: string; edition: number | null; compare: number | null; preview: string | null }) {
   const page = useReport(reportKey)
-  const dressed = useEntity({ blueprint: REPORT_BLUEPRINT, key: reportKey })
+  // A named reader may not see the report's record, so it is asked for only once the page says they see it whole.
+  const dressed = useEntity({ blueprint: REPORT_BLUEPRINT, key: reportKey }, !!page.data && !page.data.reader)
   const newest = page.data?.editions[0]?.number ?? null
   const shown = preview ? null : (edition ?? newest)
   const one = useReportEdition(reportKey, shown)
@@ -34,13 +35,13 @@ export function ReportPage({ reportKey, edition, compare, preview }: { reportKey
   useHere(page.data?.report.title)
   if (page.error) return <div className="py-6"><ErrorNote error={page.error} /></div>
   if (!page.data) return <p className="py-6 text-sm text-ink-400">Loading…</p>
-  const { report, editions, versions, stats, canChange, schedules } = page.data
+  const { report, editions, versions, stats, canChange, schedules, reader } = page.data
   const go = (to: { edition?: number | null; compare?: number | null }) => navigate({ page: 'report', key: reportKey, ...(to.edition ? { edition: to.edition } : {}), ...(to.compare ? { compare: to.compare } : {}) }, { replace: true })
   const reading = preview ? drawn.data : one.data
   return (
     <div className="grid gap-6 py-6 lg:grid-cols-[minmax(0,1fr)_320px]">
       <div className="min-w-0 space-y-4">
-        <Head report={report} actionsOn={dressed.data ?? null} canChange={canChange} schedules={schedules ?? []} />
+        <Head report={report} actionsOn={dressed.data ?? null} canChange={canChange} schedules={schedules ?? []} reader={!!reader} />
         {preview && <Panel className="border-orbit/60 p-3"><p className="text-[13px] text-ink-200">A preview from the newest data, drawn by a run and sent to nobody. <Link to={{ page: 'action-run', id: preview }} className="text-orbit hover:underline">Open the run</Link> · <button type="button" className="text-orbit hover:underline" onClick={() => navigate({ page: 'report', key: reportKey }, { replace: true })}>Back to the newest edition</button></p></Panel>}
         {compare && one.data && two.data ? (
           <Compared a={one.data} b={two.data} onClose={() => go({ edition: shown })} />
@@ -49,7 +50,7 @@ export function ReportPage({ reportKey, edition, compare, preview }: { reportKey
         ) : (preview ? drawn.error : one.error) ? (
           <ErrorNote error={preview ? drawn.error : one.error} />
         ) : !preview && !editions.length ? (
-          <Empty>No edition yet. Publish it, or ask for a preview, from its actions above.</Empty>
+          <Empty>{reader ? 'No edition yet.' : 'No edition yet. Publish it, or ask for a preview, from its actions above.'}</Empty>
         ) : (
           <p className="text-sm text-ink-400">Loading…</p>
         )}
@@ -85,20 +86,20 @@ export function ReportPage({ reportKey, edition, compare, preview }: { reportKey
           )}
         </Panel>
         <Trends stats={stats} editions={editions} />
-        <Versions reportKey={reportKey} versions={versions} current={Number(report.fields.version ?? 0)} canChange={canChange} />
+        {!reader && <Versions reportKey={reportKey} versions={versions} current={Number(report.fields.version ?? 0)} canChange={canChange} />}
       </aside>
     </div>
   )
 }
 
-function Head({ report, actionsOn, canChange, schedules }: { report: Entity; actionsOn: Entity | null; canChange: boolean; schedules: ReportSchedule[] }) {
+function Head({ report, actionsOn, canChange, schedules, reader }: { report: Entity; actionsOn: Entity | null; canChange: boolean; schedules: ReportSchedule[]; reader: boolean }) {
   const home = Object.entries(report.relations).find(([name]) => name.startsWith('home_'))?.[1]?.[0]
   return (
     <header className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
         <Lamp level={report.status.level} title={report.status.reasons[0] ?? undefined} />
         <h1 className="text-xl font-semibold text-ink-50">{report.title}</h1>
-        <Badge>version {String(report.fields.version ?? '–')}</Badge>
+        {reader ? <Badge>Shared with you</Badge> : <Badge>version {String(report.fields.version ?? '–')}</Badge>}
       </div>
       <p className="text-[13px] text-ink-300">
         Owned by {String(report.fields.owner ?? 'nobody')}
@@ -108,10 +109,15 @@ function Head({ report, actionsOn, canChange, schedules }: { report: Entity; act
             <Link to={{ page: 'entity', blueprint: home.blueprint, key: home.key }} className="text-ink-100 hover:underline">{home.title ?? home.key}</Link>
           </>
         )}
-        {' · '}
-        {nextOf({ schedules })}
-        {' · '}
-        <Link to={{ page: 'entity', blueprint: REPORT_BLUEPRINT, key: report.key }} className="hover:underline">Settings and record</Link>
+        {/* A named reader reads the editions alone: no schedule, and no record to open. */}
+        {!reader && (
+          <>
+            {' · '}
+            {nextOf({ schedules })}
+            {' · '}
+            <Link to={{ page: 'entity', blueprint: REPORT_BLUEPRINT, key: report.key }} className="hover:underline">Settings and record</Link>
+          </>
+        )}
       </p>
       <div className="flex flex-wrap gap-2">
         {canChange && <EditReport report={{ key: report.key, title: report.title, layout: String(report.fields.layout ?? '') }} className="flex items-center gap-1.5 rounded-md border border-orbit/60 bg-orbit/10 px-2 py-1 text-[12px] font-medium text-ink-100 hover:bg-orbit/20" />}

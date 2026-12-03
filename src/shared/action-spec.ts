@@ -584,7 +584,7 @@ function reportIssues(verb: ReportVerb, spec: ActionSpec): SpecIssue[] {
     if (!def) {
       if (want.required) issues.push({ path: ['inputs'], message: `backend: a report ${verb} reads the input "${want.name}" (${want.kinds.join(' or ')})` })
     } else if (!want.kinds.includes(def.type)) issues.push({ path: ['inputs', want.name, 'type'], message: `backend: a report ${verb} reads "${want.name}" as ${want.kinds.join(' or ')}, not ${def.type}` })
-    else if (want.name === 'recipients' && !def.many) issues.push({ path: ['inputs', want.name, 'many'], message: 'backend: recipients is a list of addresses, so the input takes many' })
+    else if ((want.name === 'recipients' || want.name === 'readers') && !def.many) issues.push({ path: ['inputs', want.name, 'many'], message: `backend: ${want.name} is a list of addresses, so the input takes many` })
   }
   if (verb === 'edit' && !spec.inputs.layout && !spec.inputs.version) issues.push({ path: ['inputs'], message: 'backend: a report edit reads the input "layout" (markdown), or "version" (number) to put an older one back' })
   if (spec.schedule && verb !== 'publish') issues.push({ path: ['schedule'], message: `schedule: only a report publish runs on a schedule, not a ${verb}` })

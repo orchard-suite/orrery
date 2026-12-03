@@ -2005,6 +2005,8 @@ export interface ReportLine {
   home: { id: string; blueprint: string; key: string; title: string } | null
   /** Whether the reader may change and publish it. */
   yours: boolean
+  /** Set when the reader reads it only as one of its named readers: its editions, and nothing live. */
+  reader?: boolean
   status: string
   statusReason: string | null
   editions: number
@@ -2025,6 +2027,8 @@ export interface ReportPage {
   report: Entity
   /** Whether the reader may change and publish it: its owner, someone who owns its home, or an admin. */
   canChange: boolean
+  /** Set when the reader reads it only as one of its named readers: its record is cut to what its editions say, with no versions and no schedules. */
+  reader?: boolean
   versions: ReportVersion[]
   editions: ReportEditionLine[]
   stats: ReportStat[]

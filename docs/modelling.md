@@ -438,7 +438,7 @@ its own blueprints:
 
 - **Report** (`orrery_report`), inventory: one report people own. It holds
   its owner, its layout and the layout's version, its data sets, its
-  writer, its recipients, and the newest edition's summary and headline
+  writer, its recipients, its readers, and the newest edition's summary and headline
   numbers. It belongs to one home, usually a team, through a
   `home_<blueprint>` relation. Its schedules are the schedules of its
   publish action, under **Schedules** on its page.
@@ -455,6 +455,23 @@ Whoever may see a report's home sees the report, and whoever sees a report
 sees its editions. Its owner, the people who own its home, and admins change
 and publish it. An admin may widen who sees reports under Access, as for the
 hub's other blueprints.
+
+A report may also name **readers** (ORY-2007): people, by sign-in address, who read
+that one report's published editions though they may not see its home or
+the data behind it. It hands one person one report without opening a whole
+home or an audience to them. The edition is the boundary: a reader sees the
+report's page and each edition exactly as it was published, its body and the
+data it kept, and nothing live. They see no layout or its versions, no saved
+query, no preview, no schedule, and not the report's home; they cannot
+change or publish it; and the report's record and its editions stay out of
+their catalog. What an edition links to keeps its own access: a reader who
+follows a link to something they may not see is refused as anywhere else.
+The report is on their Reports page, and their agent reads it the same way
+with `get_report` and `open_link`: editions alone, and no action to run on
+it. Whoever may change the report sets its readers with **Change readers**
+(`orrery_report_readers`). Taking a reader off ends what they read at once,
+and every change to the readers is in the report's history with who made it
+and when. A reader may be a recipient too, and is then sent each edition.
 
 People meet reports on the **Reports** page: the newest editions first, then
 their own. A report opens on its newest edition; its record, its schedule,
@@ -639,10 +656,10 @@ on the report: the publish action carries it (`access.tiers: [read]`).
 
 Everything a report does is an action with the `report` backend
 (docs/actions.md, Reports): create, edit, put an older version back,
-preview, publish, change recipients, and remove. An edit form fills the
+preview, publish, change recipients, change readers, and remove. An edit form fills the
 current layout in with `default: "{{ entity.fields.layout }}"`. The hub
 brings these actions itself (`orrery_report_new`, `_edit`, `_restore`,
-`_preview`, `_publish`, `_recipients`, `_hand`, `_remove`), so an estate
+`_preview`, `_publish`, `_recipients`, `_readers`, `_hand`, `_remove`), so an estate
 defines none to start; it defines its own beside them only to add an
 approval or a rule.
 
@@ -651,7 +668,7 @@ just changed, and takes a tool's rows from the newest edition while the
 layout asks the tool the same; `fresh` reads everything. It keeps the
 drawing with its run alone. A publish keeps the next edition and sends it to
 its recipients through the notification desk, each only while they may see
-the report. The letter is the edition itself, drawn for mail. A recipient
+the report or are among its readers. The letter is the edition itself, drawn for mail. A recipient
 who never signed in is judged as they would be on arriving: the access
 rules decide, not whether they have visited. To publish on a schedule, schedule the publish action on the
 report; run now, pause, and resume are the schedule's.
