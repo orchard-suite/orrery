@@ -1980,6 +1980,8 @@ export interface ReportStat {
   title: string
   unit?: string
   decimals?: number
+  /** How it is shown, such as money. */
+  format?: FieldFormat
   better?: 'up' | 'down'
 }
 

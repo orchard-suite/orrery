@@ -8,7 +8,7 @@
 import { useMemo } from 'react'
 import type { ReportEditionRead, ReportSchedule } from '../../shared/api.ts'
 import { REPORT_BLUEPRINT, type Entity } from '../../shared/model.ts'
-import { formatNumber } from '../../shared/report.ts'
+import { amountOf } from '../../shared/report.ts'
 import { drawEdition } from '../../shared/report-draw.ts'
 import { useEntity, useReport, useReportEdition, useReportPreview, useReportVersion, useRunAction } from '../api.ts'
 import { ago } from '../format.ts'
@@ -213,8 +213,8 @@ function Compared({ a, b, onClose }: { a: ReportEditionRead; b: ReportEditionRea
               {c.stats.map((s) => (
                 <tr key={s.name} className="border-t border-ink-700">
                   <td className="py-1 text-ink-200">{s.title}</td>
-                  <td className="py-1 text-right tabular-nums">{formatNumber(s.older, s.stat.decimals, s.stat.unit)}</td>
-                  <td className="py-1 text-right tabular-nums">{formatNumber(s.newer, s.stat.decimals, s.stat.unit)}</td>
+                  <td className="py-1 text-right tabular-nums">{amountOf(s.older, s.stat)}</td>
+                  <td className="py-1 text-right tabular-nums">{amountOf(s.newer, s.stat)}</td>
                   <td className={`py-1 text-right ${s.change?.tone === 'good' ? 'text-green' : s.change?.tone === 'bad' ? 'text-red' : 'text-ink-300'}`}>{s.change?.text ?? '–'}</td>
                 </tr>
               ))}

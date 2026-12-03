@@ -5,14 +5,16 @@
 
 import type { ReportEditionLine, ReportEditionRead, ReportLine, ReportStat } from '../shared/api.ts'
 import { STATUS_LEVELS, type StatusLevel, type TrendValue } from '../shared/model.ts'
-import { cellText, changeOf, headlineOf, nameOf, type DraftBlock, type EditionStat, type LayoutBlock, type LayoutDraft } from '../shared/report.ts'
+import { amountOf, cellText, changeOf, headlineOf, nameOf, type DraftBlock, type EditionStat, type LayoutBlock, type LayoutDraft } from '../shared/report.ts'
 
 /** Each headline number across the editions, oldest first: one point an edition that holds it. A number no edition holds has no trend. */
 export function trendsOf(stats: readonly ReportStat[], editions: readonly ReportEditionLine[]): { stat: ReportStat; trend: TrendValue }[] {
   const oldest = [...editions].sort((a, b) => a.number - b.number)
   return stats.flatMap((stat) => {
     const points = oldest.flatMap((e) => (typeof e.headline[stat.name] === 'number' ? [{ at: e.publishedAt, value: e.headline[stat.name] as number }] : []))
-    return points.length ? [{ stat, trend: { points, ...(stat.unit ? { unit: stat.unit } : {}) } }] : []
+    // A number shown as money reads as money at each point.
+    const labels = stat.format ? { labels: Object.fromEntries(points.map((p) => [String(p.value), amountOf(p.value, stat)])) } : {}
+    return points.length ? [{ stat, trend: { points, ...(stat.unit ? { unit: stat.unit } : {}), ...labels } }] : []
   })
 }
 
@@ -23,7 +25,7 @@ export interface ComparedStat {
   older: number | null
   newer: number | null
   change: ReturnType<typeof changeOf>
-  stat: Pick<EditionStat, 'unit' | 'decimals'>
+  stat: Pick<EditionStat, 'unit' | 'decimals' | 'format'>
 }
 
 /** One data set in two editions: the columns either holds, and each one's rows under them. */
@@ -47,7 +49,8 @@ export function compareEditions(a: ReportEditionRead, b: ReportEditionRead): { o
   const stats = [...titled.values()].map((i): ComparedStat => {
     const o = ho[i.name] ?? null
     const n = hn[i.name] ?? null
-    return { name: i.name, title: i.title, older: o, newer: n, change: changeOf({ value: n, was: o, ...(i.better ? { better: i.better } : {}), ...(i.unit !== undefined ? { unit: i.unit } : {}), ...(i.decimals !== undefined ? { decimals: i.decimals } : {}) }), stat: { ...(i.unit !== undefined ? { unit: i.unit } : {}), ...(i.decimals !== undefined ? { decimals: i.decimals } : {}) } }
+    const stat = { ...(i.unit !== undefined ? { unit: i.unit } : {}), ...(i.decimals !== undefined ? { decimals: i.decimals } : {}), ...(i.format ? { format: i.format } : {}) }
+    return { name: i.name, title: i.title, older: o, newer: n, change: changeOf({ value: n, was: o, ...(i.better ? { better: i.better } : {}), ...stat }), stat }
   })
   const names = [...new Set([...Object.keys(older.data), ...Object.keys(newer.data)])]
   const data = names.map((name): ComparedData => {

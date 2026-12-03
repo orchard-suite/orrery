@@ -125,6 +125,10 @@ describe('a saved query as a data set', () => {
     expect(grouped.columns).toEqual([{ id: 'title', title: 'Title' }, { id: 'rows', title: 'Rows' }, { id: 'cost_sum', title: 'Cost', format: usd }])
     const counted = dataOfAnswer({ ...answer, groups: [{ column: 'title', value: 'A', count: 1, totals: { cost: 1 } }] }, { group: ['title'], totals: { cost: 'count' } })
     expect(counted.columns.at(-1)).toEqual({ id: 'cost_count', title: 'Cost (count)' })
+    expect(grouped.shape?.totals).toEqual([{ name: 'cost', title: 'Cost', value: null, format: usd }])
+    const totalled = dataOfAnswer({ ...answer, totals: { cost: 1550 } }, { totals: { cost: 'sum' } })
+    expect(totalled.shape?.totals).toEqual([{ name: 'cost', title: 'Cost', value: 1550, format: usd }])
+    expect(counted.shape?.totals).toEqual([{ name: 'cost', title: 'Cost (count)', value: null }])
   })
 })
 

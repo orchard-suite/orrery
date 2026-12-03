@@ -672,7 +672,7 @@ export interface DataSet {
 /** What a data set's source says of it beyond its rows, so a block that says nothing of its own shows it as its source does. */
 export interface DataShape {
   /** One number over every row, such as a saved query's total of a column. */
-  totals?: { name: string; title: string; value: number | null }[]
+  totals?: { name: string; title: string; value: number | null; format?: FieldFormat }[]
   chart?: { type?: ChartType; x: string; y: string[] }
 }
 
@@ -682,13 +682,24 @@ export function nameOf(text: string): string {
   return /^[a-z]/.test(name) ? name : `n_${name}`
 }
 
-/** The numbers a stats block shows: its own items, or what its data set brings, else how many rows it holds. */
-export function statsOf(block: Extract<LayoutBlock, { kind: 'stats' }>, set: DataSet): { item: StatItem; value: number | null; gap?: string }[] {
-  if (block.items.length) return block.items.map((item) => ({ item, ...statOf(item, set) }))
+/**
+ * The numbers a stats block shows: its own items, or what its data set
+ * brings, else how many rows it holds. Each brings the format its column or
+ * total is shown with, such as money; a count is a count whatever it counts.
+ */
+export function statsOf(block: Extract<LayoutBlock, { kind: 'stats' }>, set: DataSet): { item: StatItem; value: number | null; gap?: string; format?: FieldFormat }[] {
+  if (block.items.length) return block.items.map((item) => ({ item, ...statOf(item, set), ...shownAs(item.of === 'count' ? undefined : set.columns[columnIndex(set, item.column!)]?.format) }))
   if (set.error) return [{ item: { name: `${block.data}_rows`, title: 'Rows', of: 'count' }, value: null, gap: set.error }]
   const totals = set.shape?.totals ?? []
   if (!totals.length) return [{ item: { name: `${block.data}_rows`, title: 'Rows', of: 'count' }, value: set.total }]
-  return totals.map((t) => ({ item: { name: `${block.data}_${nameOf(t.name)}`, title: t.title, of: 'first' as const }, value: t.value }))
+  return totals.map((t) => ({ item: { name: `${block.data}_${nameOf(t.name)}`, title: t.title, of: 'first' as const }, value: t.value, ...shownAs(t.format) }))
+}
+
+const shownAs = (format: FieldFormat | undefined): { format?: FieldFormat } => (format ? { format } : {})
+
+/** The one format every amount of a block is said in: the format its columns share, else none, so columns of mixed formats read as plain numbers. */
+export function sharedFormat(formats: readonly (FieldFormat | undefined)[]): FieldFormat | undefined {
+  return formats.length && formats.every((f) => JSON.stringify(f) === JSON.stringify(formats[0])) ? formats[0] : undefined
 }
 
 /** What a chart block draws: its own type and columns, else its data set's chart, else bars of the first number column by the first column. */
@@ -825,6 +836,8 @@ export interface EditionStat {
   was: number | null
   unit?: string
   decimals?: number
+  /** How it is shown, such as money: its column's or its total's format, unless its item names a `unit`. */
+  format?: FieldFormat
   better?: 'up' | 'down'
   /** Where the number stands against its marks, when its layout set them. */
   tone?: Tone
@@ -870,7 +883,8 @@ export type EditionBlock =
   | { kind: 'heading'; level: 1 | 2 | 3; text: string }
   | { kind: 'text'; text: string }
   | { kind: 'stats'; title?: string; items: EditionStat[]; gap?: string }
-  | { kind: 'chart'; type: ChartType; title?: string; x: string; series: { name: string; points: ChartPoint[] }[]; gap?: string }
+  /** `format` is how every amount is said, where every `y` column shares one, such as money. */
+  | { kind: 'chart'; type: ChartType; title?: string; x: string; series: { name: string; points: ChartPoint[] }[]; format?: FieldFormat; gap?: string }
   /** `format` is how every amount is said, where every list of links reads a column of one format; `below` counts the rows left out for flowing less than nothing. */
   | { kind: 'flow'; title?: string; nodes: FlowNode[]; links: FlowEdge[]; format?: FieldFormat; below?: number; gap?: string }
   /** `tones` lies over `rows`, cell for cell, when the layout judged a column. */
@@ -920,7 +934,8 @@ export function buildContent(layout: ReportLayout, data: Record<string, DataSet>
       case 'stats': {
         const set = data[b.data] ?? gap('not read')
         const worked = statsOf(b, set)
-        const items = worked.map(({ item, value }): EditionStat => ({ name: item.name, title: item.title ?? item.name, value, was: before?.headline[item.name] ?? null, ...(item.unit !== undefined ? { unit: item.unit } : {}), ...(item.decimals !== undefined ? { decimals: item.decimals } : {}), ...(item.better ? { better: item.better } : {}), ...toned(item.good !== undefined && item.bad !== undefined ? toneOf(value, { good: item.good, bad: item.bad }) : null) }))
+        // An item's own unit says how it reads, over the format its column brings.
+        const items = worked.map(({ item, value, format }): EditionStat => ({ name: item.name, title: item.title ?? item.name, value, was: before?.headline[item.name] ?? null, ...(item.unit !== undefined ? { unit: item.unit } : shownAs(format)), ...(item.decimals !== undefined ? { decimals: item.decimals } : {}), ...(item.better ? { better: item.better } : {}), ...toned(item.good !== undefined && item.bad !== undefined ? toneOf(value, { good: item.good, bad: item.bad }) : null) }))
         const missing = worked.map((w) => w.gap).find((g) => g)
         return { kind: 'stats', items, ...(b.title ? { title: b.title } : {}), ...(missing ? { gap: missing } : {}) }
       }
@@ -945,7 +960,8 @@ export function buildContent(layout: ReportLayout, data: Record<string, DataSet>
           }
           return { name: set.columns[yi]!.title, points }
         })
-        return { kind: 'chart', type: drawn.type, x: set.columns[xi]!.title, series, ...title }
+        const format = sharedFormat(drawn.y.map((y) => set.columns[columnIndex(set, y)]!.format))
+        return { kind: 'chart', type: drawn.type, x: set.columns[xi]!.title, series, ...shownAs(format), ...title }
       }
       case 'flow':
         return { kind: 'flow', ...flowOf(b, data), ...(b.title ? { title: b.title } : {}) }
@@ -1091,8 +1107,7 @@ export function flowOf(b: Extract<LayoutBlock, { kind: 'flow' }>, data: Record<s
     inflow[e.to]! += e.value
   }
   const nodes = names.map((name, i) => ({ name, depth: depth[i]!, value: Math.max(inflow[i]!, outflow[i]!) }))
-  const format = formats.every((f) => JSON.stringify(f) === JSON.stringify(formats[0])) ? formats[0] : undefined
-  return { nodes, links, ...(format ? { format } : {}), ...said }
+  return { nodes, links, ...shownAs(sharedFormat(formats)), ...said }
 }
 
 /** Whether a `rest` block goes on from the narrative at `index`: the next narrative or rest after it is a rest. */
@@ -1156,10 +1171,10 @@ export function formatNumber(value: number | null, decimals?: number, unit?: str
 }
 
 /** A change since the edition before, said with its sign, and whether it is good, bad, or neither. */
-export function changeOf(stat: Pick<EditionStat, 'value' | 'was' | 'better' | 'decimals' | 'unit'>): { text: string; tone: 'good' | 'bad' | 'flat' } | null {
+export function changeOf(stat: Pick<EditionStat, 'value' | 'was' | 'better' | 'decimals' | 'unit' | 'format'>): { text: string; tone: 'good' | 'bad' | 'flat' } | null {
   if (stat.value === null || stat.was === null) return null
   const d = stat.value - stat.was
   if (d === 0) return { text: 'no change', tone: 'flat' }
   const tone = !stat.better ? 'flat' : (d > 0) === (stat.better === 'up') ? 'good' : 'bad'
-  return { text: `${d > 0 ? '▲' : '▼'} ${formatNumber(Math.abs(d), stat.decimals, stat.unit)}`, tone }
+  return { text: `${d > 0 ? '▲' : '▼'} ${amountOf(Math.abs(d), stat)}`, tone }
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { buildContent, cellOf, changeOf, draftOf, leadOf, formatNumber, gap, headlineOf, parseLayout, printLayout, tableOf, toneOf, writerData, WRITER_DATA_MAX, type DataSet } from './report.ts'
-import { coversOf, drawEdition, whenOf } from './report-draw.ts'
+import { buildContent, cellOf, changeOf, draftOf, leadOf, formatNumber, gap, headlineOf, parseLayout, printLayout, tableOf, toneOf, writerData, WRITER_DATA_MAX, type DataSet, type EditionBlock } from './report.ts'
+import { axisLabels, coversOf, drawEdition, whenOf } from './report-draw.ts'
 
 const front = '---\nwriter: write_prose\ndata:\n  runs: { query: q1 }\n  flaky: { tool: flaky_tests, entity: repo:api, inputs: { days: 7 } }\n---\n'
 
@@ -415,6 +415,71 @@ data: teams
     expect(mail).toContain('→ North')
     expect(mail).toContain('$900.00')
     expect(mail).toContain('90%')
+  })
+})
+
+describe('money in numbers and charts', () => {
+  const usd = { kind: 'currency' as const, currency: 'USD', minor: true }
+  const eur = { kind: 'currency' as const, currency: 'EUR', minor: true }
+  const head = { title: 'T', number: 2, publishedAt: '2026-11-18T12:00:00Z' }
+  const money = (cols: { id: string; format?: typeof usd }[], rows: unknown[][], shape?: DataSet['shape']): DataSet => ({ columns: cols.map((c) => ({ title: c.id, ...c })), rows, total: rows.length, truncated: false, ...(shape ? { shape } : {}) })
+  const spend = money([{ id: 'month' }, { id: 'cost', format: usd }, { id: 'credit', format: usd }, { id: 'refund', format: eur }, { id: 'n' }], [['2026-01-01T00:00:00Z', 1000000, 200, 5, 3], ['2026-02-01T00:00:00Z', 497041, 100, 7, 4]], { totals: [{ name: 'cost', title: 'Cost', value: 1497041, format: usd }, { name: 'n', title: 'N', value: 7 }] })
+
+  it('keeps a stat\'s money format from its saved query\'s total, and says it and its change as money', () => {
+    const { layout } = parseLayout('---\ndata:\n  spend: { query: q }\n---\n```stats\ndata: spend\n```')
+    const content = buildContent(layout!, { spend }, new Map(), { headline: { spend_cost: 1000000 }, data: {} }, head)
+    expect(content.blocks[0]).toMatchObject({ items: [{ name: 'spend_cost', value: 1497041, format: usd }, { name: 'spend_n', value: 7 }] })
+    expect((content.blocks[0] as Extract<EditionBlock, { kind: 'stats' }>).items[1]!.format).toBeUndefined()
+    for (const profile of ['web', 'email'] as const) {
+      const html = drawEdition(content, profile)
+      expect(html).toContain('$14,970.41')
+      expect(html).toContain('▲ $4,970.41')
+      expect(html).not.toContain('1,497,041')
+    }
+  })
+
+  it('keeps a stat\'s money format from its column, never on a count, and lets an item\'s own unit win', () => {
+    const { layout } = parseLayout('---\ndata:\n  spend: { query: q }\n---\n```stats\ndata: spend\nitems:\n  - { name: cost, of: sum, column: cost }\n  - { name: rows, of: count }\n  - { name: plain, of: sum, column: n }\n  - { name: cents, of: sum, column: cost, unit: " c" }\n```')
+    const items = (buildContent(layout!, { spend }, new Map(), null, head).blocks[0] as Extract<EditionBlock, { kind: 'stats' }>).items
+    expect(items[0]).toMatchObject({ value: 1497041, format: usd })
+    expect(items[1]!.format).toBeUndefined()
+    expect(items[2]!.format).toBeUndefined()
+    expect(items[3]).toMatchObject({ unit: ' c' })
+    expect(items[3]!.format).toBeUndefined()
+    expect(changeOf({ value: 1497041, was: 1000000, format: usd })).toEqual({ text: '▲ $4,970.41', tone: 'flat' })
+  })
+
+  it('draws a chart whose y columns share one money format as money, and mixed formats as plain numbers', () => {
+    const { layout } = parseLayout('---\ndata:\n  spend: { query: q }\n---\n```chart\ntype: bars\ndata: spend\nx: month\ny: cost\n```\n```chart\ntype: trend\ndata: spend\nx: month\ny: [cost, credit]\n```\n```chart\ntype: trend\ndata: spend\nx: month\ny: [cost, refund]\n```\n```chart\ntype: delta\ndata: spend\nx: month\ny: cost\n```')
+    const was = money([{ id: 'month' }, { id: 'cost', format: usd }], [['2026-02-01T00:00:00Z', 1000000]])
+    const content = buildContent(layout!, { spend }, new Map(), { headline: {}, data: { spend: was } }, head)
+    expect(content.blocks[0]).toMatchObject({ format: usd })
+    expect(content.blocks[1]).toMatchObject({ format: usd })
+    expect((content.blocks[2] as Extract<EditionBlock, { kind: 'chart' }>).format).toBeUndefined()
+    const only = (i: number) => ({ ...content, blocks: [content.blocks[i]!] })
+    for (const profile of ['web', 'email'] as const) {
+      expect(drawEdition(only(0), profile)).toContain('$4,970.41')
+      expect(drawEdition(only(1), profile)).toContain('$10,000.00')
+      expect(drawEdition(only(2), profile)).toContain('1,000,000')
+      expect(drawEdition(only(2), profile)).not.toContain('$')
+      expect(drawEdition(only(3), profile)).toContain('▼ $5,029.59')
+    }
+    expect(drawEdition(only(1), 'web')).toMatch(/class="rp-axis">\$[\d,.]+<\/text>/)
+  })
+
+  it('draws a time along x as a month where every point starts a month, else as a day', () => {
+    expect(axisLabels(['2026-01-01T00:00:00Z', '2026-02-01T00:00:00.000Z', ''])).toEqual(['Jan 2026', 'Feb 2026', ''])
+    expect(axisLabels(['2026-01-01T00:00:00Z', '2026-01-08T00:00:00Z'])).toEqual(['Jan 1, 2026', 'Jan 8, 2026'])
+    expect(axisLabels(['2026-01-08T03:00:00Z'], 'America/Chicago')).toEqual(['Jan 7, 2026'])
+    expect(axisLabels(['2026-01-01T00:00:00Z', 'mon'])).toEqual(['2026-01-01T00:00:00Z', 'mon'])
+    expect(axisLabels(['a', 'b'])).toEqual(['a', 'b'])
+    const { layout } = parseLayout('---\ndata:\n  spend: { query: q }\n---\n```chart\ntype: trend\ndata: spend\nx: month\ny: n\n```')
+    const content = buildContent(layout!, { spend }, new Map(), null, head)
+    for (const profile of ['web', 'email'] as const) {
+      const html = drawEdition(content, profile)
+      expect(html).toContain('Jan 2026')
+      expect(html).not.toContain('T00:00:00Z')
+    }
   })
 })
 

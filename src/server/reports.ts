@@ -18,7 +18,7 @@
 // edition's record, and writes the activity row the notice forwarder tells
 // the recipients from, each only while they may see the report.
 
-import { type ReportVerb, buildContent, capped, DATA_ROWS_MAX, formatNumber, gap, headlineOf, parseLayout, tableOf, writerData, type Before, type DataSet, type EditionContent, type LayoutIssue, type Prose, type ReportLayout } from '../shared/report.ts'
+import { type ReportVerb, buildContent, capped, DATA_ROWS_MAX, amountOf, gap, headlineOf, parseLayout, tableOf, writerData, type Before, type DataSet, type EditionContent, type LayoutIssue, type Prose, type ReportLayout } from '../shared/report.ts'
 import { drawEdition } from '../shared/report-draw.ts'
 import { cadenceWords, type Cadence } from '../shared/cadence.ts'
 import { EDITION_BLUEPRINT, entityId, isFinished, parseEntityId, REPORT_BLUEPRINT, type ActionRun, type Entity, type EntityRef, type Identity } from '../shared/model.ts'
@@ -448,7 +448,7 @@ export class Reports {
     await pen.line(`edition ${number} kept`)
     await pen.step('Deliver')
     const to = await this.recipients(report)
-    const facts = content.blocks.flatMap((b) => (b.kind === 'stats' ? b.items.map((i) => ({ name: i.title, value: formatNumber(i.value, i.decimals, i.unit) })) : []))
+    const facts = content.blocks.flatMap((b) => (b.kind === 'stats' ? b.items.map((i) => ({ name: i.title, value: amountOf(i.value, i) })) : []))
     await record(this.deps.db, 'report.published', { blueprint: REPORT_BLUEPRINT, key }, null, run.by, { report: key, edition: number, title: report.title, summary, headline, facts, to: to.sent, url: this.pageUrl(key, number), body: `${this.deps.publicUrl}/v1/reports/${encodeURIComponent(key)}/editions/${number}/body?profile=email`, run: run.id, ...(run.schedule ? { schedule: run.schedule } : {}) })
     await pen.line(to.sent.length ? `sent to ${to.sent.length} ${to.sent.length === 1 ? 'person' : 'people'} by the notification desk` : 'sent to nobody: the report names no recipient who may see it')
     if (to.left.length) await pen.line(`not sent to ${to.left.join(', ')}: they may not see the report`)
@@ -604,7 +604,7 @@ export class Reports {
     const versions = await this.deps.db.query<{ version: number; note: string | null; by: string; at: Date; restored_from: number | null }>('SELECT version, note, by, at, restored_from FROM report_versions WHERE report = $1 ORDER BY version DESC', [key])
     const editions = await this.deps.db.query<{ number: number; published_at: Date; content: EditionContent }>('SELECT number, published_at, content FROM report_editions WHERE report = $1 ORDER BY number DESC', [key])
     const lines: ReportEditionLine[] = editions.rows.map((r) => ({ number: r.number, publishedAt: r.published_at.toISOString(), summary: summaryOf(r.content), headline: headlineOf(r.content.blocks) }))
-    const stats = editions.rows[0]?.content.blocks.flatMap((b) => (b.kind === 'stats' ? b.items.map((i) => ({ name: i.name, title: i.title, ...(i.unit !== undefined ? { unit: i.unit } : {}), ...(i.decimals !== undefined ? { decimals: i.decimals } : {}), ...(i.better ? { better: i.better } : {}) })) : [])) ?? []
+    const stats = editions.rows[0]?.content.blocks.flatMap((b) => (b.kind === 'stats' ? b.items.map((i) => ({ name: i.name, title: i.title, ...(i.unit !== undefined ? { unit: i.unit } : {}), ...(i.decimals !== undefined ? { decimals: i.decimals } : {}), ...(i.format ? { format: i.format } : {}), ...(i.better ? { better: i.better } : {}) })) : [])) ?? []
     const vs: ReportVersion[] = versions.rows.map((r) => ({ version: r.version, note: r.note, by: r.by, at: r.at.toISOString(), restoredFrom: r.restored_from }))
     return { report, canChange: await this.mayChange(report, who), versions: vs, editions: lines, stats, schedules: (await this.schedulesOf([key])).get(key) ?? [] }
   }
@@ -661,7 +661,7 @@ export function editionKey(report: string, number: number): string {
 export function summaryOf(content: EditionContent): string {
   for (const b of content.blocks) if (b.kind === 'narrative' && b.text) return firstSentence(b.text)
   const stats = content.blocks.flatMap((b) => (b.kind === 'stats' ? b.items : []))
-  return stats.length ? stats.map((s) => `${s.title} ${formatNumber(s.value, s.decimals, s.unit)}`).join(' · ') : `${content.title}, edition ${content.number}`
+  return stats.length ? stats.map((s) => `${s.title} ${amountOf(s.value, s)}`).join(' · ') : `${content.title}, edition ${content.number}`
 }
 
 /** Written prose without the marks a writer may use: its first paragraph of words, never a heading, a list, or a table. */
@@ -719,7 +719,7 @@ export function dataOfAnswer(answer: QueryAnswer, view: QueryView | undefined): 
   const placeOf = (id: string) => answer.columns.findIndex((c) => c.id === id)
   const added = Object.entries(view?.totals ?? {}).filter(([id]) => placeOf(id) >= 0).sort(([a], [b]) => placeOf(a) - placeOf(b))
   const totalTitle = (id: string, how: string) => (how === 'sum' ? titleOf(id) : `${titleOf(id)} (${how})`)
-  const totals = added.map(([id, how]) => ({ name: id, title: totalTitle(id, how), value: numberOrNull(answer.totals?.[id]) }))
+  const totals = added.map(([id, how]) => ({ name: id, title: totalTitle(id, how), value: numberOrNull(answer.totals?.[id]), ...formatOf(id, how) }))
   const shape = totals.length ? { totals } : {}
   if (!answer.groups) {
     const set = capped(answer.columns.map((c) => ({ id: c.id, title: c.title, ...formatOf(c.id) })), answer.rows.map((r) => r.values), answer.kept)

@@ -7,7 +7,7 @@ import { Plus } from 'lucide-react'
 import { useState } from 'react'
 import type { ReportLine } from '../../shared/api.ts'
 import { REPORT_BLUEPRINT } from '../../shared/model.ts'
-import { changeOf, formatNumber } from '../../shared/report.ts'
+import { amountOf, changeOf } from '../../shared/report.ts'
 import { useReports, useWhoAmI } from '../api.ts'
 import { ago } from '../format.ts'
 import { levelOf, nextOf } from '../report.ts'
@@ -79,7 +79,7 @@ function Card({ report }: { report: ReportLine }) {
             const change = changeOf(s)
             return (
               <span key={s.name} className="min-w-0">
-                <span className="block text-[18px] font-semibold text-ink-50 tabular-nums">{formatNumber(s.value, s.decimals, s.unit)}</span>
+                <span className="block text-[18px] font-semibold text-ink-50 tabular-nums">{amountOf(s.value, s)}</span>
                 <span className="block text-[12px] text-ink-300">{s.title}</span>
                 {change && <span className={`block text-[12px] ${change.tone === 'good' ? 'text-green' : change.tone === 'bad' ? 'text-red' : 'text-ink-400'}`}>{change.text}</span>}
               </span>
