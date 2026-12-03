@@ -202,6 +202,12 @@ All notable changes to this project will be documented in this file. See [standa
 * hide a column on a grid with no saved layout ([bf0b005](https://github.com/orchard-suite/orrery/commit/bf0b005b3df3da0a23aeab19002eefe03cf68a9c))
 * keep blueprint fields in the order written ([4606692](https://github.com/orchard-suite/orrery/commit/460669295d0c49554ce15b4d3a42a6f1b8c648f0))
 
+## [3.22.1](https://github.com/orchard-suite/orrery/compare/v3.22.0...v3.22.1) (2026-12-03)
+
+### Bug Fixes
+
+* **orrery:** report a failed sandbox suspend at once ([b7de223](https://github.com/orchard-suite/orrery/commit/b7de2237f01f37537e975dd26cea3bc7d639915e))
+
 ## [3.22.0](https://github.com/orchard-suite/orrery/compare/v3.21.0...v3.22.0) (2026-12-03)
 
 ### Features
