@@ -461,6 +461,40 @@ func sandboxSeen(stands, address string) Seen {
 	return Seen{Run: "s1", Try: 1, Ref: "agents/orrery-s1-1", Template: "desk", Started: stands != SandboxStarting && stands != SandboxResuming, Created: at.Add(-time.Hour), Sandbox: stands, Address: address}
 }
 
+func TestPassSaysAtOnceThatASuspendFailedAndAsksItNoMore(t *testing.T) {
+	ctx := context.Background()
+	h := &fakeHub{runs: []Run{sandboxRun(true, map[string]any{OutputSandbox: SandboxSuspending})}}
+	failed := sandboxSeen(SandboxSuspendFailed, "")
+	failed.Why = "Failed: Kata snapshot request failed"
+	p := &fakeSandboxes{fakePlatform: &fakePlatform{jobs: []Seen{failed}}}
+	var logged strings.Builder
+	s := sandboxStarter(h, p)
+	s.Log = slog.New(slog.NewTextHandler(&logged, nil))
+	if err := s.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r := h.reports[0].r
+	if r.Outputs[OutputSandbox] != SandboxSuspendFailed || r.State != "" || len(r.Log) != 1 || !strings.Contains(r.Log[0], "could not be suspended") || !strings.Contains(r.Log[0], failed.Why) {
+		t.Fatalf("report %+v", r)
+	}
+	if !strings.Contains(logged.String(), "level=WARN") || !strings.Contains(logged.String(), "Kata snapshot request failed") {
+		t.Fatalf("logged %s", logged.String())
+	}
+	// The platform gives the failed trigger up; the starter logs no suspend in progress.
+	if len(p.suspended) != 1 || strings.Contains(logged.String(), "sandbox suspending") {
+		t.Fatalf("suspended %v, logged %s", p.suspended, logged.String())
+	}
+	// Whoever asked no longer wants it suspended: it is brought back to ready.
+	h.runs[0].Suspend = false
+	h.runs[0].Outputs = map[string]any{OutputSandbox: SandboxSuspendFailed}
+	if err := s.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.resumed) != 1 {
+		t.Fatalf("resumed %v", p.resumed)
+	}
+}
+
 func TestTakeSaysASandboxCanBeSuspendedAndWasHandedNoCredential(t *testing.T) {
 	h, p := &fakeHub{}, &fakeSandboxes{fakePlatform: &fakePlatform{}}
 	j := job("s1")

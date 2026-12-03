@@ -15,6 +15,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 )
@@ -36,6 +37,11 @@ const (
 	// annotationSpec keeps, on a snapshot trigger, the spec of the sandbox it
 	// captured, so the same sandbox is made again from it on resume.
 	annotationSpec = "orrery/sandbox-spec"
+	// annotationSuspendFailed says, on a live sandbox, why the suspend asked
+	// of it failed; it stays until whoever asked no longer wants it suspended.
+	annotationSuspendFailed = "orrery/suspend-failed"
+	// annotationTriggeredBy names, on a pod snapshot, the trigger that made it.
+	annotationTriggeredBy = "podsnapshot.aks.azure.com/triggered-by"
 	// What asks the Pod snapshot extension to restore a pod, on its template.
 	labelRestore      = "podsnapshot.aks.azure.com/restore"
 	annotationRestore = "podsnapshot.aks.azure.com/restore-from"
@@ -353,6 +359,8 @@ type held struct {
 	snapshot string
 	ready    bool
 	why      string
+	// failed says the latest trigger failed: the extension made no snapshot.
+	failed bool
 }
 
 // latest is the newest snapshot trigger, or nil.
@@ -482,6 +490,7 @@ func (p Sandboxes) look(ctx context.Context, ns, selector string) ([]*held, erro
 			h.snapshot, _, _ = unstructured.NestedString(last.Object, "status", "snapshotCreated", "name")
 			if h.snapshot == "" {
 				h.why = conditionWhy(last, "Triggered")
+				h.failed = triggerFailed(last)
 			} else if snap, err := p.Dynamic.Resource(snapshotsGVR).Namespace(ns).Get(ctx, h.snapshot, metav1.GetOptions{}); err == nil {
 				h.ready = conditionTrue(snap, "Ready")
 				if !h.ready {
@@ -529,8 +538,12 @@ func (p Sandboxes) seen(h *held) Seen {
 		ready := conditionTrue(live, "Ready")
 		s.Started = ready || h.latest() != nil
 		switch {
+		case h.pending() && h.failed:
+			s.Sandbox, s.Why = SandboxSuspendFailed, h.why
 		case h.pending():
 			s.Sandbox, s.Why = SandboxSuspending, h.why
+		case live.GetAnnotations()[annotationSuspendFailed] != "":
+			s.Sandbox, s.Why = SandboxSuspendFailed, live.GetAnnotations()[annotationSuspendFailed]
 		case ready:
 			s.Sandbox, s.Address = SandboxReady, p.address(h.template, live)
 		case restoredFrom(live) != "":
@@ -608,10 +621,13 @@ func (p Sandboxes) Suspend(ctx context.Context, s Seen) error {
 	if !p.Suspends(t) {
 		return fmt.Errorf("template %s names no snapshot policy, so its sandboxes are not suspended", t.Name)
 	}
-	if h.sandbox == nil {
+	if h.sandbox == nil || h.sandbox.GetAnnotations()[annotationSuspendFailed] != "" {
 		return nil
 	}
 	if h.pending() {
+		if h.failed {
+			return p.failSuspend(ctx, h)
+		}
 		if !h.ready {
 			return nil
 		}
@@ -648,6 +664,36 @@ func (p Sandboxes) Suspend(ctx context.Context, s Seen) error {
 	return err
 }
 
+// failSuspend gives up a suspend whose trigger failed. The sandbox keeps
+// running and says why on itself, so the suspend is not asked again until
+// whoever asked brings it back; the trigger and any snapshot it began go,
+// which stops the extension trying again.
+func (p Sandboxes) failSuspend(ctx context.Context, h *held) error {
+	why := h.why
+	if why == "" {
+		why = "the snapshot trigger failed"
+	}
+	if err := p.annotate(ctx, h, why); err != nil {
+		return err
+	}
+	return p.forget(ctx, h.ns, h.latest())
+}
+
+// annotate sets, or with an empty why takes off, the failed suspend's
+// reason on the live sandbox.
+func (p Sandboxes) annotate(ctx context.Context, h *held, why string) error {
+	var value any
+	if why != "" {
+		value = why
+	}
+	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": map[string]any{annotationSuspendFailed: value}}})
+	if err != nil {
+		return err
+	}
+	_, err = p.Dynamic.Resource(sandboxesGVR).Namespace(h.ns).Patch(ctx, h.sandbox.GetName(), types.MergePatchType, patch, metav1.PatchOptions{})
+	return err
+}
+
 // drop deletes the live sandbox: its claim, which takes the claimed sandbox
 // with it, or the sandbox itself.
 func (p Sandboxes) drop(ctx context.Context, h *held) error {
@@ -673,6 +719,11 @@ func (p Sandboxes) Resume(ctx context.Context, s Seen) error {
 	h, _, err := p.one(ctx, s)
 	if err != nil {
 		return err
+	}
+	if h.sandbox != nil && h.sandbox.GetAnnotations()[annotationSuspendFailed] != "" {
+		if err := p.annotate(ctx, h, ""); err != nil {
+			return err
+		}
 	}
 	last := h.latest()
 	if last == nil || !h.pending() {
@@ -724,14 +775,32 @@ func (p Sandboxes) Resume(ctx context.Context, s Seen) error {
 	return err
 }
 
-// forget deletes a snapshot trigger and the snapshot it made, if any.
+// forget deletes a snapshot trigger and every snapshot it made: the one its
+// status names, and any the extension began and never finished, which name
+// the trigger only in their annotation.
 func (p Sandboxes) forget(ctx context.Context, ns string, trigger *unstructured.Unstructured) error {
+	made := map[string]bool{}
 	if snap, _, _ := unstructured.NestedString(trigger.Object, "status", "snapshotCreated", "name"); snap != "" {
+		made[snap] = true
+	}
+	snaps, err := p.Dynamic.Resource(snapshotsGVR).Namespace(ns).List(ctx, metav1.ListOptions{})
+	// A starter its Role does not let list them leaves them to the estate.
+	if err != nil && !apierrors.IsNotFound(err) && !apierrors.IsForbidden(err) {
+		return fmt.Errorf("pod snapshots in %s: %w", ns, err)
+	}
+	if snaps != nil {
+		for _, snap := range snaps.Items {
+			if snap.GetAnnotations()[annotationTriggeredBy] == trigger.GetName() {
+				made[snap.GetName()] = true
+			}
+		}
+	}
+	for snap := range made {
 		if err := p.Dynamic.Resource(snapshotsGVR).Namespace(ns).Delete(ctx, snap, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 			return err
 		}
 	}
-	err := p.Dynamic.Resource(triggersGVR).Namespace(ns).Delete(ctx, trigger.GetName(), metav1.DeleteOptions{})
+	err = p.Dynamic.Resource(triggersGVR).Namespace(ns).Delete(ctx, trigger.GetName(), metav1.DeleteOptions{})
 	if apierrors.IsNotFound(err) {
 		return nil
 	}
@@ -775,6 +844,14 @@ func condition(o *unstructured.Unstructured, kind string) map[string]any {
 		}
 	}
 	return nil
+}
+
+// triggerFailed says the Pod snapshot extension gave a trigger up: its
+// Triggered condition is false for the reason Failed. The extension tries
+// such a trigger again and again, and it never succeeds by itself.
+func triggerFailed(o *unstructured.Unstructured) bool {
+	c := condition(o, "Triggered")
+	return c != nil && c["status"] == "False" && c["reason"] == "Failed"
 }
 
 func conditionTrue(o *unstructured.Unstructured, kind string) bool {

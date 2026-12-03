@@ -67,7 +67,7 @@ type Seen struct {
 	// Ended is when it ended, when the platform says.
 	Ended time.Time
 	// Sandbox is where an agent sandbox stands (Starting, Ready, Suspending,
-	// Suspended, Resuming); empty for any other job.
+	// Suspended, SuspendFailed, Resuming); empty for any other job.
 	Sandbox string
 	// Address is where a ready sandbox is reached, as the platform says.
 	Address string
@@ -83,6 +83,9 @@ const (
 	SandboxSuspending = "suspending"
 	SandboxSuspended  = "suspended"
 	SandboxResuming   = "resuming"
+	// SandboxSuspendFailed is a sandbox still running whose suspend failed.
+	// It is not asked again until whoever asked no longer wants it suspended.
+	SandboxSuspendFailed = "suspend-failed"
 )
 
 // The outputs a starter reports on a sandbox's run (ORY-4005).
@@ -358,7 +361,11 @@ func (s *Starter) settle(ctx context.Context, r Run, j Seen) {
 				s.steer(ctx, r, j)
 			}
 			// A report that carries nothing but what changed says the run is alive.
-			s.report(ctx, r.Run, standing(r, j))
+			out := standing(r, j)
+			if out.Outputs[OutputSandbox] == SandboxSuspendFailed {
+				s.Log.Warn("sandbox not suspended", "run", r.Run, "sandbox", j.Ref, "why", j.Why)
+			}
+			s.report(ctx, r.Run, out)
 		}
 	}
 }
@@ -371,13 +378,18 @@ func (s *Starter) steer(ctx context.Context, r Run, j Seen) {
 		return
 	}
 	switch {
+	case r.Suspend && j.Sandbox == SandboxSuspendFailed:
+		// Gives up the failed trigger; a suspend given up is not asked again.
+		if err := sp.Suspend(ctx, j); err != nil {
+			s.Log.Error("failed suspend not given up", "run", r.Run, "sandbox", j.Ref, "error", err)
+		}
 	case r.Suspend && (j.Sandbox == SandboxReady || j.Sandbox == SandboxSuspending):
 		if err := sp.Suspend(ctx, j); err != nil {
 			s.Log.Error("sandbox not suspended", "run", r.Run, "sandbox", j.Ref, "error", err)
 			return
 		}
 		s.Log.Info("sandbox suspending", "run", r.Run, "sandbox", j.Ref)
-	case !r.Suspend && (j.Sandbox == SandboxSuspended || j.Sandbox == SandboxSuspending):
+	case !r.Suspend && (j.Sandbox == SandboxSuspended || j.Sandbox == SandboxSuspending || j.Sandbox == SandboxSuspendFailed):
 		if err := sp.Resume(ctx, j); err != nil {
 			s.Log.Error("sandbox not resumed", "run", r.Run, "sandbox", j.Ref, "error", err)
 			return
@@ -415,6 +427,9 @@ func standing(r Run, j Seen) sdk.ActionReport {
 		line := fmt.Sprintf("sandbox %s is %s", j.Ref, j.Sandbox)
 		if j.Sandbox == SandboxReady && j.Address != "" {
 			line += " at " + j.Address
+		}
+		if j.Sandbox == SandboxSuspendFailed {
+			line = fmt.Sprintf("sandbox %s could not be suspended and keeps running: %s", j.Ref, j.Why)
 		}
 		out.Log = []string{line}
 	}

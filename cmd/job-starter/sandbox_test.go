@@ -533,6 +533,63 @@ func TestSandboxResumedBeforeItsSuspendIsDoneCallsTheSuspendOff(t *testing.T) {
 	}
 }
 
+func TestSandboxWhoseSnapshotFailsSaysWhyAtOnceKeepsRunningAndLeavesNoSnapshot(t *testing.T) {
+	ctx := context.Background()
+	p, dyn, _ := sandboxes(t, map[string]Template{"desk": suspendTemplate})
+	if _, err := p.Start(ctx, p.Config.Templates["desk"], session("desk")); err != nil {
+		t.Fatal(err)
+	}
+	stands(t, dyn, sandboxesGVR, "orrery-5db7e019c2fa-1", ready(nil))
+	if err := p.Suspend(ctx, only(t, p)); err != nil {
+		t.Fatal(err)
+	}
+	why := "attempt 3: Kata snapshot request failed: duplicate variable HOME"
+	stands(t, dyn, triggersGVR, "orrery-5db7e019c2fa-1-s1", map[string]any{"conditions": []any{map[string]any{"type": "Triggered", "status": "False", "reason": "Failed", "message": why}}})
+	// The extension began a snapshot and never finished it; only its annotation names the trigger.
+	for name, by := range map[string]string{"ps-begun": "orrery-5db7e019c2fa-1-s1", "ps-other": "orrery-aa11bb22cc33-1-s1"} {
+		begun := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "podsnapshot.aks.azure.com/v1alpha1", "kind": "PodSnapshot", "metadata": map[string]any{"name": name, "namespace": "agents", "annotations": map[string]any{annotationTriggeredBy: by}}}}
+		if _, err := dyn.Resource(snapshotsGVR).Namespace("agents").Create(ctx, begun, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := only(t, p)
+	if s.Sandbox != SandboxSuspendFailed || !strings.Contains(s.Why, why) {
+		t.Fatalf("seen %+v", s)
+	}
+	// Asked again, the suspend is given up: the trigger and its snapshot go, the sandbox stays.
+	if err := p.Suspend(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	if count(t, dyn, triggersGVR) != 0 || count(t, dyn, sandboxesGVR) != 1 || count(t, dyn, snapshotsGVR) != 1 {
+		t.Fatalf("triggers %d, sandboxes %d, snapshots %d", count(t, dyn, triggersGVR), count(t, dyn, sandboxesGVR), count(t, dyn, snapshotsGVR))
+	}
+	get(t, dyn, snapshotsGVR, "ps-other")
+	s = only(t, p)
+	if s.Sandbox != SandboxSuspendFailed || !strings.Contains(s.Why, why) {
+		t.Fatalf("seen %+v", s)
+	}
+	// Not asked again while whoever asked still wants it suspended.
+	if err := p.Suspend(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	if count(t, dyn, triggersGVR) != 0 {
+		t.Fatal("the failed suspend was asked again")
+	}
+	// Brought back, it is ready, and a later suspend is asked afresh.
+	if err := p.Resume(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	if s = only(t, p); s.Sandbox != SandboxReady {
+		t.Fatalf("seen %+v", s)
+	}
+	if err := p.Suspend(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	if s = only(t, p); s.Sandbox != SandboxSuspending {
+		t.Fatalf("seen %+v", s)
+	}
+}
+
 func TestSandboxThatCannotBeSuspendedSaysSo(t *testing.T) {
 	p, dyn, _ := sandboxes(t, map[string]Template{"desk": madeTemplate})
 	if _, err := p.Start(context.Background(), p.Config.Templates["desk"], session("desk")); err != nil {
