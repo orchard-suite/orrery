@@ -31,7 +31,7 @@ import { cadenceWords, type Cadence } from '../shared/cadence.ts'
 import { closed, lastClosed, namesPeriod, parsePeriod, periodWords, previousPeriod, withPeriod, type Period } from '../shared/period.ts'
 import { EDITION_BLUEPRINT, entityId, isFinished, parseEntityId, REPORT_BLUEPRINT, type ActionRun, type Entity, type EntityRef, type Identity } from '../shared/model.ts'
 import type { OutputValue } from '../shared/run-marks.ts'
-import type { QueryAnswer, QueryAnswerGroup, QueryView, ReportLine, ReportSchedule, ReportsResponse, ReportPage, ReportEditionRead, ReportPreviewRead, ReportVersion, ReportEditionLine } from '../shared/api.ts'
+import type { QueryAnswer, QueryAnswerGroup, QuerySpec, QueryView, ReportLine, ReportSchedule, ReportsResponse, ReportPage, ReportEditionRead, ReportPreviewRead, ReportVersion, ReportEditionLine } from '../shared/api.ts'
 import { record } from './activity.ts'
 import type { Actions } from './actions.ts'
 import type { Blueprints } from './blueprints.ts'
@@ -41,7 +41,7 @@ import type { Entities } from './entities.ts'
 import type { Events } from './events.ts'
 import type { IconImage } from './icons.ts'
 import type { Logger } from './log.ts'
-import type { Queries } from './queries.ts'
+import type { Queries, QueryMoment, ReadSource } from './queries.ts'
 import type { Reader } from './read.ts'
 import type { Schedules } from './schedules.ts'
 import type { Sources } from './sources.ts'
@@ -493,9 +493,11 @@ export class Reports {
     // A preview reads its saved queries afresh, since they are what its author just changed, and takes a tool's rows from the newest edition while the layout asks the tool the same and for the same period: a tool is a runner's job each time. `fresh` reads everything.
     const keptOf = preview && run.inputs.fresh !== true && last && (last.period ?? null) === (period?.key ?? null) ? await this.keptTools(key, last.number, layout) : new Set<string>()
     const data: Record<string, DataSet> = {}
+    const carry = layout.carry !== false
+    if (period) Object.assign(data, await this.readPast(key, layout, keptOf, report, owner, ownerView, period, carry))
     for (const [name, def] of Object.entries(layout.data)) {
       const kept = keptOf.has(name) ? last?.data[name] : undefined
-      data[name] = kept && !kept.error ? kept : await this.read(name, def, report, owner, ownerView, period, layout.carry !== false)
+      data[name] = kept && !kept.error ? kept : (data[name] ?? (await this.read(name, def, report, owner, ownerView, period, carry)))
       const said = data[name].error ? `${name}: ${data[name].error}` : `${name}: ${data[name].total.toLocaleString('en-US')} rows${data[name].truncated ? `, the first ${data[name].rows.length.toLocaleString('en-US')} kept` : ''}`
       await pen.line(kept && !kept.error ? `${said}, as edition ${last!.number} read them` : said)
       if (data[name].estimated) await pen.line(`${name}: estimated, ${data[name].estimated!.why}`)
@@ -546,8 +548,36 @@ export class Reports {
     return { summary: `edition ${number}${period ? ` (${periodWords(period.key)}${kept_ && kept_ > 1 ? `, revision ${kept_}` : ''})` : ''}: ${summary}`, link: this.pageUrl(key, number), outputs }
   }
 
-  /** Reads one data set as the report's owner. What cannot be read is a gap that says why, never a failed publish. */
-  private async read(name: string, def: ReportLayout['data'][string], report: Entity, owner: Identity, view: View, period: Period | null, carry: boolean): Promise<DataSet> {
+  /**
+   * Reads every data set of a closed period that reads the catalog as it
+   * stood when the period ended, in one past built once for all of them
+   * (`Queries.at`): a report's queries share the moment, so they share its
+   * build. A data set this leaves out is read alone, as is every one when the
+   * moment cannot be built, so what fails is a gap of its own, as ever.
+   */
+  private async readPast(key: string, layout: ReportLayout, keptOf: ReadonlySet<string>, report: Entity, owner: Identity, view: View, period: Period, carry: boolean): Promise<Record<string, DataSet>> {
+    const out: Record<string, DataSet> = {}
+    if (!closed(period, new Date())) return out
+    const asked: { name: string; def: ReportLayout['data'][string] }[] = []
+    for (const [name, def] of Object.entries(layout.data)) {
+      if (!('query' in def) || keptOf.has(name)) continue
+      const saved = await this.deps.queries.get(def.query, owner).catch(() => null)
+      if (saved && !namesPeriod(saved.spec)) asked.push({ name, def })
+    }
+    if (asked.length < 2) return out
+    try {
+      await this.deps.queries.at(new Date(period.end.getTime() - 1), carry, period, async (at) => {
+        for (const a of asked) out[a.name] = await this.read(a.name, a.def, report, owner, view, period, carry, at)
+      })
+    } catch (error) {
+      this.deps.log.warn('report data sets read one by one: their moment was not built', { report: key, period: period.key, reason: error instanceof Error ? error.message : String(error) })
+      return {}
+    }
+    return out
+  }
+
+  /** Reads one data set as the report's owner, at `moment` where one is built already. What cannot be read is a gap that says why, never a failed publish. */
+  private async read(name: string, def: ReportLayout['data'][string], report: Entity, owner: Identity, view: View, period: Period | null, carry: boolean, moment?: QueryMoment): Promise<DataSet> {
     try {
       if ('query' in def) {
         const saved = await this.deps.queries.get(def.query, owner)
@@ -555,7 +585,7 @@ export class Reports {
         // carrying each entity's earliest known state back where the history began later, unless the layout says `carry: false` (ORY-3005).
         const spec = period ? withPeriod(saved.spec, period) : saved.spec
         const live = !period || namesPeriod(saved.spec) || !closed(period, new Date())
-        const at = period ? { period, ...(live ? {} : { asOf: new Date(period.end.getTime() - 1), carry }) } : {}
+        const at = moment ?? (period ? { period, ...(live ? {} : { asOf: new Date(period.end.getTime() - 1), carry }) } : {})
         const result = await this.deps.queries.run(this.deps.queries.sources(spec, view), spec.columns, view, owner, at)
         return dataOfAnswer(this.deps.queries.shown(result, spec.view, DATA_ROWS_MAX), spec.view)
       }

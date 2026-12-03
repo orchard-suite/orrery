@@ -78,6 +78,12 @@ interface TargetInfo {
 
 type Signals = { results: Map<string, CheckResult[]>; alerts: Map<string, Alert[]> }
 
+/** How deriving an entity of one blueprint reads beside it (`derivationSteps`). */
+export interface DerivationSteps {
+  paths: { hops: Hop[]; deep: boolean; pointedEnds: boolean }[]
+  pointed: boolean
+}
+
 /** What a blueprint's derived fields and status rollup read from the graph. */
 interface Plan {
   /** Every relation path a mirror, an aggregation, or the rollup follows. */
@@ -294,8 +300,8 @@ export class Reader {
   private readonly paths = new Map<string, Hop[]>()
   private providers: { checks: Checks; alerts: Alerts } | null = null
   private scorecards: ScorecardSource = { forBlueprint: () => [], changedAt: () => null, revision: () => 0 }
-  /** What `readsFor` and `modelStamp` answered, for the blueprints and scorecards as they stood at `at`. */
-  private model: { at: string; reads: Map<string, ReadonlySet<string> | null>; stamp: string | null; wanted: Wanted | null } = { at: '', reads: new Map(), stamp: null, wanted: null }
+  /** What `readsFor`, `derivationSteps`, and `modelStamp` answered, for the blueprints and scorecards as they stood at `at`. */
+  private model: { at: string; reads: Map<string, ReadonlySet<string> | null>; steps: Map<string, DerivationSteps>; stamp: string | null; wanted: Wanted | null } = { at: '', reads: new Map(), steps: new Map(), stamp: null, wanted: null }
 
   /** Scorecards give every entity the levels it reached; they are built after the reader, so they attach here. */
   attachScorecards(scorecards: ScorecardSource): void {
@@ -952,6 +958,18 @@ export class Reader {
     return { entities: base, reads, expires, pointed }
   }
 
+  /** These rows as entities of their stored values and their own relations alone: nothing derived, nothing read beside them. */
+  async storedOf(rows: EntityRow[]): Promise<Entity[]> {
+    const pass: Pass = { signals: null, borrow: false, known: new Map(), absent: new Set(), incoming: new Map(), along: new Map(), ends: new Map(), narrow: new Map(), through: new Map(), gathered: new Set(), computed: new Set(), bare: null, values: true, present: false, history: new Map(), now: this.now(), reads: new Map(), expires: new Map(), model: this.modelStamp() }
+    return this.load(pass, rows)
+  }
+
+  /** The entities of `blueprint`, in any state, a filter matches as a list's SQL judges it over the stored rows, read by no one's view. */
+  async matching(blueprint: string, filter: Filter): Promise<EntityRef[]> {
+    const refs = await this.query.refs({ blueprint, states: ['active', 'missing', 'deleted'], includeHidden: true, filter }, ALL)
+    return refs.map((r) => ({ blueprint: r.blueprint, key: r.key }))
+  }
+
   /** The entities at the end of a relation path from each of `refs`, by the starting entity's id. */
   async follow(refs: EntityRef[], path: string): Promise<Map<string, Entity[]>> {
     return (await this.followAll(refs, [path])).get(path)!
@@ -1260,7 +1278,7 @@ export class Reader {
   /** What is kept of the model, started again when a blueprint, the layout, or a scorecard has changed since. */
   private standing(): Reader['model'] {
     const at = `${this.blueprints.revision()}:${this.scorecards.revision()}`
-    if (this.model.at !== at) this.model = { at, reads: new Map(), stamp: null, wanted: null }
+    if (this.model.at !== at) this.model = { at, reads: new Map(), steps: new Map(), stamp: null, wanted: null }
     return this.model
   }
 
@@ -1291,12 +1309,30 @@ export class Reader {
     return out
   }
 
-  /** The blueprints a relation path reaches from `from`, hop by hop; none where it cannot be read. */
-  kindsAlong(from: string, path: string): Set<string>[] {
-    const out: Set<string>[] = []
-    let at = new Set([from])
-    for (const hop of this.hops(path)) out.push((at = this.step(at, hop)))
-    return out
+  /**
+   * How deriving an entity of `blueprint` reads beside it, for a read of the
+   * past that builds only what a derivation reaches (`past.ts`): each path
+   * its derived fields and status follow, hop by hop, whether its ends are
+   * derived in turn (`deep`), and whether who points at its ends is read;
+   * and whether who points at the entity itself is read, where a scorecard
+   * asks or a path of another blueprint steps through it that way. A path
+   * that cannot be read reads nothing, here as when it is derived.
+   */
+  derivationSteps(blueprint: string): DerivationSteps {
+    const kept = this.standing()
+    let steps = kept.steps.get(blueprint)
+    if (!steps) {
+      const bp = this.blueprints.get(blueprint)
+      const pointed = this.scorecards.forBlueprint(blueprint).some(scorecardUsesIncoming) || !!this.wanted().parts.get(blueprint)?.has(PART.pointed)
+      if (!bp) steps = { paths: [], pointed }
+      else {
+        const plan = this.plan(bp)
+        const deep = this.deep(bp, this.modelStamp())
+        steps = { paths: plan.paths.map((path) => ({ hops: this.hops(path), deep: deep.has(path), pointedEnds: plan.incomingWhere.includes(path) })).filter((p) => p.hops.length), pointed }
+      }
+      kept.steps.set(blueprint, steps)
+    }
+    return steps
   }
 
   /** The blueprints one hop leads to from any of `at`. */

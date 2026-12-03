@@ -75,6 +75,7 @@ import { addressTrust, clientAddress } from './client-address.ts'
 import type { Cardinality } from './cardinality.ts'
 import { ANONYMOUS, routeName, starsLoad, type Load } from './load.ts'
 import { OverBudget, type Budgets } from './budgets.ts'
+import { PastBusy, PastGone } from './past.ts'
 import { Grounds } from './ground.ts'
 import { Maps } from './map.ts'
 import { previewsSchema, type Previews } from './previews.ts'
@@ -339,6 +340,12 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     if (error instanceof SignInAgain) return c.json({ error: error.message, signIn: config.AUTH_SIGN_IN_PATH }, 401)
     if (error instanceof ActionError) return c.json(error.input === undefined ? { error: error.message } : { error: error.message, input: error.input }, error.status)
     if (error instanceof WriteError || error instanceof RunError || error instanceof SourceError || error instanceof AccessError || error instanceof IconError || error instanceof PictureError || error instanceof PinsFull || error instanceof WalkFull || error instanceof PreferenceError || error instanceof WelcomeError) return c.json({ error: error.message }, error.status)
+    // A read of the past waits its turn behind a few others, and past them is turned away to ask again.
+    if (error instanceof PastBusy) {
+      c.header('Retry-After', String(error.retryAfterSeconds))
+      return c.json({ error: error.message }, 503)
+    }
+    if (error instanceof PastGone) return c.json({ error: error.message }, 503)
     if (error instanceof OverBudget) {
       recordRefusal('over_budget')
       if (error.retryAfterSeconds !== null) c.header('Retry-After', String(error.retryAfterSeconds))
@@ -1779,7 +1786,8 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   const shapedAsked = (c: Context<AppEnv>) => c.req.query('shaped') === 'true'
   // `asOf` (an ISO time in the past) reads the catalog as it stood then, through the history (ORY-3004). Before the history
   // is whole it carries each entity's earliest known state back, marked, unless `carry=false` (ORY-3005).
-  const asOfAsked = (c: Context<AppEnv>): { asOf?: Date; carry?: boolean } => {
+  // A read of the past stops when its caller goes (`PastGone`): the request's own signal says so.
+  const asOfAsked = (c: Context<AppEnv>): { asOf?: Date; carry?: boolean; signal?: AbortSignal } => {
     const raw = c.req.query('asOf')
     const carry = c.req.query('carry')
     if (carry !== undefined && carry !== 'true' && carry !== 'false') throw new HTTPException(400, { message: 'carry is true or false: whether a moment before the history is whole carries each entity\'s earliest known state back' })
@@ -1787,7 +1795,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const at = new Date(raw)
     if (Number.isNaN(at.getTime())) throw new HTTPException(400, { message: 'asOf is an ISO time, such as 2026-03-31T23:59:59Z' })
     if (at.getTime() > Date.now()) throw new HTTPException(400, { message: 'asOf is in the future: leave it out to read the catalog as it is' })
-    return { asOf: at, ...(carry === 'false' ? { carry: false } : {}) }
+    return { asOf: at, ...(carry === 'false' ? { carry: false } : {}), signal: c.req.raw.signal }
   }
   const shownLimit = (c: Context<AppEnv>) => Math.min(Math.max(Math.trunc(Number(c.req.query('limit'))) || 200, 1), 2000)
   app.post('/v1/query', async (c) => {

@@ -336,14 +336,34 @@ export class ValueHistory {
   }
 
   /**
-   * Fills `pg_temp.entities` with the entity rows the catalog held at a
-   * moment, for these blueprints, inside Postgres: each layer as its newest
-   * point at or before the moment left it, the title as `resolve` in
-   * `values.ts` reads it, and the state its newest state point says. An entity
-   * with no state point then did not exist then. Nothing of the history passes
-   * through the hub's memory, so a read costs the same heap whatever the
-   * history holds. The real tables are named in full, so it reads them beside
-   * temporary tables of the same names. Answers how many entities it wrote.
+   * Makes the working tables a past is built with, beside the temporary
+   * `entities`, `relations`, and `derived` that `past.ts` makes:
+   * `pg_temp.carried`, which names every part carried back (ORY-3005), and
+   * the points and links of one batch.
+   */
+  async begin(client: Runner): Promise<void> {
+    await client.query(`CREATE TEMPORARY TABLE carried (blueprint TEXT NOT NULL, key TEXT NOT NULL, part TEXT NOT NULL, PRIMARY KEY (blueprint, key, part)) ON COMMIT DROP`)
+    await client.query(`CREATE TEMPORARY TABLE past_points (blueprint TEXT NOT NULL, key TEXT NOT NULL, field TEXT NOT NULL, layer TEXT NOT NULL, at TIMESTAMPTZ NOT NULL, entry JSONB, backfill BOOLEAN NOT NULL, carried BOOLEAN NOT NULL) ON COMMIT DROP`)
+    await client.query(`CREATE INDEX ON pg_temp.past_points (blueprint, key, field)`)
+    await client.query(`CREATE TEMPORARY TABLE past_links (LIKE public.relations) ON COMMIT DROP`)
+  }
+
+  /** The keys of every entity of `blueprint` the history holds a state for at any time: every one that can stand at a moment. */
+  async keysOf(client: Runner, blueprint: string): Promise<string[]> {
+    const res = await client.query<{ key: string }>(`SELECT DISTINCT key FROM public.value_history WHERE blueprint = $1 AND field = '' AND layer = 'state'`, [blueprint])
+    return res.rows.map((r) => r.key)
+  }
+
+  /**
+   * Writes to `pg_temp.entities` the rows of these entities as they stood at
+   * a moment, inside Postgres: each layer as its newest point at or before
+   * the moment left it, the title as `resolve` in `values.ts` reads it, and
+   * the state its newest state point says. An entity with no state point then
+   * did not exist then, and is not written. Nothing of the history passes
+   * through the hub's memory, and each entity is read through the history's
+   * key, so a read costs what it reaches, whatever the history holds. The
+   * real tables are named in full, so it reads them beside temporary tables
+   * of the same names.
    *
    * With `carry`, a moment before the history is whole reads each entity's
    * earliest known state back (ORY-3005): a field with no point at or before
@@ -352,100 +372,118 @@ export class ValueHistory {
    * beginning: an entity a source backfilled did not exist before its
    * earliest backfilled point, and nothing is carried past it. Every part
    * carried is named in `pg_temp.carried` (`state`, a field, or `r:` and a
-   * relation, by `carryLinks`), which `past.ts` reads to mark what rests on it.
+   * relation, by `buildLinks`), which `past.ts` reads to mark what rests on it.
+   * Answers the entities it wrote: those that stood at the moment.
    */
-  async build(client: Runner, blueprints: readonly string[], moment: Date, carry = false): Promise<number> {
-    await client.query(`CREATE TEMPORARY TABLE carried (blueprint TEXT NOT NULL, key TEXT NOT NULL, part TEXT NOT NULL, PRIMARY KEY (blueprint, key, part)) ON COMMIT DROP`)
+  async build(client: Runner, refs: readonly EntityRef[], moment: Date, carry = false): Promise<EntityRef[]> {
+    if (!refs.length) return []
+    const asked = [refs.map((r) => r.blueprint), refs.map((r) => r.key)]
+    const ASKED = `(SELECT DISTINCT * FROM unnest($1::text[], $2::text[]) AS a(blueprint, key))`
+    await client.query('TRUNCATE pg_temp.past_points')
+    // Each entity's newest point of each series, read along the history's key backwards with no sort: a series is
+    // as many points as it moved, and only its last before the moment is kept.
     await client.query(
-      `CREATE TEMPORARY TABLE past_points ON COMMIT DROP AS
-       WITH known AS (
-         SELECT DISTINCT ON (blueprint, key, field, layer) blueprint, key, field, layer, at, entry, backfill, false AS carried
-         FROM public.value_history WHERE blueprint = ANY($1::text[]) AND at <= $2
-         ORDER BY blueprint, key, field, layer, at DESC
-       ), began AS (
-         SELECT DISTINCT blueprint, key FROM public.value_history WHERE $3 AND blueprint = ANY($1::text[]) AND backfill
-       ), earliest AS (
-         SELECT DISTINCT ON (v.blueprint, v.key, v.field, v.layer) v.blueprint, v.key, v.field, v.layer, v.at, v.entry, v.backfill, true AS carried
-         FROM public.value_history v
-         WHERE $3 AND v.blueprint = ANY($1::text[]) AND v.at > $2
-           AND NOT EXISTS (SELECT 1 FROM known k WHERE k.blueprint = v.blueprint AND k.key = v.key AND k.field = v.field AND (k.layer = 'state') = (v.layer = 'state'))
-           AND (v.layer <> 'state' OR NOT EXISTS (SELECT 1 FROM began b WHERE b.blueprint = v.blueprint AND b.key = v.key))
-         ORDER BY v.blueprint, v.key, v.field, v.layer, v.at
-       )
-       SELECT * FROM known UNION ALL SELECT * FROM earliest`,
-      [blueprints, moment, carry],
+      `INSERT INTO pg_temp.past_points
+       SELECT a.blueprint, a.key, v.field, v.layer, v.at, v.entry, v.backfill, false FROM ${ASKED} a
+       CROSS JOIN LATERAL (
+         SELECT DISTINCT ON (v.field, v.layer) v.field, v.layer, v.at, v.entry, v.backfill FROM public.value_history v
+         WHERE v.blueprint = a.blueprint AND v.key = a.key AND v.at <= $3 ORDER BY v.field DESC, v.layer DESC, v.at DESC
+       ) v`,
+      [...asked, moment],
     )
+    if (carry) {
+      // The earliest point after the moment of each series, read forwards the same way, kept where nothing before it is.
+      await client.query(
+        `INSERT INTO pg_temp.past_points
+         SELECT a.blueprint, a.key, v.field, v.layer, v.at, v.entry, v.backfill, true FROM ${ASKED} a
+         CROSS JOIN LATERAL (
+           SELECT DISTINCT ON (v.field, v.layer) v.field, v.layer, v.at, v.entry, v.backfill FROM public.value_history v
+           WHERE v.blueprint = a.blueprint AND v.key = a.key AND v.at > $3 ORDER BY v.field, v.layer, v.at
+         ) v
+         WHERE NOT EXISTS (SELECT 1 FROM pg_temp.past_points k WHERE k.blueprint = a.blueprint AND k.key = a.key AND k.field = v.field AND NOT k.carried AND (k.layer = 'state') = (v.layer = 'state'))
+           AND (v.layer <> 'state' OR NOT EXISTS (SELECT 1 FROM public.value_history b WHERE b.blueprint = a.blueprint AND b.key = a.key AND b.backfill))`,
+        [...asked, moment],
+      )
+    }
     const entry = (layer: string) =>
       `COALESCE(jsonb_object_agg(p.field, p.entry || jsonb_build_object('at', to_char(p.at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
          || CASE WHEN p.backfill THEN '{"backfilled": true}'::jsonb ELSE '{}'::jsonb END) FILTER (WHERE p.layer = '${layer}' AND jsonb_typeof(p.entry) = 'object'), '{}'::jsonb) AS ${layer}`
-    const res = await client.query(
+    const res = await client.query<EntityRef>(
       `WITH held AS (
          SELECT p.blueprint, p.key, max(p.at) FILTER (WHERE NOT p.carried) AS latest,
            (array_agg(p.entry #>> '{}') FILTER (WHERE p.layer = 'state'))[1] AS state,
            ${LAYERS.map(entry).join(', ')}
          FROM pg_temp.past_points p GROUP BY p.blueprint, p.key
        ), firsts AS (
-         SELECT blueprint, key, min(at) AS first FROM public.value_history
-         WHERE blueprint = ANY($1::text[]) AND layer = 'state' AND at <= $2 GROUP BY blueprint, key
+         SELECT v.blueprint, v.key, min(v.at) AS first FROM ${ASKED} a
+         JOIN public.value_history v ON v.blueprint = a.blueprint AND v.key = a.key AND v.field = '' AND v.layer = 'state' AND v.at <= $3
+         GROUP BY v.blueprint, v.key
        )
        INSERT INTO pg_temp.entities (blueprint, key, title, state, owner, scope, hidden, ui, pushed, override, git,
          created_at, updated_at, last_seen_at, missing_since, missing_runs, grace_until, deleted_at, blocked_until)
        SELECT h.blueprint, h.key,
          COALESCE(CASE
-           WHEN h.git ? $3 THEN h.git -> $3 ->> 'value'
-           WHEN h.override ? $3 AND h.pushed ? $3 AND h.override -> $3 -> 'basis' = h.pushed -> $3 -> 'value' THEN h.override -> $3 ->> 'value'
-           WHEN h.pushed ? $3 THEN h.pushed -> $3 ->> 'value'
-           WHEN h.ui ? $3 THEN h.ui -> $3 ->> 'value'
+           WHEN h.git ? $4 THEN h.git -> $4 ->> 'value'
+           WHEN h.override ? $4 AND h.pushed ? $4 AND h.override -> $4 -> 'basis' = h.pushed -> $4 -> 'value' THEN h.override -> $4 ->> 'value'
+           WHEN h.pushed ? $4 THEN h.pushed -> $4 ->> 'value'
+           WHEN h.ui ? $4 THEN h.ui -> $4 ->> 'value'
          END, h.key),
          h.state, COALESCE(n.owner, 'history'), n.scope, COALESCE(n.hidden, false), h.ui, h.pushed, h.override, h.git,
-         COALESCE(f.first, h.latest, $2), COALESCE(h.latest, $2), COALESCE(h.latest, $2),
-         CASE WHEN h.state = 'missing' THEN COALESCE(h.latest, $2) END, 0, NULL, CASE WHEN h.state = 'deleted' THEN COALESCE(h.latest, $2) END, NULL
+         COALESCE(f.first, h.latest, $3), COALESCE(h.latest, $3), COALESCE(h.latest, $3),
+         CASE WHEN h.state = 'missing' THEN COALESCE(h.latest, $3) END, 0, NULL, CASE WHEN h.state = 'deleted' THEN COALESCE(h.latest, $3) END, NULL
        FROM held h
        LEFT JOIN firsts f ON f.blueprint = h.blueprint AND f.key = h.key
        LEFT JOIN public.entities n ON n.blueprint = h.blueprint AND n.key = h.key
-       WHERE h.state = ANY($4::text[])`,
-      [blueprints, moment, TITLE_FIELD, STATES],
+       WHERE h.state = ANY($5::text[])
+       ON CONFLICT DO NOTHING
+       RETURNING blueprint, key`,
+      [...asked, moment, TITLE_FIELD, STATES],
     )
     if (carry) {
       await client.query(
         `INSERT INTO pg_temp.carried (blueprint, key, part)
          SELECT DISTINCT p.blueprint, p.key, CASE WHEN p.layer = 'state' THEN 'state' ELSE p.field END
-         FROM pg_temp.past_points p JOIN pg_temp.entities e ON e.blueprint = p.blueprint AND e.key = p.key
-         WHERE p.carried
+         FROM pg_temp.past_points p WHERE p.carried AND EXISTS (SELECT 1 FROM pg_temp.entities e WHERE e.blueprint = p.blueprint AND e.key = p.key)
          ON CONFLICT DO NOTHING`,
       )
     }
-    return res.rowCount ?? 0
+    return res.rows
   }
 
   /**
-   * Fills `pg_temp.relations` with the links that stood at a moment, for the
-   * entities `build` wrote: each link's newest point at or before it. With
-   * `carry`, a relation of an entity with no point at all at or before the
-   * moment takes its earliest known set (ORY-3005): the set its earliest
-   * backfilled set names, where a source backfilled one; else the links the
-   * hub saw before the first of them went (every link it saw, if none went),
-   * a set that stood. Each relation carried is named in `pg_temp.carried`.
+   * Writes to `pg_temp.relations` the links that stood at a moment from these
+   * entities, each read through the history's key: each link's newest point
+   * at or before it. With `carry`, a relation of an entity `build` wrote with
+   * no point at all at or before the moment takes its earliest known set
+   * (ORY-3005): the set its earliest backfilled set names, where a source
+   * backfilled one; else the links the hub saw before the first of them went
+   * (every link it saw, if none went), a set that stood. Each relation carried
+   * is named in `pg_temp.carried`.
    */
-  async buildLinks(client: Runner, blueprints: readonly string[], moment: Date, carry = false): Promise<void> {
+  async buildLinks(client: Runner, refs: readonly EntityRef[], moment: Date, carry = false): Promise<void> {
+    if (!refs.length) return
+    const asked = [refs.map((r) => r.blueprint), refs.map((r) => r.key)]
+    const ASKED = `(SELECT DISTINCT * FROM unnest($1::text[], $2::text[]) AS a(blueprint, key))`
     await client.query(
       `INSERT INTO pg_temp.relations (blueprint, key, relation, layer, source, target_blueprint, target_key, at)
-       SELECT blueprint, key, relation, layer, source, target_blueprint, target_key, at FROM (
-         SELECT DISTINCT ON (blueprint, key, relation, layer, source, target_blueprint, target_key) *
-         FROM public.relation_history WHERE blueprint = ANY($1::text[]) AND at <= $2
-         ORDER BY blueprint, key, relation, layer, source, target_blueprint, target_key, at DESC
-       ) h WHERE present
+       SELECT a.blueprint, a.key, h.relation, h.layer, h.source, h.target_blueprint, h.target_key, h.at FROM ${ASKED} a
+       CROSS JOIN LATERAL (
+         SELECT DISTINCT ON (h.relation, h.layer, h.source, h.target_blueprint, h.target_key) h.* FROM public.relation_history h
+         WHERE h.blueprint = a.blueprint AND h.key = a.key AND h.at <= $3
+         ORDER BY h.relation DESC, h.layer DESC, h.source DESC, h.target_blueprint DESC, h.target_key DESC, h.at DESC
+       ) h WHERE h.present
        ON CONFLICT DO NOTHING`,
-      [blueprints, moment],
+      [...asked, moment],
     )
     if (!carry) return
+    await client.query('TRUNCATE pg_temp.past_links')
     await client.query(
-      `CREATE TEMPORARY TABLE past_links ON COMMIT DROP AS
+      `INSERT INTO pg_temp.past_links (blueprint, key, relation, layer, source, target_blueprint, target_key, at)
        WITH later AS (
-         SELECT r.* FROM public.relation_history r
-         JOIN pg_temp.entities e ON e.blueprint = r.blueprint AND e.key = r.key
-         WHERE r.blueprint = ANY($1::text[]) AND r.at > $2
-           AND NOT EXISTS (SELECT 1 FROM public.relation_history k WHERE k.blueprint = r.blueprint AND k.key = r.key AND k.relation = r.relation AND k.at <= $2)
+         SELECT r.* FROM ${ASKED} a
+         JOIN public.relation_history r ON r.blueprint = a.blueprint AND r.key = a.key AND r.at > $3
+         WHERE EXISTS (SELECT 1 FROM pg_temp.entities e WHERE e.blueprint = r.blueprint AND e.key = r.key)
+           AND NOT EXISTS (SELECT 1 FROM public.relation_history k WHERE k.blueprint = r.blueprint AND k.key = r.key AND k.relation = r.relation AND k.at <= $3)
        ), marked AS (
          SELECT blueprint, key, relation, min(at) AS at FROM later WHERE backfill AND target_key = '' GROUP BY blueprint, key, relation
        ), went AS (
@@ -463,7 +501,7 @@ export class ValueHistory {
        FROM firsts f LEFT JOIN went w ON w.blueprint = f.blueprint AND w.key = f.key AND w.relation = f.relation
        WHERE f.present AND (w.at IS NULL OR f.at < w.at)
          AND NOT EXISTS (SELECT 1 FROM marked m WHERE m.blueprint = f.blueprint AND m.key = f.key AND m.relation = f.relation)`,
-      [blueprints, moment],
+      [...asked, moment],
     )
     await client.query(
       `INSERT INTO pg_temp.relations (blueprint, key, relation, layer, source, target_blueprint, target_key, at)
@@ -475,5 +513,22 @@ export class ValueHistory {
        SELECT DISTINCT blueprint, key, 'r:' || relation FROM pg_temp.past_links
        ON CONFLICT DO NOTHING`,
     )
+  }
+
+  /**
+   * Every entity the history says ever linked to one of `refs`, through one
+   * of `relations` or, with null, through any: a superset of who pointed at
+   * them at any moment, read through the history's index on what a link
+   * points at.
+   */
+  async pointers(client: Runner, refs: readonly EntityRef[], relations: readonly string[] | null): Promise<EntityRef[]> {
+    if (!refs.length) return []
+    const res = await client.query<EntityRef>(
+      `SELECT DISTINCT h.blueprint, h.key FROM (SELECT DISTINCT * FROM unnest($1::text[], $2::text[]) AS a(blueprint, key)) a
+       JOIN public.relation_history h ON h.target_blueprint = a.blueprint AND h.target_key = a.key
+       WHERE ($3::text[] IS NULL OR h.relation = ANY($3::text[]))`,
+      [refs.map((r) => r.blueprint), refs.map((r) => r.key), relations],
+    )
+    return res.rows
   }
 }

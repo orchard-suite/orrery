@@ -22,7 +22,7 @@ import type { Blueprints } from './blueprints.ts'
 import { DatasetError, type DatasetRead, type Datasets } from './datasets.ts'
 import type { Db } from './db.ts'
 import type { Logger } from './log.ts'
-import { PastTooLarge, type Carried, type Past } from './past.ts'
+import { PastTooLarge, type Carried, type Past, type PastBuilt, type PastMoment } from './past.ts'
 import type { Reader } from './read.ts'
 import type { View, Visibility } from './visibility.ts'
 import { text, workbook, type Sheet } from './xlsx.ts'
@@ -133,6 +133,10 @@ export interface QueryMoment {
    * off: an estimated past, marked, says more than an empty one.
    */
   carry?: boolean
+  /** The moment of the past `asOf` names, opened already for several reads (`Queries.at`); left out, the read opens its own. */
+  past?: PastMoment
+  /** Says the caller has gone, so a read of the past stops. */
+  signal?: AbortSignal
 }
 
 /** The columns that name what a row is, never what it held: known whenever the row is. */
@@ -228,8 +232,8 @@ export class Queries {
    * unless `at.carry` is false, and what rests on it is marked (ORY-3005).
    */
   async run(sources: readonly ReadSource[], columns: QuerySpec['columns'], view: View, identity?: Identity, at: QueryMoment = {}): Promise<QueryResult> {
-    const filled = at.period ? sources.map((s) => (s.filter ? { ...s, filter: withPeriod(s.filter, at.period!) } : s)) : sources
-    const catalog = filled.filter((s) => s.blueprint !== RUNS_SOURCE && datasetOf(s.blueprint) === null)
+    const filled = this.filled(sources, at)
+    const catalog = this.catalogOf(filled)
     if (!at.asOf || !catalog.length || !this.deps.past) return this.read(this.deps.reader, filled, columns, view, identity, at)
     const past = this.deps.past
     const asOf = at.asOf
@@ -237,15 +241,42 @@ export class Queries {
       const def = this.deps.blueprints.get(blueprint)?.fields[field]
       return !!def && isDerived(def)
     }
-    const { result, read } = await past.read(asOf, catalog, columns, async (reader, built) => {
+    const readPast = async (reader: Reader, built: PastBuilt) => {
       const answer = await this.read(reader, filled, columns, view, identity, at)
       return { result: carriedMarks(answer, await built.carried(answer.rows), derived), read: built.read }
-    }, at.carry ?? true).catch((error: unknown) => {
+    }
+    const { result, read } = await (at.past ? at.past.read(catalog, columns, readPast) : past.read(asOf, catalog, columns, readPast, { carry: at.carry ?? true, ...(at.signal ? { signal: at.signal } : {}) })).catch((error: unknown) => {
       if (error instanceof PastTooLarge) throw new QueryError(error.message, 400)
       throw error
     })
     const flagged = read.partial ? noHistory(result) : result
     return { ...flagged, asOf: { at: asOf.toISOString(), wholeFrom: read.wholeFrom.toISOString(), partial: read.partial, carried: read.carried } }
+  }
+
+  /**
+   * Opens the moment `asOf` once (ORY-3004) and calls `fn` with what each
+   * read passes to `run` as its moment: several reads of one moment, such as
+   * a report's data sets at the end of a period, share one past, and each
+   * builds only what the reads before it did not reach. With no past to read,
+   * each read reads as `run` alone would.
+   */
+  async at<T>(asOf: Date, carry: boolean, period: Period | undefined, fn: (at: QueryMoment) => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const base: QueryMoment = { asOf, carry, ...(period ? { period } : {}), ...(signal ? { signal } : {}) }
+    if (!this.deps.past) return fn(base)
+    return this.deps.past.at(asOf, (past) => fn({ ...base, past }), { carry, ...(signal ? { signal } : {}) }).catch((error: unknown) => {
+      if (error instanceof PastTooLarge) throw new QueryError(error.message, 400)
+      throw error
+    })
+  }
+
+  /** The sources with a period's names filled in. */
+  private filled(sources: readonly ReadSource[], at: QueryMoment): readonly ReadSource[] {
+    return at.period ? sources.map((s) => (s.filter ? { ...s, filter: withPeriod(s.filter, at.period!) } : s)) : sources
+  }
+
+  /** The sources that read the catalog: neither the runs nor a dataset. */
+  private catalogOf(sources: readonly ReadSource[]): ReadSource[] {
+    return sources.filter((s) => s.blueprint !== RUNS_SOURCE && datasetOf(s.blueprint) === null)
   }
 
   /** `run` over one reader: the catalog as it is, or as it stood. */

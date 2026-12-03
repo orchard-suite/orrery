@@ -44,6 +44,7 @@ import { headlineOf } from '../shared/report.ts'
 import { PERIOD_KEY } from '../shared/period.ts'
 import { href, parseRoute, type Route } from '../shared/routes.ts'
 import { recordAgentAnswer, recordAgentCall, recordRefusal } from './metrics.ts'
+import { PastBusy } from './past.ts'
 import { CARD_VALUE_CHARS, PAGE, PAGE_MAX, SHOWN_LINKS, WALK_NODES, SHOWN_VALUE_CHARS, bounded, card, firstSentence, incomingGroups, outgoingGroups, wordsFilter } from './cards.ts'
 
 /** Who reads the writes to a kind of thing, or that nobody does: unwatched is never unchanged (ORC-6006). */
@@ -403,7 +404,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
           .optional(),
       },
     },
-    async ({ sources: given, columns, limit, view: shown, asOf: asked, carry }) => {
+    async ({ sources: given, columns, limit, view: shown, asOf: asked, carry }, extra) => {
       const asOf = asked ? new Date(asked) : undefined
       if (asOf && (Number.isNaN(asOf.getTime()) || asOf.getTime() > Date.now())) return text({ error: 'asOf is an ISO time in the past, such as 2026-03-31T23:59:59Z; leave it out to read the catalog as it is' })
       if (!given.length) return text({ error: `sources is empty: give at least one {blueprint, filter?}. ${FIND_FIRST}` })
@@ -438,9 +439,9 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
       const shaped = who && shown ? { ...shown, where: shown.where!.map((c) => ({ ...c, value: String(askerValue(c.value, who)) })) } : shown
       let result
       try {
-        result = await deps.queries.run(sources, columns, view, identity, asOf ? { asOf, carry } : {})
+        result = await deps.queries.run(sources, columns, view, identity, asOf ? { asOf, carry, signal: extra.signal } : {})
       } catch (error) {
-        if (error instanceof QueryError) return text({ error: error.message })
+        if (error instanceof QueryError || error instanceof PastBusy) return text({ error: error.message })
         throw error
       }
       const problem = deps.queries.problem(result, shaped)

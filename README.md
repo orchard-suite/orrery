@@ -1437,7 +1437,9 @@ issue it a token from the Sources page, then point a pusher at
 | `REPORT_KEEP_DAYS` | `730` | How long a report's edition is kept from when it was published: its record, its body, and its data |
 | `HISTORY_MONTHS` | `25` | How long the history of stored values and links is kept: how far back a query or a report reads the past |
 | `HISTORY_FINE_DAYS` | `35` | How long every change of a value is kept; older, only the last change of each day is |
-| `PAST_ENTITIES_MAX` | `250000` | The most entities one read of the past builds, across every kind it reads; a read past it is refused, so no read takes the hub's memory |
+| `PAST_ENTITIES_MAX` | `250000` | The most entities one read of the past builds, across every kind it reaches; a read past it is refused, so no read takes the hub's memory |
+| `PAST_READS_AT_ONCE` | `2` | How many reads of the past one hub builds at once; each holds a database connection until it answers |
+| `PAST_READS_WAITING` | `4` | How many more reads of the past wait for a turn; one past that is refused with a 503 and `Retry-After` |
 | `RUN_IMAGE_DAYS` | `30` | How long the pictures runs reported are kept: most of what runs weigh |
 | `RUN_DAYS` | `30` | How long a finished run's row is kept. An open run is never removed |
 | `ACTIVITY_DAYS` | `90` | How long the activity log is kept |

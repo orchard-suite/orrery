@@ -1227,15 +1227,32 @@ never restate it.
     are taken only before `since`. `past.ts` reads it back: one transaction
     builds the past in temporary tables named `entities`, `relations`, and
     `derived`, which Postgres reads before the real ones on that connection,
-    for the blueprints the read reads (`pastReads`: its sources, what their
-    derived fields read by `readsFor`, and what its path columns and
-    relation conditions step through), derives them a page at a time with a
-    `Reader` whose clock is the moment, and hands that reader to whoever
-    asked, so a past read is the ordinary read side with no branch of its
-    own. The rows are built in Postgres (`build` in `value-history.ts`):
-    never read the history into the hub, whose heap would then grow with it.
-    A past of more than `PAST_ENTITIES_MAX` entities is refused before any of
-    it is read (`PastTooLarge`, a 400). Never write to the real tables inside it. A value that is empty
+    with the entities the read reaches and nothing more (`Building`): the
+    rows it lists, by their keys where its filter names them (`keysNamed`),
+    what its relation conditions and path columns step to, and what deriving
+    each of those reads, walked entity by entity from `derivationSteps` in
+    `read.ts` (each path a derived value or the status follows, whether its
+    ends are derived in turn, and who points at what), so a new way for a
+    derived value to read a neighbour names it there too, or the past reads it
+    as absent. Only the rows a list may take are derived: each is first kept
+    as a row of its stored values and links, and only those the filter's
+    stored part matches on it (`loosened`) are derived, with a `Reader` whose
+    clock is the moment; that reader is handed to whoever asked, so a past
+    read is the ordinary read side with no branch of its own. Each entity is
+    read from the history by its key (`build`, `buildLinks`, and `pointers`
+    in `value-history.ts`, the last through `relation_history_target`), a
+    series' newest point read backwards along the key with no sort, in
+    Postgres: never read the history into the hub, whose heap would then grow
+    with it, and never build a whole kind a read only joins to. A moment
+    serves several reads (`Past.at`, which `Queries.at` and a report's
+    period publish open), each building only what the ones before it did
+    not. A past of more than `PAST_ENTITIES_MAX` entities is refused as it
+    grows past it (`PastTooLarge`, a 400). A hub builds `PAST_READS_AT_ONCE`
+    pasts at once and lets `PAST_READS_WAITING` wait, in order; one more is
+    refused (`PastBusy`, a 503 with `Retry-After`). A past stops when its
+    caller goes (`PastGone`): the routes pass the request's signal on the
+    moment (`signal` on `QueryMoment`), and the statement under way is
+    cancelled. Never write to the real tables inside it. A value that is empty
     before `wholeFrom` is unknown: `noHistory` in `queries.ts` names it on its
     row and marks its column `estimated`. Before `wholeFrom` a read also
     carries each entity's earliest known state back unless it is asked not
@@ -2034,7 +2051,7 @@ Never edit the version in `package.json`, `package-lock.json`, the manifest, or
 ## Checks
 
 ```bash
-make check      # typecheck, tests, web build, go vet, go test, the API judge
+make check      # typecheck, tests, web build, go vet, go test, the API judge, the as-of bench
 ```
 
 The server tests need a Postgres at `DATABASE_URL` (defaults to
@@ -2089,6 +2106,14 @@ million points (`BENCH_SCALE` multiplies it), and the same reads now, and
 fails when a read of the past grows the heap by more than 64 MB over what
 the same read now takes. Run it with `node --expose-gc` when you change
 what a read of the past builds or reads. It uses `orrery_bench_past`.
+
+`bench/asof.ts` reads a busy hub's estate (68 kinds, about 68,500
+entities, a history that began a day ago) as it stood two days ago: one
+program's groups with their cost summed, one entity by its key, and four
+programs at one moment, as a report's period publish reads them. It fails
+when a read takes over its budget or answers otherwise than the catalog as
+it is where nothing it reads moved. `make check` runs it. It uses
+`orrery_bench_asof`.
 
 `bench/fleet.ts` runs hubs as separate processes on one database
 (`FLEET_API` serving, `FLEET_WORKERS` deriving), pushes the same estate

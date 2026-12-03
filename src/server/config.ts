@@ -108,6 +108,10 @@ const schema = z.object({
   HISTORY_FINE_DAYS: z.coerce.number().int().positive().default(35),
   /** The most entities one read of the past builds (ORY-3004): a read past it is refused, so no read takes the hub's memory. */
   PAST_ENTITIES_MAX: z.coerce.number().int().positive().default(250_000),
+  /** How many reads of the past one hub builds at once: each holds a database connection and its own temporary tables until it answers. */
+  PAST_READS_AT_ONCE: z.coerce.number().int().positive().default(2),
+  /** How many more reads of the past wait for a turn; one past that is refused with a 503 and `Retry-After`, never queued without end. */
+  PAST_READS_WAITING: z.coerce.number().int().nonnegative().default(4),
   /** Days a finished run's row is kept, for the source's history and the findings that read it. */
   RUN_DAYS: z.coerce.number().positive().default(30),
   /** Days the activity log is kept. */

@@ -764,11 +764,14 @@ marked `estimated`, and the answer says `carried: true`. `carry=false` on
 the query routes, `carry: false` on `run_query`, `--no-carry` on `orrery
 query`, and **Estimate before history** on the Query page read only what the
 history kept. The past is built in the database for the
-kinds the query reads (its sources, the kinds its relation columns and
-conditions step through, and what their derived fields read), never for
-every kind a relation could reach. A read whose past holds more than
-`PAST_ENTITIES_MAX` entities (250,000) is refused with a 400 that says so:
-read fewer kinds or fewer relation columns.
+entities the query reaches (the rows it lists, only those its key condition
+names where it has one, what its relation columns and conditions step to,
+and what their derived fields read), never for every entity of a kind it
+joins to. A read whose past holds more than `PAST_ENTITIES_MAX` entities
+(250,000) is refused with a 400 that says so: read fewer rows or fewer
+relation columns. A hub reads a few pasts at once (`PAST_READS_AT_ONCE`)
+and lets a few more wait (`PAST_READS_WAITING`); one more is answered 503
+with `Retry-After`. A read whose caller has gone stops.
 
 **Backfill.** A source that knows what an entity held before the hub kept
 it posts dated observations to `POST /v1/ingest/history`, with its own

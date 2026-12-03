@@ -7,7 +7,8 @@ import { loadConfig } from './config.ts'
 import { loadFixtureCatalog } from './fixtures/load.ts'
 import { createHub, type Hub } from './hub.ts'
 import { createLogger } from './log.ts'
-import { Past, PastTooLarge, pastReads, reachable } from './past.ts'
+import type { Logger } from './log.ts'
+import { keysNamed, loosened, Past, PastBusy, PastGone, PastTooLarge } from './past.ts'
 import { carriedMarks } from './queries.ts'
 import { monthsBefore } from './value-history.ts'
 
@@ -101,22 +102,79 @@ describe('the catalog as of a moment', () => {
     expect((await admin(`/v1/query?asOf=${new Date(Date.now() + 86_400_000).toISOString()}`, { method: 'POST', ...body(nodes) })).status).toBe(400)
   })
 
-  it('builds only the kinds the query reads, not every kind a relation reaches', () => {
-    const all = hub.blueprints.list()
-    const plain = pastReads(hub.reader, all, [{ blueprint: 'k8s_node' }], ['key', 'cpu'])
-    const withPath = pastReads(hub.reader, all, [{ blueprint: 'k8s_node' }], ['key', 'r:cluster'])
-    const byCondition = pastReads(hub.reader, all, [{ blueprint: 'k8s_node', filter: { relation: 'cluster', where: { field: 'title', op: 'eq', value: 'home' } } }], ['key'])
-    expect(withPath).toContain('k8s_cluster')
-    expect(byCondition).toContain('k8s_cluster')
-    // A cluster counts its nodes, so a read of clusters builds the nodes it counts.
-    expect(pastReads(hub.reader, all, [{ blueprint: 'k8s_cluster' }], ['key', 'nodes'])).toContain('k8s_node')
-    const reach = reachable(all, ['k8s_node'])
-    for (const read of [plain, withPath, byCondition]) for (const id of read) expect(reach).toContain(id)
-    expect(withPath.length).toBeLessThan(reach.length)
+  it('builds only the entities a read reaches, not every kind a relation joins', async () => {
+    const reads: Record<string, unknown>[] = []
+    const log: Logger = { ...createLogger('past'), info: (msg, fields) => void (msg === 'past read' && reads.push(fields ?? {})) }
+    const past = new Past({ db: hub.db, blueprints: hub.blueprints, sources: hub.sources, icons: hub.icons, history: hub.values, model: hub.reader, most: 1000, atOnce: 1, waiting: 0, log })
+    const one = { blueprint: 'k8s_node', filter: { field: '$key', op: 'eq' as const, value: 'home/n1' } }
+    // One node by its key: the node, and the cluster it links to for its title.
+    await past.read(t2, [one], ['key', 'r:cluster'], async () => null)
+    expect(reads.at(-1)).toMatchObject({ entities: 2, derived: 1 })
+    // Every node: both, and their clusters; a cluster counts its nodes, so a read of clusters reaches them too.
+    await past.read(t2, [{ blueprint: 'k8s_node' }], ['key'], async () => null)
+    expect(reads.at(-1)).toMatchObject({ entities: 4, derived: 2 })
+    // Two reads of one moment share what the first built.
+    await past.at(t2, async (m) => {
+      await m.read([one], ['key'], async () => null)
+      await m.read([{ blueprint: 'k8s_node' }], ['key'], async () => null)
+    })
+    expect(reads.at(-1)).toMatchObject({ entities: 2, derived: 1 })
+  })
+
+  it('names the keys a filter can only match, and loosens what reads worked-out values', () => {
+    const node = hub.blueprints.get('k8s_node')
+    expect(keysNamed({ field: '$key', op: 'eq', value: 'a' }, node)).toEqual(new Set(['a']))
+    expect(keysNamed({ and: [{ field: '$key', op: 'in', value: ['a', 'b'] }, { field: 'cpu', op: 'gt', value: 1 }] }, node)).toEqual(new Set(['a', 'b']))
+    expect(keysNamed({ or: [{ field: '$key', op: 'eq', value: 'a' }, { field: 'cpu', op: 'gt', value: 1 }] }, node)).toBeNull()
+    expect(keysNamed({ not: { field: '$key', op: 'eq', value: 'a' } }, node)).toBeNull()
+    const cluster = hub.blueprints.get('k8s_cluster')
+    // `nodes` is worked out: a stored row cannot judge it, so it holds where it keeps a row, and fails where a `not` turns it round.
+    expect(loosened({ field: 'nodes', op: 'gt', value: 1 }, cluster)).toEqual({ and: [] })
+    expect(loosened({ not: { field: 'nodes', op: 'gt', value: 1 } }, cluster)).toEqual({ not: { or: [] } })
+    expect(loosened({ field: 'title', op: 'eq', value: 'home' }, cluster)).toEqual({ field: 'title', op: 'eq', value: 'home' })
+  })
+
+  it('reads a worked-out condition, and a condition on what a relation reaches, as it stood', async () => {
+    const big: QuerySpec = { sources: [{ blueprint: 'k8s_cluster', clauses: [{ field: 'nodes', op: 'gt', value: '1' }] }], columns: ['key', 'nodes'] }
+    expect(byKey(await query(big, t1))).toEqual({ home: [2] })
+    expect(byKey(await query(big, t2))).toEqual({})
+    const onBig: QuerySpec = { sources: [{ blueprint: 'k8s_node', clauses: [{ field: 'r:cluster', op: 'exists', value: '', where: [{ field: 'nodes', op: 'gt', value: '1' }] }] }], columns: ['key'] }
+    expect(Object.keys(byKey(await query(onBig, t1))).sort()).toEqual(['home/n1', 'home/n2'])
+    expect(byKey(await query(onBig, t2))).toEqual({})
+  })
+
+  it('waits its turn, refuses past the line, and stops when its caller goes', async () => {
+    const past = new Past({ db: hub.db, blueprints: hub.blueprints, sources: hub.sources, icons: hub.icons, history: hub.values, model: hub.reader, most: 1000, atOnce: 1, waiting: 1, log: createLogger('past') })
+    let release = () => {}
+    const held = new Promise<void>((r) => (release = r))
+    const first = past.at(t2, () => held)
+    await tick()
+    const order: string[] = []
+    const second = past.at(t2, async () => void order.push('second'))
+    await tick()
+    await expect(past.at(t2, async () => null)).rejects.toBeInstanceOf(PastBusy)
+    const gone = new AbortController()
+    release()
+    await first
+    await second
+    expect(order).toEqual(['second'])
+    gone.abort()
+    await expect(past.read(t2, [{ blueprint: 'k8s_node' }], ['key'], async () => null, { signal: gone.signal })).rejects.toBeInstanceOf(PastGone)
+    // A caller that goes while it waits leaves the line, and the next takes its turn.
+    let free = () => {}
+    const busy = past.at(t2, () => new Promise<void>((r) => (free = r)))
+    await tick()
+    const leaving = new AbortController()
+    const waiting = past.at(t2, async () => 'never', { signal: leaving.signal })
+    leaving.abort()
+    await expect(waiting).rejects.toBeInstanceOf(PastGone)
+    free()
+    await busy
+    expect(await past.at(t2, async () => 'read')).toBe('read')
   })
 
   it('refuses a past larger than one read builds, before any of it is read into the hub', async () => {
-    const small = new Past({ db: hub.db, blueprints: hub.blueprints, sources: hub.sources, icons: hub.icons, history: hub.values, model: hub.reader, most: 1, log: createLogger('past') })
+    const small = new Past({ db: hub.db, blueprints: hub.blueprints, sources: hub.sources, icons: hub.icons, history: hub.values, model: hub.reader, most: 1, atOnce: 1, waiting: 0, log: createLogger('past') })
     await expect(small.read(t2, [{ blueprint: 'k8s_node' }], ['key'], async () => 'read')).rejects.toBeInstanceOf(PastTooLarge)
     // The hub's own bound is far above this estate.
     expect((await admin(`/v1/query?asOf=${t2.toISOString()}`, { method: 'POST', ...body(nodes) })).status).toBe(200)
