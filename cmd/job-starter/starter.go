@@ -71,6 +71,9 @@ type Seen struct {
 	Sandbox string
 	// Address is where a ready sandbox is reached, as the platform says.
 	Address string
+	// Usage is what its pod uses now, where the platform measures it; nil
+	// where it cannot.
+	Usage *Usage
 }
 
 // Where an agent sandbox stands, as its run's output `sandbox` says it.
@@ -383,12 +386,14 @@ func (s *Starter) steer(ctx context.Context, r Run, j Seen) {
 	}
 }
 
-// standing is the report a running run's job gives on a pass: for a sandbox,
-// where it stands and its address, each only when the run does not hold it
-// already, and a line when where it stands changed; for any other job,
-// nothing, which says the run is alive.
+// standing is the report a running run's job gives on a pass: its peak
+// memory and CPU where its pod now uses more than the run holds; for a
+// sandbox, where it stands and its address, each only when the run does not
+// hold it already, and a line when where it stands changed. A report with
+// none of these says the run is alive.
 func standing(r Run, j Seen) sdk.ActionReport {
 	var out sdk.ActionReport
+	out.Outputs = peaks(r.Outputs, j.Usage)
 	if j.Sandbox == "" {
 		return out
 	}

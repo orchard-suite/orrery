@@ -83,7 +83,7 @@ func sandboxes(t *testing.T, templates map[string]Template) (Sandboxes, *dynamic
 	t.Helper()
 	lists := map[schema.GroupVersionResource]string{
 		sandboxesGVR: "SandboxList", claimsGVR: "SandboxClaimList", sandboxTemplatesGVR: "SandboxTemplateList",
-		warmPoolsGVR: "SandboxWarmPoolList", triggersGVR: "PodSnapshotManualTriggerList", snapshotsGVR: "PodSnapshotList",
+		warmPoolsGVR: "SandboxWarmPoolList", triggersGVR: "PodSnapshotManualTriggerList", snapshotsGVR: "PodSnapshotList", podMetricsGVR: "PodMetricsList",
 	}
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), lists,
 		sandboxTemplate("agent", "kata-vm-isolation-v2", "registry.example.com/agents/desk:2.1.0"),
@@ -587,5 +587,44 @@ func TestSandboxStoppedTakesEverythingOfItsTryAndNothingElse(t *testing.T) {
 	// Stopping again is no error.
 	if err := p.Stop(ctx, mine); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAReadySandboxSaysWhatItsPodUses(t *testing.T) {
+	p, dyn, _ := sandboxes(t, map[string]Template{"desk": madeTemplate})
+	if _, err := p.Start(context.Background(), p.Config.Templates["desk"], session("desk")); err != nil {
+		t.Fatal(err)
+	}
+	stands(t, dyn, sandboxesGVR, "orrery-5db7e019c2fa-1", ready(map[string]any{"serviceFQDN": "orrery-5db7e019c2fa-1.agents.svc.cluster.local"}))
+	metrics := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "metrics.k8s.io/v1beta1", "kind": "PodMetrics",
+		"metadata": map[string]any{"name": "orrery-5db7e019c2fa-1", "namespace": "agents", "labels": map[string]any{
+			PodLabelDomain + "/starter": labelValue(p.Starter), PodLabelDomain + "/run": "5Db7e019c2fa", PodLabelDomain + "/try": "1"}},
+		"containers": []any{
+			map[string]any{"name": "workspace", "usage": map[string]any{"memory": "256Mi", "cpu": "250m"}},
+			map[string]any{"name": "engine", "usage": map[string]any{"memory": "768Mi", "cpu": "1500000000n"}},
+		},
+	}}
+	if _, err := dyn.Resource(podMetricsGVR).Namespace("agents").Create(context.Background(), metrics, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	s := only(t, p)
+	if s.Usage == nil || s.Usage.MemoryBytes != 1<<30 || s.Usage.CPUMillicores != 1750 {
+		t.Fatalf("usage %+v", s.Usage)
+	}
+}
+
+func TestARunsPeakOnlyRises(t *testing.T) {
+	j := Seen{Run: "r", Try: 1, Phase: Active, Usage: &Usage{MemoryBytes: 512, CPUMillicores: 900}}
+	held := Run{Run: "r", Try: 1, State: "running", Outputs: map[string]any{OutputPeakMemory: float64(1024), OutputPeakCPU: float64(300)}}
+	got := standing(held, j).Outputs
+	if len(got) != 1 || got[OutputPeakCPU] != int64(900) {
+		t.Fatalf("a higher cpu and a lower memory: %v", got)
+	}
+	if got := standing(Run{Run: "r", Try: 1, State: "running"}, j).Outputs; got[OutputPeakMemory] != int64(512) || got[OutputPeakCPU] != int64(900) {
+		t.Fatalf("a first sample: %v", got)
+	}
+	if got := standing(held, Seen{Run: "r", Try: 1, Phase: Active}).Outputs; got != nil {
+		t.Fatalf("nothing measured: %v", got)
 	}
 }

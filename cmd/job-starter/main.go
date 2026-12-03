@@ -185,7 +185,11 @@ func platformOf(cfg Config, starter, hubURL string) (Platform, error) {
 		if err != nil {
 			return nil, err
 		}
-		return Kubernetes{Client: kube, Config: cfg, Starter: starter, HubURL: hubURL}, nil
+		metrics, err := dynamic.NewForConfig(rc)
+		if err != nil {
+			return nil, err
+		}
+		return Kubernetes{Client: kube, Metrics: metrics, Config: cfg, Starter: starter, HubURL: hubURL}, nil
 	case PlatformSandboxes:
 		rc, err := kubeConfig()
 		if err != nil {

@@ -3428,6 +3428,7 @@ rules:
   - { apiGroups: [batch], resources: [jobs], verbs: [create, get, list, delete] }
   - { apiGroups: [""], resources: [pods], verbs: [list] }
   - { apiGroups: [""], resources: [secrets], verbs: [create] }
+  - { apiGroups: [metrics.k8s.io], resources: [pods], verbs: [list] }   # its runs' peak memory and CPU (see agent sandboxes)
 ```
 
 It reads no Secret: it may only create the one that holds a run's
@@ -3525,6 +3526,21 @@ sandbox itself.
 | `sandbox` | `starting` (not ready yet, or not ready again), `ready`, `suspending`, `suspended`, or `resuming` |
 | `address` | While `ready`: the sandbox's service name (`status.serviceFQDN`), or else its pod's first address, with the template's `port`. Taken away at any other time |
 
+On every run it starts, a Job's or a sandbox's, the starter also keeps the
+most its pod used, read each pass from the cluster's resource metrics API
+(`metrics.k8s.io`, served by the metrics server) and summed over the pod's
+containers. It raises each only when the pod uses more than the run holds,
+so the run keeps its peak across suspends and after it ends. The metrics
+server samples about every 15 seconds and reports CPU as a rate over its
+window, so the peaks are the highest samples, not every spike. A cluster
+with no metrics server, or a starter not let read it, reports neither, and
+the run goes the same.
+
+| Output | What it holds |
+|---|---|
+| `peak_memory_bytes` | The most memory the pod's containers used together, in bytes (their working set) |
+| `peak_cpu_millicores` | The most CPU they used together, in thousandths of a core |
+
 A sandbox's pod that reaches its end (its `Finished` condition) ends the
 run as it did: `PodSucceeded` is `succeeded`, anything else `failed`. A
 sandbox never started within `start_within` is deleted and its run failed.
@@ -3584,6 +3600,7 @@ rules:
   - { apiGroups: [podsnapshot.aks.azure.com], resources: [podsnapshots], verbs: [get, delete] }
   - { apiGroups: [""], resources: [pods], verbs: [get] }
   - { apiGroups: [""], resources: [secrets], verbs: [create] }   # only for a template that hands the credential
+  - { apiGroups: [metrics.k8s.io], resources: [pods], verbs: [list] }   # its runs' peak memory and CPU
 ```
 
 It holds no `restore` verb: the agent-sandbox controller restores the pod.

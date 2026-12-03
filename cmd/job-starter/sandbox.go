@@ -84,10 +84,15 @@ func (p Sandboxes) podLabels(pod map[string]string, t Template, run string, try 
 	}
 	for k, v := range p.labels(t, run, try) {
 		delete(out, k)
-		_, name, _ := strings.Cut(k, "/")
-		out[PodLabelDomain+"/"+name] = v
+		out[podLabel(k)] = v
 	}
 	return out
+}
+
+// podLabel is the label a sandbox's pod carries for one of the objects' own.
+func podLabel(label string) string {
+	_, name, _ := strings.Cut(label, "/")
+	return PodLabelDomain + "/" + name
 }
 
 // Start claims a sandbox from the template's warm pool, or makes one from its
@@ -389,8 +394,16 @@ func (p Sandboxes) Seen(ctx context.Context) ([]Seen, error) {
 		if err != nil {
 			return nil, err
 		}
+		usage, err := usageIn(ctx, p.Dynamic, ns, podLabel(LabelStarter)+"="+labelValue(p.Starter), podLabel(LabelRun), podLabel(LabelTry))
+		if err != nil {
+			return nil, err
+		}
 		for _, h := range all {
-			out = append(out, p.seen(h))
+			s := p.seen(h)
+			if u, ok := usage[h.run+"/"+strconv.Itoa(h.try)]; ok && s.Sandbox == SandboxReady {
+				s.Usage = &u
+			}
+			out = append(out, s)
 		}
 	}
 	return out, nil

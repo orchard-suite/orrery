@@ -14,6 +14,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/yaml"
 )
@@ -36,7 +37,9 @@ const (
 // a Secret the Job owns, so it is never in a pod's spec and goes when the
 // Job does.
 type Kubernetes struct {
-	Client  kubernetes.Interface
+	Client kubernetes.Interface
+	// Metrics reads the cluster's resource metrics; nil reads none.
+	Metrics dynamic.Interface
 	Config  Config
 	Starter string
 	// HubURL is the hub's address as a job reaches it.
@@ -198,6 +201,10 @@ func (k Kubernetes) Seen(ctx context.Context) ([]Seen, error) {
 		if err != nil {
 			return nil, fmt.Errorf("pods in %s: %w", ns, err)
 		}
+		usage, err := usageIn(ctx, k.Metrics, ns, selector, LabelRun, LabelTry)
+		if err != nil {
+			return nil, err
+		}
 		// The newest pod of each Job says how its container stands.
 		newest := map[string]corev1.Pod{}
 		for _, p := range pods.Items {
@@ -218,6 +225,9 @@ func (k Kubernetes) Seen(ctx context.Context) ([]Seen, error) {
 			pod, has := newest[job.Name]
 			if has {
 				s.Started, s.Why = podStands(pod)
+			}
+			if u, ok := usage[s.Run+"/"+strconv.Itoa(try)]; ok {
+				s.Usage = &u
 			}
 			for _, c := range job.Status.Conditions {
 				if c.Status != corev1.ConditionTrue {
