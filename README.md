@@ -2400,7 +2400,7 @@ in a person's name with `tools.lend`, and an assistant that only looks holds
 A team defines a report once and publishes it again and again, by hand or on
 a schedule; every published copy, an **edition**, is kept to read and
 compare later. A report's layout is a short Markdown document of blocks
-(`stats`, `chart`, `table`, `scorecard`, `narrative`) over named data sets: saved queries
+(`stats`, `chart`, `flow`, `table`, `scorecard`, `narrative`) over named data sets: saved queries
 read as the report's owner, and runner tools called as them. People never
 write HTML: the hub draws every edition in one style, on its page and as a
 page to forward by mail. Only a narrative block's prose comes from a model,

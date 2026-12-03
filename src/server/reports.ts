@@ -698,6 +698,9 @@ function numberOrNull(v: unknown): number | null {
   return typeof v === 'number' && Number.isFinite(v) ? v : null
 }
 
+/** The totals that are an amount of their column, so are said as it is; a count is a count whatever it counts. */
+const KEEPS_FORMAT: ReadonlySet<string> = new Set(['sum', 'avg', 'min', 'max'])
+
 /**
  * A saved query's answer as a report's data set, as the query's view shapes
  * it. A view that groups gives one row a group: the values it is grouped by,
@@ -707,6 +710,11 @@ function numberOrNull(v: unknown): number | null {
  */
 export function dataOfAnswer(answer: QueryAnswer, view: QueryView | undefined): DataSet {
   const titleOf = (id: string) => answer.columns.find((c) => c.id === id)?.title ?? id
+  // A column shown as money stays money wherever it is said: in its own rows, and in a total that is an amount of it.
+  const formatOf = (id: string, how?: string) => {
+    const format = answer.columns.find((c) => c.id === id)?.format
+    return format && (how === undefined || KEEPS_FORMAT.has(how)) ? { format } : {}
+  }
   // In the answer's own column order: the order a view's totals were kept in is the database's, not the author's.
   const placeOf = (id: string) => answer.columns.findIndex((c) => c.id === id)
   const added = Object.entries(view?.totals ?? {}).filter(([id]) => placeOf(id) >= 0).sort(([a], [b]) => placeOf(a) - placeOf(b))
@@ -714,7 +722,7 @@ export function dataOfAnswer(answer: QueryAnswer, view: QueryView | undefined): 
   const totals = added.map(([id, how]) => ({ name: id, title: totalTitle(id, how), value: numberOrNull(answer.totals?.[id]) }))
   const shape = totals.length ? { totals } : {}
   if (!answer.groups) {
-    const set = capped(answer.columns.map((c) => ({ id: c.id, title: c.title })), answer.rows.map((r) => r.values), answer.kept)
+    const set = capped(answer.columns.map((c) => ({ id: c.id, title: c.title, ...formatOf(c.id) })), answer.rows.map((r) => r.values), answer.kept)
     return totals.length ? { ...set, shape } : set
   }
   const by: string[] = []
@@ -728,7 +736,7 @@ export function dataOfAnswer(answer: QueryAnswer, view: QueryView | undefined): 
     }
   }
   walk(answer.groups, [], 0)
-  const columns = [...by.map((id) => ({ id, title: titleOf(id) })), { id: 'rows', title: 'Rows' }, ...added.map(([id, how]) => ({ id: `${id}_${how}`, title: totalTitle(id, how) }))]
+  const columns = [...by.map((id) => ({ id, title: titleOf(id), ...formatOf(id) })), { id: 'rows', title: 'Rows' }, ...added.map(([id, how]) => ({ id: `${id}_${how}`, title: totalTitle(id, how), ...formatOf(id, how) }))]
   // The chart draws the column the query's own chart draws, when it adds one up; else the first it adds up, else how many rows.
   const picked = added.find(([id]) => id === view?.chart?.column) ?? added[0]
   const y = picked ? `${picked[0]}_${picked[1]}` : 'rows'

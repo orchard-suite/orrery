@@ -824,7 +824,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
       inputSchema: { layout: z.string().optional() },
     },
     async ({ layout }) => {
-      if (!layout) return text({ error: 'layout is the Markdown document to check: front matter naming data and writer, then headings, paragraphs, and fenced stats, chart, table, scorecard, and narrative blocks. A stats item, and a column under health in a table or a scorecard, takes good and bad: the two marks its number is judged by.' })
+      if (!layout) return text({ error: 'layout is the Markdown document to check: front matter naming data and writer, then headings, paragraphs, and fenced stats, chart, flow, table, scorecard, and narrative blocks. A stats item, and a column under health in a table or a scorecard, takes good and bad: the two marks its number is judged by.' })
       return text({ issues: await deps.reports.problems(layout, identity) })
     },
   )

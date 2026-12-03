@@ -2,13 +2,13 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { ReportEditionRead, ReportPage, RunnerJob, SavedQuery } from '../shared/api.ts'
+import type { QueryAnswer, ReportEditionRead, ReportPage, RunnerJob, SavedQuery } from '../shared/api.ts'
 import { EDITION_BLUEPRINT, REPORT_BLUEPRINT, isFinished, type ActionRun, type Entity } from '../shared/model.ts'
 import { loadConfig } from './config.ts'
 import { createHub, type Hub } from './hub.ts'
 import { createLogger } from './log.ts'
 import { NoticeForwarder, type NoticeEvent } from './notices.ts'
-import { summaryOf } from './reports.ts'
+import { dataOfAnswer, summaryOf } from './reports.ts'
 
 const DATABASE_URL = process.env.DATABASE_URL ?? 'postgres://orrery:orrery@localhost:5433/orrery'
 
@@ -106,6 +106,26 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await hub.close()
+})
+
+describe('a saved query as a data set', () => {
+  const usd = { kind: 'currency' as const, currency: 'USD', minor: true }
+  const answer: QueryAnswer = {
+    counts: { bill: 2 },
+    columns: [{ id: 'title', title: 'Title', from: { bill: 'title' } }, { id: 'cost', title: 'Cost', from: { bill: 'cost' }, format: usd }],
+    kept: 2,
+    rows: [{ blueprint: 'bill', key: 'a', values: ['A', 1250] }, { blueprint: 'bill', key: 'b', values: ['B', 300] }],
+    shown: 2,
+    truncated: false,
+  }
+
+  it('keeps a column shown as money as money, in its rows and in a total that is an amount of it', () => {
+    expect(dataOfAnswer(answer, undefined).columns).toEqual([{ id: 'title', title: 'Title' }, { id: 'cost', title: 'Cost', format: usd }])
+    const grouped = dataOfAnswer({ ...answer, groups: [{ column: 'title', value: 'A', count: 1, totals: { cost: 1250 } }] }, { group: ['title'], totals: { cost: 'sum' } })
+    expect(grouped.columns).toEqual([{ id: 'title', title: 'Title' }, { id: 'rows', title: 'Rows' }, { id: 'cost_sum', title: 'Cost', format: usd }])
+    const counted = dataOfAnswer({ ...answer, groups: [{ column: 'title', value: 'A', count: 1, totals: { cost: 1 } }] }, { group: ['title'], totals: { cost: 'count' } })
+    expect(counted.columns.at(-1)).toEqual({ id: 'cost_count', title: 'Cost (count)' })
+  })
 })
 
 describe('an edition\'s one line', () => {

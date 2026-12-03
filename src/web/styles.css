@@ -555,3 +555,7 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
 .rp-chart { width: 100%; height: auto; max-height: 240px; }
 .rp-axis { fill: var(--color-ink-400); font-size: 11px; }
 .rp-grid { stroke: var(--color-ink-700); stroke-width: 1; }
+.rp-flow { display: block; width: 100%; min-width: 520px; height: auto; }
+.rp-flow-label { fill: var(--color-ink-200); font-size: 11px; }
+.rp-flow-value { fill: var(--color-ink-400); font-variant-numeric: tabular-nums; }
+.rp-num { text-align: right; font-variant-numeric: tabular-nums; }

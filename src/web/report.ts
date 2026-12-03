@@ -89,6 +89,8 @@ export function blockLine(b: LayoutBlock): { kind: string; says: string } {
       return { kind: 'Numbers', says: titled(b.items.length ? b.items.map((i) => i.title ?? i.name).join(', ') : `what ${b.data} adds up`) }
     case 'chart':
       return { kind: 'Chart', says: titled(b.x || b.y.length ? `${b.y.join(', ') || 'first number'} by ${b.x ?? 'first column'}, from ${b.data}` : `as ${b.data} shows it`) }
+    case 'flow':
+      return { kind: 'Flow', says: titled(`${b.links.length === 1 ? 'one list of links' : `${b.links.length} lists of links`}, from ${[...new Set(b.links.map((l) => l.data))].join(', ')}`) }
     case 'table':
       return { kind: 'Table', says: titled(`${b.data}, ${b.limit} rows`) }
     case 'scorecard':
@@ -111,6 +113,10 @@ export function freeName(title: string, taken: readonly string[]): string {
 export function withoutData(draft: LayoutDraft, name: string): LayoutDraft {
   const { [name]: _gone, ...data } = draft.data
   const blocks = draft.blocks.flatMap((b): DraftBlock[] => {
+    if (b.kind === 'flow') {
+      const links = b.links.filter((l) => l.data !== name)
+      return links.length === b.links.length ? [b] : links.length ? [{ ...b, links }] : []
+    }
     if (b.kind === 'narrative') return b.data.includes(name) ? (b.data.length > 1 ? [{ ...b, data: b.data.filter((d) => d !== name) }] : []) : [b]
     return 'data' in b && b.data === name ? [] : [b]
   })

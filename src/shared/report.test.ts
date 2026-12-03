@@ -25,13 +25,13 @@ describe('a layout', () => {
       '8: stats block: unknown "colour"; it takes data, title, items',
       '9: stats item 1: of is one of count, sum, avg, min, max, first, last',
       '13: chart block: type is one of trend, bars, delta',
-      '22: a block names its kind after the fence: stats, chart, table, scorecard, narrative',
+      '22: a block names its kind after the fence: stats, chart, flow, table, scorecard, narrative',
     ]))
   })
 
   it('refuses a stat named twice, a block of nothing, and a block left open', () => {
     expect(parseLayout('```stats\ndata: a\nitems: [{ name: n, of: count }, { name: n, of: count }]\n```').issues.map((i) => i.message)).toContain('stat "n" is named twice: once on line 1')
-    expect(parseLayout('# Only a heading').issues.map((i) => i.message)).toEqual(['a layout holds at least one block: stats, chart, table, scorecard, narrative'])
+    expect(parseLayout('# Only a heading').issues.map((i) => i.message)).toEqual(['a layout holds at least one block: stats, chart, flow, table, scorecard, narrative'])
     expect(parseLayout('```table\ndata: a').issues.map((i) => i.message)).toContain('the block opened here is never closed with ```')
   })
 })
@@ -285,5 +285,142 @@ describe('a data set names its query or tool as written', () => {
     expect(issues).toEqual([])
     expect(layout!.writer).toBe('0042')
     expect(layout!.data).toEqual({ big: { query: '5e3412' }, zero: { query: '012345678901' }, tool: { tool: '1e5', entity: 'repo:007' } })
+  })
+})
+
+describe('a flow', () => {
+  const flowFront = '---\ndata:\n  by_region: { query: q1 }\n  cloud_pools: { query: q2 }\n  others: { query: q3 }\n  teams: { query: q4 }\n---\n'
+  const flow = `${flowFront}\`\`\`flow
+title: Where the budget goes
+links:
+  - { data: by_region, from: "Budget", to: region, value: spend_sum }
+  - { data: cloud_pools, from: "North", to: "Hosting", value: hosting }
+  - { data: cloud_pools, from: "North", to: "Shared", value: shared }
+  - { data: others, from: region, to: "Elsewhere", value: spend_sum }
+  - { data: teams, from: "Hosting", to: team, value: hosting_share }
+  - { data: teams, from: "Shared", to: team, value: shared_share }
+\`\`\`
+`
+  const usd = { kind: 'currency' as const, currency: 'USD', minor: true }
+  const data: Record<string, DataSet> = {
+    by_region: { columns: [{ id: 'region', title: 'Region' }, { id: 'spend_sum', title: 'Spend', format: usd }], rows: [['North', 900_00], ['South', 60_00], ['West', 40_00], ['East', 0], [null, 5_00]], total: 5, truncated: false },
+    cloud_pools: { columns: [{ id: 'hosting', title: 'Hosting', format: usd }, { id: 'shared', title: 'Shared', format: usd }], rows: [[700_00, 200_00]], total: 1, truncated: false },
+    others: { columns: [{ id: 'region', title: 'Region' }, { id: 'spend_sum', title: 'Spend', format: usd }], rows: [['South', 60_00], ['West', 40_00]], total: 2, truncated: false },
+    teams: { columns: [{ id: 'team', title: 'Team' }, { id: 'hosting_share', title: 'Hosting share', format: usd }, { id: 'shared_share', title: 'Shared share', format: usd }], rows: [['Atlas', 500_00, 120_00], ['Beacon', 200_00, 80_00], ['Comet', '', -5_00]], total: 3, truncated: false },
+  }
+  const head = { title: 'Budget', number: 1, publishedAt: '2026-06-01T12:00:00Z' }
+
+  it('reads each link: a bare end is a column, a quoted one a node, and the value a column', () => {
+    const { layout, issues } = parseLayout(flow)
+    expect(issues).toEqual([])
+    expect(layout!.blocks[0]).toEqual({ kind: 'flow', line: 8, title: 'Where the budget goes', links: [
+      { data: 'by_region', from: { node: 'Budget' }, to: { column: 'region' }, value: 'spend_sum' },
+      { data: 'cloud_pools', from: { node: 'North' }, to: { node: 'Hosting' }, value: 'hosting' },
+      { data: 'cloud_pools', from: { node: 'North' }, to: { node: 'Shared' }, value: 'shared' },
+      { data: 'others', from: { column: 'region' }, to: { node: 'Elsewhere' }, value: 'spend_sum' },
+      { data: 'teams', from: { node: 'Hosting' }, to: { column: 'team' }, value: 'hosting_share' },
+      { data: 'teams', from: { node: 'Shared' }, to: { column: 'team' }, value: 'shared_share' },
+    ] })
+  })
+
+  it('names every problem with the line of its link, a loop among named nodes included', () => {
+    const { layout, issues } = parseLayout(`${flowFront}\`\`\`flow
+colour: blue
+links:
+  - { data: gone, from: "A", to: "B", value: v }
+  - { data: teams, from: "B", to: "C", value: v, size: 2 }
+  - { data: teams, from: "C", to: "A", value: v }
+  - { data: teams, from: team, to: team, value: v }
+  - { data: teams, from: [1], to: "D" }
+  - plain
+\`\`\`
+\`\`\`chart
+type: flow
+data: teams
+\`\`\`
+`)
+    expect(layout).toBeNull()
+    const said = issues.map((i) => `${i.line}: ${i.message}`)
+    expect(said).toEqual(expect.arrayContaining([
+      '8: flow reads data set "gone", which the front matter does not declare: it declares by_region, cloud_pools, others, teams',
+      '9: flow block: unknown "colour"; it takes title, links',
+      '12: flow link 2: unknown "size"; it takes data, from, to, value',
+      '13: flow link 3: the links make a loop, C → A → B → C; a flow only moves on',
+      '14: flow link 4: from and to read the same column, so each row would flow into itself',
+      '15: flow link 5: from is a column, whose value in each row names the node, or a node\'s own name in quotes, as "Total"',
+      '15: flow link 5: value names the number column that says how much flows',
+      '16: flow link 6 is a map: data, from, to, value',
+      '19: chart block: a flow is a block of its own, ```flow, with links in place of data, x, and y',
+    ]))
+    expect(parseLayout('```flow\ntitle: Nothing\n```').issues.map((i) => i.message)).toContain('flow block: links is a list of the links it draws, each { data, from, to, value }')
+  })
+
+  it('reads back as the same layout, a column whose name reads otherwise spelled out', () => {
+    const text = `${flowFront}\`\`\`flow\nlinks:\n  - { data: teams, from: { column: "Team, name" }, to: { node: "2024" }, value: "Cost: total" }\n  - { data: teams, from: "Hosting", to: team, value: hosting_share }\n\`\`\`\n`
+    const first = parseLayout(text)
+    expect(first.issues).toEqual([])
+    const printed = printLayout(draftOf(first.layout!))
+    expect(printed).toContain('- { data: teams, from: { column: "Team, name" }, to: "2024", value: { column: "Cost: total" } }')
+    const again = parseLayout(printed)
+    expect(again.issues).toEqual([])
+    expect(draftOf(again.layout!)).toEqual(draftOf(first.layout!))
+    expect(draftOf(parseLayout(printLayout(draftOf(parseLayout(flow).layout!))).layout!)).toEqual(draftOf(parseLayout(flow).layout!))
+  })
+
+  it('makes one node of one name, one link of each pair, and lays the nodes out by depth', () => {
+    const block = buildContent(parseLayout(flow).layout!, data, new Map(), null, head).blocks[0]!
+    expect(block.kind).toBe('flow')
+    if (block.kind !== 'flow') return
+    expect(block.gap).toBeUndefined()
+    expect(block.format).toEqual(usd)
+    expect(block.below).toBe(1)
+    const named = Object.fromEntries(block.nodes.map((n) => [n.name, { depth: n.depth, value: n.value }]))
+    expect(named).toEqual({
+      Budget: { depth: 0, value: 1000_00 },
+      North: { depth: 1, value: 900_00 },
+      South: { depth: 1, value: 60_00 },
+      West: { depth: 1, value: 40_00 },
+      Hosting: { depth: 2, value: 700_00 },
+      Shared: { depth: 2, value: 200_00 },
+      Elsewhere: { depth: 2, value: 100_00 },
+      Atlas: { depth: 3, value: 620_00 },
+      Beacon: { depth: 3, value: 280_00 },
+    })
+    const edge = (a: string, b: string) => block.links.find((l) => block.nodes[l.from]!.name === a && block.nodes[l.to]!.name === b)?.value
+    expect(edge('Budget', 'North')).toBe(900_00)
+    expect(edge('Budget', 'East')).toBeUndefined()
+    expect(edge('Shared', 'Atlas')).toBe(120_00)
+    expect(block.links).toHaveLength(11)
+  })
+
+  it('says why it draws nothing: a loop the rows make, a column a set lacks, a set not read', () => {
+    const { layout } = parseLayout(`${flowFront}\`\`\`flow\nlinks:\n  - { data: teams, from: team, to: "Hub", value: hosting_share }\n  - { data: others, from: "Hub", to: region, value: spend_sum }\n  - { data: others, from: region, to: "Atlas", value: spend_sum }\n\`\`\`\n`)
+    const looped = buildContent(layout!, data, new Map(), null, head).blocks[0]!
+    expect(looped).toMatchObject({ kind: 'flow', nodes: [], links: [], gap: 'the links make a loop: Hub → South → Atlas → Hub' })
+    const missing = parseLayout(`${flowFront}\`\`\`flow\nlinks:\n  - { data: teams, from: Total, to: team, value: hosting_share }\n\`\`\`\n`).layout!
+    expect(buildContent(missing, data, new Map(), null, head).blocks[0]).toMatchObject({ gap: 'no column "Total" in data set "teams"; a node\'s own name is quoted, as "Total"' })
+    expect(buildContent(parseLayout(flow).layout!, { ...data, others: gap('the query is gone') }, new Map(), null, head).blocks[0]).toMatchObject({ gap: 'data set "others": the query is gone' })
+  })
+
+  it('draws money as money on the page and in a mail, with no colour of its own', () => {
+    const content = buildContent(parseLayout(flow).layout!, data, new Map(), null, head)
+    const web = drawEdition(content, 'web')
+    expect(web).toContain('<svg class="rp-flow"')
+    expect(web).toContain('$1,000.00')
+    expect(web).toContain('Hosting → Atlas: $500.00')
+    expect(web).not.toMatch(/fill="#/)
+    expect(web).toContain('One row flows less than nothing and is not drawn.')
+    const mail = drawEdition(content, 'email')
+    expect(mail).not.toContain('<svg')
+    expect(mail).toContain('→ North')
+    expect(mail).toContain('$900.00')
+    expect(mail).toContain('90%')
+  })
+})
+
+describe('a column shown as money', () => {
+  it('is said as money in a table, and a tool may say so of its column', () => {
+    expect(cellOf(123456, { id: 'c', title: 'Cost', format: { kind: 'currency', currency: 'USD', minor: true } })).toBe('$1,234.56')
+    expect(tableOf(JSON.stringify({ columns: [{ id: 'c', format: { kind: 'currency', currency: 'EUR' } }, { id: 'd', format: { kind: 'currency', currency: 'nope' } }], rows: [[5, 6]] })).columns).toEqual([{ id: 'c', title: 'c', format: { kind: 'currency', currency: 'EUR' } }, { id: 'd', title: 'd' }])
   })
 })

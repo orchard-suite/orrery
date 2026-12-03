@@ -33,7 +33,7 @@ function marksLine(b: Extract<DraftBlock, { kind: 'table' | 'scorecard' }>): str
 const EMPTY: LayoutDraft = { data: {}, blocks: [] }
 
 /** What each kind of block is called in the form. */
-const KIND: Record<DraftBlock['kind'], string> = { heading: 'Heading', text: 'Text', stats: 'Numbers', chart: 'Chart', table: 'Table', scorecard: 'Scorecard', narrative: 'Written summary', rest: 'Summary, continued' }
+const KIND: Record<DraftBlock['kind'], string> = { heading: 'Heading', text: 'Text', stats: 'Numbers', chart: 'Chart', flow: 'Flow', table: 'Table', scorecard: 'Scorecard', narrative: 'Written summary', rest: 'Summary, continued' }
 
 export function ReportCompose({ report, query, onClose }: { report?: Composed; query?: { id: string; title: string }; onClose: () => void }) {
   const start = useMemo((): LayoutDraft => {
@@ -74,7 +74,7 @@ export function ReportCompose({ report, query, onClose }: { report?: Composed; q
   }
   const add = (kind: DraftBlock['kind']) => {
     const first = names[0] ?? ''
-    const made: DraftBlock = kind === 'heading' ? { kind, level: 2, text: '' } : kind === 'text' ? { kind, text: '' } : kind === 'stats' ? { kind, data: first, items: [] } : kind === 'chart' ? { kind, data: first, y: [] } : kind === 'table' || kind === 'scorecard' ? { kind, data: first, limit: TABLE_ROWS_DEFAULT } : kind === 'rest' ? { kind } : { kind, data: first ? [first] : [], instruction: '' }
+    const made: DraftBlock = kind === 'heading' ? { kind, level: 2, text: '' } : kind === 'text' ? { kind, text: '' } : kind === 'stats' ? { kind, data: first, items: [] } : kind === 'chart' ? { kind, data: first, y: [] } : kind === 'table' || kind === 'scorecard' ? { kind, data: first, limit: TABLE_ROWS_DEFAULT } : kind === 'rest' ? { kind } : kind === 'flow' ? { kind, links: [] } : { kind, data: first ? [first] : [], instruction: '' }
     set({ ...draft, blocks: [...draft.blocks, made] })
   }
   const openSource = () => setSource(printLayout(draft))
@@ -307,6 +307,15 @@ function BlockForm({ block: b, names, onChange }: { block: DraftBlock; names: re
         <p className="text-[12px] text-ink-400 sm:col-span-2">{b.items.length ? `Shows ${b.items.length === 1 ? 'one number' : `${b.items.length} numbers`} set in the Markdown.` : 'Shows the totals its query adds up, or how many rows it holds.'}</p>
       </div>
     )
+  if (b.kind === 'flow') {
+    const sets = [...new Set(b.links.map((l) => l.data))]
+    return (
+      <div className="grid gap-2 sm:grid-cols-2">
+        <Titled value={b.title} onChange={(t) => onChange(retitled(b, t))} />
+        <p className="self-end text-[12px] text-ink-400">Draws {b.links.length === 1 ? 'one list of links' : `${b.links.length} lists of links`} from {sets.join(', ')}, set in the Markdown.</p>
+      </div>
+    )
+  }
   if (b.kind === 'chart') {
     const typed = (type: string): DraftBlock => {
       const { type: _old, ...rest } = b

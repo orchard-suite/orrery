@@ -1,7 +1,8 @@
 // A report's layout, and what one edition of it holds. The layout is a short
 // Markdown document: front matter that names the report's data sets and the
 // tool that writes its prose, then headings, plain paragraphs, and fenced
-// blocks (`stats`, `chart`, `table`, `narrative`), each a small YAML map.
+// blocks (`stats`, `chart`, `flow`, `table`, `scorecard`, `narrative`), each a
+// small YAML map.
 // Nobody writes HTML: the hub draws every edition from what this file works
 // out (`report-draw.ts`). Numbers come from data sets alone; only a narrative
 // block's prose comes from a model, written on a runner.
@@ -12,7 +13,9 @@
 // edition keeps: everything drawing needs, so an edition reads the same for
 // as long as it is kept, whatever the data does after.
 
-import { LineCounter, parseDocument, isMap, isScalar, stringify, type YAMLMap } from 'yaml'
+import { LineCounter, parseDocument, isMap, isScalar, isSeq, stringify, type YAMLMap } from 'yaml'
+import { formatCurrency } from './currency.ts'
+import type { FieldFormat } from './model.ts'
 
 /** An id of a data set, a stat, or a column a layout names. */
 const NAME = /^[a-z][a-z0-9_]*$/
@@ -76,6 +79,17 @@ export interface TrendDef {
 export const CHART_TYPES = ['trend', 'bars', 'delta'] as const
 export type ChartType = (typeof CHART_TYPES)[number]
 
+/** One end of a flow's link: a column, whose value in each row names the node, or one node the layout names itself. */
+export type FlowEnd = { column: string } | { node: string }
+
+/** One list of a flow's links: each row of its data set is one link, `from` one node `to` another, as wide as its `value`. */
+export interface FlowLinks {
+  data: string
+  from: FlowEnd
+  to: FlowEnd
+  value: string
+}
+
 /** One block of a layout, with the line it starts on. */
 export type LayoutBlock = { line: number } & (
   | { kind: 'heading'; level: 1 | 2 | 3; text: string }
@@ -85,6 +99,8 @@ export type LayoutBlock = { line: number } & (
   /** `trend`: a line for each `y` column along `x`, in the rows' order. `bars`: one bar a row, `x` its label. `delta`: each row's `y` beside the last edition's, matched by `x`. */
   /** What it leaves out it takes from its data set: a saved query's own chart, else bars of the first number column by the first column. */
   | { kind: 'chart'; type?: ChartType; data: string; title?: string; x?: string; y: string[] }
+  /** One graph from every list of links: nodes of one name are one node, laid out in columns by their depth from the nodes nothing flows into. */
+  | { kind: 'flow'; title?: string; links: FlowLinks[] }
   /** `health` judges a column's numbers by two marks, and each is marked so. */
   | { kind: 'table'; data: string; title?: string; columns?: string[]; limit: number; health?: Record<string, Health> }
   /** One row a thing: its name (`label`, else the first column), a mark for the worst of its judged numbers, its numbers, and its trend as small bars. */
@@ -109,7 +125,7 @@ export interface LayoutIssue {
 }
 
 /** The blocks a layout may hold. */
-export const BLOCK_KINDS = ['stats', 'chart', 'table', 'scorecard', 'narrative'] as const
+export const BLOCK_KINDS = ['stats', 'chart', 'flow', 'table', 'scorecard', 'narrative'] as const
 /** The most rows a table block shows. */
 export const TABLE_ROWS_MAX = 200
 export const TABLE_ROWS_DEFAULT = 20
@@ -121,6 +137,10 @@ export const COVERS_MAX = 3660
 export const LAYOUT_MAX = 50_000
 /** The most data sets one report reads. */
 export const DATA_SETS_MAX = 12
+/** The most lists of links one flow reads. */
+export const FLOW_LINKS_MAX = 24
+/** The most nodes one flow draws. */
+export const FLOW_NODES_MAX = 80
 
 /** Reads a layout, naming every problem with its line. The layout is null when there is any. */
 export function parseLayout(text: string): { layout: ReportLayout | null; issues: LayoutIssue[] } {
@@ -183,7 +203,7 @@ export function parseLayout(text: string): { layout: ReportLayout | null; issues
       open = false
     }
     if (b.kind === 'narrative') open = true
-    const reads = b.kind === 'narrative' ? b.data : b.kind === 'stats' || b.kind === 'chart' || b.kind === 'table' || b.kind === 'scorecard' ? [b.data] : []
+    const reads = b.kind === 'narrative' ? b.data : b.kind === 'flow' ? [...new Set(b.links.map((l) => l.data))] : b.kind === 'stats' || b.kind === 'chart' || b.kind === 'table' || b.kind === 'scorecard' ? [b.data] : []
     for (const d of reads) if (!names.has(d)) say(b.line, `${b.kind} reads data set "${d}", which the front matter does not declare${names.size ? `: it declares ${[...names].join(', ')}` : ''}`)
     if (b.kind === 'stats' && !b.items.length) {
       // Its numbers are named after its data set, so two of them on one data set would name each twice.
@@ -229,6 +249,7 @@ export function printLayout(draft: LayoutDraft): string {
     else if (b.kind === 'text') out.push(b.text)
     else if (b.kind === 'stats') out.push(`\`\`\`stats\n${yaml({ data: b.data, ...titled(b), ...(b.items.length ? { items: b.items } : {}) })}\n\`\`\``)
     else if (b.kind === 'chart') out.push(`\`\`\`chart\n${yaml({ ...(b.type ? { type: b.type } : {}), data: b.data, ...titled(b), ...(b.x ? { x: b.x } : {}), ...(b.y.length ? { y: b.y.length === 1 ? b.y[0] : b.y } : {}) })}\n\`\`\``)
+    else if (b.kind === 'flow') out.push(`\`\`\`flow\n${b.title ? `${yaml({ title: b.title })}\n` : ''}links:\n${b.links.map((l) => `  - { data: ${l.data}, from: ${endText(l.from)}, to: ${endText(l.to)}, value: ${columnText(l.value)} }`).join('\n')}\n\`\`\``)
     else if (b.kind === 'table') out.push(`\`\`\`table\n${yaml({ data: b.data, ...titled(b), ...(b.columns ? { columns: b.columns } : {}), ...(b.limit !== TABLE_ROWS_DEFAULT ? { limit: b.limit } : {}), ...(b.health ? { health: b.health } : {}) })}\n\`\`\``)
     else if (b.kind === 'scorecard') out.push(`\`\`\`scorecard\n${yaml({ data: b.data, ...titled(b), ...(b.label ? { label: b.label } : {}), ...(b.columns ? { columns: b.columns } : {}), ...(b.limit !== TABLE_ROWS_DEFAULT ? { limit: b.limit } : {}), ...(b.health ? { health: b.health } : {}), ...(b.trend ? { trend: b.trend } : {}) })}\n\`\`\``)
     else if (b.kind === 'rest') out.push(`\`\`\`narrative\n${yaml({ rest: true, ...titled(b) })}\n\`\`\``)
@@ -242,6 +263,18 @@ export function draftOf(layout: ReportLayout): LayoutDraft {
   return { ...(layout.writer ? { writer: layout.writer } : {}), ...(layout.covers ? { covers: layout.covers } : {}), data: layout.data, blocks: layout.blocks.map(({ line: _line, ...b }) => b as DraftBlock) }
 }
 
+/** Whether a name reads back as itself, written bare as a value in a one-line map. */
+function bare(name: string): boolean {
+  const doc = parseDocument(`{ k: ${name} }`)
+  const node = doc.errors.length ? null : doc.getIn(['k'], true)
+  return isScalar(node) && node.type === 'PLAIN' && node.source === name
+}
+
+/** A column as a flow's link writes it: bare where it reads back so, else spelled out. */
+const columnText = (name: string): string => (bare(name) ? name : `{ column: ${JSON.stringify(name)} }`)
+/** One end of a flow's link as text: a column bare, a node quoted. */
+const endText = (end: FlowEnd): string => ('node' in end ? JSON.stringify(end.node) : columnText(end.column))
+
 type Say = (line: number, message: string) => void
 
 /**
@@ -250,7 +283,7 @@ type Say = (line: number, message: string) => void
  * as it was written: YAML would read an id such as `5e3412` as a number, or
  * `0123` as 123, and the name would be lost.
  */
-function yamlMap(body: string[], first: number, what: string, say: Say): { map: Record<string, unknown>; lineOf: (key: string) => number; named: (path: readonly string[]) => string | undefined } | null {
+function yamlMap(body: string[], first: number, what: string, say: Say): { map: Record<string, unknown>; lineOf: (key: string) => number; named: (path: readonly (string | number)[]) => string | undefined; node: (path: readonly (string | number)[]) => unknown; lineAt: (path: readonly (string | number)[]) => number } | null {
   const counter = new LineCounter()
   const doc = parseDocument(body.join('\n'), { lineCounter: counter })
   if (doc.errors.length) {
@@ -265,12 +298,17 @@ function yamlMap(body: string[], first: number, what: string, say: Say): { map: 
   for (const pair of (doc.contents as YAMLMap | null)?.items ?? []) {
     if (isScalar(pair.key) && pair.key.range) lineOfKey.set(String(pair.key.value), first + counter.linePos(pair.key.range[0]).line - 1)
   }
-  const named = (path: readonly string[]): string | undefined => {
+  const named = (path: readonly (string | number)[]): string | undefined => {
     const node = doc.getIn(path, true)
     if (isScalar(node) && typeof node.value === 'number' && typeof node.source === 'string') return text(node.source)
     return text(isScalar(node) ? node.value : node)
   }
-  return { map: (doc.toJS() ?? {}) as Record<string, unknown>, lineOf: (key) => lineOfKey.get(key) ?? first, named }
+  const node = (path: readonly (string | number)[]): unknown => doc.getIn(path, true)
+  const lineAt = (path: readonly (string | number)[]): number => {
+    const at = doc.getIn(path, true) as { range?: [number, number, number] } | undefined
+    return at?.range ? first + counter.linePos(at.range[0]).line - 1 : first
+  }
+  return { map: (doc.toJS() ?? {}) as Record<string, unknown>, lineOf: (key) => lineOfKey.get(key) ?? first, named, node, lineAt }
 }
 
 /** Says each key a map holds that it may not, and says so as unknown, never passes over one. */
@@ -340,6 +378,10 @@ function readBlock(kind: string, body: string[], line: number, layout: ReportLay
   if (!read) return
   const { map, lineOf } = read
   const title = text(map.title)
+  if (kind === 'chart' && map.type === 'flow') {
+    say(lineOf('type'), 'chart block: a flow is a block of its own, ```flow, with links in place of data, x, and y')
+    return
+  }
   const data = text(map.data)
   const where = (key: string) => lineOf(key)
   if (kind === 'stats') {
@@ -387,6 +429,10 @@ function readBlock(kind: string, body: string[], line: number, layout: ReportLay
     if (data) layout.blocks.push({ kind: 'chart', line, data, y, ...(typed ? { type: type as ChartType } : {}), ...(x ? { x } : {}), ...(title ? { title } : {}) })
     return
   }
+  if (kind === 'flow') {
+    readFlow(read, line, title, layout, say)
+    return
+  }
   if (kind === 'table' || kind === 'scorecard') {
     const what = `${kind} block`
     onlyKeys(map, kind === 'table' ? ['data', 'title', 'columns', 'limit', 'health'] : ['data', 'title', 'label', 'columns', 'limit', 'health', 'trend'], what, where, say)
@@ -419,6 +465,106 @@ function readBlock(kind: string, body: string[], line: number, layout: ReportLay
   if (!sets.length) say(line, 'narrative block: data names the data sets its prose is written from')
   if (!instruction) say(line, 'narrative block: instruction says what the prose should say')
   if (sets.length && instruction) layout.blocks.push({ kind: 'narrative', line, data: sets, instruction, ...(title ? { title } : {}) })
+}
+
+/**
+ * A flow block: a title, and links, a list of maps each with `data`, `from`,
+ * `to`, and `value`. A bare `from` or `to` names a column, whose value in each
+ * row names the node; a quoted one names the node itself. Links between nodes
+ * the layout names itself must not loop: that is known before any data is read.
+ */
+function readFlow(read: NonNullable<ReturnType<typeof yamlMap>>, line: number, title: string | undefined, layout: ReportLayout, say: Say): void {
+  const { map, lineOf, node, lineAt } = read
+  const what = 'flow block'
+  onlyKeys(map, ['title', 'links'], what, lineOf, say)
+  const raw = node(['links'])
+  if (!isSeq(raw) || !raw.items.length) {
+    say(map.links === undefined ? line : lineOf('links'), `${what}: links is a list of the links it draws, each { data, from, to, value }`)
+    return
+  }
+  if (raw.items.length > FLOW_LINKS_MAX) say(lineOf('links'), `${what} reads at most ${FLOW_LINKS_MAX} lists of links`)
+  const links: FlowLinks[] = []
+  const lines: number[] = []
+  const column = (at: number, key: string, n: number): string | null => {
+    const v = node(['links', at, key])
+    // A value is always a column, so it may be quoted as well as bare.
+    if (isScalar(v)) {
+      const said = v.type === 'PLAIN' && typeof v.source === 'string' && v.source.trim() ? v.source.trim() : text(v.value)
+      if (said) return said
+    } else if (isMap(v)) {
+      const m = (v.toJSON() ?? {}) as Record<string, unknown>
+      if (Object.keys(m).length === 1 && text(m.column)) return text(m.column)!
+    }
+    say(n, `flow link ${at + 1}: ${key} names a number column of its data set`)
+    return null
+  }
+  const end = (at: number, key: 'from' | 'to', n: number): FlowEnd | null => {
+    const v = node(['links', at, key])
+    if (isScalar(v) && (v.type === 'QUOTE_DOUBLE' || v.type === 'QUOTE_SINGLE')) {
+      const name = text(v.value)
+      if (name) return { node: name }
+    } else if (isScalar(v) && v.type === 'PLAIN') {
+      const name = typeof v.source === 'string' && v.source.trim() ? v.source.trim() : text(v.value)
+      if (name) return { column: name }
+    } else if (isMap(v)) {
+      const m = (v.toJSON() ?? {}) as Record<string, unknown>
+      const keys = Object.keys(m)
+      if (keys.length === 1 && keys[0] === 'node' && text(m.node)) return { node: text(m.node)! }
+      if (keys.length === 1 && keys[0] === 'column' && text(m.column)) return { column: text(m.column)! }
+    }
+    say(n, `flow link ${at + 1}: ${key} is a column, whose value in each row names the node, or a node's own name in quotes, as "Total"`)
+    return null
+  }
+  for (const [at, item] of raw.items.entries()) {
+    const n = lineAt(['links', at])
+    if (!isMap(item)) {
+      say(n, `flow link ${at + 1} is a map: data, from, to, value`)
+      continue
+    }
+    const e = (item.toJSON() ?? {}) as Record<string, unknown>
+    onlyKeys(e, ['data', 'from', 'to', 'value'], `flow link ${at + 1}`, () => n, say)
+    const data = text(e.data)
+    if (!data) say(n, `flow link ${at + 1}: data names the data set whose rows are its links`)
+    const from = e.from === undefined ? (say(n, `flow link ${at + 1}: from names where it flows from`), null) : end(at, 'from', n)
+    const to = e.to === undefined ? (say(n, `flow link ${at + 1}: to names where it flows to`), null) : end(at, 'to', n)
+    const value = e.value === undefined ? (say(n, `flow link ${at + 1}: value names the number column that says how much flows`), null) : column(at, 'value', n)
+    if (from && to && 'column' in from && 'column' in to && from.column === to.column) say(n, `flow link ${at + 1}: from and to read the same column, so each row would flow into itself`)
+    if (data && from && to && value) {
+      links.push({ data, from, to, value })
+      lines.push(n)
+    }
+  }
+  // Links between named nodes are known now: a loop among them is refused at the link that closes it.
+  const next = new Map<string, string[]>()
+  for (const [i, l] of links.entries()) {
+    if (!('node' in l.from) || !('node' in l.to)) continue
+    next.set(l.from.node, [...(next.get(l.from.node) ?? []), l.to.node])
+    const loop = pathBetween(next, l.to.node, l.from.node)
+    if (loop) {
+      say(lines[i]!, `flow link ${i + 1}: the links make a loop, ${[l.from.node, ...loop].join(' → ')}; a flow only moves on`)
+      next.get(l.from.node)!.pop()
+    }
+  }
+  layout.blocks.push({ kind: 'flow', line, links, ...(title ? { title } : {}) })
+}
+
+/** The nodes from one node to another along the links, both ends kept, or null when none leads there. */
+function pathBetween(next: ReadonlyMap<string, readonly string[]>, from: string, to: string): string[] | null {
+  const came = new Map<string, string | null>([[from, null]])
+  const queue = [from]
+  while (queue.length) {
+    const at = queue.shift()!
+    if (at === to) {
+      const path = [at]
+      for (let p = came.get(at); p !== null && p !== undefined; p = came.get(p)) path.unshift(p)
+      return path
+    }
+    for (const n of next.get(at) ?? []) if (!came.has(n)) {
+      came.set(n, at)
+      queue.push(n)
+    }
+  }
+  return null
 }
 
 /** The marks a map sets, `good` and `bad` together, or null where it sets none or says them wrongly. */
@@ -505,6 +651,8 @@ export interface DataColumn {
   /** How its numbers are said, where its source says: a unit after each, and how many places. */
   unit?: string
   decimals?: number
+  /** How its numbers are shown, such as money: a saved query's column brings its field's. It wins over `unit` and `decimals`. */
+  format?: FieldFormat
 }
 
 /** The rows of one data set as one run read them: what an edition keeps of it. */
@@ -583,14 +731,34 @@ export function tableOf(answer: string): DataSet {
 function columnOf(c: unknown): DataColumn | null {
   if (typeof c === 'string') return c ? { id: c, title: c } : null
   if (!c || typeof c !== 'object') return null
-  const { id, title, unit, decimals } = c as Record<string, unknown>
+  const { id, title, unit, decimals, format } = c as Record<string, unknown>
   if (typeof id !== 'string' || !id) return null
-  return { id, title: typeof title === 'string' && title.trim() ? title.trim().slice(0, 80) : id, ...(typeof unit === 'string' && unit ? { unit: unit.slice(0, 12) } : {}), ...(typeof decimals === 'number' && Number.isInteger(decimals) && decimals >= 0 && decimals <= 6 ? { decimals } : {}) }
+  const money = moneyOf(format)
+  return { id, title: typeof title === 'string' && title.trim() ? title.trim().slice(0, 80) : id, ...(typeof unit === 'string' && unit ? { unit: unit.slice(0, 12) } : {}), ...(typeof decimals === 'number' && Number.isInteger(decimals) && decimals >= 0 && decimals <= 6 ? { decimals } : {}), ...(money ? { format: money } : {}) }
 }
 
-/** A cell as its column says a number: with the column's unit and places where it names either, else as `cellText` says any value. */
+/** A column's format as a tool says it: money, `{ kind: currency, currency, minor }`, with a currency code the runtime knows. */
+function moneyOf(v: unknown): FieldFormat | null {
+  if (!v || typeof v !== 'object') return null
+  const { kind, currency, minor } = v as Record<string, unknown>
+  if (kind !== 'currency' || typeof currency !== 'string' || !/^[A-Z]{3}$/.test(currency)) return null
+  try {
+    new Intl.NumberFormat('en-US', { style: 'currency', currency })
+  } catch {
+    return null
+  }
+  return { kind: 'currency', currency, ...(minor === true ? { minor: true } : {}) }
+}
+
+/** A number as a column says it: as its format says, such as money, else with its unit and places. */
+export function amountOf(value: number | null, column: Pick<DataColumn, 'unit' | 'decimals' | 'format'> | undefined): string {
+  if (value !== null && column?.format?.kind === 'currency') return formatCurrency(value, column.format, 'en-US')
+  return formatNumber(value, column?.decimals, column?.unit)
+}
+
+/** A cell as its column says a number: as its format, unit, or places say where it names any, else as `cellText` says any value. */
 export function cellOf(v: unknown, column: DataColumn | undefined): string {
-  return typeof v === 'number' && Number.isFinite(v) && column && (column.unit !== undefined || column.decimals !== undefined) ? formatNumber(v, column.decimals, column.unit) : cellText(v)
+  return typeof v === 'number' && Number.isFinite(v) && column && (column.format || column.unit !== undefined || column.decimals !== undefined) ? amountOf(v, column) : cellText(v)
 }
 
 /** A data set of these rows, the first `DATA_ROWS_MAX` kept. */
@@ -676,6 +844,20 @@ export interface ScoreRow {
   trend?: { label: string; value: number | null; tone?: Tone }[]
 }
 
+/** One node of a flow: its name, its column (how many links lie between it and a node nothing flows into, the most there are), and the most of what flows into or out of it. */
+export interface FlowNode {
+  name: string
+  depth: number
+  value: number
+}
+
+/** One link of a flow, between two nodes by their place in its list of nodes: every row that links the two, added up. */
+export interface FlowEdge {
+  from: number
+  to: number
+  value: number
+}
+
 export interface ChartPoint {
   label: string
   value: number | null
@@ -689,6 +871,8 @@ export type EditionBlock =
   | { kind: 'text'; text: string }
   | { kind: 'stats'; title?: string; items: EditionStat[]; gap?: string }
   | { kind: 'chart'; type: ChartType; title?: string; x: string; series: { name: string; points: ChartPoint[] }[]; gap?: string }
+  /** `format` is how every amount is said, where every list of links reads a column of one format; `below` counts the rows left out for flowing less than nothing. */
+  | { kind: 'flow'; title?: string; nodes: FlowNode[]; links: FlowEdge[]; format?: FieldFormat; below?: number; gap?: string }
   /** `tones` lies over `rows`, cell for cell, when the layout judged a column. */
   | { kind: 'table'; title?: string; columns: string[]; rows: string[][]; tones?: (Tone | null)[][]; total: number; gap?: string }
   | { kind: 'scorecard'; title?: string; label: string; columns: string[]; trend?: string; rows: ScoreRow[]; total: number; gap?: string }
@@ -763,6 +947,8 @@ export function buildContent(layout: ReportLayout, data: Record<string, DataSet>
         })
         return { kind: 'chart', type: drawn.type, x: set.columns[xi]!.title, series, ...title }
       }
+      case 'flow':
+        return { kind: 'flow', ...flowOf(b, data), ...(b.title ? { title: b.title } : {}) }
       case 'table': {
         const set = data[b.data] ?? gap('not read')
         const title = b.title ? { title: b.title } : {}
@@ -819,6 +1005,94 @@ export function buildContent(layout: ReportLayout, data: Record<string, DataSet>
     }
   })
   return { ...head, ...(layout.covers ? { covers: layout.covers } : {}), blocks }
+}
+
+/**
+ * A flow's nodes and links from the rows its lists of links read. Each row is
+ * one link; a row whose ends or value are empty, or whose value is zero, is
+ * no link, and one below zero is left out and counted. Links between the same
+ * two nodes add up. A loop the rows make, or more nodes than a flow draws, is
+ * a gap: the flow draws nothing rather than draw it wrong.
+ */
+export function flowOf(b: Extract<LayoutBlock, { kind: 'flow' }>, data: Record<string, DataSet>): Omit<Extract<EditionBlock, { kind: 'flow' }>, 'kind' | 'title'> {
+  const none = (why: string) => ({ nodes: [], links: [], gap: why })
+  const names: string[] = []
+  const place = new Map<string, number>()
+  const nodeOf = (name: string) => {
+    if (!place.has(name)) {
+      place.set(name, names.length)
+      names.push(name)
+    }
+    return place.get(name)!
+  }
+  const added = new Map<string, FlowEdge>()
+  const formats: (FieldFormat | undefined)[] = []
+  let below = 0
+  for (const l of b.links) {
+    const set = data[l.data] ?? gap('not read')
+    if (set.error) return none(`data set "${l.data}": ${set.error}`)
+    const at = (end: FlowEnd) => ('column' in end ? columnIndex(set, end.column) : -1)
+    for (const c of [...('column' in l.from ? [l.from.column] : []), ...('column' in l.to ? [l.to.column] : []), l.value]) {
+      if (columnIndex(set, c) < 0) return none(`no column "${c}" in data set "${l.data}"${c === l.value ? '' : `; a node's own name is quoted, as "${c}"`}`)
+    }
+    const fi = at(l.from)
+    const ti = at(l.to)
+    const vi = columnIndex(set, l.value)
+    formats.push(set.columns[vi]!.format)
+    for (const r of set.rows) {
+      const from = 'node' in l.from ? l.from.node : cellText(r[fi]).trim()
+      const to = 'node' in l.to ? l.to.node : cellText(r[ti]).trim()
+      const value = numberOf(r[vi])
+      if (!from || !to || value === null || value === 0) continue
+      if (value < 0) {
+        below++
+        continue
+      }
+      if (from === to) return none(`the links make a loop: ${from} flows into itself`)
+      const key = JSON.stringify([from, to])
+      const edge = added.get(key) ?? { from: nodeOf(from), to: nodeOf(to), value: 0 }
+      edge.value += value
+      added.set(key, edge)
+    }
+  }
+  const links = [...added.values()]
+  const said = below ? { below } : {}
+  if (!links.length) return { ...none('nothing flows'), ...said }
+  if (names.length > FLOW_NODES_MAX) return { ...none(`${names.length} nodes, more than the ${FLOW_NODES_MAX} a flow draws; group the query further`), ...said }
+  // Each node's column is the longest way to it from a node nothing flows into, found in the order the links allow.
+  const into = names.map(() => 0)
+  for (const e of links) into[e.to]!++
+  const depth = names.map(() => 0)
+  const ready = names.flatMap((_n, i) => (into[i] ? [] : [i]))
+  let seen = 0
+  while (ready.length) {
+    const at = ready.shift()!
+    seen++
+    for (const e of links) if (e.from === at) {
+      depth[e.to] = Math.max(depth[e.to]!, depth[at]! + 1)
+      if (!--into[e.to]!) ready.push(e.to)
+    }
+  }
+  if (seen < names.length) {
+    // Every node left waits on another left, so walking back from any of them comes round to a node it passed: that is the loop.
+    const walked: number[] = []
+    let at = names.findIndex((_n, i) => into[i]! > 0)
+    while (!walked.includes(at)) {
+      walked.push(at)
+      at = links.find((e) => e.to === at && into[e.from]! > 0)!.from
+    }
+    const loop = walked.slice(walked.indexOf(at)).reverse()
+    return { ...none(`the links make a loop: ${[...loop, loop[0]!].map((i) => names[i]).join(' → ')}`), ...said }
+  }
+  const inflow = names.map(() => 0)
+  const outflow = names.map(() => 0)
+  for (const e of links) {
+    outflow[e.from]! += e.value
+    inflow[e.to]! += e.value
+  }
+  const nodes = names.map((name, i) => ({ name, depth: depth[i]!, value: Math.max(inflow[i]!, outflow[i]!) }))
+  const format = formats.every((f) => JSON.stringify(f) === JSON.stringify(formats[0])) ? formats[0] : undefined
+  return { nodes, links, ...(format ? { format } : {}), ...said }
 }
 
 /** Whether a `rest` block goes on from the narrative at `index`: the next narrative or rest after it is a rest. */

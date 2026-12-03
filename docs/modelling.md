@@ -464,7 +464,7 @@ reports.
 **The Query page shapes; a report composes.** A report puts saved queries in
 order, says what changed in words, freezes the result as an edition, and
 sends it. It has no filters for its reader, no drill-down, no visuals beyond
-its four blocks, and no math of its own beyond a stat over a column. A
+its blocks, and no math of its own beyond a stat over a column. A
 number or a chart is changed in its query. What a reader must click to
 change belongs on the Query page, or in the estate's analysis tool, and a
 report links to it.
@@ -483,6 +483,8 @@ covers: 7                      # the days each edition covers, its publish day t
 data:
   suites: { query: q_8f2c }    # a saved query, read as the report's owner
   flaky: { tool: flaky_tests, entity: repo:api, inputs: { days: 7 } }   # a runner tool, called as the owner
+  by_stage: { query: q_51d0 }  # grouped by stage, adding up minutes
+  by_suite: { query: q_7a19 }  # one row a suite: its stage and its minutes
 ---
 
 # Weekly test automation
@@ -510,6 +512,13 @@ x: title                       # the label, or the column along the bottom for a
 y: failed                      # the number; a trend takes a list
 ```
 
+```flow
+title: Where the minutes go
+links:                         # each row of a data set is one link
+  - { data: by_stage, from: "All runs", to: stage, value: minutes_sum }   # quoted: a node's own name
+  - { data: by_suite, from: stage, to: title, value: minutes }            # bare: a column, whose value names the node
+```
+
 ```table
 data: flaky
 columns: [test, failures]      # left out, every column
@@ -534,6 +543,7 @@ trend: { columns: [week_1, week_2, week_3, week_4], title: Four weeks, good: 80,
 | --- | --- |
 | `stats` | Headline numbers. Each item's `of` is `count`, `sum`, `avg`, `min`, `max`, `first`, or `last` of a `column`. Its `name` is the number every edition keeps; `title`, `unit`, `decimals` (0 to 4), and `better` (`up` or `down`) say how it reads. Each shows its change since the edition before. With no `items`, it shows what its data set brings: each total its saved query adds up (kept as `<data set>_<column>`), or how many rows it holds. |
 | `chart` | `trend`: a line for each `y` column along `x`, in the rows' order. `bars`: one bar a row. `delta`: each row's `y` beside the same `x` in the edition before. What it leaves out it takes from its data set: a grouped query's groups and the column its own chart adds up, else bars of the first number column by the first column. |
+| `flow` | One graph of bands, left to right, from `links`: a list of maps, each `{ data, from, to, value }`. Each row of `data` is one link from `from` to `to`, as wide as its `value`, a number column. A bare `from` or `to` is a column, whose value in the row names the node; a quoted one is a node's own name, the same for every row. A column whose name would read otherwise is spelled out as `{ column: "Team, name" }`. Nodes of one name are one node, and links between the same two nodes add up, across lists too. Each node stands in the column of its longest way from a node nothing flows into. A row whose ends or value are empty, or whose value is zero, is no link; one below zero is left out and counted under the flow. Links between quoted nodes that loop are refused with the line of the link that closes the loop; a loop only the rows make, or more than 80 nodes, is a gap. Where every list's `value` is shown as money, every amount is. A flow reads up to 24 lists. |
 | `table` | The rows of a data set, the first `limit`. `health` judges a shown column's numbers by two marks. |
 | `scorecard` | One row a thing: its name, a mark for the worst of its judged numbers, its `columns`, and its `trend` as small bars, one a column, oldest first (at most 12). `health` judges a column, shown or not: one it does not show marks the row and colours no cell. `good` and `bad` on `trend` judge each bar; a zero stands as a line on the floor, and a week not read as nothing. |
 | `narrative` | Prose written by the writer from the data sets it names, and the headline numbers. The writer may use a little Markdown, which the hub draws: headings, lists, tables, bold, italic, code, and links to an http address. Everything else is shown as text. A later block that says only `rest: true` goes on from it: the narrative then stands as its first paragraph alone, set apart as the lead, and the rest of its prose is drawn where that block stands. |
@@ -552,6 +562,10 @@ A mail opens with the report's home, its title, and its date in the time
 zone of the schedule that fired it, or its owner's when a person published
 it. In a mail a `trend` is columns, drawn from a little under its least
 number where its numbers stand far from zero, and it says where it starts.
+A `flow` in a mail is its links as bars, read left to right: each node that
+flows on is a line with its amount, and under it a bar for each link it
+sends on, as long as that link's share of it, with the amount and the share.
+On the page a flow also folds its links into a table under the picture.
 
 A plain paragraph of a layout may hold links, bold, italic, and code, as a
 writer's prose does. A paragraph that is one link alone is drawn as a
@@ -559,9 +573,13 @@ button.
 
 A tool answers a list of rows, each an object of column values. To say how
 its columns read, it answers `{ columns, rows }` instead: each row a list of
-values, and each column its id, or `{ id, title, unit, decimals }`. A table
-and a scorecard head the column with its title and say each of its numbers
-with its unit and places. A saved query's columns bring their own titles.
+values, and each column its id, or `{ id, title, unit, decimals, format }`,
+where `format` is money as a field says it: `{ kind: currency, currency: USD,
+minor: true }`. A table, a scorecard, and a flow head the column with its
+title and say each of its numbers with its format, else its unit and places.
+A saved query's columns bring their own titles, and their fields' money
+format: in each row, and in a total that is a sum, mean, least, or most of
+the column.
 
 A column is named by its id or its title. Numbers always come from data
 sets; only a narrative block reaches a model, and only with the data the run

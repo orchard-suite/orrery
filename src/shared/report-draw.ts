@@ -6,7 +6,9 @@
 // that strips styles and pictures still shows it. Everything a data set or a
 // model wrote is escaped: the only markup is the drawer's own.
 
-import { changeOf, formatNumber, type ChartPoint, type EditionBlock, type EditionContent, type EditionStat, type ScoreRow, type Tone } from './report.ts'
+import { formatCurrency } from './currency.ts'
+import type { FieldFormat } from './model.ts'
+import { changeOf, formatNumber, type ChartPoint, type EditionBlock, type EditionContent, type EditionStat, type FlowEdge, type FlowNode, type ScoreRow, type Tone } from './report.ts'
 
 export type DrawProfile = 'web' | 'email'
 
@@ -145,6 +147,143 @@ function barShares(rows: readonly ScoreRow[]): (row: ScoreRow) => { label: strin
   return (row) => (row.trend ?? []).map((t) => ({ ...t, share: Math.abs(t.value ?? 0) / top }))
 }
 
+type Flow = Extract<EditionBlock, { kind: 'flow' }>
+
+/** An amount of a flow, as its format says, such as money. */
+function flowAmount(value: number, format: FieldFormat | undefined): string {
+  return format?.kind === 'currency' ? formatCurrency(value, format, 'en-US') : formatNumber(value)
+}
+
+/** A flow's nodes in the order they are drawn: column by column, each column ordered as `flowLayout` orders it. */
+export interface PlacedNode extends FlowNode {
+  /** Its place in the flow's list of nodes, which its links name. */
+  at: number
+  x: number
+  y: number
+  height: number
+}
+
+/** A link as drawn: where its band leaves its source and reaches its target, and how thick it is. */
+export interface PlacedLink extends FlowEdge {
+  y0: number
+  y1: number
+  width: number
+}
+
+/** How a flow is laid out: its size, and where each node and band lies. */
+export interface FlowPlan {
+  width: number
+  height: number
+  nodeWidth: number
+  nodes: PlacedNode[]
+  links: PlacedLink[]
+}
+
+/** The room a node keeps above and below it, so its label never meets the next. */
+const FLOW_GAP = 22
+
+/**
+ * Where each node and band of a flow lies: one column a depth, left to right;
+ * every column scaled alike, so a band is as thick wherever it is drawn; the
+ * first column ordered largest first and each after it by where what flows
+ * into its nodes comes from, so bands cross as little as one pass can make
+ * them. Each node's bands leave and arrive in the order of the nodes at their
+ * other end. The same flow lays out the same each time.
+ */
+export function flowLayout(b: Pick<Flow, 'nodes' | 'links'>, width = 640, room = 0): FlowPlan {
+  const nodeWidth = 10
+  const columns = Math.max(0, ...b.nodes.map((n) => n.depth)) + 1
+  const byColumn = Array.from({ length: columns }, (_c, d) => b.nodes.map((n, at) => ({ n, at })).filter(({ n }) => n.depth === d))
+  const busiest = Math.max(...byColumn.map((c) => c.length))
+  const height = Math.max(200, busiest * (FLOW_GAP + 14))
+  const scale = Math.min(...byColumn.map((c) => (height - FLOW_GAP * (c.length - 1)) / (c.reduce((s, { n }) => s + n.value, 0) || 1)))
+  // The last column stands `room` in from the right edge, so its labels are written beside it.
+  const x = (d: number) => (columns <= 1 ? 0 : (d / (columns - 1)) * (width - nodeWidth - room))
+  const placed = new Map<number, PlacedNode>()
+  for (const [d, column] of byColumn.entries()) {
+    // Where a node's inflow comes from, weighted by how much: the first column has none and goes largest first.
+    const pull = (at: number) => {
+      const into = b.links.filter((l) => l.to === at && placed.has(l.from))
+      const total = into.reduce((s, l) => s + l.value, 0)
+      return total ? into.reduce((s, l) => s + (placed.get(l.from)!.y + placed.get(l.from)!.height / 2) * l.value, 0) / total : 0
+    }
+    const ordered = d === 0 ? [...column].sort((p, q) => q.n.value - p.n.value || p.at - q.at) : column.map((c) => ({ ...c, pull: pull(c.at) })).sort((p, q) => p.pull - q.pull || q.n.value - p.n.value || p.at - q.at)
+    const used = ordered.reduce((s, { n }) => s + n.value * scale, 0) + FLOW_GAP * (ordered.length - 1)
+    let y = (height - used) / 2
+    for (const { n, at } of ordered) {
+      const h = Math.max(1, n.value * scale)
+      placed.set(at, { ...n, at, x: x(d), y, height: h })
+      y += h + FLOW_GAP
+    }
+  }
+  const nodes = [...placed.values()]
+  const centre = (at: number) => placed.get(at)!.y + placed.get(at)!.height / 2
+  const out = new Map<number, number>()
+  const into = new Map<number, number>()
+  const leaving = [...b.links].sort((p, q) => p.from - q.from || centre(p.to) - centre(q.to))
+  const y0 = new Map<FlowEdge, number>()
+  for (const l of leaving) {
+    const off = out.get(l.from) ?? 0
+    y0.set(l, placed.get(l.from)!.y + off)
+    out.set(l.from, off + l.value * scale)
+  }
+  const arriving = [...b.links].sort((p, q) => p.to - q.to || centre(p.from) - centre(q.from))
+  const y1 = new Map<FlowEdge, number>()
+  for (const l of arriving) {
+    const off = into.get(l.to) ?? 0
+    y1.set(l, placed.get(l.to)!.y + off)
+    into.set(l.to, off + l.value * scale)
+  }
+  return { width, height, nodeWidth, nodes, links: b.links.map((l) => ({ ...l, y0: y0.get(l)!, y1: y1.get(l)!, width: Math.max(0.5, l.value * scale) })) }
+}
+
+/** The colours a flow's bands take, by token, one a node of the column it leaves, in turn. */
+const FLOW_COLOURS = ['var(--color-orbit)', 'var(--color-v-orange)', 'var(--color-v-green)', 'var(--color-v-purple)', 'var(--color-v-turquoise)', 'var(--color-v-pink)', 'var(--color-v-yellow)', 'var(--color-v-blue)']
+
+/** The longest name a flow writes beside its node; a longer one is cut, and whole in its title. */
+const FLOW_NAME = 28
+/** About how wide one character of a flow's label stands, in the picture's units. */
+const FLOW_CHAR = 6.2
+
+/** A node's label as a flow writes it: its name, cut where it is long. */
+const flowName = (name: string) => (name.length > FLOW_NAME ? `${name.slice(0, FLOW_NAME - 1)}…` : name)
+
+function webFlow(b: Flow): string {
+  const last = Math.max(...b.nodes.map((n) => n.depth))
+  // Every label is written to the right of its node: the last column keeps room for the longest of its own.
+  const room = last > 0 ? Math.max(...b.nodes.filter((n) => n.depth === last).map((n) => (flowName(n.name).length + 1 + flowAmount(n.value, b.format).length) * FLOW_CHAR + 6)) : 0
+  const plan = flowLayout(b, 640 + room, room)
+  const colour = new Map(plan.nodes.map((n, i) => [n.at, FLOW_COLOURS[i % FLOW_COLOURS.length]!]))
+  const name = (at: number) => b.nodes[at]!.name
+  const bands = plan.links.map((l) => {
+    const from = plan.nodes.find((n) => n.at === l.from)!
+    const to = plan.nodes.find((n) => n.at === l.to)!
+    const x0 = from.x + plan.nodeWidth
+    const x1 = to.x
+    const mid = (x0 + x1) / 2
+    const d = `M${x0.toFixed(1)},${l.y0.toFixed(1)} C${mid.toFixed(1)},${l.y0.toFixed(1)} ${mid.toFixed(1)},${l.y1.toFixed(1)} ${x1.toFixed(1)},${l.y1.toFixed(1)} L${x1.toFixed(1)},${(l.y1 + l.width).toFixed(1)} C${mid.toFixed(1)},${(l.y1 + l.width).toFixed(1)} ${mid.toFixed(1)},${(l.y0 + l.width).toFixed(1)} ${x0.toFixed(1)},${(l.y0 + l.width).toFixed(1)} Z`
+    return `<path d="${d}" fill="${colour.get(l.from)}" fill-opacity="0.38" class="rp-flow-band"><title>${escapeHtml(`${name(l.from)} → ${name(l.to)}: ${flowAmount(l.value, b.format)}`)}</title></path>`
+  })
+  const nodes = plan.nodes.map((n) => {
+    const tx = n.x + plan.nodeWidth + 6
+    return `<rect x="${n.x.toFixed(1)}" y="${n.y.toFixed(1)}" width="${plan.nodeWidth}" height="${n.height.toFixed(1)}" fill="${colour.get(n.at)}"><title>${escapeHtml(`${n.name}: ${flowAmount(n.value, b.format)}`)}</title></rect><text x="${tx.toFixed(1)}" y="${(n.y + n.height / 2 + 4).toFixed(1)}" class="rp-flow-label">${escapeHtml(flowName(n.name))} <tspan class="rp-flow-value">${escapeHtml(flowAmount(n.value, b.format))}</tspan><title>${escapeHtml(n.name)}</title></text>`
+  })
+  const label = `A flow of ${b.nodes.length} nodes, from ${plan.nodes.filter((n) => n.depth === 0).map((n) => n.name).join(', ')}`
+  const rows = flowRows(b).map((r) => `<tr><td>${escapeHtml(r.from)}</td><td>${escapeHtml(r.to)}</td><td class="rp-num">${escapeHtml(flowAmount(r.value, b.format))}</td></tr>`).join('')
+  const pad = 8
+  return `<div class="rp-scroll"><svg class="rp-flow" viewBox="${-pad} ${-pad} ${plan.width + pad * 2} ${plan.height + pad * 2}" style="aspect-ratio:${plan.width + pad * 2} / ${plan.height + pad * 2}" role="img" aria-label="${escapeHtml(label)}">${bands.join('')}${nodes.join('')}</svg></div><details class="rp-note"><summary>Every link as a table</summary><div class="rp-scroll"><table class="rp-table"><thead><tr><th>From</th><th>To</th><th>Amount</th></tr></thead><tbody>${rows}</tbody></table></div></details>`
+}
+
+/** A flow's links as rows, column by column, the largest node first and its largest link first: the order a mail and a table read it in. */
+function flowRows(b: Pick<Flow, 'nodes' | 'links'>): { from: string; to: string; value: number; share: number; fromAt: number }[] {
+  const order = b.nodes.map((n, at) => ({ n, at })).sort((p, q) => p.n.depth - q.n.depth || q.n.value - p.n.value || p.at - q.at)
+  return order.flatMap(({ at }) => {
+    const out = b.links.filter((l) => l.from === at).sort((p, q) => q.value - p.value || p.to - q.to)
+    const total = out.reduce((s, l) => s + l.value, 0) || 1
+    return out.map((l) => ({ from: b.nodes[at]!.name, to: b.nodes[l.to]!.name, value: l.value, share: l.value / total, fromAt: at }))
+  })
+}
+
 /**
  * An edition drawn as HTML. `web` is a fragment for the hub's page; `email`
  * is a whole document. `link` is the edition's page, which the email ends
@@ -211,6 +350,8 @@ function webBlock(b: EditionBlock): string {
       return `<section class="rp-block">${webTitle(b.title)}${b.rows.length ? webScorecard(b) : ''}${webGap(b.gap)}</section>`
     case 'chart':
       return `<section class="rp-block">${webTitle(b.title)}${b.series.length ? webChart(b) : ''}${webGap(b.gap)}</section>`
+    case 'flow':
+      return `<section class="rp-block">${webTitle(b.title)}${b.links.length ? webFlow(b) : ''}${webGap(b.gap)}${b.below ? `<p class="rp-note">${b.below === 1 ? 'One row flows' : `${b.below.toLocaleString('en-US')} rows flow`} less than nothing and ${b.below === 1 ? 'is' : 'are'} not drawn.</p>` : ''}</section>`
   }
 }
 
@@ -316,6 +457,28 @@ function mailScorecard(b: Extract<EditionBlock, { kind: 'scorecard' }>): string 
   return `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%"><tr>${th}</tr>${trs}</table>${more}`
 }
 
+/**
+ * A flow in a mail: a mail client draws no picture it was not sent, so each
+ * node that flows on is a heading row with its amount, and under it a row for
+ * each link it sends on, with a bar as long as that link's share of it, the
+ * amount, and the share. Column by column, so it reads left to right as the
+ * page's bands do.
+ */
+function mailFlow(b: Flow): string {
+  const rows = flowRows(b)
+  const out: string[] = []
+  let head = -1
+  for (const r of rows) {
+    if (r.fromAt !== head) {
+      head = r.fromAt
+      out.push(`<tr><td colspan="4" style="padding:10px 0 2px;font-size:13px;font-weight:600;border-bottom:1px solid ${MAIL.edge}">${escapeHtml(r.from)} <span style="font-weight:400;color:${MAIL.soft}">${escapeHtml(flowAmount(b.nodes[r.fromAt]!.value, b.format))}</span></td></tr>`)
+    }
+    const w = Math.max(1, Math.round(r.share * 100))
+    out.push(`<tr><td style="padding:2px 8px 2px 12px;font-size:12px;white-space:nowrap">→ ${escapeHtml(r.to)}</td><td width="100%" style="padding:2px 0"><table role="presentation" cellpadding="0" cellspacing="0" width="${w}%"><tr><td bgcolor="${MAIL.accent}" style="background:${MAIL.accent};height:10px;font-size:0;line-height:0">&nbsp;</td></tr></table></td><td align="right" style="padding:2px 0 2px 8px;font-size:12px;white-space:nowrap">${escapeHtml(flowAmount(r.value, b.format))}</td><td align="right" style="padding:2px 0 2px 8px;font-size:12px;white-space:nowrap;color:${MAIL.soft}">${Math.round(r.share * 100)}%</td></tr>`)
+  }
+  return `<table role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%">${out.join('')}</table>`
+}
+
 function mailBlock(b: EditionBlock): string {
   switch (b.kind) {
     case 'heading':
@@ -363,5 +526,7 @@ function mailBlock(b: EditionBlock): string {
       })
       return `${mailTitle(b.title)}${blocks.join('')}${mailGap(b.gap)}`
     }
+    case 'flow':
+      return `${mailTitle(b.title)}${b.links.length ? mailFlow(b) : ''}${mailGap(b.gap)}${b.below ? `<p style="margin:4px 0;font-size:12px;color:${MAIL.soft}">${b.below === 1 ? 'One row flows' : `${b.below.toLocaleString('en-US')} rows flow`} less than nothing and ${b.below === 1 ? 'is' : 'are'} not shown.</p>` : ''}`
   }
 }

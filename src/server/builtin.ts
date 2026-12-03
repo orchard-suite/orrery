@@ -94,7 +94,7 @@ const HUB_BLUEPRINTS: BlueprintSpec[] = [
     title: 'Report',
     group: 'Orrery',
     description:
-      'Inventory: a report a team keeps, such as a weekly summary of test runs. Its layout is a short Markdown document of blocks (stats, chart, table, scorecard, narrative) over named data sets: saved queries read as its owner, and runner tools called as them. Each publish keeps an edition (Report edition) that people read and compare later. It belongs to one home, usually a team, through a `home_<blueprint>` relation; whoever owns the home, and its owner, change and publish it, and anyone who may see the home reads it. Its schedules are the schedules of its publish action, listed under Schedules. Status is green while its last publish worked, red when it failed, and grey before the first. The hub writes it: change it with its actions, never by hand.',
+      'Inventory: a report a team keeps, such as a weekly summary of test runs. Its layout is a short Markdown document of blocks (stats, chart, flow, table, scorecard, narrative) over named data sets: saved queries read as its owner, and runner tools called as them. Each publish keeps an edition (Report edition) that people read and compare later. It belongs to one home, usually a team, through a `home_<blueprint>` relation; whoever owns the home, and its owner, change and publish it, and anyone who may see the home reads it. Its schedules are the schedules of its publish action, listed under Schedules. Status is green while its last publish worked, red when it failed, and grey before the first. The hub writes it: change it with its actions, never by hand.',
     icon: 'chart',
     standalone: true,
     status: { field: 'status' },
