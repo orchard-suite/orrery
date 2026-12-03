@@ -1,0 +1,211 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import type { BackfillResponse, QueryAnswer, QueryResult, QuerySpec } from '../shared/api.ts'
+import { loadConfig } from './config.ts'
+import { loadFixtureCatalog } from './fixtures/load.ts'
+import { createHub, type Hub } from './hub.ts'
+import { reachable } from './past.ts'
+import { monthsBefore } from './value-history.ts'
+
+const DATABASE_URL = process.env.DATABASE_URL ?? 'postgres://orrery:orrery@localhost:5433/orrery'
+
+let hub: Hub
+let pusher = ''
+let other = ''
+
+const admin = (path: string, init?: RequestInit) => Promise.resolve(hub.app.request(path, { ...init, headers: { 'content-type': 'application/json', 'x-forwarded-email': 'ops@example.org', 'x-forwarded-groups': 'Admin', ...init?.headers } }, { surface: 'session' }))
+const machine = (token: () => string) => (path: string, init?: RequestInit) => Promise.resolve(hub.app.request(path, { ...init, headers: { 'content-type': 'application/json', authorization: `Bearer ${token()}`, ...init?.headers } }, { surface: 'machine' }))
+const push = machine(() => pusher)
+const body = (v: unknown) => ({ body: JSON.stringify(v) })
+const json = async <T>(r: Response): Promise<T> => (await r.json()) as T
+const tick = () => new Promise((r) => setTimeout(r, 15))
+/** A moment between two writes: each side of it is a different moment for the database too. */
+const moment = async () => {
+  await tick()
+  const at = new Date()
+  await tick()
+  return at
+}
+
+const put = async (bp: string, key: string, v: unknown) => expect((await push(`/v1/ingest/entities/${bp}/${encodeURIComponent(key)}`, { method: 'PUT', ...body(v) })).status).toBeLessThan(300)
+const nodes: QuerySpec = { sources: [{ blueprint: 'k8s_node', clauses: [] }], columns: ['key', 'cpu', 'r:cluster'] }
+const clusters: QuerySpec = { sources: [{ blueprint: 'k8s_cluster', clauses: [] }], columns: ['key', 'nodes'] }
+const query = async (spec: QuerySpec, at?: Date) => {
+  const res = await admin(`/v1/query${at ? `?asOf=${at.toISOString()}` : ''}`, { method: 'POST', ...body(spec) })
+  expect(res.status).toBe(200)
+  return json<QueryResult>(res)
+}
+const byKey = (r: QueryResult) => Object.fromEntries(r.rows.map((row) => [row.key, row.values.slice(1)]))
+
+let t0: Date
+let t1: Date
+let t2: Date
+let t3: Date
+
+beforeAll(async () => {
+  hub = await createHub(loadConfig({ DATABASE_URL, DATA_DIR: mkdtempSync(join(tmpdir(), 'orrery-')), AUTH_MODE: 'proxy' }), 'test', { reset: true })
+  expect((await loadFixtureCatalog(hub)).errors).toEqual([])
+  await hub.sources.save('k8s@home', { title: 'k8s home', class: 'pusher', blueprints: ['*'], deleteGrant: ['k8s_node'], cadence: '3m' })
+  await hub.sources.save('k8s@lab', { title: 'k8s lab', class: 'pusher', blueprints: ['k8s_node'], deleteGrant: [], cadence: '3m' })
+  pusher = (await hub.sources.issueToken('source', 'home pusher', { source: 'k8s@home' })).token
+  other = (await hub.sources.issueToken('source', 'lab pusher', { source: 'k8s@lab' })).token
+  t0 = await moment()
+  for (const c of ['home', 'lab']) await put('k8s_cluster', c, { title: c })
+  await put('k8s_node', 'home/n1', { title: 'n1', fields: { cpu: 4 }, relations: { cluster: 'home' } })
+  await put('k8s_node', 'home/n2', { title: 'n2', fields: { cpu: 16 }, relations: { cluster: 'home' } })
+  t1 = await moment()
+  await put('k8s_node', 'home/n1', { title: 'n1', fields: { cpu: 8 }, relations: { cluster: 'lab' } })
+  t2 = await moment()
+  expect((await push('/v1/ingest/entities/k8s_node/home%2Fn2', { method: 'DELETE' })).status).toBe(200)
+  t3 = await moment()
+  await hub.deriver.backfill()
+})
+
+afterAll(async () => {
+  await hub.close()
+})
+
+describe('the catalog as of a moment', () => {
+  it('reads each value, link, and entity as it stood then', async () => {
+    expect(byKey(await query(nodes, t1))).toEqual({ 'home/n1': [4, ['home']], 'home/n2': [16, ['home']] })
+    expect(byKey(await query(nodes, t2))).toEqual({ 'home/n1': [8, ['lab']], 'home/n2': [16, ['home']] })
+    expect(byKey(await query(nodes, t3))).toEqual({ 'home/n1': [8, ['lab']] })
+    expect(byKey(await query(nodes))).toEqual({ 'home/n1': [8, ['lab']] })
+    expect((await query(nodes, t0)).rows).toEqual([])
+  })
+
+  it('works out an aggregation from what stood then', async () => {
+    expect(byKey(await query(clusters, t1))).toEqual({ home: [2], lab: [0] })
+    expect(byKey(await query(clusters, t2))).toEqual({ home: [1], lab: [1] })
+    expect(byKey(await query(clusters, t3))).toEqual({ home: [0], lab: [1] })
+  })
+
+  it('filters on what was true then, and says when it read', async () => {
+    const spec: QuerySpec = { sources: [{ blueprint: 'k8s_node', clauses: [{ field: 'cpu', op: 'gt', value: '10' }] }], columns: ['key', 'cpu'] }
+    const then = await query(spec, t1)
+    expect(then.rows.map((r) => r.key)).toEqual(['home/n2'])
+    expect(then.asOf?.at).toBe(t1.toISOString())
+    expect(then.asOf?.partial).toBe(false)
+    const shaped = await json<QueryAnswer>(await admin(`/v1/query?shaped=true&asOf=${t1.toISOString()}`, { method: 'POST', ...body(spec) }))
+    expect(shaped.asOf?.at).toBe(t1.toISOString())
+    expect((await query(spec)).asOf).toBeUndefined()
+  })
+
+  it('refuses a moment that is not a time or is still to come', async () => {
+    expect((await admin('/v1/query?asOf=soon', { method: 'POST', ...body(nodes) })).status).toBe(400)
+    expect((await admin(`/v1/query?asOf=${new Date(Date.now() + 86_400_000).toISOString()}`, { method: 'POST', ...body(nodes) })).status).toBe(400)
+  })
+
+  it('reaches only the blueprints a relation joins to what is read', () => {
+    const reach = reachable(hub.blueprints.list(), ['k8s_node'])
+    expect(reach).toContain('k8s_cluster')
+    expect(reach).toContain('k8s_node')
+  })
+})
+
+describe('a backfill', () => {
+  it('fills a moment before the history began, marked backfilled, and changes no current value', async () => {
+    const since = await hub.values.since()
+    const before = new Date(since.getTime() - 40 * 86_400_000)
+    const spec: QuerySpec = { sources: [{ blueprint: 'k8s_node', clauses: [] }], columns: ['key', 'cpu', 'version'] }
+    // Before the history began, nothing is known: the node did not exist as far as the hub can tell.
+    expect((await query(spec, before)).rows).toEqual([])
+    const res = await push('/v1/ingest/history', { method: 'POST', ...body({ observations: [{ blueprint: 'k8s_node', key: 'home/n1', at: before.toISOString(), title: 'n1', fields: { cpu: 2 } }] }) })
+    expect(res.status).toBe(200)
+    expect(await json<BackfillResponse>(res)).toEqual({ kept: 1, points: 2, errors: [] })
+    const then = await query(spec, before)
+    expect(byKey(then)).toEqual({ 'home/n1': [2, null] })
+    expect(then.asOf?.partial).toBe(true)
+    // A value the history could not fill is unknown, not empty.
+    expect(then.rows[0]!.noHistory).toEqual(['version'])
+    expect(then.columns.find((c) => c.id === 'version')?.estimated).toBe(true)
+    expect(then.columns.find((c) => c.id === 'cpu')?.estimated).toBeUndefined()
+    expect(byKey(await query(spec))).toEqual({ 'home/n1': [8, null] })
+  })
+
+  it('runs again safely: the same field at the same moment is replaced, never doubled', async () => {
+    const at = new Date((await hub.values.since()).getTime() - 40 * 86_400_000).toISOString()
+    const res = await push('/v1/ingest/history', { method: 'POST', ...body({ observations: [{ blueprint: 'k8s_node', key: 'home/n1', at, fields: { cpu: 3 } }] }) })
+    expect((await json<BackfillResponse>(res)).kept).toBe(1)
+    expect(byKey(await query({ sources: [{ blueprint: 'k8s_node', clauses: [] }], columns: ['key', 'cpu'] }, new Date(at)))).toEqual({ 'home/n1': [3] })
+    const rows = await hub.db.query(`SELECT count(*)::int AS n FROM value_history WHERE blueprint = 'k8s_node' AND key = 'home/n1' AND field = 'cpu' AND at = $1`, [at])
+    expect(rows.rows[0]!.n).toBe(1)
+  })
+
+  it('never replaces what the hub saw as it happened', async () => {
+    const seen = (await hub.db.query<{ at: Date }>(`SELECT at FROM value_history WHERE blueprint = 'k8s_node' AND key = 'home/n1' AND field = 'cpu' AND NOT backfill ORDER BY at LIMIT 1`)).rows[0]!.at
+    await push('/v1/ingest/history', { method: 'POST', ...body({ observations: [{ blueprint: 'k8s_node', key: 'home/n1', at: seen.toISOString(), fields: { cpu: 99 } }] }) })
+    expect(byKey(await query({ sources: [{ blueprint: 'k8s_node', clauses: [] }], columns: ['key', 'cpu'] }, seen))).toEqual({ 'home/n1': [4] })
+  })
+
+  it('refuses each observation it cannot take, by its place, and keeps the rest', async () => {
+    const now = Date.now()
+    const res = await push('/v1/ingest/history', {
+      method: 'POST',
+      ...body({
+        observations: [
+          { blueprint: 'k8s_node', key: 'home/n9', at: new Date(now + 86_400_000).toISOString(), fields: { cpu: 1 } },
+          { blueprint: 'k8s_node', key: 'home/n9', at: monthsBefore(new Date(), 30).toISOString(), fields: { cpu: 1 } },
+          { blueprint: 'k8s_node', key: 'home/n9', at: 'last week', fields: { cpu: 1 } },
+          { blueprint: 'k8s_node', key: 'home/n9', at: new Date(now - 3_600_000).toISOString(), fields: { cpu: 'many' } },
+          { blueprint: 'no_such', key: 'x', at: new Date(now - 3_600_000).toISOString() },
+          { blueprint: 'k8s_node', key: 'home/n9', at: new Date(now - 3_600_000).toISOString(), fields: { cpu: 1 } },
+        ],
+      }),
+    })
+    expect(res.status).toBe(207)
+    const out = await json<BackfillResponse>(res)
+    expect(out.kept).toBe(1)
+    expect(out.errors.map((e) => e.index)).toEqual([0, 1, 2, 3, 4])
+  })
+
+  it('takes only the blueprints its source is registered for', async () => {
+    const res = await machine(() => other)('/v1/ingest/history', { method: 'POST', ...body({ observations: [{ blueprint: 'k8s_cluster', key: 'home', at: new Date(Date.now() - 3_600_000).toISOString(), fields: {} }] }) })
+    expect((await json<BackfillResponse>(res)).errors).toHaveLength(1)
+  })
+})
+
+describe('the history kept', () => {
+  it('lets go of what retention keeps no longer, and never changes an answer it can still give', async () => {
+    const seen = `SELECT count(*)::int AS n FROM value_history WHERE blueprint = 'k8s_node' AND key = 'home/n1' AND field = 'cpu' AND NOT backfill`
+    expect((await hub.db.query<{ n: number }>(seen)).rows[0]!.n).toBe(2)
+    // Inside the window every change stays.
+    expect(await hub.values.compact()).toBe(0)
+    // As if a year had passed, the last change of each day stays: both of n1's changes fell on one day, so its later value stands for the day.
+    await hub.values.compact(new Date(Date.now() + 365 * 86_400_000))
+    expect((await hub.db.query<{ n: number }>(seen)).rows[0]!.n).toBe(1)
+    expect(byKey(await query(nodes, t3))['home/n1']).toEqual([8, ['lab']])
+  })
+
+  it('is seeded once with what stood before it began', async () => {
+    // An entity written while the history was off stands for one made before the hub kept history.
+    await hub.db.tx(async (client) => {
+      await client.query(`SET LOCAL orrery.history = 'off'`)
+      await client.query(`INSERT INTO entities (blueprint, key, title, owner, pushed, created_at, updated_at) VALUES ('k8s_cluster', 'old', 'old', 'k8s@home', $1, now() - interval '2 days', now() - interval '2 days')`, [JSON.stringify({ title: { value: 'old', source: 'k8s@home', at: new Date(Date.now() - 2 * 86_400_000).toISOString() } })])
+    })
+    await hub.db.query(`UPDATE settings SET value = to_jsonb(now() - interval '1 day') WHERE key = 'history.since'`)
+    const yesterday = new Date(Date.now() - 86_400_000 - 3_600_000)
+    const spec: QuerySpec = { sources: [{ blueprint: 'k8s_cluster', clauses: [{ field: '$key', op: 'eq', value: 'old' }] }], columns: ['key', 'title'] }
+    expect((await query(spec, yesterday)).rows).toEqual([])
+    expect(await hub.values.seed()).toBeGreaterThan(0)
+    expect(byKey(await query(spec, yesterday))).toEqual({ old: ['old'] })
+    expect(await hub.values.seed()).toBe(0)
+  })
+
+  it('moves with a renamed blueprint', async () => {
+    expect((await admin('/v1/blueprints/widget', { method: 'PUT', ...body({ title: 'Widget', fields: { size: { type: 'number' } }, relations: { cluster: { target: 'k8s_cluster' } } }) })).status).toBe(200)
+    await put('widget', 'w1', { title: 'w1', fields: { size: 2 }, relations: { cluster: 'lab' } })
+    const before = await moment()
+    await put('widget', 'w1', { title: 'w1', fields: { size: 3 }, relations: { cluster: 'lab' } })
+    const res = await admin('/v1/blueprints/widget/rename', { method: 'POST', ...body({ to: 'gadget' }) })
+    expect(res.status).toBeLessThan(300)
+    const spec: QuerySpec = { sources: [{ blueprint: 'gadget', clauses: [] }], columns: ['key', 'size', 'r:cluster'] }
+    expect(byKey(await query(spec, before))).toEqual({ w1: [2, ['lab']] })
+    expect(byKey(await query(spec, await moment()))).toEqual({ w1: [3, ['lab']] })
+    // The rename itself is no change: nothing was dropped and added again as it moved.
+    const links = await hub.db.query<{ n: number }>(`SELECT count(*)::int AS n FROM relation_history WHERE blueprint = 'gadget' AND key = 'w1'`)
+    expect(links.rows[0]!.n).toBe(1)
+  })
+})

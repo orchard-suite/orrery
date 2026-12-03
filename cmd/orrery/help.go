@@ -193,8 +193,8 @@ a filter, or by both together.
 The saved queries you may open: your own and the ones shared with you. Run
 one with orrery query <id>.` + whichHub,
 
-	"query": `orrery query <id> [--limit 200] [-o json]
-orrery query --file <query.json | -> [--limit 200] [-o json]
+	"query": `orrery query <id> [--limit 200] [--as-of <time>] [-o json]
+orrery query --file <query.json | -> [--limit 200] [--as-of <time>] [-o json]
 
 Runs a saved query by its id, or a query written as JSON (- reads it from
 standard input), and prints the answer as one table across blueprints. The
@@ -208,7 +208,13 @@ A column is a field, a relation as r:<name>, or one of $type, title, key,
 $status, state, $owner, lastSeenAt, updatedAt. orrery queries -o json shows
 the spec of every saved query, to copy from.
 
+--as-of reads the catalog as it stood at an ISO time, such as
+2026-03-31T23:59:59Z, from the history the hub keeps: values, links, and
+what existed then. Before the hub kept history, an empty value is unknown:
+the hub says so under the table, and marks such a column ESTIMATED.
+
   orrery query q_8f2k1
+  orrery query q_8f2k1 --as-of 2026-03-31T23:59:59Z
   orrery query --file gold-services.json -o json | jq '.rows[].values'` + whichHub,
 }
 

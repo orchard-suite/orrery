@@ -320,6 +320,7 @@ function Header({ column, width, right, pinned, left, sort, grouped, sources, hu
       <button type="button" aria-haspopup="menu" onClick={(e) => onOpen(e.currentTarget)} className={`flex w-full flex-col px-2.5 pt-2 pb-1.5 text-left hover:bg-ink-850 ${right ? 'items-end text-right' : ''}`}>
         <span className={`flex items-center gap-1 text-[12px] font-medium break-words ${sort || grouped ? 'text-ink-50' : 'text-ink-300'}`}>
           {column.title}
+          {column.estimated && <span className="text-[11px] font-normal text-ink-400" title="Some values are from before the hub kept history: an empty one is unknown, not empty">≈ estimated</span>}
           {sort === 'ascending' && <ArrowUp aria-label="low to high" className="size-3 shrink-0" />}
           {sort === 'descending' && <ArrowDown aria-label="high to low" className="size-3 shrink-0" />}
           {grouped && <span className="text-[11px] font-normal text-ink-400">grouped</span>}

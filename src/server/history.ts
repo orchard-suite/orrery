@@ -7,7 +7,7 @@
 import { isTrendHistory, parseDuration, TREND_POINTS, type Blueprint, type FieldDef, type TrendHistory, type TrendValue } from '../shared/model.ts'
 import type { Db } from './db.ts'
 import type { Events } from './events.ts'
-import { NO_QUEUE, type Queue } from './derive.ts'
+import { NO_QUEUE, type Queue, type Runner } from './derive.ts'
 import type { Logger } from './log.ts'
 import type { Reader } from './read.ts'
 import { stable } from './values.ts'
@@ -82,7 +82,7 @@ export function trendOf(points: readonly HistoryPoint[], of: Pick<FieldDef, 'typ
  * that opens at `from`, and the newest one before it, which says what was
  * held when the window opened. By key, oldest first.
  */
-export async function seriesFor(db: Db, blueprint: string, of: string, keys: string[], from: Date): Promise<Map<string, HistoryPoint[]>> {
+export async function seriesFor(db: Runner, blueprint: string, of: string, keys: string[], from: Date): Promise<Map<string, HistoryPoint[]>> {
   const out = new Map<string, HistoryPoint[]>()
   if (!keys.length) return out
   const rows = await db.query<{ key: string; at: Date; value: unknown }>(

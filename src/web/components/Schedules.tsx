@@ -8,7 +8,7 @@
 import { CalendarClock, Clock, Pause, Play, Repeat, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import type { ActionSchedule, ScheduleRequest } from '../../shared/api.ts'
-import { HOUR_STEPS, WEEKDAYS, cadenceProblem, cadenceWords, isOnce, shortestGapMs, type Cadence, type Repeating, type Weekday } from '../../shared/cadence.ts'
+import { HOUR_STEPS, MONTH_DAY_MAX, WEEKDAYS, cadenceProblem, cadenceWords, isOnce, shortestGapMs, type Cadence, type Repeating, type Weekday } from '../../shared/cadence.ts'
 import { inputEmpty } from '../../shared/input-kinds.ts'
 import { roughly } from '../../shared/estimate.ts'
 import { DEFAULT_TELL, SCHEDULE_TELLS, TELL_WORDS, firesTheSame, type ScheduleTell } from '../../shared/schedule.ts'
@@ -178,8 +178,8 @@ export function ScheduleDrawer({ request, id = null, onClose }: { request: Sched
 
 const DAY_SHORT: Record<Weekday, string> = { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat', sun: 'Sun' }
 
-/** How often, as one choice: every hour, every few hours, every day, or some days of the week. */
-type Often = 'hour' | `hours-${number}` | 'day' | 'week'
+/** How often, as one choice: every hour, every few hours, every day, some days of the week, or one day of the month. */
+type Often = 'hour' | `hours-${number}` | 'day' | 'week' | 'month'
 
 function oftenOf(c: Repeating): Often {
   return c.every === 'hours' ? `hours-${c.hours}` : c.every
@@ -192,6 +192,7 @@ function cadenceFor(often: Often, from: Repeating): Repeating {
   if (often === 'hour') return { every: 'hour', minute: from.every === 'hour' ? from.minute : Number(at.slice(3)), tz }
   if (often === 'day') return { every: 'day', at, tz }
   if (often === 'week') return { every: 'week', days: from.every === 'week' ? from.days : ['mon'], at, tz }
+  if (often === 'month') return { every: 'month', day: from.every === 'month' ? from.day : 1, at, tz }
   return { every: 'hours', hours: Number(often.slice('hours-'.length)), at, tz }
 }
 
@@ -202,6 +203,7 @@ function CadencePicker({ value, onChange, minMs }: { value: Repeating; onChange:
     ...HOUR_STEPS.map((h) => ({ often: `hours-${h}` as Often, label: `Every ${h} hours`, gapMs: h * 3_600_000 })),
     { often: 'day', label: 'Every day', gapMs: 86_400_000 },
     { often: 'week', label: 'On some days', gapMs: 0 },
+    { often: 'month', label: 'Every month', gapMs: 0 },
   ]
   return (
     <fieldset className="space-y-2 text-sm">
@@ -221,10 +223,18 @@ function CadencePicker({ value, onChange, minMs }: { value: Repeating; onChange:
             past
           </label>
         ) : (
+          <>
+          {value.every === 'month' && (
+            <label className="flex items-center gap-1.5">
+              on day
+              <input className={`${input} w-16`} type="number" min={1} max={MONTH_DAY_MAX} aria-label="Day of the month" value={value.day} onChange={(e) => onChange({ ...value, day: Number(e.target.value) })} />
+            </label>
+          )}
           <label className="flex items-center gap-1.5">
             {value.every === 'hours' ? 'from' : 'at'}
             <input className={input} type="time" aria-label={value.every === 'hours' ? 'First time of the day' : 'Time'} value={value.at} onChange={(e) => onChange({ ...value, at: e.target.value })} />
           </label>
+          </>
         )}
         <label className="flex items-center gap-1.5">
           in

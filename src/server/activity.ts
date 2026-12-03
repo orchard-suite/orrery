@@ -138,7 +138,7 @@ export interface ActivityQuery {
 type Row = Omit<Change, 'id' | 'at' | 'actorKind'> & { id: string; at: Date; actor_kind: ActorKind }
 
 /** Newest first. An unknown value in a list matches nothing rather than everything. */
-export async function listActivity(db: Db, q: ActivityQuery, max = 1000): Promise<Change[]> {
+export async function listActivity(db: Pick<Db, 'query'>, q: ActivityQuery, max = 1000): Promise<Change[]> {
   const params: unknown[] = []
   const where: string[] = []
   const add = (sql: string, value: unknown) => {

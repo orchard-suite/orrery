@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestRunBatchesAndCommits(t *testing.T) {
@@ -265,5 +266,33 @@ func TestDigestFollowsWhatIsSent(t *testing.T) {
 	b.Fields["b"] = 2
 	if Digest(a) == Digest(b) {
 		t.Fatal("a changed entity kept its digest")
+	}
+}
+
+func TestBackfillSendsDatedObservationsAndReadsWhatWasRefused(t *testing.T) {
+	var got struct {
+		path string
+		body map[string][]map[string]any
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got.path = r.URL.Path
+		json.NewDecoder(r.Body).Decode(&got.body)
+		w.WriteHeader(http.StatusMultiStatus)
+		io.WriteString(w, `{"kept":1,"points":1,"errors":[{"index":1,"blueprint":"member","key":"eve","reason":"not registered"}]}`)
+	}))
+	defer srv.Close()
+	at := time.Date(2026, 3, 10, 7, 0, 0, 0, time.FixedZone("x", -5*3600))
+	out, err := New(srv.URL, "tok", WithRetries(0)).Backfill(context.Background(), []Observation{
+		{Blueprint: "member", Key: "ada", At: at, Fields: map[string]any{"things": 3}},
+		{Blueprint: "member", Key: "eve", At: at, State: "missing"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.path != "/v1/ingest/history" || got.body["observations"][0]["at"] != "2026-03-10T12:00:00Z" || got.body["observations"][1]["state"] != "missing" {
+		t.Fatalf("sent %s %+v", got.path, got.body)
+	}
+	if out.Kept != 1 || len(out.Errors) != 1 || out.Errors[0].Index != 1 || out.Errors[0].Reason != "not registered" {
+		t.Fatalf("read %+v", out)
 	}
 }

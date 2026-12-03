@@ -7,8 +7,8 @@ import { matchedRoutes, routePath } from 'hono/route'
 import { streamSSE } from 'hono/streaming'
 import { stringify as toYaml } from 'yaml'
 import { z } from 'zod'
-import type { ChangeSetApproval, ChangeSetRequest, ChangeSetResponse, ChangeSetSummary, ChangeSetsResponse, ActionInsights, DatasetsResponse, ReportsResponse, ActionSchedule, MyApprovals, ScheduleHistory, ScheduleRequest, SchedulesResponse, QueryAnswer, QueryResult, QuerySpec, SaveQueryRequest, SavedQueriesResponse, QueryAudiencesResponse, SavedQuery, AccessSettingsResponse, ActionBatchResponse, ActionBatchSummary, ActionBatchesResponse, BatchAgainRequest, BatchApproval, BatchPreview, BulkEditResponse, StreamHello, IconsResponse, MyPerson, PicturesResponse, ActionReport, EndRunRequest, ActionSummariesResponse, ActionSummary, ActionRunsResponse, ActionTargetsResponse, ActionsLayout, ActionsResponse, ActionView, AssignedCheckView, BlueprintsResponse, ModelLayout, ModelPlacement, ChangesResponse, EntitiesResponse, LoadResponse, Budgets as BudgetSet, EntityPageResponse, FindingsResponse, GridLayout, GridLayoutPatch, MineResponse, NotGreenCounts, PinsResponse, StarResponse, StarsResponse, RolesResponse, RunActionRequest, ScorecardResults, SummaryResponse, UsersResponse, WallResponse, ProtectedResourceInfo, SignInInfo, WhoAmIResponse, MapIndexResponse, MapResponse, WalkResponse, GroundIndexResponse, GroundItemResponse, GroundResponse, PreviewsResponse, ReturnRunRequest, ToolCallRequest, ToolCallResponse, ToolCaller, ToolsResponse, StarterRunsRequest, StarterRunsResponse } from '../shared/api.ts'
-import { WEEKDAYS } from '../shared/cadence.ts'
+import type { ChangeSetApproval, ChangeSetRequest, ChangeSetResponse, ChangeSetSummary, ChangeSetsResponse, ActionInsights, DatasetsResponse, ReportsResponse, ActionSchedule, MyApprovals, ScheduleHistory, ScheduleRequest, SchedulesResponse, QueryAnswer, QueryResult, QuerySpec, SaveQueryRequest, SavedQueriesResponse, QueryAudiencesResponse, SavedQuery, AccessSettingsResponse, ActionBatchResponse, ActionBatchSummary, ActionBatchesResponse, BatchAgainRequest, BatchApproval, BatchPreview, BulkEditResponse, StreamHello, IconsResponse, MyPerson, PicturesResponse, ActionReport, EndRunRequest, ActionSummariesResponse, ActionSummary, ActionRunsResponse, ActionTargetsResponse, ActionsLayout, ActionsResponse, ActionView, AssignedCheckView, BlueprintsResponse, ModelLayout, ModelPlacement, ChangesResponse, EntitiesResponse, LoadResponse, Budgets as BudgetSet, EntityPageResponse, FindingsResponse, GridLayout, GridLayoutPatch, MineResponse, NotGreenCounts, PinsResponse, StarResponse, StarsResponse, RolesResponse, RunActionRequest, ScorecardResults, SummaryResponse, UsersResponse, WallResponse, ProtectedResourceInfo, SignInInfo, WhoAmIResponse, MapIndexResponse, MapResponse, WalkResponse, GroundIndexResponse, GroundItemResponse, GroundResponse, PreviewsResponse, ReturnRunRequest, ToolCallRequest, ToolCallResponse, ToolCaller, ToolsResponse, StarterRunsRequest, StarterRunsResponse, BackfillResponse, ReportEditionRead } from '../shared/api.ts'
+import { MONTH_DAY_MAX, WEEKDAYS } from '../shared/cadence.ts'
 import { SCHEDULE_TELLS } from '../shared/schedule.ts'
 import { CHART_TOTALS, clauseRelation, ENTITY_LINKS, QUERY_GROUPS_MAX, RELATION_MATCHES, type GridClause, QUERY_TOTALS, TARGET_PAGE_MAX, type QueryView } from '../shared/api.ts'
 import { MAX_ICON_BYTES } from '../shared/icons.ts'
@@ -87,6 +87,7 @@ import { PreferenceError, type Preferences } from './preferences.ts'
 import { WelcomeError, type Welcome } from './welcome.ts'
 import { VerdictRefused, VERDICTS_MAX, type Verdicts } from './verdicts.ts'
 import { writesBodySchema, type LogWrites } from './log-writes.ts'
+import { BACKFILL_MAX, type ValueHistory } from './value-history.ts'
 import { isPreferenceName, type PreferenceValues } from '../shared/preferences.ts'
 import { buildTour, type WelcomeDef, type WelcomeFound, type WelcomeResponse } from '../shared/welcome.ts'
 import { ACTION_PINNED, ACTION_UNPINNED, BLUEPRINT_PINNED, BLUEPRINT_UNPINNED, ENTITY_STARRED, ENTITY_UNSTARRED, WALK_STEP_ADDED, WALK_STEP_REMOVED, BROWSER_EVENTS, BROWSER_MEASURES, TELEMETRY_LIMITS, type TelemetryBatch } from '../shared/usage.ts'
@@ -94,6 +95,8 @@ import { ACTION_PINNED, ACTION_UNPINNED, BLUEPRINT_PINNED, BLUEPRINT_UNPINNED, E
 export interface HttpDeps {
   config: Config
   db: Db
+  /** The history of stored values, which a source backfills (ORY-3004). */
+  values: ValueHistory
   blueprints: Blueprints
   standards: ColumnStandards
   conventions: Conventions
@@ -285,8 +288,20 @@ function endRoute(c: Context<AppEnv>): string {
   return paths.findLast((path) => !path.endsWith('*')) ?? paths.at(-1) ?? ''
 }
 
+/** What a source sends to backfill the history: dated observations of what entities held. */
+const backfillSchema = z.object({
+  observations: z.array(z.object({
+    blueprint: z.string().min(1),
+    key: z.string().min(1),
+    at: z.string().min(1),
+    title: z.string().optional(),
+    fields: z.record(z.string(), z.unknown()).optional(),
+    state: z.enum(['active', 'missing', 'deleted']).optional(),
+  })).min(1).max(BACKFILL_MAX),
+})
+
 export function createApp(deps: HttpDeps): Hono<AppEnv> {
-  const { config, db, blueprints, standards, conventions, entities, reader, runs, rules, sources, writes, access, findings, git, scorecards, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, events, visibility, lists, icons, pictures, pins, stars, walks, log } = deps
+  const { config, db, values, blueprints, standards, conventions, entities, reader, runs, rules, sources, writes, access, findings, git, scorecards, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, events, visibility, lists, icons, pictures, pins, stars, walks, log } = deps
   const app = new Hono<AppEnv>()
   const modelEdits = new ModelEdits({ blueprints, rules, scorecards, alerts, sources, entities, runs, events, visibility, log })
 
@@ -1761,11 +1776,20 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   // `shaped=true` answers as the query's view shows it (the rows it keeps, in its order, up to `limit`, with its groups and
   // totals), for a caller that does not shape the answer itself. Without it the answer is every row read, for the page to shape.
   const shapedAsked = (c: Context<AppEnv>) => c.req.query('shaped') === 'true'
+  // `asOf` (an ISO time in the past) reads the catalog as it stood then, through the history (ORY-3004).
+  const asOfAsked = (c: Context<AppEnv>): { asOf?: Date } => {
+    const raw = c.req.query('asOf')
+    if (!raw) return {}
+    const at = new Date(raw)
+    if (Number.isNaN(at.getTime())) throw new HTTPException(400, { message: 'asOf is an ISO time, such as 2026-03-31T23:59:59Z' })
+    if (at.getTime() > Date.now()) throw new HTTPException(400, { message: 'asOf is in the future: leave it out to read the catalog as it is' })
+    return { asOf: at }
+  }
   const shownLimit = (c: Context<AppEnv>) => Math.min(Math.max(Math.trunc(Number(c.req.query('limit'))) || 200, 1), 2000)
   app.post('/v1/query', async (c) => {
     const spec = querySchema.parse(await c.req.json())
     const view = await viewOf(c)
-    const result = await queries.run(readSources(view, spec), spec.columns, view, c.get('identity'))
+    const result = await queries.run(readSources(view, spec), spec.columns, view, c.get('identity'), asOfAsked(c))
     if (!shapedAsked(c)) return c.json(result satisfies QueryResult)
     const problem = queries.problem(result, spec.view)
     return problem ? c.json({ error: problem }, 400) : c.json(queries.shown(result, spec.view, shownLimit(c)) satisfies QueryAnswer)
@@ -1774,7 +1798,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const body = z.object({ spec: querySchema, title: z.string().max(120).optional() }).parse(await c.req.json())
     const view = await viewOf(c)
     const title = body.title?.trim() || 'Query'
-    return xlsx(c, await queries.export(readSources(view, body.spec), body.spec.columns, view, title, c.get('identity'), body.spec.view), title)
+    return xlsx(c, await queries.export(readSources(view, body.spec), body.spec.columns, view, title, c.get('identity'), body.spec.view, asOfAsked(c)), title)
   })
   app.get('/v1/queries', async (c) => c.json({ queries: await queries.list(c.get('identity'), c.req.query('home') || undefined) } satisfies SavedQueriesResponse))
   app.get('/v1/queries/audiences', async (c) => c.json({ audiences: await queries.audiences(c.get('identity')) } satisfies QueryAudiencesResponse))
@@ -1789,13 +1813,13 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   app.get('/v1/queries/:id/run', async (c) => {
     const saved = await queries.get(c.req.param('id'), c.get('identity'))
     const view = await viewOf(c)
-    const result = await queries.run(readSources(view, saved.spec), saved.spec.columns, view, c.get('identity'))
+    const result = await queries.run(readSources(view, saved.spec), saved.spec.columns, view, c.get('identity'), asOfAsked(c))
     return shapedAsked(c) ? c.json(queries.shown(result, saved.spec.view, shownLimit(c)) satisfies QueryAnswer) : c.json(result satisfies QueryResult)
   })
   app.get('/v1/queries/:id/export', async (c) => {
     const saved = await queries.get(c.req.param('id'), c.get('identity'))
     const view = await viewOf(c)
-    return xlsx(c, await queries.export(readSources(view, saved.spec), saved.spec.columns, view, saved.title, c.get('identity'), saved.spec.view), saved.title)
+    return xlsx(c, await queries.export(readSources(view, saved.spec), saved.spec.columns, view, saved.title, c.get('identity'), saved.spec.view, asOfAsked(c)), saved.title)
   })
   // What self-service was used for, and what it cost each runner: who ran what is the activity log's to show, so it needs audit.view.
   app.get('/v1/action-insights', allow('audit.view'), async (c) => c.json((await actionInsights(db, actions, Math.min(Math.max(Math.trunc(Number(c.req.query('days'))) || 30, 1), 365))) satisfies ActionInsights))
@@ -1806,6 +1830,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     z.object({ every: z.literal('hours'), hours: z.number().int(), at: z.string(), tz: z.string().min(1) }),
     z.object({ every: z.literal('day'), at: z.string(), tz: z.string().min(1) }),
     z.object({ every: z.literal('week'), days: z.array(z.enum(WEEKDAYS)).min(1).max(7), at: z.string(), tz: z.string().min(1) }),
+    z.object({ every: z.literal('month'), day: z.number().int().min(1).max(MONTH_DAY_MAX), at: z.string(), tz: z.string().min(1) }),
   ])
   const scheduleSchema = z.object({
     action: z.string().min(1),
@@ -1851,6 +1876,8 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const { data } = await reports.edition(key, number, c.get('identity'))
     return c.body(JSON.stringify(data, null, 2), 200, { 'content-type': 'application/json; charset=utf-8', 'content-disposition': `attachment; filename="${key}-${number}.json"` })
   })
+  // A period's edition is found by its key (ORY-5012): the newest revision of it, with its number.
+  app.get('/v1/reports/:key/periods/:period', async (c) => c.json((await reports.periodEdition(c.req.param('key'), c.req.param('period'), c.get('identity'))) satisfies ReportEditionRead))
   app.get('/v1/reports/:key/previews/:run', async (c) => c.json(await reports.preview(c.req.param('key'), c.req.param('run'), c.get('identity'))))
   app.get('/v1/schedules', async (c) => c.json({ schedules: await schedules.list(c.get('identity')) } satisfies SchedulesResponse))
   app.post('/v1/schedules', async (c) => c.json((await schedules.request(scheduleSchema.parse(await c.req.json()), c.get('identity'))) satisfies ActionSchedule, 201))
@@ -2498,6 +2525,14 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   app.delete('/v1/ingest/pictures/:address', async (c) => {
     await pictures.remove(c.req.param('address'), sourceOf(c).id)
     return c.json({ ok: true })
+  })
+  // A source gives what an entity held in the past, dated: kept as history alone, marked backfilled, never a current value (ORY-3004).
+  app.post('/v1/ingest/history', async (c) => {
+    const source = heldSource(c)
+    const { observations } = backfillSchema.parse(await c.req.json())
+    const result = await values.backfill(source, observations, (o) => entities.checkPast(o, source))
+    await sources.touch(source.id, { seen: new Date() })
+    return c.json(result satisfies BackfillResponse, result.errors.length ? 207 : 200)
   })
   app.post('/v1/ingest/runs', async (c) => {
     heldSource(c)

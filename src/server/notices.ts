@@ -295,13 +295,14 @@ export class NoticeForwarder {
     return {
       kind: 'report.published',
       key: `change:${row.id}`,
-      title: `${title}: edition ${String(d.edition ?? '')}`,
+      // An edition that covers a period is named by it, and by its revision once it was published again.
+      title: typeof d.periodWords === 'string' && d.periodWords ? `${title}: ${d.periodWords}${typeof d.revision === 'number' && d.revision > 1 ? `, revision ${d.revision}` : ''}` : `${title}: edition ${String(d.edition ?? '')}`,
       ...(typeof d.summary === 'string' && d.summary ? { text: d.summary.slice(0, 4000) } : {}),
       ...(page !== null ? { page } : {}),
       entity: { blueprint: REPORT_BLUEPRINT, key: d.report, title },
       facts: facts.slice(0, 20),
       links,
-      labels: { report: d.report, ...(typeof d.schedule === 'string' ? { schedule: d.schedule } : {}) },
+      labels: { report: d.report, ...(typeof d.schedule === 'string' ? { schedule: d.schedule } : {}), ...(typeof d.period === 'string' ? { period: d.period } : {}) },
       to: to.slice(0, TO_MAX).map((person) => ({ person })),
       weight: weightOf('report.published'),
       at: row.at.toISOString(),

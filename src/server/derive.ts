@@ -18,7 +18,7 @@ import type { Events } from './events.ts'
 import type { Load } from './load.ts'
 import type { Logger } from './log.ts'
 import { timed } from './metrics.ts'
-import { PART, type Reader } from './read.ts'
+import { PART, type Derivation, type Reader } from './read.ts'
 import type { Rules } from './rules.ts'
 import type { Sources } from './sources.ts'
 import { rollupSources } from './visibility.ts'
@@ -156,6 +156,76 @@ function fingerprintOf(stored: Kept, search: string, reads: string[], expiresAt:
 }
 /** What parts a fingerprint: a character no part holds. */
 const PRINT_SEP = '\u0002'
+
+/** One entity's stored row as the deriver keeps it, with its fingerprint. */
+export interface RowToKeep {
+  e: Entity
+  stored: Kept
+  search: string
+  readList: string[]
+  expiresAt: Date | null
+  print: string
+}
+
+/** The stored rows a derivation makes: what the deriver keeps, and what a read of the past keeps for itself (`past.ts`). */
+export function rowsOf(derivation: Derivation): RowToKeep[] {
+  const { entities, reads, expires, pointed } = derivation
+  return entities.map((e) => {
+    const from = rollupSources.get(e)
+    const stored: Kept = {
+      fields: e.fields,
+      relations: e.relations,
+      icon: rawIcons.get(e) ?? null,
+      level: e.status.level,
+      reasons: e.status.reasons.map((text) => ({ text, from: from?.get(text) ?? null })),
+      levels: e.levels ?? null,
+      pointed: pointed.get(e.id) ?? null,
+    }
+    const next = expires.get(e.id)
+    const expiresAt = next === undefined ? null : new Date(next)
+    const search = searchAll(e)
+    const readList = [...(reads.get(e.id) ?? [])]
+    return { e, stored, search, readList, expiresAt, print: fingerprintOf(stored, search, readList, expiresAt) }
+  })
+}
+
+/**
+ * Writes stored rows derived from inputs read at `started`. A derivation from older inputs never overwrites one
+ * from newer inputs: the start of its read decides. Every row goes in one statement, in key order, so two
+ * derivations that share rows take their locks in the same order and wait instead of deadlocking. A row whose
+ * fingerprint stands keeps every value it holds and has only its time moved, in place, so no index is written for
+ * it; it is written in full only if it went meanwhile.
+ */
+export async function keepRows(client: Runner, derived: readonly RowToKeep[], started: Date): Promise<void> {
+  if (!derived.length) return
+  const cols = { blueprint: [] as string[], key: [] as string[], fields: [] as string[], relations: [] as string[], icon: [] as (string | null)[], level: [] as string[], reasons: [] as string[], levels: [] as (string | null)[], search: [] as string[], reads: [] as string[], expires: [] as (Date | null)[], pointed: [] as (string | null)[], print: [] as string[] }
+  for (const { e, stored, search, readList, expiresAt, print } of derived) {
+    cols.blueprint.push(e.blueprint)
+    cols.key.push(e.key)
+    cols.fields.push(JSON.stringify(stored.fields))
+    cols.relations.push(JSON.stringify(stored.relations))
+    cols.icon.push(stored.icon)
+    cols.level.push(stored.level)
+    cols.reasons.push(JSON.stringify(stored.reasons))
+    cols.levels.push(stored.levels ? JSON.stringify(stored.levels) : null)
+    cols.search.push(search)
+    cols.reads.push(JSON.stringify(readList))
+    cols.expires.push(expiresAt)
+    cols.pointed.push(stored.pointed)
+    cols.print.push(print)
+  }
+  const SAME = 'derived.way = EXCLUDED.way AND derived.fingerprint = EXCLUDED.fingerprint'
+  const kept = ['fields', 'relations', 'icon', 'level', 'reasons', 'levels', 'search_all', 'reads', 'expires_at', 'pointed', 'way'].map((c) => `${c} = CASE WHEN ${SAME} THEN derived.${c} ELSE EXCLUDED.${c} END`)
+  await client.query(
+    `INSERT INTO derived (blueprint, key, fields, relations, icon, level, reasons, levels, search_all, reads, derived_at, expires_at, pointed, way, fingerprint)
+     SELECT v.blueprint, v.key, v.fields::jsonb, v.relations::jsonb, v.icon, v.level, v.reasons::jsonb, v.levels::jsonb, v.search_all, ARRAY(SELECT jsonb_array_elements_text(v.reads::jsonb)), $11, v.expires_at, v.pointed, $14, v.fingerprint
+     FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[], $12::timestamptz[], $13::text[], $15::text[]) AS v(blueprint, key, fields, relations, icon, level, reasons, levels, search_all, reads, expires_at, pointed, fingerprint)
+     ORDER BY v.blueprint, v.key
+     ON CONFLICT (blueprint, key) DO UPDATE SET ${kept.join(', ')}, fingerprint = EXCLUDED.fingerprint, derived_at = EXCLUDED.derived_at
+     WHERE derived.derived_at < EXCLUDED.derived_at`,
+    [cols.blueprint, cols.key, cols.fields, cols.relations, cols.icon, cols.level, cols.reasons, cols.levels, cols.search, cols.reads, started, cols.expires, cols.pointed, WAY, cols.print],
+  )
+}
 
 /**
  * Queues the entities a select names (`blueprint`, `key`), on the caller's
@@ -410,23 +480,7 @@ export class Deriver implements Queue {
         [rows.map((r) => r.blueprint), rows.map((r) => r.key), WAY],
       )
       const printed = new Map(prior.rows.map((p) => [`${p.blueprint}:${p.key}`, p.fingerprint]))
-      const derived = entities.map((e) => {
-        const from = rollupSources.get(e)
-        const stored: Kept = {
-          fields: e.fields,
-          relations: e.relations,
-          icon: rawIcons.get(e) ?? null,
-          level: e.status.level,
-          reasons: e.status.reasons.map((text) => ({ text, from: from?.get(text) ?? null })),
-          levels: e.levels ?? null,
-          pointed: pointed.get(e.id) ?? null,
-        }
-        const next = expires.get(e.id)
-        const expiresAt = next === undefined ? null : new Date(next)
-        const search = searchAll(e)
-        const readList = [...(reads.get(e.id) ?? [])]
-        return { e, stored, search, readList, expiresAt, print: fingerprintOf(stored, search, readList, expiresAt) }
-      })
+      const derived = rowsOf({ entities, reads, expires, pointed })
       const other = derived.filter((d) => printed.get(d.e.id) !== d.print)
       // A row that is new moves nothing: whoever read this entity before computed it from the same rows. Only a stored
       // row that now reads differently sends readers back to the queue, and only those that read a part that moved.
@@ -445,39 +499,7 @@ export class Deriver implements Queue {
         const moved = prev ? partsMoved(prev, d.stored) : null
         if (moved?.size) changed.push({ blueprint: d.e.blueprint, key: d.e.key, moved })
       }
-      if (derived.length) {
-        const cols = { blueprint: [] as string[], key: [] as string[], fields: [] as string[], relations: [] as string[], icon: [] as (string | null)[], level: [] as string[], reasons: [] as string[], levels: [] as (string | null)[], search: [] as string[], reads: [] as string[], expires: [] as (Date | null)[], pointed: [] as (string | null)[], print: [] as string[] }
-        for (const { e, stored, search, readList, expiresAt, print } of derived) {
-          cols.blueprint.push(e.blueprint)
-          cols.key.push(e.key)
-          cols.fields.push(JSON.stringify(stored.fields))
-          cols.relations.push(JSON.stringify(stored.relations))
-          cols.icon.push(stored.icon)
-          cols.level.push(stored.level)
-          cols.reasons.push(JSON.stringify(stored.reasons))
-          cols.levels.push(stored.levels ? JSON.stringify(stored.levels) : null)
-          cols.search.push(search)
-          cols.reads.push(JSON.stringify(readList))
-          cols.expires.push(expiresAt)
-          cols.pointed.push(stored.pointed)
-          cols.print.push(print)
-        }
-        // A derivation from older inputs never overwrites one from newer inputs: the start of its read decides. Every row
-        // goes in one statement, in key order, so two derivations that share rows take their locks in the same order and
-        // wait instead of deadlocking. A row whose fingerprint stands keeps every value it holds and has only its time
-        // moved, in place, so no index is written for it; it is written in full only if it went meanwhile.
-        const SAME = 'derived.way = EXCLUDED.way AND derived.fingerprint = EXCLUDED.fingerprint'
-        const kept = ['fields', 'relations', 'icon', 'level', 'reasons', 'levels', 'search_all', 'reads', 'expires_at', 'pointed', 'way'].map((c) => `${c} = CASE WHEN ${SAME} THEN derived.${c} ELSE EXCLUDED.${c} END`)
-        await client.query(
-          `INSERT INTO derived (blueprint, key, fields, relations, icon, level, reasons, levels, search_all, reads, derived_at, expires_at, pointed, way, fingerprint)
-           SELECT v.blueprint, v.key, v.fields::jsonb, v.relations::jsonb, v.icon, v.level, v.reasons::jsonb, v.levels::jsonb, v.search_all, ARRAY(SELECT jsonb_array_elements_text(v.reads::jsonb)), $11, v.expires_at, v.pointed, $14, v.fingerprint
-           FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[], $12::timestamptz[], $13::text[], $15::text[]) AS v(blueprint, key, fields, relations, icon, level, reasons, levels, search_all, reads, expires_at, pointed, fingerprint)
-           ORDER BY v.blueprint, v.key
-           ON CONFLICT (blueprint, key) DO UPDATE SET ${kept.join(', ')}, fingerprint = EXCLUDED.fingerprint, derived_at = EXCLUDED.derived_at
-           WHERE derived.derived_at < EXCLUDED.derived_at`,
-          [cols.blueprint, cols.key, cols.fields, cols.relations, cols.icon, cols.level, cols.reasons, cols.levels, cols.search, cols.reads, started, cols.expires, cols.pointed, WAY, cols.print],
-        )
-      }
+      await keepRows(client, derived, started)
       if (gone.length) {
         await client.query('DELETE FROM derived WHERE (blueprint, key) IN (SELECT * FROM unnest($1::text[], $2::text[]))', [gone.map((r) => r.blueprint), gone.map((r) => r.key)])
         changed.push(...gone.map((r) => ({ blueprint: r.blueprint, key: r.key, moved: null })))

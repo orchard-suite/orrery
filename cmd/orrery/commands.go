@@ -128,7 +128,8 @@ func (c *cli) person(args []string) error {
 	after := fs.String("after", "", "the next a page answered with")
 	action := fs.String("action", "", "one action's runs")
 	file := fs.String("file", "", "a query as JSON, or - for standard input")
-	if err := parse("entity", "limit", "blueprint", "filter", "fields", "sort", "after", "action", "file"); err != nil {
+	asOf := fs.String("as-of", "", "read the catalog as it stood at this ISO time")
+	if err := parse("entity", "limit", "blueprint", "filter", "fields", "sort", "after", "action", "file", "as-of"); err != nil {
 		return helped(err)
 	}
 	p, err := c.signedIn(s.hub)
@@ -245,6 +246,9 @@ func (c *cli) person(args []string) error {
 	case "query":
 		// The hub shapes the answer by the query's own view, so the rows are the ones its page shows.
 		query := url.Values{"shaped": {"true"}, "limit": {strconv.Itoa(orDefault(*limit, 200))}}
+		if *asOf != "" {
+			query.Set("asOf", *asOf)
+		}
 		var raw json.RawMessage
 		switch {
 		case *file != "" && fs.NArg() == 0:

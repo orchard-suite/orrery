@@ -123,7 +123,7 @@ function Workbench({ tab }: { tab: Tab }) {
   const save = useSaveQuery()
   const remove = useDeleteQuery()
   const draft = tab.draft
-  const answer = useQueryAnswer(tab.ran)
+  const answer = useQueryAnswer(tab.ran, tab.asOf)
   const [mode, setMode] = useState<'simple' | 'text'>('simple')
   const [shown, setShown] = useState<'table' | 'chart'>('table')
   const [side, setSide] = useState<Side>(null)
@@ -194,7 +194,7 @@ function Workbench({ tab }: { tab: Tab }) {
     )
   const doExport = () => {
     setExporting(true)
-    exportQuery(specOf(draft), draft.title.trim() || 'Query').then(
+    exportQuery(specOf(draft), draft.title.trim() || 'Query', tab.asOf).then(
       () => setExporting(null),
       (e: unknown) => setExporting(e),
     )
@@ -302,7 +302,9 @@ function Workbench({ tab }: { tab: Tab }) {
                 <ShowTab on={shown === 'chart'} onClick={() => setShown('chart')} icon={<BarChart3 aria-hidden className="size-3.5" />} label="Chart" />
               </div>
               {draft.view?.group?.length ? <GroupChips view={draft.view} columns={result?.columns ?? []} onView={setView} /> : null}
+              <AsOf value={tab.asOf} onChange={(asOf) => updateTab(tab.key, { asOf })} />
               {result && tab.ran !== reads && <span className="text-[13px] text-ink-400">Reading the change…</span>}
+              {result?.asOf?.partial && <span className="text-[13px] text-ink-400">The hub keeps history from {new Date(result.asOf.wholeFrom).toLocaleDateString()}: an empty value before then is unknown.</span>}
               {!wider && shown === 'table' && (
                 <Button className="ml-auto" onClick={() => setSide('columns')} opens="dialog">
                   <Columns3 aria-hidden className="size-3.5" /> Columns {draft.columns.length}
@@ -1091,3 +1093,31 @@ function Choice({ on, onPick, disabled = false, icon, title, note, children }: {
   )
 }
 
+
+/** The local wall clock of an ISO time, as a `datetime-local` input holds it. */
+const localOf = (iso: string): string => {
+  const d = new Date(iso)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+/** When the answer reads the catalog: now, or as it stood at a moment the person picks (ORY-3004). */
+function AsOf({ value, onChange }: { value: string | null; onChange: (asOf: string | null) => void }) {
+  return (
+    <label className="flex items-center gap-1.5 text-[13px] text-ink-300">
+      As of
+      <input
+        type="datetime-local"
+        className={`${input} py-0.5 text-[13px]`}
+        aria-label="Read the catalog as it stood at"
+        max={localOf(new Date().toISOString())}
+        value={value ? localOf(value) : ''}
+        onChange={(e) => {
+          const at = e.target.value ? new Date(e.target.value) : null
+          onChange(at && !Number.isNaN(at.getTime()) && at.getTime() <= Date.now() ? at.toISOString() : null)
+        }}
+      />
+      {value ? <button type="button" className="text-orbit hover:underline" onClick={() => onChange(null)}>Now</button> : <span className="text-ink-400">now</span>}
+    </label>
+  )
+}

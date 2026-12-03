@@ -5,13 +5,34 @@
 
 import type { ReportEditionLine, ReportEditionRead, ReportLine, ReportStat } from '../shared/api.ts'
 import { STATUS_LEVELS, type StatusLevel, type TrendValue } from '../shared/model.ts'
+import { parsePeriod, periodWords } from '../shared/period.ts'
 import { amountOf, cellText, changeOf, headlineOf, nameOf, type DraftBlock, type EditionStat, type LayoutBlock, type LayoutDraft } from '../shared/report.ts'
 
-/** Each headline number across the editions, oldest first: one point an edition that holds it. A number no edition holds has no trend. */
+/** An edition's name: the period it covers, with its revision past the first, or its number where it covers none. */
+export function editionName(e: { number: number; period?: string; revision?: number }): string {
+  if (!e.period) return `Edition ${e.number}`
+  return `${periodWords(e.period)}${(e.revision ?? 1) > 1 ? `, revision ${e.revision}` : ''}`
+}
+
+/** The edition a period stands for: the newest revision of it, by number; null where no edition covers it. */
+export function editionOfPeriod(editions: readonly ReportEditionLine[], period: string | null): number | null {
+  if (!period) return null
+  return editions.find((e) => e.period === period && !e.replaced)?.number ?? null
+}
+
+/** Where an edition lies in time: the start of the period it covers, else when it was published. */
+const placeOf = (e: { publishedAt: string; period?: string }): string => (e.period ? (parsePeriod(e.period, 'UTC')?.start.toISOString() ?? e.publishedAt) : e.publishedAt)
+
+/**
+ * Each headline number across the editions, oldest first: one point an
+ * edition that holds it, a period's at its start and by its newest revision
+ * alone, so a period published again late lands in its place. A number no
+ * edition holds has no trend.
+ */
 export function trendsOf(stats: readonly ReportStat[], editions: readonly ReportEditionLine[]): { stat: ReportStat; trend: TrendValue }[] {
-  const oldest = [...editions].sort((a, b) => a.number - b.number)
+  const oldest = editions.filter((e) => !e.replaced).map((e) => ({ ...e, at: placeOf(e) })).sort((a, b) => a.at.localeCompare(b.at) || a.number - b.number)
   return stats.flatMap((stat) => {
-    const points = oldest.flatMap((e) => (typeof e.headline[stat.name] === 'number' ? [{ at: e.publishedAt, value: e.headline[stat.name] as number }] : []))
+    const points = oldest.flatMap((e) => (typeof e.headline[stat.name] === 'number' ? [{ at: e.at, value: e.headline[stat.name] as number }] : []))
     // A number shown as money reads as money at each point.
     const labels = stat.format ? { labels: Object.fromEntries(points.map((p) => [String(p.value), amountOf(p.value, stat)])) } : {}
     return points.length ? [{ stat, trend: { points, ...(stat.unit ? { unit: stat.unit } : {}), ...labels } }] : []
@@ -39,9 +60,10 @@ export interface ComparedData {
 /** The most rows of each data set a comparison shows. */
 export const COMPARED_ROWS = 50
 
-/** Two editions side by side, the older first whichever was named first. */
-export function compareEditions(a: ReportEditionRead, b: ReportEditionRead): { older: number; newer: number; stats: ComparedStat[]; data: ComparedData[] } {
-  const [older, newer] = a.content.number <= b.content.number ? [a, b] : [b, a]
+/** Two editions side by side, the earlier first whichever was named first: by the periods they cover where both cover one, else by number. */
+export function compareEditions(a: ReportEditionRead, b: ReportEditionRead): { older: string; newer: string; stats: ComparedStat[]; data: ComparedData[] } {
+  const earlier = a.content.period && b.content.period && a.content.period !== b.content.period ? placeOf({ publishedAt: '', period: a.content.period }) < placeOf({ publishedAt: '', period: b.content.period }) : a.content.number <= b.content.number
+  const [older, newer] = earlier ? [a, b] : [b, a]
   const titled = new Map<string, EditionStat>()
   for (const e of [older, newer]) for (const block of e.content.blocks) if (block.kind === 'stats') for (const i of block.items) titled.set(i.name, i)
   const ho = headlineOf(older.content.blocks)
@@ -64,7 +86,7 @@ export function compareEditions(a: ReportEditionRead, b: ReportEditionRead): { o
     }
     return { name, columns, older: side(o), newer: side(n) }
   })
-  return { older: older.content.number, newer: newer.content.number, stats, data }
+  return { older: editionName(older.content), newer: editionName(newer.content), stats, data }
 }
 
 /** A report's status as the lamp draws it: grey for anything the lamp has no level for. */

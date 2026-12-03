@@ -102,6 +102,10 @@ const schema = z.object({
   RUN_IMAGE_DAYS: z.coerce.number().positive().default(30),
   /** Days a report's edition is kept, counted from when it was published: its record, its body, and its data. */
   REPORT_KEEP_DAYS: z.coerce.number().int().positive().default(730),
+  /** Months the history of stored values and links is kept (ORY-3004): how far back a query or a report reads the past. */
+  HISTORY_MONTHS: z.coerce.number().int().positive().default(25),
+  /** Days every change of a value is kept; older, only the last change of each day is (ORY-3004). */
+  HISTORY_FINE_DAYS: z.coerce.number().int().positive().default(35),
   /** Days a finished run's row is kept, for the source's history and the findings that read it. */
   RUN_DAYS: z.coerce.number().positive().default(30),
   /** Days the activity log is kept. */

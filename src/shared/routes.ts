@@ -1,3 +1,5 @@
+import { periodKindOf } from './period.ts'
+
 /**
  * The pages of the web app, as their addresses read: `parseRoute` reads an
  * address into the page it shows, and `href` writes one back. The web app
@@ -41,8 +43,8 @@ export type Route =
   | { page: 'map'; blueprint: string | null; key?: string; at?: string | null; plot?: string; kind?: string }
   /** The reports the reader may see: the newest editions, and their own. */
   | { page: 'reports' }
-  /** One report: its newest edition, or `edition`, beside `compare`; or the preview a run drew. */
-  | { page: 'report'; key: string; edition?: number; compare?: number; preview?: string }
+  /** One report: its newest edition, or `edition`, or the newest revision of `period`, beside `compare` or `comparePeriod`; or the preview a run drew. */
+  | { page: 'report'; key: string; edition?: number; compare?: number; period?: string; comparePeriod?: string; preview?: string }
 
 export function parseRoute({ pathname, search }: { pathname: string; search: string }): Route {
   const parts = pathname.split('/').filter(Boolean).map(decodeURIComponent)
@@ -101,7 +103,8 @@ export function parseRoute({ pathname, search }: { pathname: string; search: str
       if (!parts[1]) return { page: 'reports' }
       const q = new URLSearchParams(search)
       const number = (name: string) => (Number.isInteger(Number(q.get(name))) && Number(q.get(name)) > 0 ? { [name]: Number(q.get(name)) } : {})
-      return { page: 'report', key: parts.slice(1).join('/'), ...number('edition'), ...number('compare'), ...(q.get('preview') ? { preview: q.get('preview')! } : {}) }
+      const key = (name: string, as: string) => (periodKindOf(q.get(name) ?? '') ? { [as]: q.get(name)! } : {})
+      return { page: 'report', key: parts.slice(1).join('/'), ...number('edition'), ...number('compare'), ...key('period', 'period'), ...key('against', 'comparePeriod'), ...(q.get('preview') ? { preview: q.get('preview')! } : {}) }
     }
     case 'map': {
       if (!parts[1] || parts[2] === undefined) return { page: 'map', blueprint: null }
@@ -176,6 +179,8 @@ export function href(route: Route): string {
       if (route.preview) q.set('preview', route.preview)
       if (route.edition) q.set('edition', String(route.edition))
       if (route.compare) q.set('compare', String(route.compare))
+      if (route.period) q.set('period', route.period)
+      if (route.comparePeriod) q.set('against', route.comparePeriod)
       return `/reports/${encodeURIComponent(route.key)}${q.size ? `?${q}` : ''}`
     }
     case 'map': {

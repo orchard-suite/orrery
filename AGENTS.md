@@ -829,7 +829,14 @@ never restate it.
     someone who owns its home, or an admin); the `/v1/reports` routes read.
     Every layout is kept in `report_versions`; an edition's blocks and data
     in `report_editions`, let go once its record expires; a preview's in
-    `report_previews`, with its run. A publish reads every data set as the
+    `report_previews`, with its run. An edition may cover a period
+    (ORY-5012; `src/shared/period.ts` is the one reading of a period's key,
+    bounds, the one before, and the one that last closed): `periodOf` there
+    picks it from the run's `period` or the layout's `covers`, a query that
+    names the period (`namesPeriod`) reads live with it filled in
+    (`withPeriod`), any other reads as of the period's end through
+    `past.ts`, and publishing a period again keeps the next `revision`, the
+    newest standing for the period. A publish reads every data set as the
     report's owner, never as the hub or the asker, calls the report's writer
     (a runner tool) for prose, and tells the recipients who may see it, or
     are among its readers, through a `report.published` row the notice
@@ -1199,6 +1206,27 @@ never restate it.
     them is read again. `read.ts` reads the points back for a trend from
     history before it computes anything else. It also gives the field gauge
     its readings, from the same kept values.
+  - `value-history.ts` keeps the history of every stored value and link
+    (ORY-3004): triggers in `0073-value-history.sql` write a point to
+    `value_history` (one a layer entry, never the winner) and
+    `relation_history` (a link coming or going) wherever one moves, whoever
+    wrote it, so no writer does anything for it. A rename or a moved
+    relation turns them off for its own transaction (`orrery.history`) and
+    renames the points instead. `since` is when the hub began keeping it;
+    `seed` writes, once, a point for everything older; `compact`, on its
+    job, keeps every change for `HISTORY_FINE_DAYS`, a day's last before
+    that, and nothing past `HISTORY_MONTHS`. `backfill` takes a source's dated
+    observations (`/v1/ingest/history`), held by `Entities.checkPast` to what
+    a write of the source may say, and never replaces a point the hub kept
+    itself. `past.ts` reads it back: one transaction builds the past in
+    temporary tables named `entities`, `relations`, and `derived`, which
+    Postgres reads before the real ones on that connection, for the
+    blueprints a read's sources reach by relations (`reachable`), derives
+    them with a `Reader` whose clock is the moment, and hands that reader to
+    whoever asked, so a past read is the ordinary read side with no branch of
+    its own. Never write to the real tables inside it. A value that is empty
+    before `wholeFrom` is unknown: `noHistory` in `queries.ts` names it on its
+    row and marks its column `estimated`.
   - `telemetry.ts` is what the hub tells Application Insights about how it
     is used, on when `APPLICATIONINSIGHTS_CONNECTION_STRING` is set: a span
     for each API call, with who made it, and the usage events. Every event

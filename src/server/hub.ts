@@ -64,6 +64,8 @@ import { Writes } from './writes.ts'
 import { ColumnStandards } from './standard.ts'
 import { Conventions } from './conventions.ts'
 import { FieldHistory } from './history.ts'
+import { Past } from './past.ts'
+import { ValueHistory } from './value-history.ts'
 import { BROWSER_EVENTS, CHANGE_EVENTS, HUB_EVENTS } from '../shared/usage.ts'
 import { observeHub, observeRunners, seedCounts, timeQueries, timed } from './metrics.ts'
 import { changeJudge } from './judge.ts'
@@ -93,6 +95,9 @@ export interface Hub {
   git: GitSources
   scorecards: Scorecards
   history: FieldHistory
+  /** The history of every stored value and link, and the catalog read as of a moment (ORY-3004). */
+  values: ValueHistory
+  past: Past
   alerts: Alerts
   checks: Checks
   actions: Actions
@@ -251,7 +256,11 @@ export async function createHub(config: Config, version: string, opts: { reset?:
   const changeSets = new ChangeSets({ db, actions, events, people, viewOf: (identity) => visibility.view(identity), log: createLogger('change-sets') })
   actions.controlsSetsWith(changeSets)
   const datasets = new Datasets({ db, actions, reader, log: createLogger('datasets') })
-  const queries = new Queries({ db, actions, reader, blueprints, datasets, visibility, log: createLogger('queries') })
+  const values = new ValueHistory({ db, months: config.HISTORY_MONTHS, fineDays: config.HISTORY_FINE_DAYS, log: createLogger('value-history') })
+  // When the history began is said as the hub first starts on its database, before anything is written (ORY-3004).
+  await values.since()
+  const past = new Past({ db, blueprints, sources, icons, history: values, log: createLogger('past') })
+  const queries = new Queries({ db, actions, reader, blueprints, datasets, visibility, past, log: createLogger('queries') })
   const schedules = new Schedules({ db, actions, batches, queries, reader, blueprints, identityFor: (email) => people().find((p) => p.name === email) ?? null, viewOf: (identity) => visibility.view(identity), events, log: createLogger('schedules') })
   const approvals = new Approvals({ db, blueprints, entities, reader, sources, actions, schedules, sets: changeSets, people, viewOf: (identity) => visibility.view(identity), person: () => visibility.personSetting(), personOf: (address) => visibility.personOf(address), publicUrl: config.PUBLIC_URL, log: createLogger('approvals') })
   actions.controlsSchedulesWith(schedules)
@@ -274,7 +283,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
   const oauth = new OAuth(db, createLogger('oauth'))
   const idTokens = opts.idTokens ?? (config.AUTH_MODE === 'proxy' && config.AUTH_ISSUER ? idTokenVerifier(config.AUTH_ISSUER, config.AUTH_AUDIENCE ?? '', undefined, config.AUTH_API_SCOPE) : undefined)
   let draining = false
-  const app = createApp({ draining: () => draining, idTokens, oauth, config, db, blueprints, standards, conventions, welcome, entities, reader, runs, rules, sources, writes, load, cardinality, budgets, previews, holds, access, findings, git, scorecards, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, verdicts, logWrites, events, visibility, lists, icons, pictures, presence, pins, stars, walks, preferences, log: createLogger('http'), version, webDir: existsSync(webDir) ? webDir : null })
+  const app = createApp({ draining: () => draining, idTokens, oauth, config, db, values, blueprints, standards, conventions, welcome, entities, reader, runs, rules, sources, writes, load, cardinality, budgets, previews, holds, access, findings, git, scorecards, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, verdicts, logWrites, events, visibility, lists, icons, pictures, presence, pins, stars, walks, preferences, log: createLogger('http'), version, webDir: existsSync(webDir) ? webDir : null })
   const tick = () => timed('lifecycle.tick', async () => {
     await runs.tick(config.TOMBSTONE_DAYS, config.RUN_DAYS, config.RELINK_MINUTES)
     await scorecards.recordHistory()
@@ -339,7 +348,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
       }),
     catchUp,
   })
-  return { people, app, db, blueprints, standards, conventions, welcome, preferences, entities, reader, rules, runs, sources, writes, load, cardinality, budgets, previews, holds, access, findings, git, scorecards, history, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, scheduleRecords, safePaths, events, visibility, lists, icons, pictures, log, webDir: existsSync(webDir) ? webDir : null, deriver, tick, catchUp, bridge,
+  return { people, app, db, blueprints, standards, conventions, welcome, preferences, entities, reader, rules, runs, sources, writes, load, cardinality, budgets, previews, holds, access, findings, git, scorecards, history, values, past, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, scheduleRecords, safePaths, events, visibility, lists, icons, pictures, log, webDir: existsSync(webDir) ? webDir : null, deriver, tick, catchUp, bridge,
     drain: () => {
       draining = true
     },

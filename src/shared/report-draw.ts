@@ -8,6 +8,7 @@
 
 import { formatCurrency } from './currency.ts'
 import type { FieldFormat } from './model.ts'
+import { periodWords } from './period.ts'
 import { amountOf, changeOf, formatNumber, type ChartPoint, type EditionBlock, type EditionContent, type EditionIcon, type EditionLink, type EditionStat, type FlowEdge, type FlowNode, type ScoreRow, type Tone } from './report.ts'
 
 export type DrawProfile = 'web' | 'email'
@@ -105,15 +106,22 @@ export function whenOf(content: Pick<EditionContent, 'publishedAt' | 'zone'>): s
   }
 }
 
-/** The days an edition covers, said as a range in its own time zone, its publish day the last; nothing where it names none. */
-export function coversOf(content: Pick<EditionContent, 'publishedAt' | 'zone' | 'covers'>): string {
-  if (!content.covers) return ''
+/**
+ * What an edition covers, in words: the period it was published for, and
+ * which revision of it where it is not the first; else the days it covers as
+ * a range in its own time zone, its publish day the last; nothing where it
+ * names none.
+ */
+export function coversOf(content: Pick<EditionContent, 'publishedAt' | 'zone' | 'covers' | 'period' | 'revision'>): string {
+  if (content.period) return `${periodWords(content.period)}${content.revision && content.revision > 1 ? ` · revision ${content.revision}` : ''}`
+  if (typeof content.covers !== 'number') return ''
+  const days = content.covers
   const end = new Date(content.publishedAt)
-  const start = new Date(end.getTime() - (content.covers - 1) * 86_400_000)
+  const start = new Date(end.getTime() - (days - 1) * 86_400_000)
   const say = (timeZone: string) => {
     const parts = (d: Date) => Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone, month: 'long', day: 'numeric', year: 'numeric' }).formatToParts(d).map((p) => [p.type, p.value]))
     const [a, b] = [parts(start), parts(end)]
-    if (content.covers === 1) return `${b.month} ${b.day}, ${b.year}`
+    if (days === 1) return `${b.month} ${b.day}, ${b.year}`
     return a.year === b.year ? `${a.month} ${a.day} to ${b.month} ${b.day}, ${b.year}` : `${a.month} ${a.day}, ${a.year} to ${b.month} ${b.day}, ${b.year}`
   }
   try {
@@ -324,7 +332,7 @@ function flowRows(b: Pick<Flow, 'nodes' | 'links'>): { from: string; to: string;
  * with.
  */
 export function drawEdition(content: EditionContent, profile: DrawProfile, link?: string): string {
-  const body = content.blocks.map((b) => (profile === 'web' ? webBlock(b, content.zone, content.icons ?? {}) : mailBlock(b, content.zone))).join('\n')
+  const body = content.blocks.map((b) => { const shown = withMarks(b); return profile === 'web' ? `${webBlock(shown, content.zone, content.icons ?? {})}${webEstimate(b)}` : `${mailBlock(shown, content.zone)}${mailEstimate(b)}` }).join('\n')
   const covers = coversOf(content)
   if (profile === 'web') return `<article class="rp">${covers ? `<p class="rp-note">${escapeHtml(covers)}</p>` : ''}${body}</article>`
   const foot = link ? `<p style="margin:24px 0 0;font-size:13px;color:${MAIL.soft}"><a href="${escapeHtml(link)}" style="color:${MAIL.accent}">Open this edition</a> to read it whole and compare it with others.</p>` : ''
@@ -334,7 +342,28 @@ export function drawEdition(content: EditionContent, profile: DrawProfile, link?
 /** Written prose in a mail: every style inline. */
 const MAIL_PROSE: ProseStyle = { p: ' style="margin:0 0 12px"', h: ' style="margin:16px 0 6px;font-size:15px"', ul: ' style="margin:0 0 12px;padding-left:22px"', li: ' style="margin:0 0 4px"', table: ` cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;margin:0 0 12px"`, th: ` align="left" style="padding:6px 8px;border-bottom:2px solid ${MAIL.edge};font-size:12px;color:${MAIL.soft}"`, td: ` style="padding:6px 8px;border-bottom:1px solid ${MAIL.edge};font-size:13px"`, a: ` style="color:${MAIL.accent}"`, button: ` style="display:inline-block;padding:10px 18px;background:${MAIL.accent};color:#ffffff;font-weight:600;text-decoration:none;border-radius:6px"` }
 
+/** The sign a row that holds an estimate wears in its first cell, said in words beside the table. */
+const ESTIMATE_MARK = '≈'
+
+/** A table with each row that holds an estimate marked in its first cell; any other block as it is. */
+function withMarks(b: EditionBlock): EditionBlock {
+  if (b.kind !== 'table' || !b.marked?.length) return b
+  const marked = new Set(b.marked)
+  return { ...b, rows: b.rows.map((r, i) => (marked.has(i) && r.length ? [`${ESTIMATE_MARK} ${r[0]}`, ...r.slice(1)] : r)) }
+}
+
+/** What a block says of its estimate, in words, with the mark its rows wear where it marks rows. */
+function estimateWords(b: EditionBlock): string | null {
+  if (!('estimated' in b) || !b.estimated) return null
+  return b.kind === 'table' && b.marked?.length ? `${b.estimated} Rows marked ${ESTIMATE_MARK} hold an estimate.` : b.estimated
+}
+
 // Web -----------------------------------------------------------------------
+
+function webEstimate(b: EditionBlock): string {
+  const words = estimateWords(b)
+  return words ? `<p class="rp-note rp-estimate">${escapeHtml(words)}</p>` : ''
+}
 
 function webGap(gap?: string): string {
   return gap ? `<p class="rp-gap">${escapeHtml(gap)}</p>` : ''
@@ -534,6 +563,11 @@ function mailFlow(b: Flow): string {
     out.push(`<tr><td style="padding:2px 8px 2px 12px;font-size:12px;white-space:nowrap">→ ${escapeHtml(r.to)}</td><td width="100%" style="padding:2px 0"><table role="presentation" cellpadding="0" cellspacing="0" width="${w}%"><tr><td bgcolor="${MAIL.accent}" style="background:${MAIL.accent};height:10px;font-size:0;line-height:0">&nbsp;</td></tr></table></td><td align="right" style="padding:2px 0 2px 8px;font-size:12px;white-space:nowrap">${escapeHtml(flowAmount(r.value, b.format))}</td><td align="right" style="padding:2px 0 2px 8px;font-size:12px;white-space:nowrap;color:${MAIL.soft}">${Math.round(r.share * 100)}%</td></tr>`)
   }
   return `<table role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%">${out.join('')}</table>`
+}
+
+function mailEstimate(b: EditionBlock): string {
+  const words = estimateWords(b)
+  return words ? `<p style="margin:4px 0 12px;font-size:12px;color:${MAIL.soft}">${escapeHtml(words)}</p>` : ''
 }
 
 function mailBlock(b: EditionBlock, zone?: string): string {

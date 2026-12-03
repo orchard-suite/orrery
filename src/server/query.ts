@@ -14,7 +14,7 @@ import type { ColumnDistribution, GridGroup } from '../shared/api.ts'
 import { parsePath, type Hop } from '../shared/filter.ts'
 import { isSpread, parseDuration, SHARED_LIST_MAX, type Blueprint, type EntityState, type Filter } from '../shared/model.ts'
 import type { Blueprints } from './blueprints.ts'
-import type { Db } from './db.ts'
+import type { Runner } from './derive.ts'
 import type { HeadedRow, Only } from './read.ts'
 import { headedOnly, JOIN } from './read.ts'
 import type { View } from './visibility.ts'
@@ -120,11 +120,11 @@ function likeAnywhere(q: string): string {
 }
 
 export class Query {
-  private readonly db: Db
+  private readonly db: Runner
   private readonly blueprints: Blueprints
   private readonly icons: { has(name: string): boolean; names(): string[] }
 
-  constructor(db: Db, blueprints: Blueprints, icons: { has(name: string): boolean; names(): string[] }) {
+  constructor(db: Runner, blueprints: Blueprints, icons: { has(name: string): boolean; names(): string[] }) {
     this.db = db
     this.blueprints = blueprints
     this.icons = icons

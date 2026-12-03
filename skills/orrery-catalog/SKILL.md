@@ -39,6 +39,7 @@ as the person you answer for.
 | What one kind holds and how it connects | `describe_model` with that blueprint |
 | Find things by a person's words (`q`, across every kind) or a filter | `search_entities` |
 | How many, the newest, the most, or grouped, across every match, as one table of the columns you pick | `run_query` |
+| What something held, or how many there were, at an earlier moment | `run_query` with `asOf` (an ISO time); an `estimated` column means the hub kept no history that far back, so an empty value there is unknown |
 | One thing: its values, and each way it is linked with how many | `get_entity` |
 | What it runs on, what runs on it, what it calls | `traverse` |
 | What is not green, and why | `get_status` (counts; one blueprint to list them) |
@@ -46,7 +47,7 @@ as the person you answer for.
 | What is wrong with the catalog itself | `list_findings` (counts; one kind to list them) |
 | How well something meets a standard | `get_scorecard` |
 | What a person or agent may do here | `list_actions` (with `entity` for one thing), `list_actions` with `action` to read one in full, then `run_action` (or `propose_changes` for many changes to approve at once) and `get_action_run` |
-| What a team's report said, an older edition, or two editions side by side | `get_report` (find the report with `search_entities` first; one shared with the person as a named reader is not in the catalog, so read its link with `open_link`, and it answers its editions alone); to define or change one, read the guide's Reports section, check the layout with `check_report_layout`, then run the report's actions with `run_action` |
+| What a team's report said, an older edition, one month or quarter, or two side by side | `get_report` (`period` such as `2026-03`, `comparePeriod` for a second) (find the report with `search_entities` first; one shared with the person as a named reader is not in the catalog, so read its link with `open_link`, and it answers its editions alone); to define or change one, read the guide's Reports section, check the layout with `check_report_layout`, then run the report's actions with `run_action`; publish an earlier period with `orrery_report_publish` and its `period` input |
 | What a table published from outside the catalog holds, such as a warehouse view | `list_datasets`, then `run_query` with the source `$data:<id>` and its column ids |
 | What a thing looks like right now, from its own systems | `list_tools` (with `entity`), then `call_tool`; the answer is what the tool printed |
 | How each thing of a kind stands against the budgets its estate set, worst first | `get_ground`, when the hub lists it (the ground is in preview) |

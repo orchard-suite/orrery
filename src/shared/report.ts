@@ -17,6 +17,7 @@ import { LineCounter, parseDocument, isMap, isScalar, isSeq, stringify, type YAM
 import { formatCurrency } from './currency.ts'
 import { linkIcon, linksOf, siteName } from './icons.ts'
 import type { FieldFormat } from './model.ts'
+import { PERIOD_KINDS, type PeriodKind } from './period.ts'
 
 /** An id of a data set, a stat, or a column a layout names. */
 const NAME = /^[a-z][a-z0-9_]*$/
@@ -114,8 +115,12 @@ export type LayoutBlock = { line: number } & (
 export interface ReportLayout {
   /** The runner tool that writes the prose of every narrative block. */
   writer?: string
-  /** How many days each edition covers, its publish day the last: the header says the range. */
-  covers?: number
+  /**
+   * What each edition covers: a number of days, its publish day the last, or
+   * a kind of period (week, month, quarter), which an edition is published for
+   * by name, the one that last closed unless it names another (ORY-5012).
+   */
+  covers?: number | PeriodKind
   data: Record<string, DataSetDef>
   blocks: LayoutBlock[]
 }
@@ -229,7 +234,7 @@ export type DraftBlock = LayoutBlock extends infer B ? (B extends unknown ? Omit
 /** A layout as a form holds it, before it is text. */
 export interface LayoutDraft {
   writer?: string
-  covers?: number
+  covers?: number | PeriodKind
   data: Record<string, DataSetDef>
   blocks: DraftBlock[]
 }
@@ -325,7 +330,8 @@ function readFront(body: string[], first: number, layout: ReportLayout, say: Say
   const { map, lineOf, named } = read
   onlyKeys(map, ['writer', 'covers', 'data'], 'front matter', lineOf, say)
   if (map.covers !== undefined) {
-    if (typeof map.covers !== 'number' || !Number.isInteger(map.covers) || map.covers < 1 || map.covers > COVERS_MAX) say(lineOf('covers'), `covers is how many days each edition covers, a whole number from 1 to ${COVERS_MAX.toLocaleString('en-US')}`)
+    if (typeof map.covers === 'string' && (PERIOD_KINDS as readonly string[]).includes(map.covers)) layout.covers = map.covers as PeriodKind
+    else if (typeof map.covers !== 'number' || !Number.isInteger(map.covers) || map.covers < 1 || map.covers > COVERS_MAX) say(lineOf('covers'), `covers is what each edition covers: ${PERIOD_KINDS.join(', ')}, or a whole number of days from 1 to ${COVERS_MAX.toLocaleString('en-US')}`)
     else layout.covers = map.covers
   }
   if (map.writer !== undefined) {
@@ -671,6 +677,8 @@ export interface DataSet {
   error?: string
   /** What its source already worked out of it: a saved query's totals and chart. */
   shape?: DataShape
+  /** Read from the past where the history was not whole (ORY-3004): the columns it could not fill, the rows (by index) with a value it could not tell, and why. */
+  estimated?: { columns: string[]; rows: number[]; why: string }
 }
 
 /** What a data set's source says of it beyond its rows, so a block that says nothing of its own shows it as its source does. */
@@ -902,14 +910,14 @@ export interface ChartPoint {
 export type EditionBlock =
   | { kind: 'heading'; level: 1 | 2 | 3; text: string }
   | { kind: 'text'; text: string }
-  | { kind: 'stats'; title?: string; items: EditionStat[]; gap?: string }
+  | { kind: 'stats'; title?: string; items: EditionStat[]; gap?: string; estimated?: string }
   /** `format` is how every amount is said, where every `y` column shares one, such as money. */
-  | { kind: 'chart'; type: ChartType; title?: string; x: string; series: { name: string; points: ChartPoint[] }[]; format?: FieldFormat; gap?: string }
+  | { kind: 'chart'; type: ChartType; title?: string; x: string; series: { name: string; points: ChartPoint[] }[]; format?: FieldFormat; gap?: string; estimated?: string }
   /** `format` is how every amount is said, where every list of links reads a column of one format; `below` counts the rows left out for flowing less than nothing. */
-  | { kind: 'flow'; title?: string; nodes: FlowNode[]; links: FlowEdge[]; format?: FieldFormat; below?: number; gap?: string }
-  /** `tones` lies over `rows`, cell for cell, when the layout judged a column; `links` does, where a column's cells are links. */
-  | { kind: 'table'; title?: string; columns: string[]; rows: string[][]; tones?: (Tone | null)[][]; links?: (EditionLink[] | null)[][]; total: number; gap?: string }
-  | { kind: 'scorecard'; title?: string; label: string; columns: string[]; trend?: string; rows: ScoreRow[]; total: number; gap?: string }
+  | { kind: 'flow'; title?: string; nodes: FlowNode[]; links: FlowEdge[]; format?: FieldFormat; below?: number; gap?: string; estimated?: string }
+  /** `tones` lies over `rows`, cell for cell, when the layout judged a column; `links` does, where a column's cells are links. `marked` names the rows, by index, that hold an estimate. */
+  | { kind: 'table'; title?: string; columns: string[]; rows: string[][]; tones?: (Tone | null)[][]; links?: (EditionLink[] | null)[][]; total: number; gap?: string; estimated?: string; marked?: number[] }
+  | { kind: 'scorecard'; title?: string; label: string; columns: string[]; trend?: string; rows: ScoreRow[]; total: number; gap?: string; estimated?: string }
   /** `lead` marks the one paragraph that stands before the rest of its prose, which a later block draws. */
   | { kind: 'narrative'; title?: string; text: string | null; gap?: string; lead?: boolean }
 
@@ -934,8 +942,12 @@ export interface EditionContent {
   home?: string
   /** The time zone its date is said in: the schedule's that fired it, else its owner's. */
   zone?: string
-  /** How many days it covers, its publish day the last. */
-  covers?: number
+  /** What it covers: a number of days, its publish day the last, or the kind of period it is published for. */
+  covers?: number | PeriodKind
+  /** The period it covers, by key, such as `2026-03` (ORY-5012). */
+  period?: string
+  /** Which publish of its period it is: the first is 1, and publishing the period again makes the next. */
+  revision?: number
   blocks: EditionBlock[]
   /** The pictures its links wear, by icon name, so drawing reads nothing again. */
   icons?: Record<string, EditionIcon>
@@ -959,7 +971,7 @@ export type Prose = Map<number, { text: string } | { gap: string }>
  * The blocks an edition keeps, from a layout, the data sets one run read,
  * the prose written for its narrative blocks, and the edition before it.
  */
-export function buildContent(layout: ReportLayout, data: Record<string, DataSet>, prose: Prose, before: Before | null, head: Pick<EditionContent, 'title' | 'number' | 'publishedAt' | 'home' | 'zone'>): EditionContent {
+export function buildContent(layout: ReportLayout, data: Record<string, DataSet>, prose: Prose, before: Before | null, head: Pick<EditionContent, 'title' | 'number' | 'publishedAt' | 'home' | 'zone' | 'period' | 'revision'>): EditionContent {
   const blocks = layout.blocks.map((b, index): EditionBlock => {
     switch (b.kind) {
       case 'heading':
@@ -1056,7 +1068,27 @@ export function buildContent(layout: ReportLayout, data: Record<string, DataSet>
       }
     }
   })
-  return { ...head, ...(layout.covers ? { covers: layout.covers } : {}), blocks }
+  return { ...head, ...(layout.covers ? { covers: layout.covers } : {}), blocks: blocks.map((b, i) => estimatedIn(b, layout.blocks[i]!, data)) }
+}
+
+/** What an estimate in a data set says on the block that shows it: a block never passes off an estimate as a measure. */
+export function estimateNote(set: DataSet): string | null {
+  return set.estimated ? `Estimated: ${set.estimated.why}` : null
+}
+
+/** A block with the estimate its data set holds said on it, and, for a table, the rows it shows that hold one. */
+function estimatedIn(b: EditionBlock, def: LayoutBlock, data: Record<string, DataSet>): EditionBlock {
+  if (b.kind === 'heading' || b.kind === 'text' || b.kind === 'narrative') return b
+  const names = def.kind === 'flow' ? def.links.map((l) => l.data) : 'data' in def && typeof def.data === 'string' ? [def.data] : []
+  const sets = names.map((n) => data[n]).filter((s): s is DataSet => !!s?.estimated)
+  if (!sets.length) return b
+  const note = sets.map((s) => estimateNote(s)!).join(' ')
+  if (b.kind === 'table') {
+    const rows = new Set(sets[0]!.estimated!.rows)
+    const marked = b.rows.map((_r, i) => i).filter((i) => rows.has(i))
+    return { ...b, estimated: note, ...(marked.length ? { marked } : {}) }
+  }
+  return { ...b, estimated: note }
 }
 
 /**

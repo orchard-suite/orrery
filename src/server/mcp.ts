@@ -41,6 +41,7 @@ import { dayOf } from '../shared/day.ts'
 import type { Preferences } from './preferences.ts'
 import { ReportError, type Reports } from './reports.ts'
 import { headlineOf } from '../shared/report.ts'
+import { PERIOD_KEY } from '../shared/period.ts'
 import { href, parseRoute, type Route } from '../shared/routes.ts'
 import { recordAgentAnswer, recordAgentCall, recordRefusal } from './metrics.ts'
 import { CARD_VALUE_CHARS, PAGE, PAGE_MAX, SHOWN_LINKS, WALK_NODES, SHOWN_VALUE_CHARS, bounded, card, firstSentence, incomingGroups, outgoingGroups, wordsFilter } from './cards.ts'
@@ -108,7 +109,7 @@ A person names things in their own words, never a blueprint, a field, or a filte
 An answer of none is not yet an answer: when a search or a query matches nothing, it says which condition matched nothing alone and what that field holds. Mend the question and ask again before you tell the person there is none. Words a person uses for a thing, such as infrastructure, are usually in its title: search them with q or a search condition, not as a guessed field value.
 5. Count, find the newest, the oldest, or the most, and group with run_query: it answers in one small table. Never page through everything to work an answer out yourself.
 Health: get_status and list_findings count first; name a blueprint or a kind to list them.
-Reports: a report is a kind of thing like any other (Report, with its editions as Report edition). get_report reads one: its newest edition, one by number, or two side by side. A report is made, changed, previewed, and published by running its actions (list_actions on the report); check_report_layout reads a layout and names every problem before you run an edit. A block shows a saved query as the query shapes it, so change a number or a chart by changing its query.
+Reports: a report is a kind of thing like any other (Report, with its editions as Report edition). get_report reads one: its newest edition, one by number or by the period it covers (2026-03), or two side by side. A report is made, changed, previewed, and published by running its actions (list_actions on the report); check_report_layout reads a layout and names every problem before you run an edit. A block shows a saved query as the query shapes it, so change a number or a chart by changing its query.
 Links: a person may give you a link to a page of this hub, such as a saved query, a thing, a run, or a report. Read it with open_link, which answers what that page shows them. Never fetch the link: the page needs a browser's sign-in, and open_link reads it as the person you answer for.
 Datasets: list_datasets names the tables published from outside the catalog. Read one with run_query, as the source "$data:<id>", like a blueprint: its columns are its fields.
 Change the model only when the person asks: read the part with get_model_definition, then change it on the hub with edit_model, delete_from_model, or rename_blueprint. A model change goes to the hub, never into a file.`
@@ -381,7 +382,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
   server.registerTool(
     'run_query',
     {
-      description: `Not a first call: it needs blueprint ids, which search_entities with q gives as kinds. Reads every entity one or more blueprints match, as one table with the columns asked for: what search_entities pages through, at once, across blueprints. Each source is {blueprint, filter?, states?}; filter is a ${FILTER_DOC} A column is a field, a relation as r:<name>, or one every entity has: $type, title, $key, $status, $state, $owner, $lastSeenAt, $updatedAt (always the entity itself, never a field of the same name); one id across blueprints is one column. A column may read through relations: r:<path> is the titles at the end of a relation path (one hop per dot, <-relation or <-blueprint:relation for a hop in, as in r:team.department), and r:<path>@<field> a field or one of the columns above of the entities there (r:team.department@cost_center); each such cell is a list. A column may instead be {id, title, from}, where from names, by blueprint, the field or column that fills it there, so one column can read different fields of different blueprints; a blueprint it does not name leaves it empty. Each column in the answer says what fills it in each blueprint (from). view shapes the answer once read, over its columns across every source: where is conditions {field: <column id>, op, value: <text>, not?} a row must all meet (a list cell meets a test when one of its values does; "@me", "@today", and the other day names fill in as in a filter; a condition on a column must name one of columns), sort is [{column, desc?}], group is up to ${QUERY_GROUPS_MAX} column ids, totals is {<column id>: ${QUERY_TOTALS.join('|')}}. Answers counts per blueprint (as read, before the view), the columns, kept (the rows the view keeps), the first kept rows up to limit, and, when grouped, the groups with their value, count, totals, and the groups inside them.`,
+      description: `Not a first call: it needs blueprint ids, which search_entities with q gives as kinds. Reads every entity one or more blueprints match, as one table with the columns asked for: what search_entities pages through, at once, across blueprints. Each source is {blueprint, filter?, states?}; filter is a ${FILTER_DOC} A column is a field, a relation as r:<name>, or one every entity has: $type, title, $key, $status, $state, $owner, $lastSeenAt, $updatedAt (always the entity itself, never a field of the same name); one id across blueprints is one column. A column may read through relations: r:<path> is the titles at the end of a relation path (one hop per dot, <-relation or <-blueprint:relation for a hop in, as in r:team.department), and r:<path>@<field> a field or one of the columns above of the entities there (r:team.department@cost_center); each such cell is a list. A column may instead be {id, title, from}, where from names, by blueprint, the field or column that fills it there, so one column can read different fields of different blueprints; a blueprint it does not name leaves it empty. Each column in the answer says what fills it in each blueprint (from). view shapes the answer once read, over its columns across every source: where is conditions {field: <column id>, op, value: <text>, not?} a row must all meet (a list cell meets a test when one of its values does; "@me", "@today", and the other day names fill in as in a filter; a condition on a column must name one of columns), sort is [{column, desc?}], group is up to ${QUERY_GROUPS_MAX} column ids, totals is {<column id>: ${QUERY_TOTALS.join('|')}}. Answers counts per blueprint (as read, before the view), the columns, kept (the rows the view keeps), the first kept rows up to limit, and, when grouped, the groups with their value, count, totals, and the groups inside them. asOf reads the catalog as it stood at a past moment: every value, link, and worked-out value as it was then; the answer says asOf, and where the hub kept no history then, a row names its unknown columns in noHistory and such a column is estimated.`,
       inputSchema: {
         sources: z
           .array(z.object({ blueprint: z.string(), filter: z.record(z.string(), z.unknown()).optional(), states: z.array(z.enum(ENTITY_STATES)).optional() }))
@@ -390,6 +391,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
           .describe('The blueprints to read, each with its filter. Work them out yourself: find the thing with search_entities, read its links with get_entity, and take blueprint ids and field names from describe_model. Never ask the person for them'),
         columns: z.array(z.union([z.string(), z.object({ id: z.string().min(1), title: z.string().min(1), from: z.record(z.string(), z.string()) })])).default(['$type', 'title', '$status']),
         limit: z.number().int().min(1).max(2000).default(200),
+        asOf: z.string().optional().describe('An ISO time in the past to read the catalog as it stood then, such as 2026-03-31T23:59:59Z. Leave it out to read it as it is now'),
         view: z
           .object({
             where: z.array(z.object({ field: z.string().min(1), op: z.enum(FILTER_OPS), value: z.string().default(''), not: z.boolean().optional() })).max(50).optional(),
@@ -400,7 +402,9 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
           .optional(),
       },
     },
-    async ({ sources: given, columns, limit, view: shown }) => {
+    async ({ sources: given, columns, limit, view: shown, asOf: asked }) => {
+      const asOf = asked ? new Date(asked) : undefined
+      if (asOf && (Number.isNaN(asOf.getTime()) || asOf.getTime() > Date.now())) return text({ error: 'asOf is an ISO time in the past, such as 2026-03-31T23:59:59Z; leave it out to read the catalog as it is' })
       if (!given.length) return text({ error: `sources is empty: give at least one {blueprint, filter?}. ${FIND_FIRST}` })
       let sources: { blueprint: string; filter?: Filter; states?: (typeof given)[number]['states'] }[]
       try {
@@ -433,7 +437,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
       const shaped = who && shown ? { ...shown, where: shown.where!.map((c) => ({ ...c, value: String(askerValue(c.value, who)) })) } : shown
       let result
       try {
-        result = await deps.queries.run(sources, columns, view, identity)
+        result = await deps.queries.run(sources, columns, view, identity, asOf ? { asOf } : {})
       } catch (error) {
         if (error instanceof QueryError) return text({ error: error.message })
         throw error
@@ -701,15 +705,16 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
 
   server.registerTool('get_action_run', { description: 'One action run: its state, what the backend reported, the steps it named, the outputs it ended with, its link, and the log, each line under its step. Read it at any time, however long after it was asked for: a run needs nobody connected to go on, and heardAt says when the hub last heard from one under way. Omit id to list the latest runs.', inputSchema: { id: z.string().optional(), action: z.string().optional(), limit: z.number().int().min(1).max(100).default(20) } }, (args) => getActionRun(args))
 
-  const getReport = async ({ report, edition, compare, layout }: { report?: string; edition?: number; compare?: number; layout?: boolean }) => {
+  const getReport = async ({ report, edition, compare, period, comparePeriod, layout }: { report?: string; edition?: number; compare?: number; period?: string; comparePeriod?: string; layout?: boolean }) => {
     if (!report) return text({ error: `report is the key of a report. ${FIND_FIRST}` })
     const key = report.startsWith(`${REPORT_BLUEPRINT}:`) ? report.slice(REPORT_BLUEPRINT.length + 1) : report
     try {
       const page = await deps.reports.page(key, identity)
       const lines = page.editions.slice(0, REPORT_EDITIONS_SHOWN)
+      // A period stands for its newest revision; a number reads any edition, a replaced revision too.
       const wanted = edition ?? page.editions[0]?.number
-      const read = wanted ? await deps.reports.edition(key, wanted, identity) : null
-      const other = compare ? await deps.reports.edition(key, compare, identity) : null
+      const read = period ? await deps.reports.periodEdition(key, period, identity) : wanted ? await deps.reports.edition(key, wanted, identity) : null
+      const other = comparePeriod ? await deps.reports.periodEdition(key, comparePeriod, identity) : compare ? await deps.reports.edition(key, compare, identity) : null
       const r = page.report
       const homes = Object.entries(r.relations).flatMap(([name, refs]) => (name.startsWith('home_') ? refs.map((ref) => `${ref.blueprint}:${ref.key}`) : []))
       return text({
@@ -718,8 +723,8 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
           ? { id: r.id, title: r.title, owner: r.fields.owner ?? null, status: r.status, url: r.fields.url ?? null, canChange: false, reader: 'you are one of its named readers: you read its published editions, and nothing live behind them' }
           : { id: r.id, title: r.title, owner: r.fields.owner ?? null, home: homes[0] ?? null, version: r.fields.version ?? null, dataSets: r.fields.data_sets ?? [], writer: r.fields.writer ?? null, recipients: r.fields.recipients ?? [], readers: r.fields.readers ?? [], status: r.status, url: r.fields.url ?? null, canChange: page.canChange },
         editions: lines,
-        ...(page.editions.length > lines.length ? { more: { editions: page.editions.length, how: 'get_report with edition: <number> reads any of them' } } : {}),
-        ...(read ? { edition: { number: read.content.number, publishedAt: read.content.publishedAt, blocks: read.content.blocks.map((b) => (b.kind === 'table' || b.kind === 'scorecard' ? { ...b, rows: b.rows.slice(0, REPORT_TABLE_ROWS), ...('tones' in b && b.tones ? { tones: b.tones.slice(0, REPORT_TABLE_ROWS) } : {}), ...(b.rows.length > REPORT_TABLE_ROWS ? { cut: `${REPORT_TABLE_ROWS} of ${b.rows.length} rows shown; the data link has every row kept` } : {}) } : b)), data: `/v1/reports/${encodeURIComponent(key)}/editions/${read.content.number}/data` } } : { edition: null }),
+        ...(page.editions.length > lines.length ? { more: { editions: page.editions.length, how: 'get_report with edition: <number>, or period: <key>, reads any of them' } } : {}),
+        ...(read ? { edition: { number: read.content.number, publishedAt: read.content.publishedAt, ...(read.content.period ? { period: read.content.period, revision: read.content.revision ?? 1 } : {}), blocks: read.content.blocks.map((b) => (b.kind === 'table' || b.kind === 'scorecard' ? { ...b, rows: b.rows.slice(0, REPORT_TABLE_ROWS), ...('tones' in b && b.tones ? { tones: b.tones.slice(0, REPORT_TABLE_ROWS) } : {}), ...(b.rows.length > REPORT_TABLE_ROWS ? { cut: `${REPORT_TABLE_ROWS} of ${b.rows.length} rows shown; the data link has every row kept` } : {}) } : b)), data: `/v1/reports/${encodeURIComponent(key)}/editions/${read.content.number}/data` } } : { edition: null }),
         ...(read && other ? { compare: compared(read, other) } : {}),
         ...(layout && !page.reader ? { layout: r.fields.layout ?? null, versions: page.versions } : {}),
       })
@@ -732,8 +737,8 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
   server.registerTool(
     'get_report',
     {
-      description: 'One report: what it is (owner, home, layout version, data sets, recipients, readers), its editions newest first with what each said in a line and its headline numbers, and one edition read whole: its blocks, with each table cut to its first rows and a link to its data. Give edition for an older one, and compare for a second edition to read beside it: their headline numbers side by side, and how many rows each data set held. Give layout: true for the current layout and its versions. A person the report names as a reader is answered its editions alone: no home, layout, data sets, or versions.',
-      inputSchema: { report: z.string().optional().describe('The report key, or orrery_report:key'), edition: z.number().int().min(1).optional(), compare: z.number().int().min(1).optional(), layout: z.boolean().optional() },
+      description: 'One report: what it is (owner, home, layout version, data sets, recipients, readers), its editions newest first with what each said in a line and its headline numbers, and one edition read whole: its blocks, with each table cut to its first rows and a link to its data. Give edition for an older one, or period (such as 2026-03, 2026-Q1, or 2026-W10) for the newest revision of the edition that covers it; an edition list line names its period and revision, and says replaced where a newer revision of its period stands. Give compare (a number) or comparePeriod (a period) for a second edition to read beside it: their headline numbers side by side, and how many rows each data set held. Give layout: true for the current layout and its versions. A person the report names as a reader is answered its editions alone: no home, layout, data sets, or versions.',
+      inputSchema: { report: z.string().optional().describe('The report key, or orrery_report:key'), edition: z.number().int().min(1).optional(), compare: z.number().int().min(1).optional(), period: z.string().regex(PERIOD_KEY).optional().describe('A period an edition covers: 2026-03, 2026-Q1, or 2026-W10'), comparePeriod: z.string().regex(PERIOD_KEY).optional().describe('A second period to read beside the first'), layout: z.boolean().optional() },
     },
     (args) => getReport(args),
   )
@@ -811,7 +816,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
         case 'action-run':
           return getActionRun({ id: route.id, limit: 20 })
         case 'report':
-          return getReport({ report: route.key, ...(route.edition ? { edition: route.edition } : {}), ...(route.compare ? { compare: route.compare } : {}) })
+          return getReport({ report: route.key, ...(route.edition ? { edition: route.edition } : {}), ...(route.compare ? { compare: route.compare } : {}), ...(route.period ? { period: route.period } : {}), ...(route.comparePeriod ? { comparePeriod: route.comparePeriod } : {}) })
         case 'scorecards':
           return getScorecard({ ...(route.id ? { id: route.id } : {}), failingOnly: false, limit: PAGE, offset: 0 })
       }

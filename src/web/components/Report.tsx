@@ -1,8 +1,9 @@
-// One report: the edition picked (the newest unless the address names one, or
-// the preview a run drew), drawn by the hub's one drawer; beside it the
-// editions, each headline number's trend across them, and the versions of the
-// layout. Picking a second edition lays the two side by side: their headline
-// numbers, and each data set's rows as each kept them. Every change to a
+// One report: the edition picked (the newest unless the address names one by
+// number or by the period it covers, or the preview a run drew), drawn by the
+// hub's one drawer; beside it the editions, each named by its period where it
+// covers one, each headline number's trend across them, and the versions of
+// the layout. Picking a second edition lays the two side by side: their
+// headline numbers, and each data set's rows as each kept them. Every change to a
 // report is one of its actions, run from here as from its entity page.
 
 import { useMemo } from 'react'
@@ -12,7 +13,7 @@ import { amountOf } from '../../shared/report.ts'
 import { drawEdition } from '../../shared/report-draw.ts'
 import { useEntity, useReport, useReportEdition, useReportPreview, useReportVersion, useRunAction } from '../api.ts'
 import { ago } from '../format.ts'
-import { compareEditions, nextOf, trendsOf, type ComparedData } from '../report.ts'
+import { compareEditions, editionName, editionOfPeriod, nextOf, trendsOf, type ComparedData } from '../report.ts'
 import { navigate } from '../router.ts'
 import { useHere } from '../trail.ts'
 import { EntityActions } from './ActionForm.tsx'
@@ -23,12 +24,14 @@ import { useState } from 'react'
 
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
 
-export function ReportPage({ reportKey, edition, compare, preview }: { reportKey: string; edition: number | null; compare: number | null; preview: string | null }) {
+export function ReportPage({ reportKey, edition, compare: compareNumber, period, comparePeriod, preview }: { reportKey: string; edition: number | null; compare: number | null; period: string | null; comparePeriod: string | null; preview: string | null }) {
   const page = useReport(reportKey)
   // A named reader may not see the report's record, so it is asked for only once the page says they see it whole.
   const dressed = useEntity({ blueprint: REPORT_BLUEPRINT, key: reportKey }, !!page.data && !page.data.reader)
   const newest = page.data?.editions[0]?.number ?? null
-  const shown = preview ? null : (edition ?? newest)
+  // A period in the address stands for its newest revision.
+  const shown = preview ? null : (edition ?? editionOfPeriod(page.data?.editions ?? [], period) ?? newest)
+  const compare = compareNumber ?? editionOfPeriod(page.data?.editions ?? [], comparePeriod)
   const one = useReportEdition(reportKey, shown)
   const two = useReportEdition(reportKey, compare)
   const drawn = useReportPreview(reportKey, preview)
@@ -36,7 +39,14 @@ export function ReportPage({ reportKey, edition, compare, preview }: { reportKey
   if (page.error) return <div className="py-6"><ErrorNote error={page.error} /></div>
   if (!page.data) return <p className="py-6 text-sm text-ink-400">Loading…</p>
   const { report, editions, versions, stats, canChange, schedules, reader } = page.data
-  const go = (to: { edition?: number | null; compare?: number | null }) => navigate({ page: 'report', key: reportKey, ...(to.edition ? { edition: to.edition } : {}), ...(to.compare ? { compare: to.compare } : {}) }, { replace: true })
+  // An edition that covers a period is named by it, so the address reads the same once the period is published again.
+  const named = (number: number | null | undefined, as: 'edition' | 'compare') => {
+    const line = editions.find((e) => e.number === number)
+    if (!line) return {}
+    if (line.period && !line.replaced) return as === 'edition' ? { period: line.period } : { comparePeriod: line.period }
+    return { [as]: line.number }
+  }
+  const go = (to: { edition?: number | null; compare?: number | null }) => navigate({ page: 'report', key: reportKey, ...named(to.edition, 'edition'), ...named(to.compare, 'compare') }, { replace: true })
   const reading = preview ? drawn.data : one.data
   return (
     <div className="grid gap-6 py-6 lg:grid-cols-[minmax(0,1fr)_320px]">
@@ -66,8 +76,8 @@ export function ReportPage({ reportKey, edition, compare, preview }: { reportKey
                 return (
                   <li key={e.number} className={`rounded-md px-2 py-1.5 ${open ? 'bg-ink-800' : against ? 'bg-orbit/10' : ''}`}>
                     <div className="flex items-baseline justify-between gap-2">
-                      <button type="button" className="text-left text-[13px] font-medium text-ink-100 hover:underline" aria-current={open ? 'page' : undefined} onClick={() => go({ edition: e.number })}>
-                        Edition {e.number}
+                      <button type="button" className={`text-left text-[13px] font-medium hover:underline ${e.replaced ? 'text-ink-300' : 'text-ink-100'}`} aria-current={open ? 'page' : undefined} onClick={() => go({ edition: e.number })}>
+                        {editionName(e)}
                       </button>
                       {!preview && !open && (
                         <button type="button" className="text-[12px] text-ink-300 hover:text-ink-100" aria-pressed={against} onClick={() => go({ edition: shown, compare: against ? null : e.number })}>
@@ -75,7 +85,10 @@ export function ReportPage({ reportKey, edition, compare, preview }: { reportKey
                         </button>
                       )}
                     </div>
-                    <p className="text-[12px] text-ink-400" title={when(e.publishedAt)}>{ago(e.publishedAt)}</p>
+                    <p className="text-[12px] text-ink-400" title={when(e.publishedAt)}>
+                      {e.period ? `Edition ${e.number}, published ${ago(e.publishedAt)}` : ago(e.publishedAt)}
+                      {e.replaced ? ' · replaced by a later revision' : ''}
+                    </p>
                     <p className="line-clamp-2 text-[12px] text-ink-300">{e.summary}</p>
                   </li>
                 )
@@ -202,7 +215,7 @@ function Compared({ a, b, onClose }: { a: ReportEditionRead; b: ReportEditionRea
     <div className="space-y-4">
       <Panel className="p-4">
         <div className="mb-3 flex items-baseline justify-between gap-2">
-          <h2 className="text-[15px] font-semibold text-ink-100">Edition {c.older} beside edition {c.newer}</h2>
+          <h2 className="text-[15px] font-semibold text-ink-100">{c.older} beside {c.newer}</h2>
           <button type="button" className="text-[13px] text-orbit hover:underline" onClick={onClose}>Stop comparing</button>
         </div>
         {c.stats.length ? (
@@ -210,8 +223,8 @@ function Compared({ a, b, onClose }: { a: ReportEditionRead; b: ReportEditionRea
             <thead>
               <tr className="text-left text-ink-300">
                 <th className="py-1 font-medium">Number</th>
-                <th className="py-1 text-right font-medium">Edition {c.older}</th>
-                <th className="py-1 text-right font-medium">Edition {c.newer}</th>
+                <th className="py-1 text-right font-medium">{c.older}</th>
+                <th className="py-1 text-right font-medium">{c.newer}</th>
                 <th className="py-1 text-right font-medium">Change</th>
               </tr>
             </thead>
@@ -233,8 +246,8 @@ function Compared({ a, b, onClose }: { a: ReportEditionRead; b: ReportEditionRea
       {c.data.map((d) => (
         <Fold key={d.name} title={d.name} summary={<span className="text-ink-300">{d.older?.total ?? 0} rows, then {d.newer?.total ?? 0}</span>}>
           <div className="grid gap-3 md:grid-cols-2">
-            <DataSide label={`Edition ${c.older}`} d={d} side={d.older} />
-            <DataSide label={`Edition ${c.newer}`} d={d} side={d.newer} />
+            <DataSide label={c.older} d={d} side={d.older} />
+            <DataSide label={c.newer} d={d} side={d.newer} />
           </div>
         </Fold>
       ))}

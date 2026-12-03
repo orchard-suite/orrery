@@ -8,6 +8,7 @@
 import { ArrowDown, ArrowUp, Pencil, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { REPORT_BLUEPRINT } from '../../shared/model.ts'
+import { PERIOD_KINDS, type PeriodKind } from '../../shared/period.ts'
 import { CHART_TYPES, draftOf, parseLayout, printLayout, TABLE_ROWS_DEFAULT, TABLE_ROWS_MAX, type ChartType, type DraftBlock, type LayoutDraft, type LayoutIssue } from '../../shared/report.ts'
 import { CallError, checkLayout, useActions, useBlueprints, useRunAction, useSavedQueries } from '../api.ts'
 import { freeName, withoutData } from '../report.ts'
@@ -191,6 +192,22 @@ export function ReportCompose({ report, query, onClose }: { report?: Composed; q
                   </select>
                 </label>
               )}
+              <label className="mt-3 block text-[13px] text-ink-200">
+                Each edition covers
+                <select
+                  className={`${input} mt-1 block w-full`}
+                  value={String(draft.covers ?? '')}
+                  onChange={(e) => {
+                    const { covers: _was, ...rest } = draft
+                    const v = e.target.value
+                    set(v === '' ? rest : { ...rest, covers: (PERIOD_KINDS as readonly string[]).includes(v) ? (v as PeriodKind) : Number(v) })
+                  }}
+                >
+                  <option value="">The day it is published</option>
+                  {typeof draft.covers === 'number' && <option value={draft.covers}>The {draft.covers} days up to the day it is published</option>}
+                  {PERIOD_KINDS.map((k) => <option key={k} value={k}>A {k}: the one that last closed, or one picked as it is published</option>)}
+                </select>
+              </label>
             </section>
           </>
         )}

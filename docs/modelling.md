@@ -496,7 +496,7 @@ in one style, for its page and for mail.
 ````markdown
 ---
 writer: write_prose            # a runner tool on orrery_report; needed only for narrative blocks
-covers: 7                      # the days each edition covers, its publish day the last; left out, none is said
+covers: 7                      # the days each edition covers, its publish day the last; or week, month, or quarter (Periods, below)
 data:
   suites: { query: q_8f2c }    # a saved query, read as the report's owner
   flaky: { tool: flaky_tests, entity: repo:api, inputs: { days: 7 } }   # a runner tool, called as the owner
@@ -678,6 +678,48 @@ publishes it. Its data is read as them from then on, so the hub refuses the
 move unless they sign in, may see the report, and can read every saved query
 and call every tool its layout names.
 
+### Periods
+
+A layout whose `covers` is `week`, `month`, or `quarter` publishes one
+edition a period (ORY-5012). A period is named by its key: `2026-03` for a
+month, `2026-Q1` for a quarter, `2026-W10` for an ISO week, Monday first. It
+runs from midnight on its first day to midnight on the next period's, on
+the clock of the schedule that fired the publish, else of its owner.
+
+- **Which period.** The publish and preview actions take `period`. Left
+  empty, they cover the period that last closed: a monthly report published
+  on April 3rd covers March.
+- **What it reads.** Every saved query is read as the catalog stood at the
+  period's end, from the history the hub keeps (History, below): values,
+  links, what existed, and every mirror, aggregation, and calculation worked
+  out from them. A period not yet over reads the catalog as it is.
+- **Naming the period.** A query whose conditions say `@period`,
+  `@periodStart`, or `@periodEnd`, or whose columns show `$period`,
+  `$period_start`, or `$period_end`, reads the catalog as it is, with the
+  period filled in, the way `@today` is. Use it for something that keeps its
+  own dates, such as runs that happened inside the period:
+  `{field: finished_at, op: gte, value: "@periodStart"}` and
+  `{field: finished_at, op: lt, value: "@periodEnd"}`. A runner tool that
+  declares an input named `period`, `period_start`, or `period_end` is given
+  it.
+- **Again.** Publishing a period again keeps the edition before as an older
+  revision and shows the newest. A backfill reruns cleanly this way.
+- **Before.** An edition's change since the one before reads the newest
+  revision of the previous period.
+- **Estimates.** Where a period is older than the history the hub keeps, a
+  value it never kept is unknown, not empty. The block says it is an
+  estimate, and a table marks each such row with ≈.
+- **Schedules.** A monthly report is scheduled on a fixed day after its
+  sources settle: the publish action with a cadence of
+  `{ every: month, day: 3, at: "07:00", tz: <zone> }`, its period left
+  empty. The day is 1 to 28, so every month has it.
+
+The report's page names each edition by its period, marks one a later
+revision replaced, and lays two periods side by side. Its address takes
+`?period=2026-03`, and `&against=2026-02` for the second.
+`get_report` takes `period` and `comparePeriod`, and
+`GET /v1/reports/<key>/periods/<period>` answers the newest revision.
+
 ### What a report is not
 
 Reports are catalog data and frozen snapshots for people. A live series from
@@ -685,6 +727,43 @@ a metric or log store stays in the observability tool, where it is kept and
 queried; a report is never a metric explorer. A number worth watching over
 time in the catalog is a `history` field and a `trend`, as above; a report
 draws its own numbers across its editions.
+
+## History
+
+The hub keeps every value a layer stored, every link, and whether each
+entity was there, with the moment it changed (ORY-3004). Nothing is written
+by hand for it: the database writes a point wherever a value moves. It keeps
+the last 25 months (`HISTORY_MONTHS`) at every change for the newest 35 days
+(`HISTORY_FINE_DAYS`) and the last value of each day before that.
+
+**Reading as of a moment.** A query reads the catalog as it stood at any
+moment inside that: `asOf` on `POST /v1/query`, on a saved query's run and
+export, `asOf` on `run_query`, `--as-of` on `orrery query`, and the **As of**
+box on the Query page. What is worked out from stored values (a mirror, an
+aggregation, a calculation, a rollup) is worked out again as of the moment;
+a check's result and a scorecard level are not kept, so they read as no
+signal. Who may see what is judged by the rules as they stand now. The
+answer says `asOf: {at, wholeFrom, partial}`. Before `wholeFrom`, an empty
+value may be one the hub never kept: its row lists it in `noHistory`, and
+its column is marked `estimated`.
+
+**Backfill.** A source that knows what an entity held before the hub kept
+it posts dated observations to `POST /v1/ingest/history`, with its own
+token, 5,000 at a time:
+
+```json
+{ "observations": [
+  { "blueprint": "service", "key": "billing", "at": "2026-01-31T23:59:00Z", "title": "Billing", "fields": { "monthly_cost": 4210 } },
+  { "blueprint": "service", "key": "legacy", "at": "2026-01-31T23:59:00Z", "state": "deleted" }
+] }
+```
+
+Each is held to what a write of the source would be (a blueprint it is
+registered for, no field access is decided from on what it does not own),
+kept as what the source said then and marked backfilled, and never changes
+the entity as it is now or a point the hub kept itself. Sending one again
+replaces it. The answer is `{kept, points, errors}`, 207 when some were
+refused, each error naming its index. The Go SDK's `Backfill` posts it.
 
 ## Datasets
 

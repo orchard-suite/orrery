@@ -1,5 +1,5 @@
 import type { LayoutColumn } from './columns.ts'
-import type { AccessGrant, DatasetColumn, FILTER_OPS, ScorecardOrigin, FieldFormat, FieldType, ActionInputDef, ActionRun, ActionRunState, ActionView, Blueprint, Change, Entity, EntityDetail, EntityRef, EntityState, Filter, Finding, Home, Identity, PersonSetting, PersonShown, Pin, RelationRule, RoleDef, Run, Source, StatusLevel, ToolTier, User } from './model.ts'
+import type { AccessGrant, DatasetColumn, FILTER_OPS, ScorecardOrigin, FieldFormat, FieldType, ActionInputDef, ActionRun, ActionRunState, ActionView, Blueprint, Change, Entity, EntityDetail, EntityRef, EntityState, Filter, Finding, Home, Identity, PersonSetting, PersonShown, Pin, RelationRule, RoleDef, Run, RunError, Source, StatusLevel, ToolTier, User } from './model.ts'
 import type { CustomIconType } from './icons.ts'
 import type { OutputValue } from './run-marks.ts'
 import type { BatchEstimate } from './estimate.ts'
@@ -1680,6 +1680,8 @@ export interface QueryColumn {
   title: string
   /** For each blueprint read, what fills the column there; a blueprint left out leaves it empty, or reads nothing the reader may see by that name. */
   from: Record<string, string>
+  /** Read from the past where the history could not fill some of its values: what it shows there may be missing, not empty (ORY-3004). */
+  estimated?: true
 }
 
 /** One row of a query's answer: what it is, and a value for each column, in the columns' order. */
@@ -1687,6 +1689,17 @@ export interface QueryRow {
   blueprint: string
   key: string
   values: unknown[]
+  /** Read from the past: the columns, by id, whose empty value here the history could not tell from an unknown one (ORY-3004). */
+  noHistory?: string[]
+}
+
+/** A query read as of a moment (ORY-3004): when, and from when its history is whole. */
+export interface QueryAsOf {
+  at: string
+  /** Before this moment, a value the past reads as empty may be one the hub never kept. */
+  wholeFrom: string
+  /** The moment read is before `wholeFrom`: some empty values are unknown, and their rows say which. */
+  partial: boolean
 }
 
 /** A query's answer: every row that matched, up to `QUERY_ROWS_MAX`, and how many each source matched. */
@@ -1699,6 +1712,8 @@ export interface QueryResult {
   truncated: boolean
   /** How long the hub took to read it, in milliseconds. */
   ms?: number
+  /** Read as of a moment, not as the catalog is now. */
+  asOf?: QueryAsOf
 }
 
 /** A group of a shown answer: what it holds and adds up to, and the groups inside it, without its rows. */
@@ -1728,6 +1743,8 @@ export interface QueryAnswer {
   truncated: boolean
   groups?: QueryAnswerGroup[]
   totals?: Record<string, number | string | null>
+  /** Read as of a moment, not as the catalog is now. */
+  asOf?: QueryAsOf
 }
 
 /**
@@ -1972,6 +1989,12 @@ export interface ReportEditionLine {
   publishedAt: string
   summary: string
   headline: Record<string, number | null>
+  /** The period it covers, by key, when it was published for one (ORY-5012). */
+  period?: string
+  /** Which publish of its period it is, from 1. */
+  revision?: number
+  /** A later revision of its period replaced it: the newest is the one shown for the period. */
+  replaced?: true
 }
 
 /** How a headline number reads: its title and how it is written. */
@@ -2011,7 +2034,7 @@ export interface ReportLine {
   statusReason: string | null
   editions: number
   /** Its newest edition: what it said, and its headline numbers with how each moved. */
-  latest: { number: number; publishedAt: string; summary: string; stats: EditionStat[] } | null
+  latest: { number: number; publishedAt: string; summary: string; stats: EditionStat[]; period?: string; revision?: number } | null
   schedules: ReportSchedule[]
 }
 
@@ -2040,7 +2063,35 @@ export interface ReportPage {
 export interface ReportEditionRead {
   content: EditionContent
   data: Record<string, DataSet>
+  /** Its number, when it was found by its period. */
+  number?: number
 }
 
 /** A preview a run drew: the same as an edition, kept with the run alone. */
 export type ReportPreviewRead = ReportEditionRead
+
+/** One dated observation of an entity a source gives for the past (`POST /v1/ingest/history`, ORY-3004). */
+export interface HistoryObservation {
+  blueprint: string
+  key: string
+  /** When it held, as an ISO time: in the past, and inside what the history keeps. */
+  at: string
+  title?: string
+  fields?: Record<string, unknown>
+  /** Whether it was there; active when left out. */
+  state?: EntityState
+}
+
+/** What a source sends to backfill the history: at most 5,000 observations a call. */
+export interface BackfillRequest {
+  observations: HistoryObservation[]
+}
+
+/** What the hub kept of a backfill, and why it refused the rest, each by its place in the request. */
+export interface BackfillResponse {
+  /** How many observations were kept. */
+  kept: number
+  /** How many values they gave, a field a value. */
+  points: number
+  errors: (RunError & { index: number })[]
+}

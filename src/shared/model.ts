@@ -723,6 +723,8 @@ export interface FieldProvenance {
   /** Git-set fields are locked in the UI and link to their file. */
   file?: string
   locked: boolean
+  /** Read from the past and given by its source after the fact, not seen as it happened (ORY-3004). */
+  backfilled?: true
 }
 
 export interface EntityStatus {

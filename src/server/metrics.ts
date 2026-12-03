@@ -62,6 +62,9 @@ export type Task =
   | 'ownership.look'
   | 'visibility.about'
   | 'stars.read'
+  | 'history.seed'
+  | 'history.compact'
+  | 'history.past'
 
 interface Instruments {
   request: Histogram

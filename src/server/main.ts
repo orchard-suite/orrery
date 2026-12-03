@@ -56,6 +56,11 @@ jobs.add('action retention', 60 * 60_000, () => hub.actions.prune(config.RUN_KEE
 // The journal of moved links lets go of what every hub has read.
 const journal = new JournalPruner(hub.db, createLogger('ownership'))
 jobs.add('link journal', 5 * 60_000, () => journal.pass())
+// What stood before the value history began is seeded once; after that the pass lets go of what retention keeps no longer (ORY-3004).
+jobs.add('value history', 6 * 60 * 60_000, async () => {
+  await hub.values.seed()
+  await hub.values.compact()
+})
 const annals = config.ANNALS_URL && config.ANNALS_TOKEN ? new AnnalsForwarder(hub.db, { url: config.ANNALS_URL, token: config.ANNALS_TOKEN }, createLogger('annals')) : null
 if (annals) jobs.add('annals', config.ANNALS_EVERY_SECONDS * 1000, () => timed('annals.forward', () => annals.pass()).catch((error) => log.warn('annals forward failed', { error })))
 else log.info('annals forwarding off', { reason: 'ANNALS_URL or ANNALS_TOKEN unset' })

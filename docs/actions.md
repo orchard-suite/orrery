@@ -1259,8 +1259,8 @@ when it lacks one or names it with another kind:
 | `recipients` | `orrery_report` | `recipients` (email, many) |
 | `readers` | `orrery_report` | `readers` (email, many): the whole list of named readers; empty names none |
 | `hand` | `orrery_report` | `owner` (email): the new owner's sign-in address |
-| `preview` | `orrery_report` | `fresh` (boolean; optional): read every tool again |
-| `publish` | `orrery_report` | none |
+| `preview` | `orrery_report` | `fresh` (boolean; optional): read every tool again; `period` (string; optional), as for publish |
+| `publish` | `orrery_report` | `period` (string; optional): the period the edition covers, such as `2026-03`, `2026-Q1`, or `2026-W10`. Left out, a layout that covers a kind of period publishes the one that last closed, and one that covers days reads today |
 | `remove` | `orrery_report` | none |
 
 A layout that does not read is refused before the run is written, naming
@@ -1307,6 +1307,7 @@ they lack, such as an approval. The same set, as an estate would write it:
   blueprint: orrery_report
   listed: false
   access: { everyone: true, tiers: [read] }   # the owner's writer and tools need the read tier on the report
+  inputs: { period: { type: string, pattern: '^\d{4}-(\d{2}|Q[1-4]|W\d{2})$' } }
   backend: { type: report, verb: preview }
 - id: publish_report
   title: Publish
@@ -1314,6 +1315,7 @@ they lack, such as an approval. The same set, as an estate would write it:
   listed: false
   schedule: { min: 1d }                        # only publish may be scheduled
   access: { everyone: true, tiers: [read] }
+  inputs: { period: { type: string, pattern: '^\d{4}-(\d{2}|Q[1-4]|W\d{2})$' } }   # left empty, the period that last closed
   backend: { type: report, verb: publish }
 - id: report_recipients
   title: Change recipients

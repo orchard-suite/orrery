@@ -1003,14 +1003,17 @@ export class Blueprints {
       relations: Object.fromEntries(Object.entries(spec.relations).map(([name, rel]) => [name, { ...rel, target: rel.target === from ? to : rel.target, ...(rel.inherit ? { inherit: typeof rel.inherit === 'string' ? repath(rel.inherit) : rel.inherit.map((c): InheritCase => (c.path ? { ...c, path: repath(c.path) } : c)) } : {}) }])),
     })
     const counts = await this.db.tx(async (client) => {
+      // The history moves with what it is the history of, and the move itself is no change of a value or a link (ORY-3004).
+      await client.query(`SET LOCAL orrery.history = 'off'`)
       const moved = await client.query(`UPDATE entities SET blueprint = $2 WHERE blueprint = $1`, [from, to])
       // The derived rows of the old id go; every entity of the new id is derived again once the rename lands.
       await client.query('DELETE FROM derived WHERE blueprint = $1', [from])
       await client.query('DELETE FROM derive_queue WHERE blueprint = $1', [from])
-      for (const table of ['relations', 'changes', 'scorecard_history', 'field_history', 'check_results', 'alerts', 'relation_rules', 'alert_rules', 'grid_layouts', 'stars', 'entity_holds']) {
+      for (const table of ['relations', 'changes', 'scorecard_history', 'field_history', 'check_results', 'alerts', 'relation_rules', 'alert_rules', 'grid_layouts', 'stars', 'entity_holds', 'value_history', 'relation_history']) {
         await client.query(`UPDATE ${table} SET blueprint = $2 WHERE blueprint = $1`, [from, to])
       }
       await client.query(`UPDATE relations SET target_blueprint = $2 WHERE target_blueprint = $1`, [from, to])
+      await client.query(`UPDATE relation_history SET target_blueprint = $2 WHERE target_blueprint = $1`, [from, to])
       await client.query(`UPDATE relation_rules SET target = $2 WHERE target = $1`, [from, to])
       // Whoever pinned the blueprint keeps it pinned under its new id.
       await client.query(`UPDATE pins SET id = $2 WHERE kind = 'blueprint' AND id = $1`, [from, to])
@@ -1083,7 +1086,9 @@ export class Blueprints {
   /** Moves the links stored under one relation of a blueprint to another, and every path that walks them in from elsewhere. */
   private async moveRelation(blueprint: string, from: string, to: string, actor: string): Promise<void> {
     const moved = await this.db.tx(async (client) => {
+      await client.query(`SET LOCAL orrery.history = 'off'`)
       const res = await client.query(`UPDATE relations SET relation = $3 WHERE blueprint = $1 AND relation = $2`, [blueprint, from, to])
+      await client.query(`UPDATE relation_history SET relation = $3 WHERE blueprint = $1 AND relation = $2`, [blueprint, from, to])
       const all = await client.query<{ id: string; spec: BlueprintInput }>('SELECT id, spec FROM blueprints')
       const before = `<-${blueprint}:${from}`
       for (const row of all.rows) {

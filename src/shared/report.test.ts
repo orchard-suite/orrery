@@ -262,7 +262,7 @@ describe('a report as a letter', () => {
     expect(coversOf(content)).toBe('October 21 to November 19, 2026')
     expect(coversOf({ ...head, covers: 400 })).toBe('October 16, 2025 to November 19, 2026')
     expect(coversOf(head)).toBe('')
-    expect(parseLayout(text.replace('covers: 30', 'covers: 0')).issues[0]!.message).toMatch(/^covers is how many days/)
+    expect(parseLayout(text.replace('covers: 30', 'covers: 0')).issues[0]!.message).toMatch(/^covers is what each edition covers/)
   })
 
   it('draws the lead apart, a zero as a line on the floor, and a layout\'s lone link as a button', () => {

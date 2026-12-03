@@ -19,6 +19,11 @@ export interface ReleaseNote {
 /** Newest first. */
 export const NOTES: ReleaseNote[] = [
   {
+    after: '3.22.1',
+    title: 'Reports for a month, and queries as of a date',
+    text: 'A report can now cover a **month**, a **quarter**, or a **week**. Publish it for the one that just closed, or pick any earlier one, such as `2026-03`, and it reads the catalog as it stood at that period\'s end. Publish a period again and the new revision is shown, the old one kept. Pick two periods on a report to lay them side by side. A saved query can also be read **as of** a moment, and a value the hub had not kept yet is marked as an estimate.',
+  },
+  {
     after: '3.20.1',
     title: 'Share one report with one person',
     text: 'A report can now name **readers**: people who read that one report though they may not see its team or the data behind it. Open the report and choose **Change readers**. A reader sees each edition as it was published, on the report\'s page and in their Reports list, and nothing live: no layout, saved query, preview, or schedule. Take someone off and they lose it at once.',

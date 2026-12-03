@@ -4324,6 +4324,41 @@
         }
       }
     },
+    "/v1/reports/{key}/periods/{period}": {
+      "get": {
+        "summary": "The newest revision of the edition that covers a period (ORY-5012), whole, as an edition is, with its number: {content, data, number}. A period is 2026-03 for a month, 2026-Q1 for a quarter, or 2026-W10 for a week",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "period",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-(\\d{2}|Q[1-4]|W\\d{2})$"
+            }
+          }
+        ],
+        "operationId": "getReportsPeriodsByKeyPeriod",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/v1/reports/{key}/editions/{number}/body": {
       "get": {
         "summary": "One edition drawn as HTML: profile=email (the default) is a whole page with every style inline, to read or forward; profile=web is the fragment the hub page draws",
@@ -4626,6 +4661,17 @@
             "bearerAuth": []
           }
         ],
+        "parameters": [
+          {
+            "name": "asOf",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "Reads the catalog as it stood at this moment, from the history the hub keeps (ORY-3004); never in the future. The answer then carries asOf: {at, wholeFrom, partial}; before wholeFrom an empty value may be one the hub never kept, its row says so in noHistory, and its column is marked estimated"
+          }
+        ],
         "operationId": "postQuery",
         "responses": {
           "default": {
@@ -4640,6 +4686,17 @@
         "security": [
           {
             "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "asOf",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "Reads the catalog as it stood at this moment, from the history the hub keeps (ORY-3004); never in the future. The answer then carries asOf: {at, wholeFrom, partial}; before wholeFrom an empty value may be one the hub never kept, its row says so in noHistory, and its column is marked estimated"
           }
         ],
         "operationId": "postQueryExport",
@@ -4748,6 +4805,17 @@
             "bearerAuth": []
           }
         ],
+        "parameters": [
+          {
+            "name": "asOf",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "Reads the catalog as it stood at this moment, from the history the hub keeps (ORY-3004); never in the future. The answer then carries asOf: {at, wholeFrom, partial}; before wholeFrom an empty value may be one the hub never kept, its row says so in noHistory, and its column is marked estimated"
+          }
+        ],
         "operationId": "getQueriesRunById",
         "responses": {
           "default": {
@@ -4762,6 +4830,17 @@
         "security": [
           {
             "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "asOf",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "Reads the catalog as it stood at this moment, from the history the hub keeps (ORY-3004); never in the future. The answer then carries asOf: {at, wholeFrom, partial}; before wholeFrom an empty value may be one the hub never kept, its row says so in noHistory, and its column is marked estimated"
           }
         ],
         "operationId": "getQueriesExportById",
@@ -5752,6 +5831,33 @@
           }
         ],
         "operationId": "deleteIngestEntitiesByBlueprintKey",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/ingest/history": {
+      "post": {
+        "summary": "Dated observations of entities this source writes, from before the hub kept their history (ORY-3004; source token): body {observations: [{blueprint, key, at, title?, fields?, state?}]}, 5,000 at most. Each is kept in the history as what the source said at that moment, marked backfilled, and never changes the entity as it is now or a point the hub kept itself; sending one again replaces it. at is an ISO time, not in the future and not before the history is kept to; state is active (the default), missing, or deleted. Answers {kept, points, errors: [{index, ...}]}, 207 when some were refused",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "operationId": "postIngestHistory",
         "responses": {
           "default": {
             "$ref": "#/components/responses/Error"

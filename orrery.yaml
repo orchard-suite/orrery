@@ -368,6 +368,13 @@ features:
     pages: [Query]
     tools: [run_query, open_link]
     commands: [orrery queries, orrery query]
+- id: value-history
+  title: Value history and reading as of a moment
+  area: insight
+  status: released
+  surfaces:
+    api: ["POST /v1/ingest/history"]
+    jobs: [value history]
 - id: reports
   title: Reports
   area: insight

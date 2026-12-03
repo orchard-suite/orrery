@@ -6,11 +6,10 @@ import { compare, fieldOf, matches, nextChange, parsePath, soonest, splitMirror,
 import { AGGREGATION_PERIODS, checksOf, ICON_FIELD, isDerived, isTrendHistory, SOURCE_BLUEPRINT, SOURCE_STANDING, TITLE_FIELD, entityId, parseDuration, parseEntityId, type AggregationDef, type Blueprint, type Change, type Entity, type EntityDetail, type EntityRef, type EntityState, type EntityStatus, type FieldProvenance, type Filter, isSpread, SHARED_LIST_MAX, type Layer, type RelatedRef, type RelationEnd, type StatusLevel } from '../shared/model.ts'
 import { listActivity } from './activity.ts'
 import type { Blueprints } from './blueprints.ts'
-import type { Db } from './db.ts'
 import type { EntityHead, EntityRow, RelationRow } from './entities.ts'
 import { createHash } from 'node:crypto'
 import { isPhoto } from '../shared/icons.ts'
-import { hydrate, iconOf, rawIcons, type DerivedRow, type Looks, type Reads, type StoredReason } from './derive.ts'
+import { hydrate, iconOf, rawIcons, type DerivedRow, type Looks, type Reads, type Runner, type StoredReason } from './derive.ts'
 import { ALL, Query, type OrderValues } from './query.ts'
 import type { Sources } from './sources.ts'
 import { alertLevel, type Alerts } from './alerts.ts'
@@ -286,6 +285,8 @@ export class Reader {
   ensureDerived: (blueprint: string, staleBefore: Date | null, keys?: readonly string[]) => Promise<void> = async () => undefined
   /** When an entity was last seen, its scope's last snapshot counted; set by the hub. */
   seenAt: (row: EntityHead) => Date | null = (row) => row.last_seen_at
+  /** The moment a value that reads the time is worked out at: now, or the moment a read of the past stands at (`past.ts`). */
+  now: () => number = Date.now
   private readonly query: Query
   private readonly plans = new Map<string, { at: string; plan: Plan }>()
   /** Per blueprint, the paths whose ends must be derived too, for the model as it stood when they were worked out. */
@@ -344,7 +345,7 @@ export class Reader {
     return e
   }
 
-  private readonly db: Db
+  private readonly db: Runner
   private readonly blueprints: Blueprints
   private readonly sources: Sources
   /** The custom icons the hub holds: a name among them is a picture too. */
@@ -354,7 +355,7 @@ export class Reader {
   /** What draws an entity, as `hydrate` takes it. */
   private readonly looks: Looks = { has: (name) => this.icons.has(name), lay: (e) => this.pictures?.lay(e) }
 
-  constructor(db: Db, blueprints: Blueprints, sources: Sources, icons: { has(name: string): boolean; names(): string[] }) {
+  constructor(db: Runner, blueprints: Blueprints, sources: Sources, icons: { has(name: string): boolean; names(): string[] }) {
     this.db = db
     this.blueprints = blueprints
     this.sources = sources
@@ -939,7 +940,7 @@ export class Reader {
     const pointed = new Map<string, string>()
     if (!rows.length) return { entities: [], reads, expires, pointed }
     const signals: Signals | null = this.providers ? { results: new Map(), alerts: new Map() } : null
-    const pass: Pass = { signals, borrow: true, known: new Map(), absent: new Set(), incoming: new Map(), along: new Map(), ends: new Map(), narrow: new Map(), through: new Map(), gathered: new Set(), computed: new Set(), bare: null, values: true, present: true, history: new Map(), now: Date.now(), reads, expires, model: this.modelStamp() }
+    const pass: Pass = { signals, borrow: true, known: new Map(), absent: new Set(), incoming: new Map(), along: new Map(), ends: new Map(), narrow: new Map(), through: new Map(), gathered: new Set(), computed: new Set(), bare: null, values: true, present: true, history: new Map(), now: this.now(), reads, expires, model: this.modelStamp() }
     const base = await this.load(pass, rows)
     await this.gather(pass, base)
     await this.readHistory(pass)
@@ -996,7 +997,7 @@ export class Reader {
   }
 
   private async walkFrom(refs: EntityRef[], paths: string[], values: boolean, present = false): Promise<Map<string, Map<string, Entity[]>>> {
-    const pass: Pass = { signals: null, borrow: false, known: new Map(), absent: new Set(), incoming: new Map(), along: new Map(), ends: new Map(), narrow: new Map(), through: new Map(), gathered: new Set(), computed: new Set(), bare: new Set(), values, present, history: new Map(), now: Date.now(), reads: new Map(), expires: new Map(), model: this.modelStamp() }
+    const pass: Pass = { signals: null, borrow: false, known: new Map(), absent: new Set(), incoming: new Map(), along: new Map(), ends: new Map(), narrow: new Map(), through: new Map(), gathered: new Set(), computed: new Set(), bare: new Set(), values, present, history: new Map(), now: this.now(), reads: new Map(), expires: new Map(), model: this.modelStamp() }
     const loaded = await this.load(pass, await this.rowsFor(refs))
     const unique = [...new Set(paths)]
     await this.walk(pass, unique.flatMap((path) => loaded.map((entity) => ({ entity, path }))))

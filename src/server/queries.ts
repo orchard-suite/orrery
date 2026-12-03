@@ -16,11 +16,13 @@ import { sheetMoney } from '../shared/currency.ts'
 import { matches, parsePath } from '../shared/filter.ts'
 import { datasetOf, entityId, parseEntityId, type ActionRun, type Blueprint, type Entity, type EntityRef, type EntityState, type Filter, type Identity } from '../shared/model.ts'
 import { audienceGrants } from '../shared/policy.ts'
+import { PERIOD_COLUMNS, periodColumnValue, withPeriod, type Period } from '../shared/period.ts'
 import type { Actions } from './actions.ts'
 import type { Blueprints } from './blueprints.ts'
 import { DatasetError, type DatasetRead, type Datasets } from './datasets.ts'
 import type { Db } from './db.ts'
 import type { Logger } from './log.ts'
+import type { Past } from './past.ts'
 import type { Reader } from './read.ts'
 import type { View, Visibility } from './visibility.ts'
 import { text, workbook, type Sheet } from './xlsx.ts'
@@ -116,8 +118,36 @@ export interface QueriesDeps {
   blueprints: Blueprints
   datasets: Datasets
   visibility: Pick<Visibility, 'accessPolicy' | 'grantsLetIn' | 'homeLetsIn' | 'view'>
+  /** The reader of the past; a hub without it reads only the catalog as it is. */
+  past?: Past
   log: Logger
 }
+
+/** When a query reads: as of a moment in the past, and for a period whose names it fills in. */
+export interface QueryMoment {
+  asOf?: Date
+  period?: Period
+}
+
+/**
+ * An answer read before the history was whole, with each empty value marked
+ * as unknown on its row and each column holding one marked estimated. The
+ * columns every entity has (its key, title, kind) are known whenever the
+ * entity is.
+ */
+export function noHistory(result: QueryResult): QueryResult {
+  const marked = new Set<number>()
+  const rows = result.rows.map((r) => {
+    if (r.blueprint === RUNS_SOURCE || datasetOf(r.blueprint) !== null) return r
+    const unknown = result.columns.flatMap((c, i) => (!c.id.startsWith('$') && !BARE_KNOWN.has(c.id) && c.from[r.blueprint] && empty(r.values[i]) ? (marked.add(i), [c.id]) : []))
+    return unknown.length ? { ...r, noHistory: unknown } : r
+  })
+  return { ...result, rows, columns: result.columns.map((c, i) => (marked.has(i) ? { ...c, estimated: true } : c)) }
+}
+
+/** The columns read from an entity's own head, known whenever the entity is. */
+const BARE_KNOWN = new Set(['title', 'key', 'type', 'state', 'blueprint'])
+const empty = (v: unknown) => v === null || v === undefined || v === '' || (Array.isArray(v) && v.length === 0)
 
 export class Queries {
   private readonly deps: QueriesDeps
@@ -142,11 +172,29 @@ export class Queries {
     return [...this.deps.blueprints.list(), ...this.deps.datasets.blueprints()]
   }
 
-  /** Every row the sources match, as the reader may see it, with the columns asked for. */
-  async run(sources: readonly ReadSource[], columns: QuerySpec['columns'], view: View, identity?: Identity): Promise<QueryResult> {
+  /**
+   * Every row the sources match, as the reader may see it, with the columns
+   * asked for. Given a moment (`at.asOf`), the catalog's sources are read as
+   * they stood then, through `past.ts` (ORY-3004); given a period, its names
+   * in a condition and its columns are filled in (ORY-5012).
+   */
+  async run(sources: readonly ReadSource[], columns: QuerySpec['columns'], view: View, identity?: Identity, at: QueryMoment = {}): Promise<QueryResult> {
+    const filled = at.period ? sources.map((s) => (s.filter ? { ...s, filter: withPeriod(s.filter, at.period!) } : s)) : sources
+    const catalog = filled.filter((s) => s.blueprint !== RUNS_SOURCE && datasetOf(s.blueprint) === null)
+    if (!at.asOf || !catalog.length || !this.deps.past) return this.read(this.deps.reader, filled, columns, view, identity, at)
+    const past = this.deps.past
+    const asOf = at.asOf
+    const read = await past.describe(asOf)
+    const result = await past.read(asOf, catalog.map((s) => s.blueprint), (reader) => this.read(reader, filled, columns, view, identity, at))
+    const flagged = read.partial ? noHistory(result) : result
+    return { ...flagged, asOf: { at: asOf.toISOString(), wholeFrom: read.wholeFrom.toISOString(), partial: read.partial } }
+  }
+
+  /** `run` over one reader: the catalog as it is, or as it stood. */
+  private async read(reader: Reader, sources: readonly ReadSource[], columns: QuerySpec['columns'], view: View, identity: Identity | undefined, at: QueryMoment): Promise<QueryResult> {
     const started = Date.now()
     const bps = sources.filter((s) => s.blueprint !== RUNS_SOURCE).map((s) => this.blueprint(s.blueprint))
-    const cols = this.columns(columns, bps, view, sources.some((s) => s.blueprint === RUNS_SOURCE))
+    const cols = this.columns(columns, bps, view, sources.some((s) => s.blueprint === RUNS_SOURCE), at.period)
     const rows: QueryRow[] = []
     const counts: Record<string, number> = {}
     let truncated = false
@@ -199,11 +247,11 @@ export class Queries {
           truncated = true
           break
         }
-        const page = await this.deps.reader.list({ blueprint: bp.id, filter: source.filter, states: source.states, includeHidden: !!source.hidden, sort: 'title', limit: Math.min(READ_PAGE, room), after, view })
+        const page = await reader.list({ blueprint: bp.id, filter: source.filter, states: source.states, includeHidden: !!source.hidden, sort: 'title', limit: Math.min(READ_PAGE, room), after, view })
         if (first) counts[bp.id] = (counts[bp.id] ?? 0) + page.total
         first = false
-        const far = await this.reached(page.entities, cols.map((c) => c.from[bp.id]).filter((id): id is string => !!id && walked(id)), view)
-        for (const e of page.entities) rows.push({ blueprint: e.blueprint, key: e.key, values: cols.map((c) => { const id = c.from[bp.id]; return id ? (walked(id) ? this.farValue(far, e, id) : valueOf(e, id, bp)) : null }) })
+        const far = await this.reached(reader, page.entities, cols.map((c) => c.from[bp.id]).filter((id): id is string => !!id && walked(id)), view)
+        for (const e of page.entities) rows.push({ blueprint: e.blueprint, key: e.key, values: cols.map((c) => { const id = c.from[bp.id]; return id ? (walked(id) ? this.farValue(far, e, id) : at.period && periodColumnValue(id, at.period) !== undefined ? periodColumnValue(id, at.period) : valueOf(e, id, bp)) : null }) })
         if (!page.next || page.entities.length === 0) break
         after = page.next
       }
@@ -222,15 +270,15 @@ export class Queries {
    * the reader may not see is left out, and a field they may not see on it
    * is withheld.
    */
-  private async reached(entities: readonly Entity[], ids: readonly string[], view: View): Promise<Map<string, Map<string, Entity[]>>> {
+  private async reached(reader: Reader, entities: readonly Entity[], ids: readonly string[], view: View): Promise<Map<string, Map<string, Entity[]>>> {
     const paths = [...new Set(ids.map((id) => pathColumn(id)!.path))]
     const out = new Map<string, Map<string, Entity[]>>()
     if (!paths.length || !entities.length) return out
-    const reach = await this.deps.reader.reachAll(entities.map((e) => ({ blueprint: e.blueprint, key: e.key })), paths)
+    const reach = await reader.reachAll(entities.map((e) => ({ blueprint: e.blueprint, key: e.key })), paths)
     const wanted = new Map<string, EntityRef>()
     for (const byStart of reach.values()) for (const ends of byStart.values()) for (const id of ends) wanted.set(id, refOf(id))
     const ends = new Map<string, Entity>()
-    for (const e of await this.deps.reader.hydrated([...wanted.values()])) {
+    for (const e of await reader.hydrated([...wanted.values()])) {
       const seen = view.entity(e)
       if (seen) ends.set(seen.id, seen)
     }
@@ -263,7 +311,7 @@ export class Queries {
       const link = columnLink(c, bps)
       return { ...c, ...(format ? { format } : {}), ...(link ? { link } : {}) }
     })
-    return { counts: result.counts, columns, kept: shaped.rows.length, rows: shaped.rows.slice(0, limit), shown: Math.min(limit, shaped.rows.length), truncated: result.truncated, ...(shaped.groups ? { groups: shaped.groups.map(groupSummary) } : {}), ...(Object.keys(shaped.totals).length ? { totals: shaped.totals } : {}) }
+    return { counts: result.counts, columns, kept: shaped.rows.length, rows: shaped.rows.slice(0, limit), shown: Math.min(limit, shaped.rows.length), truncated: result.truncated, ...(shaped.groups ? { groups: shaped.groups.map(groupSummary) } : {}), ...(Object.keys(shaped.totals).length ? { totals: shaped.totals } : {}), ...(result.asOf ? { asOf: result.asOf } : {}) }
   }
 
   /** What in a view a caller just sent cannot be judged against the answer, said so they mend it, or null (`viewProblem`). */
@@ -288,8 +336,8 @@ export class Queries {
   }
 
   /** The answer as a workbook: one sheet of every row, and a sheet for each blueprint when it reads more than one. */
-  async export(sources: readonly ReadSource[], columns: QuerySpec['columns'], view: View, title: string, identity?: Identity, shown?: QueryView): Promise<Buffer> {
-    const result = await this.run(sources, columns, view, identity)
+  async export(sources: readonly ReadSource[], columns: QuerySpec['columns'], view: View, title: string, identity?: Identity, shown?: QueryView, at: QueryMoment = {}): Promise<Buffer> {
+    const result = await this.run(sources, columns, view, identity, at)
     const rows = this.kept(result, shown)
     const header = result.columns.map((c) => c.title)
     // A column shown as money is written as amounts in the currency's major unit, with Excel's money format, so the sheet adds what a person reads.
@@ -316,7 +364,7 @@ export class Queries {
    * A column that names its fields keeps its own title, and reads, in each
    * blueprint, only what the reader may see.
    */
-  columns(asked: QuerySpec['columns'], bps: readonly Blueprint[], view: View, runs = false): QueryColumn[] {
+  columns(asked: QuerySpec['columns'], bps: readonly Blueprint[], view: View, runs = false, period?: Period): QueryColumn[] {
     const out: QueryColumn[] = []
     const ids = new Set<string>()
     for (const c of asked) {
@@ -330,6 +378,11 @@ export class Queries {
       const run = runs ? RUN_COLUMNS.find((r) => r.id === c) : undefined
       if (run) {
         out.push({ ...run, from: { [RUNS_SOURCE]: c } })
+        continue
+      }
+      const named = period ? PERIOD_COLUMNS.find((p) => p.id === c) : undefined
+      if (named) {
+        out.push({ id: named.id, title: named.title, from: everyOne(bps, c, runs) })
         continue
       }
       const meta = META_COLUMNS.find((m) => m.id === c)

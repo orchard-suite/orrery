@@ -448,6 +448,7 @@ func printAnswer(out, note io.Writer, raw json.RawMessage) error {
 			Format *struct {
 				Minor bool `json:"minor"`
 			} `json:"format"`
+			Estimated bool `json:"estimated"`
 		} `json:"columns"`
 		Rows []struct {
 			Values []any `json:"values"`
@@ -456,6 +457,11 @@ func printAnswer(out, note io.Writer, raw json.RawMessage) error {
 		Truncated bool           `json:"truncated"`
 		Totals    map[string]any `json:"totals"`
 		Groups    []answerGroup  `json:"groups"`
+		AsOf      *struct {
+			At        string `json:"at"`
+			WholeFrom string `json:"wholeFrom"`
+			Partial   bool   `json:"partial"`
+		} `json:"asOf"`
 	}
 	if err := json.Unmarshal(raw, &answer); err != nil {
 		return err
@@ -468,6 +474,9 @@ func printAnswer(out, note io.Writer, raw json.RawMessage) error {
 		if c.Format != nil && c.Format.Minor {
 			// Money kept as a whole count of the currency's smallest unit is printed as it is kept.
 			header[i] += " (MINOR UNITS)"
+		}
+		if c.Estimated {
+			header[i] += " (ESTIMATED)"
 		}
 	}
 	rows := make([][]string, 0, len(answer.Rows))
@@ -499,6 +508,12 @@ func printAnswer(out, note io.Writer, raw json.RawMessage) error {
 	}
 	if answer.Truncated {
 		fmt.Fprintln(note, "more matched than one answer holds: narrow the query")
+	}
+	if answer.AsOf != nil {
+		fmt.Fprintf(note, "read as the catalog stood at %s\n", answer.AsOf.At)
+		if answer.AsOf.Partial {
+			fmt.Fprintf(note, "the hub keeps history from %s: an empty value before then is unknown, and its column says ESTIMATED\n", answer.AsOf.WholeFrom)
+		}
 	}
 	return nil
 }

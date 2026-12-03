@@ -28,6 +28,7 @@
 import { type ReportVerb, buildContent, capped, DATA_ROWS_MAX, amountOf, gap, headlineOf, iconsOf, parseLayout, tableOf, writerData, type Before, type DataSet, type EditionContent, type EditionIcon, type LayoutIssue, type Prose, type ReportLayout } from '../shared/report.ts'
 import { drawEdition } from '../shared/report-draw.ts'
 import { cadenceWords, type Cadence } from '../shared/cadence.ts'
+import { closed, lastClosed, namesPeriod, parsePeriod, periodWords, previousPeriod, withPeriod, type Period } from '../shared/period.ts'
 import { EDITION_BLUEPRINT, entityId, isFinished, parseEntityId, REPORT_BLUEPRINT, type ActionRun, type Entity, type EntityRef, type Identity } from '../shared/model.ts'
 import type { OutputValue } from '../shared/run-marks.ts'
 import type { QueryAnswer, QueryAnswerGroup, QueryView, ReportLine, ReportSchedule, ReportsResponse, ReportPage, ReportEditionRead, ReportPreviewRead, ReportVersion, ReportEditionLine } from '../shared/api.ts'
@@ -174,6 +175,11 @@ export class Reports {
       const wrong = listOf(inputs.recipients).find((a) => !ADDRESS.test(a))
       if (wrong) return { input: 'recipients', message: `"${wrong}" is not an address` }
       if (listOf(inputs.recipients).length > RECIPIENTS_MAX) return { input: 'recipients', message: `a report is sent to at most ${RECIPIENTS_MAX} people` }
+    }
+    if ((verb === 'publish' || verb === 'preview') && typeof inputs.period === 'string' && inputs.period.trim()) {
+      const period = parsePeriod(inputs.period.trim(), 'UTC')
+      if (!period) return { input: 'period', message: `"${inputs.period}" names no period: write a month as 2026-03, a quarter as 2026-Q1, or a week as 2026-W10` }
+      if (period.start.getTime() > Date.now()) return { input: 'period', message: `${periodWords(period.key)} has not begun` }
     }
     if (verb === 'readers') {
       const wrong = listOf(inputs.readers).find((a) => !ADDRESS.test(a))
@@ -477,25 +483,31 @@ export class Reports {
     const ownerView = await this.deps.viewOf(owner)
     const { layout, issues } = parseLayout(String(report.fields.layout ?? ''))
     if (!layout) throw new ReportError(`its layout no longer reads: ${issues.map((i) => `line ${i.line}: ${i.message}`).join('; ')}`)
+    // Its date and its period are said where it is read: in the zone of the schedule that fired it, else its owner's.
+    const fired = run.schedule ? await this.deps.schedules.find(run.schedule) : null
+    const zone = fired?.cadence.tz ?? (await this.deps.zoneOf(ownerName))
+    const period = this.periodOf(run, layout, zone ?? 'UTC')
     await pen.step('Gather')
-    const last = (await this.deps.db.query<{ number: number; content: EditionContent; data: Record<string, DataSet> }>('SELECT number, content, data FROM report_editions WHERE report = $1 ORDER BY number DESC LIMIT 1', [key])).rows[0]
-    // A preview reads its saved queries afresh, since they are what its author just changed, and takes a tool's rows from the newest edition while the layout asks the tool the same: a tool is a runner's job each time. `fresh` reads everything.
-    const keptOf = preview && run.inputs.fresh !== true && last ? await this.keptTools(key, last.number, layout) : new Set<string>()
+    if (period) await pen.line(`covers ${periodWords(period.key)}, ${closed(period, new Date()) ? 'read as it stood when it ended, where a query names no period' : 'not yet over, so read as it is now'}`)
+    const last = (await this.deps.db.query<{ number: number; period: string | null; content: EditionContent; data: Record<string, DataSet> }>('SELECT number, period, content, data FROM report_editions WHERE report = $1 ORDER BY number DESC LIMIT 1', [key])).rows[0]
+    // A preview reads its saved queries afresh, since they are what its author just changed, and takes a tool's rows from the newest edition while the layout asks the tool the same and for the same period: a tool is a runner's job each time. `fresh` reads everything.
+    const keptOf = preview && run.inputs.fresh !== true && last && (last.period ?? null) === (period?.key ?? null) ? await this.keptTools(key, last.number, layout) : new Set<string>()
     const data: Record<string, DataSet> = {}
     for (const [name, def] of Object.entries(layout.data)) {
       const kept = keptOf.has(name) ? last?.data[name] : undefined
-      data[name] = kept && !kept.error ? kept : await this.read(name, def, report, owner, ownerView)
+      data[name] = kept && !kept.error ? kept : await this.read(name, def, report, owner, ownerView, period)
       const said = data[name].error ? `${name}: ${data[name].error}` : `${name}: ${data[name].total.toLocaleString('en-US')} rows${data[name].truncated ? `, the first ${data[name].rows.length.toLocaleString('en-US')} kept` : ''}`
       await pen.line(kept && !kept.error ? `${said}, as edition ${last!.number} read them` : said)
+      if (data[name].estimated) await pen.line(`${name}: estimated, ${data[name].estimated!.why}`)
     }
-    const before: Before | null = last ? { headline: headlineOf(last.content.blocks), data: last.data } : null
-    // Its date is said where it is read: in the zone of the schedule that fired it, else its owner's.
-    const fired = run.schedule ? await this.deps.schedules.find(run.schedule) : null
-    const zone = fired?.cadence.tz ?? (await this.deps.zoneOf(ownerName))
+    // The change is against the edition before: for a period, the newest revision of the period before it.
+    const prior = period ? (await this.periodRow(key, previousPeriod(period, zone ?? 'UTC').key)) : last
+    const before: Before | null = prior ? { headline: headlineOf(prior.content.blocks), data: prior.data } : null
+    const revision = period ? ((await this.periodRow(key, period.key))?.revision ?? 0) + 1 : undefined
     const homeRef = parseEntityId(this.homeOf(report) ?? '')
     const homeEntity = homeRef ? await this.deps.reader.get(homeRef) : null
     const home = homeEntity && homeEntity.state !== 'deleted' ? ownerView.entity(homeEntity)?.title : undefined
-    const head = { title: report.title, number: (last?.number ?? 0) + 1, publishedAt: new Date().toISOString(), ...(home ? { home } : {}), ...(zone ? { zone } : {}) }
+    const head = { title: report.title, number: (last?.number ?? 0) + 1, publishedAt: new Date().toISOString(), ...(home ? { home } : {}), ...(zone ? { zone } : {}), ...(period ? { period: period.key, revision: revision! } : {}) }
     // The numbers come first, so the writer is given them and never works one out itself.
     const headline = headlineOf(buildContent(layout, data, new Map(), before, head).blocks)
     const prose: Prose = new Map()
@@ -512,17 +524,17 @@ export class Reports {
     const summary = summaryOf(content)
     if (preview) {
       await this.deps.db.query('INSERT INTO report_previews (run, report, content, data) VALUES ($1, $2, $3, $4) ON CONFLICT (run) DO UPDATE SET content = EXCLUDED.content, data = EXCLUDED.data, created_at = now()', [run.id, key, JSON.stringify(content), JSON.stringify(data)])
-      await pen.line(`drawn as edition ${head.number} would be; kept with this run, and sent to nobody`)
+      await pen.line(`drawn as edition ${head.number}${period ? `, ${periodWords(period.key)} revision ${revision}` : ''} would be; kept with this run, and sent to nobody`)
       this.deps.log.info('report preview drawn', { report: key, run: run.id, by: run.by })
       return { summary: `preview: ${summary}`, link: `${this.pageUrl(key)}?preview=${encodeURIComponent(run.id)}`, outputs }
     }
     await pen.step('Publish')
-    const number = await this.keep(key, report, content, data, run, summary)
-    await pen.line(`edition ${number} kept`)
+    const { number, revision: kept_ } = await this.keep(key, report, content, data, run, summary)
+    await pen.line(`edition ${number} kept${period ? `: ${periodWords(period.key)}, revision ${kept_}` : ''}`)
     await pen.step('Deliver')
     const to = await this.recipients(report)
     const facts = content.blocks.flatMap((b) => (b.kind === 'stats' ? b.items.map((i) => ({ name: i.title, value: amountOf(i.value, i) })) : []))
-    await record(this.deps.db, 'report.published', { blueprint: REPORT_BLUEPRINT, key }, null, run.by, { report: key, edition: number, title: report.title, summary, headline, facts, to: to.sent, url: this.pageUrl(key, number), body: `${this.deps.publicUrl}/v1/reports/${encodeURIComponent(key)}/editions/${number}/body?profile=email`, run: run.id, ...(run.schedule ? { schedule: run.schedule } : {}) })
+    await record(this.deps.db, 'report.published', { blueprint: REPORT_BLUEPRINT, key }, null, run.by, { report: key, edition: number, ...(period ? { period: period.key, periodWords: periodWords(period.key), revision: kept_ } : {}), title: report.title, summary, headline, facts, to: to.sent, url: this.pageUrl(key, number), body: `${this.deps.publicUrl}/v1/reports/${encodeURIComponent(key)}/editions/${number}/body?profile=email`, run: run.id, ...(run.schedule ? { schedule: run.schedule } : {}) })
     await pen.line(to.sent.length ? `sent to ${to.sent.length} ${to.sent.length === 1 ? 'person' : 'people'} by the notification desk` : 'sent to nobody: the report names no recipient who may see it')
     if (to.left.length) await pen.line(`not sent to ${to.left.join(', ')}: they may not see the report`)
     await pen.step('Verify')
@@ -530,19 +542,26 @@ export class Reports {
     const record_ = await this.deps.reader.get({ blueprint: EDITION_BLUEPRINT, key: editionKey(key, number) })
     if (!kept.rowCount || !record_) throw new ReportError(`edition ${number} was not found after it was written`)
     await pen.line(`edition ${number} reads back, with its record`)
-    this.deps.log.info('report published', { report: key, edition: number, run: run.id, by: run.by, schedule: run.schedule ?? null, recipients: to.sent.length, left: to.left.length })
-    return { summary: `edition ${number}: ${summary}`, link: this.pageUrl(key, number), outputs }
+    this.deps.log.info('report published', { report: key, edition: number, period: period?.key ?? null, revision: kept_ ?? null, run: run.id, by: run.by, schedule: run.schedule ?? null, recipients: to.sent.length, left: to.left.length })
+    return { summary: `edition ${number}${period ? ` (${periodWords(period.key)}${kept_ && kept_ > 1 ? `, revision ${kept_}` : ''})` : ''}: ${summary}`, link: this.pageUrl(key, number), outputs }
   }
 
   /** Reads one data set as the report's owner. What cannot be read is a gap that says why, never a failed publish. */
-  private async read(name: string, def: ReportLayout['data'][string], report: Entity, owner: Identity, view: View): Promise<DataSet> {
+  private async read(name: string, def: ReportLayout['data'][string], report: Entity, owner: Identity, view: View, period: Period | null): Promise<DataSet> {
     try {
       if ('query' in def) {
         const saved = await this.deps.queries.get(def.query, owner)
-        const result = await this.deps.queries.run(this.deps.queries.sources(saved.spec, view), saved.spec.columns, view, owner)
-        return dataOfAnswer(this.deps.queries.shown(result, saved.spec.view, DATA_ROWS_MAX), saved.spec.view)
+        // A query that names the period reads the catalog as it is, the period filled in; any other reads it as it stood when the period ended (ORY-5012).
+        const spec = period ? withPeriod(saved.spec, period) : saved.spec
+        const live = !period || namesPeriod(saved.spec) || !closed(period, new Date())
+        const at = period ? { period, ...(live ? {} : { asOf: new Date(period.end.getTime() - 1) }) } : {}
+        const result = await this.deps.queries.run(this.deps.queries.sources(spec, view), spec.columns, view, owner, at)
+        return dataOfAnswer(this.deps.queries.shown(result, spec.view, DATA_ROWS_MAX), spec.view)
       }
-      const answer = await this.callTool(def.tool, this.calledOn(def, report), def.inputs ?? {}, owner, view)
+      // A tool is told the period where it takes it: what it answers for the past is its own to read.
+      const takes = this.deps.actions.get(def.tool)?.inputs ?? {}
+      const told = period ? Object.fromEntries(Object.entries({ period: period.key, period_start: period.start.toISOString(), period_end: period.end.toISOString() }).filter(([k]) => k in takes)) : {}
+      const answer = await this.callTool(def.tool, this.calledOn(def, report), { ...(def.inputs ?? {}), ...told }, owner, view)
       return 'text' in answer ? tableOfAnswer(answer.text) : gap(answer.gap)
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error)
@@ -587,13 +606,14 @@ export class Reports {
   }
 
   /** Keeps an edition: what it was drawn from and its data, its record, and the report's newest numbers. Its number is the next. */
-  private async keep(key: string, report: Entity, content: EditionContent, data: Record<string, DataSet>, run: ActionRun, summary: string): Promise<number> {
-    const number = await this.deps.db.tx(async (client) => {
-      // One report's editions are numbered one at a time, whichever hub publishes.
+  private async keep(key: string, report: Entity, content: EditionContent, data: Record<string, DataSet>, run: ActionRun, summary: string): Promise<{ number: number; revision?: number }> {
+    const { number, revision } = await this.deps.db.tx(async (client) => {
+      // One report's editions are numbered one at a time, whichever hub publishes, and so are a period's revisions.
       await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`report:${key}`])
       const next = (await client.query<{ n: number }>('SELECT coalesce(max(number), 0) + 1 AS n FROM report_editions WHERE report = $1', [key])).rows[0]!.n
-      await client.query('INSERT INTO report_editions (report, number, content, data, published_at) VALUES ($1, $2, $3, $4, $5)', [key, next, JSON.stringify({ ...content, number: next }), JSON.stringify(data), content.publishedAt])
-      return next
+      const rev = content.period ? (await client.query<{ n: number }>('SELECT coalesce(max(revision), 0) + 1 AS n FROM report_editions WHERE report = $1 AND period = $2', [key, content.period])).rows[0]!.n : undefined
+      await client.query('INSERT INTO report_editions (report, number, content, data, published_at, period, revision) VALUES ($1, $2, $3, $4, $5, $6, $7)', [key, next, JSON.stringify({ ...content, number: next, ...(rev ? { revision: rev } : {}) }), JSON.stringify(data), content.publishedAt, content.period ?? null, rev ?? null])
+      return { number: next, revision: rev }
     })
     const headline = headlineOf(content.blocks)
     const ek = editionKey(key, number)
@@ -602,15 +622,15 @@ export class Reports {
       {
         blueprint: EDITION_BLUEPRINT,
         key: ek,
-        title: `${report.title} · ${number}`,
-        fields: { number, published_at: content.publishedAt, summary, headline, layout_version: Number(report.fields.version ?? 0) || null, started_by: run.by, schedule: run.schedule ?? null, run: run.id, body_url: `${api}/body?profile=email`, data_url: `${api}/data`, url: this.pageUrl(key, number) },
+        title: content.period ? `${report.title} · ${periodWords(content.period)}${revision && revision > 1 ? ` (revision ${revision})` : ''}` : `${report.title} · ${number}`,
+        fields: { number, published_at: content.publishedAt, ...(content.period ? { period: content.period, revision } : {}), summary, headline, layout_version: Number(report.fields.version ?? 0) || null, started_by: run.by, schedule: run.schedule ?? null, run: run.id, body_url: `${api}/body?profile=email`, data_url: `${api}/data`, url: this.pageUrl(key, number) },
         relations: { report: `${REPORT_BLUEPRINT}:${key}` },
       },
       { source: this.hub(), layer: 'pushed', mode: 'upsert', replace: false },
     )
     if (written.outcome === 'rejected') throw new Error(`edition ${ek} not written: ${written.errors.map((e) => (e.field ? `${e.field}: ${e.reason}` : e.reason)).join('; ')}`)
     await this.write(key, undefined, { editions: number, last_published_at: content.publishedAt, summary, headline, status: 'green', status_reason: null })
-    return number
+    return { number, ...(revision ? { revision } : {}) }
   }
 
   /** Who a report is sent to: each recipient who signs in and may see it now. */
@@ -643,7 +663,7 @@ export class Reports {
     const shown = new Set(seen.map((e) => e.key))
     const named = home || who.kind !== 'user' ? [] : (await this.deps.reader.list({ blueprint: REPORT_BLUEPRINT, filter: { field: 'readers', op: 'contains', value: who.name.toLowerCase() }, limit: REPORTS_MAX, sort: 'title' })).entities.filter((e) => !shown.has(e.key) && namesReader(e, who.name))
     const keys = [...seen, ...named].map((e) => e.key)
-    const newest = new Map((await this.deps.db.query<{ report: string; number: number; published_at: Date; content: EditionContent }>('SELECT DISTINCT ON (report) report, number, published_at, content FROM report_editions WHERE report = ANY($1) ORDER BY report, number DESC', [keys])).rows.map((r) => [r.report, r]))
+    const newest = new Map((await this.deps.db.query<{ report: string; number: number; published_at: Date; content: EditionContent; period: string | null; revision: number | null }>('SELECT DISTINCT ON (report) report, number, published_at, content, period, revision FROM report_editions WHERE report = ANY($1) ORDER BY report, number DESC', [keys])).rows.map((r) => [r.report, r]))
     const schedules = await this.schedulesOf(seen.map((e) => e.key))
     const reports: ReportLine[] = []
     for (const e of named) {
@@ -682,8 +702,11 @@ export class Reports {
   async page(key: string, who: Identity): Promise<ReportPage> {
     const { report, reader } = await this.readable(key, who)
     const versions = await this.deps.db.query<{ version: number; note: string | null; by: string; at: Date; restored_from: number | null }>('SELECT version, note, by, at, restored_from FROM report_versions WHERE report = $1 ORDER BY version DESC', [key])
-    const editions = await this.deps.db.query<{ number: number; published_at: Date; content: EditionContent }>('SELECT number, published_at, content FROM report_editions WHERE report = $1 ORDER BY number DESC', [key])
-    const lines: ReportEditionLine[] = editions.rows.map((r) => ({ number: r.number, publishedAt: r.published_at.toISOString(), summary: summaryOf(r.content), headline: headlineOf(r.content.blocks) }))
+    const editions = await this.deps.db.query<{ number: number; published_at: Date; content: EditionContent; period: string | null; revision: number | null }>('SELECT number, published_at, content, period, revision FROM report_editions WHERE report = $1 ORDER BY number DESC', [key])
+    // The newest revision of a period stands for it; an older one is kept, and says it was replaced.
+    const newestOf = new Map<string, number>()
+    for (const r of editions.rows) if (r.period && !newestOf.has(r.period)) newestOf.set(r.period, r.number)
+    const lines: ReportEditionLine[] = editions.rows.map((r) => ({ number: r.number, publishedAt: r.published_at.toISOString(), summary: summaryOf(r.content), headline: headlineOf(r.content.blocks), ...(r.period ? { period: r.period, revision: r.revision ?? 1, ...(newestOf.get(r.period) !== r.number ? { replaced: true as const } : {}) } : {}) }))
     const stats = editions.rows[0]?.content.blocks.flatMap((b) => (b.kind === 'stats' ? b.items.map((i) => ({ name: i.name, title: i.title, ...(i.unit !== undefined ? { unit: i.unit } : {}), ...(i.decimals !== undefined ? { decimals: i.decimals } : {}), ...(i.format ? { format: i.format } : {}), ...(i.better ? { better: i.better } : {}) })) : [])) ?? []
     const vs: ReportVersion[] = versions.rows.map((r) => ({ version: r.version, note: r.note, by: r.by, at: r.at.toISOString(), restoredFrom: r.restored_from }))
     // A reader is shown the editions alone: no layout versions, and no schedules.
@@ -697,6 +720,34 @@ export class Reports {
     const row = (await this.deps.db.query<{ content: EditionContent; data: Record<string, DataSet> }>('SELECT content, data FROM report_editions WHERE report = $1 AND number = $2', [key, number])).rows[0]
     if (!row) throw new ReportError(`Report "${key}" has no edition ${number}`, 404)
     return { content: row.content, data: row.data }
+  }
+
+  /** The newest revision of one period's edition, as one person reads it: whoever sees the report, and its readers. */
+  async periodEdition(key: string, period: string, who: Identity): Promise<ReportEditionRead> {
+    await this.readable(key, who)
+    const row = await this.periodRow(key, period)
+    if (!row) throw new ReportError(`Report "${key}" has no edition for ${periodWords(period)}`, 404)
+    return { content: row.content, data: row.data, number: row.number }
+  }
+
+  /** The newest revision of a period's edition, as kept. */
+  private async periodRow(key: string, period: string): Promise<{ number: number; revision: number; content: EditionContent; data: Record<string, DataSet> } | undefined> {
+    return (await this.deps.db.query<{ number: number; revision: number; content: EditionContent; data: Record<string, DataSet> }>('SELECT number, revision, content, data FROM report_editions WHERE report = $1 AND period = $2 ORDER BY revision DESC LIMIT 1', [key, period])).rows[0]
+  }
+
+  /**
+   * The period a publish or preview covers: the one its run names, else, where
+   * the layout covers a kind of period, the one that last closed; null where it
+   * covers days, so it reads today.
+   */
+  private periodOf(run: ActionRun, layout: ReportLayout, zone: string): Period | null {
+    const asked = typeof run.inputs.period === 'string' ? run.inputs.period.trim() : ''
+    if (asked) {
+      const period = parsePeriod(asked, zone)
+      if (!period) throw new ReportError(`"${asked}" names no period: write a month as 2026-03, a quarter as 2026-Q1, or a week as 2026-W10`, 400, 'period')
+      return period
+    }
+    return typeof layout.covers === 'string' ? lastClosed(layout.covers, new Date(), zone) : null
   }
 
   /** An edition drawn as a mail, for the desk to send to the recipients the publish named; null when it is gone. */
@@ -782,7 +833,7 @@ function asReader(e: Entity): Entity {
 
 /** What a list says of a report's newest edition. */
 function latestOf(last: { number: number; published_at: Date; content: EditionContent }): NonNullable<ReportLine['latest']> {
-  return { number: last.number, publishedAt: last.published_at.toISOString(), summary: summaryOf(last.content), stats: last.content.blocks.flatMap((b) => (b.kind === 'stats' ? b.items : [])).slice(0, LINE_STATS) }
+  return { number: last.number, publishedAt: last.published_at.toISOString(), summary: summaryOf(last.content), stats: last.content.blocks.flatMap((b) => (b.kind === 'stats' ? b.items : [])).slice(0, LINE_STATS), ...(last.content.period ? { period: last.content.period, ...(last.content.revision ? { revision: last.content.revision } : {}) } : {}) }
 }
 
 function listOf(v: unknown): string[] {
@@ -826,9 +877,10 @@ export function dataOfAnswer(answer: QueryAnswer, view: QueryView | undefined): 
   const totalTitle = (id: string, how: string) => (how === 'sum' ? titleOf(id) : `${titleOf(id)} (${how})`)
   const totals = added.map(([id, how]) => ({ name: id, title: totalTitle(id, how), value: numberOrNull(answer.totals?.[id]), ...formatOf(id, how) }))
   const shape = totals.length ? { totals } : {}
+  const estimated = estimateOf(answer)
   if (!answer.groups) {
     const set = capped(answer.columns.map((c) => ({ id: c.id, title: c.title, ...formatOf(c.id), ...linkOf(c.id) })), answer.rows.map((r) => r.values), answer.kept)
-    return totals.length ? { ...set, shape } : set
+    return { ...set, ...(totals.length ? { shape } : {}), ...(estimated ? { estimated } : {}) }
   }
   const by: string[] = []
   const rows: unknown[][] = []
@@ -845,5 +897,17 @@ export function dataOfAnswer(answer: QueryAnswer, view: QueryView | undefined): 
   // The chart draws the column the query's own chart draws, when it adds one up; else the first it adds up, else how many rows.
   const picked = added.find(([id]) => id === view?.chart?.column) ?? added[0]
   const y = picked ? `${picked[0]}_${picked[1]}` : 'rows'
-  return { ...capped(columns, rows), shape: { ...shape, ...(by[0] ? { chart: { x: by[0], y: [y] } } : {}) } }
+  return { ...capped(columns, rows), shape: { ...shape, ...(by[0] ? { chart: { x: by[0], y: [y] } } : {}) }, ...(estimated ? { estimated: { ...estimated, rows: [] } } : {}) }
+}
+
+/**
+ * What an answer read from the past could not fill (ORY-3004): its estimated
+ * columns, the rows it shows that hold a value it could not tell, and why, as
+ * the edition says it. Null when it filled everything.
+ */
+export function estimateOf(answer: QueryAnswer): DataSet['estimated'] | null {
+  const columns = answer.columns.filter((c) => c.estimated).map((c) => c.title)
+  if (!answer.asOf?.partial || !columns.length) return null
+  const rows = answer.rows.flatMap((r, i) => (r.noHistory?.length ? [i] : []))
+  return { columns, rows, why: `the hub kept no history of ${columns.join(', ')} before ${answer.asOf.wholeFrom.slice(0, 10)}, so ${rows.length === 1 ? 'one row reads' : `${rows.length.toLocaleString('en-US')} rows read`} a value it could not tell as empty.` }
 }

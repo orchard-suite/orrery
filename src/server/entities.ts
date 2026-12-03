@@ -327,7 +327,25 @@ export class Entities {
     return results
   }
 
-  /** What can be told about a write without reading the entity: the blueprint takes it, the source may write it, and every value fits. */
+  /**
+   * Values a source gives for a moment in the past (ORY-3004), checked as a write of them would be: the blueprint
+   * takes them, the source may write it, every value fits, and nothing access is decided from is given for an
+   * entity another source owns. The fields, title and icon among them, or why not.
+   */
+  async checkPast(input: Pick<WriteInput, 'blueprint' | 'key' | 'title' | 'fields'>, source: Source): Promise<{ ref: EntityRef; fields: Record<string, unknown> } | { errors: RunError[] }> {
+    const checked = this.check({ blueprint: input.blueprint, key: input.key, ...(input.title !== undefined ? { title: input.title } : {}), ...(input.fields ? { fields: input.fields } : {}) }, source)
+    if ('outcome' in checked) return { errors: checked.errors }
+    const owner = (await this.db.query<{ owner: string }>('SELECT owner FROM entities WHERE blueprint = $1 AND key = $2', [checked.ref.blueprint, checked.ref.key])).rows[0]?.owner
+    if (owner && owner !== source.id && source.class !== 'git') {
+      const refused = this.foreign(checked.ref.blueprint, Object.keys(checked.fields))
+      if (refused) {
+        this.log.warn('backfill refused: access is decided from it', { ...checked.ref, source: source.id, owner, reason: refused })
+        return { errors: [{ ...checked.ref, reason: refused }] }
+      }
+    }
+    return { ref: checked.ref, fields: checked.fields }
+  }
+
   /**
    * Takes each sighting whose digest is the one kept for its source, while the entity is active and nothing changed it
    * and its blueprint was not saved since the digest was kept: it counts as the full write it names, which changed
@@ -356,6 +374,7 @@ export class Entities {
     }
   }
 
+  /** What can be told about a write without reading the entity: the blueprint takes it, the source may write it, and every value fits. */
   private check(input: WriteInput, source: Source): Checked | WriteResult {
     const ref = { blueprint: this.blueprints.resolve(input.blueprint), key: input.key }
     const reject = (reason: string, field?: string): WriteResult => ({ outcome: 'rejected', errors: [{ ...ref, field, reason }] })

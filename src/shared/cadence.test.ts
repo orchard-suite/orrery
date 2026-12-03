@@ -24,6 +24,16 @@ describe('when a schedule fires', () => {
     expect(firesPerDay(c)).toBeCloseTo(2 / 7)
   })
 
+  it('fires on one day of each month at its clock time, the month after once it passed', () => {
+    const c = { every: 'month' as const, day: 3, at: '07:00', tz: 'America/Chicago' }
+    expect(nextFiring(c, new Date('2026-03-01T00:00:00Z'))!.toISOString()).toBe('2026-03-03T13:00:00.000Z')
+    expect(nextFiring(c, new Date('2026-03-03T13:00:00Z'))!.toISOString()).toBe('2026-04-03T12:00:00.000Z')
+    expect(nextFiring(c, new Date('2026-12-10T00:00:00Z'))!.toISOString()).toBe('2027-01-03T13:00:00.000Z')
+    expect(cadenceWords(c)).toBe('every month on the 3rd at 7:00 AM (America/Chicago)')
+    expect(cadenceProblem({ ...c, day: 31 })).toContain('every month has it')
+    expect(cadenceProblem(c)).toBeNull()
+  })
+
   it('says what is wrong with one it cannot use, and reads itself in words', () => {
     expect(cadenceProblem({ every: 'day', at: '25:00', tz: 'UTC' })).toContain('HH:MM')
     expect(cadenceProblem({ every: 'day', at: '06:00', tz: 'Mars/Base' })).toContain('time zone')

@@ -2,6 +2,7 @@
 // one-time move away from the catalog directory earlier versions loaded as a
 // git source. A new hub holds nothing else; the estate brings its own model.
 
+import { PERIOD_KEY } from '../shared/period.ts'
 import type { ModelLayout } from '../shared/api.ts'
 import { hasRule } from '../shared/policy.ts'
 import { actionTargets, parseDuration, EDITION_BLUEPRINT, REPORT_BLUEPRINT, RUNNER_BLUEPRINT, SAFE_PATH_BLUEPRINT, SAFE_PATH_OF, SCHEDULE_BLUEPRINT, SOURCE_BLUEPRINT, type AccessRule, type Action, type Blueprint, type RelationDef } from '../shared/model.ts'
@@ -130,6 +131,8 @@ const HUB_BLUEPRINTS: BlueprintSpec[] = [
       summary: { type: 'string', title: 'Summary', description: 'What the edition says, in a line: its first narrative\'s opening, else its headline numbers.', overridable: false },
       headline: { type: 'object', title: 'Headline', description: 'Its headline numbers, by stat name, as published.', overridable: false },
       layout_version: { type: 'number', title: 'Layout version', overridable: false },
+      period: { type: 'string', title: 'Period', description: 'The period it covers, such as 2026-03, when its report covers a kind of period.', overridable: false },
+      revision: { type: 'number', title: 'Revision', description: 'Which publish of its period it is: 1 for the first. The newest revision of a period is the one shown for it.', overridable: false },
       started_by: { type: 'user', title: 'Started by', description: 'Who asked for the publish, or whose schedule fired it.', overridable: false },
       schedule: { type: 'string', title: 'Schedule', description: 'The schedule that fired it, when one did.', overridable: false },
       run: { type: 'string', title: 'Run', description: 'The run that published it.', overridable: false },
@@ -334,6 +337,9 @@ export async function retireBuiltinCatalog(db: Db, log: Logger): Promise<void> {
  * everyone and refuse there whoever may not change the report. The reports
  * page and a report's own page offer them. An estate that wants one behind an approval defines its own beside it.
  */
+/** The period a report's publish or preview covers (ORY-5012): its key, or empty for the one that last closed. */
+const PERIOD_INPUT = { type: 'string', title: 'Period', description: 'The period to cover, such as 2026-03 for a month, 2026-Q1 for a quarter, or 2026-W10 for a week. Leave it empty for the period that last closed, where the layout covers a kind of period; a layout that covers days reads today.', pattern: PERIOD_KEY.source }
+
 export const HUB_ACTIONS: Record<string, unknown>[] = [
   {
     id: 'orrery_report_new',
@@ -379,18 +385,19 @@ export const HUB_ACTIONS: Record<string, unknown>[] = [
     blueprint: REPORT_BLUEPRINT,
     listed: false,
     access: { everyone: true, tiers: ['read'] },
-    inputs: { fresh: { type: 'boolean', title: 'Read everything afresh' } },
+    inputs: { fresh: { type: 'boolean', title: 'Read everything afresh' }, period: PERIOD_INPUT },
     backend: { type: 'report', verb: 'preview' },
   },
   {
     id: 'orrery_report_publish',
     title: 'Publish',
-    description: 'Publishes the report\'s next edition and sends it to its recipients.',
+    description: 'Publishes the report\'s next edition and sends it to its recipients. A report that covers a kind of period publishes the one that last closed, or the period named; publishing a period again makes its next revision.',
     icon: 'rocket',
     blueprint: REPORT_BLUEPRINT,
     listed: false,
     schedule: { min: '1h' },
     access: { everyone: true, tiers: ['read'] },
+    inputs: { period: PERIOD_INPUT },
     backend: { type: 'report', verb: 'publish' },
   },
   {

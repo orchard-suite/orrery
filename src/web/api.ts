@@ -1322,8 +1322,9 @@ export const useSavedQuery = (id: string | null) => useQuery({ queryKey: ['query
  * query keeps its answer. Its view shapes the answer in the page and asks
  * nothing of the hub. It is read again only when asked to.
  */
-export function useQueryAnswer(read: string | null) {
-  return useQuery({ queryKey: ['query-answer', viewingAs(), read] as const, queryFn: () => call<QueryResult>('/v1/query', { method: 'POST', body: read! }), enabled: read !== null, staleTime: Infinity, gcTime: 30 * 60_000, refetchOnWindowFocus: false, retry: false })
+/** What a query answers, read as of `asOf` when it names a moment (ORY-3004). */
+export function useQueryAnswer(read: string | null, asOf: string | null = null) {
+  return useQuery({ queryKey: ['query-answer', viewingAs(), read, asOf] as const, queryFn: () => call<QueryResult>(`/v1/query${asOf ? `?asOf=${enc(asOf)}` : ''}`, { method: 'POST', body: read! }), enabled: read !== null, staleTime: Infinity, gcTime: 30 * 60_000, refetchOnWindowFocus: false, retry: false })
 }
 /** Saves a query as new, or changes the one named. */
 export function useSaveQuery() {
@@ -1341,9 +1342,9 @@ export function useDeleteQuery() {
   return useMutation({ mutationFn: (id: string) => call<null>(`/v1/queries/${enc(id)}`, { method: 'DELETE' }).catch((e: unknown) => (e instanceof SyntaxError ? null : Promise.reject(e))), onSuccess: () => void client.invalidateQueries({ queryKey: ['queries'] }) })
 }
 /** Asks for a query as a workbook and saves it where the browser saves downloads. */
-export async function exportQuery(spec: QuerySpec, title: string): Promise<void> {
+export async function exportQuery(spec: QuerySpec, title: string, asOf: string | null = null): Promise<void> {
   const as = viewingAs()
-  const response = await fetch('/v1/query/export', { method: 'POST', headers: { 'content-type': 'application/json', [SESSION_HEADER]: session, ...(as ? { [VIEW_AS_HEADER]: as } : {}) }, body: JSON.stringify({ spec, title }) })
+  const response = await fetch(`/v1/query/export${asOf ? `?asOf=${enc(asOf)}` : ''}`, { method: 'POST', headers: { 'content-type': 'application/json', [SESSION_HEADER]: session, ...(as ? { [VIEW_AS_HEADER]: as } : {}) }, body: JSON.stringify({ spec, title }) })
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as { error?: string } | null
     throw new CallError(body?.error ?? `${response.status} ${response.statusText}`, response.status)

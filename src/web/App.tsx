@@ -130,7 +130,7 @@ export function App() {
                 {route.page === 'search' && <SearchPage />}
                 {route.page === 'favorites' && <FavoritesPage />}
                 {route.page === 'reports' && <ReportsPage />}
-                {route.page === 'report' && <ReportPage reportKey={route.key} edition={route.edition ?? null} compare={route.compare ?? null} preview={route.preview ?? null} />}
+                {route.page === 'report' && <ReportPage reportKey={route.key} edition={route.edition ?? null} compare={route.compare ?? null} period={route.period ?? null} comparePeriod={route.comparePeriod ?? null} preview={route.preview ?? null} />}
               </main>
             )}
           </div>

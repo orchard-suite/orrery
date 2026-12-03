@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ReportEditionLine, ReportEditionRead } from '../shared/api.ts'
 import { parseLayout, draftOf } from '../shared/report.ts'
-import { blockLine, compareEditions, freeName, levelOf, nextOf, trendsOf, withoutData } from './report.ts'
+import { blockLine, compareEditions, editionName, editionOfPeriod, freeName, levelOf, nextOf, trendsOf, withoutData } from './report.ts'
 
 const edition = (number: number, open: number | null, rows: unknown[][]): ReportEditionRead => ({
   content: { title: 'R', number, publishedAt: `2026-11-0${number}T12:00:00Z`, blocks: [{ kind: 'stats', items: [{ name: 'open', title: 'Open', value: open, was: null, better: 'down' }] }] },
@@ -16,8 +16,25 @@ describe('a report page', () => {
 
   it('lays two editions side by side, the older first, with how each number moved', () => {
     const c = compareEditions(edition(4, 3, [['a', 3]]), edition(2, 5, [['a', 4], ['b', 1]]))
-    expect(c).toMatchObject({ older: 2, newer: 4, stats: [{ name: 'open', older: 5, newer: 3, change: { text: '▼ 2', tone: 'good' } }] })
+    expect(c).toMatchObject({ older: 'Edition 2', newer: 'Edition 4', stats: [{ name: 'open', older: 5, newer: 3, change: { text: '▼ 2', tone: 'good' } }] })
     expect(c.data).toEqual([{ name: 'teams', columns: ['Team', 'Open'], older: { rows: [['a', '4'], ['b', '1']], total: 2 }, newer: { rows: [['a', '3']], total: 1 } }])
+  })
+
+  it('names an edition by its period, stands a period for its newest revision, and places a late revision in its period', () => {
+    expect(editionName({ number: 7, period: '2026-03', revision: 2 })).toBe('March 2026, revision 2')
+    expect(editionName({ number: 7, period: '2026-Q1' })).toBe('Q1 2026')
+    expect(editionName({ number: 7 })).toBe('Edition 7')
+    const editions: ReportEditionLine[] = [
+      { number: 3, publishedAt: '2026-05-02T00:00:00Z', summary: '', headline: { open: 9 }, period: '2026-03', revision: 2 },
+      { number: 2, publishedAt: '2026-05-01T00:00:00Z', summary: '', headline: { open: 4 }, period: '2026-04', revision: 1 },
+      { number: 1, publishedAt: '2026-04-01T00:00:00Z', summary: '', headline: { open: 7 }, period: '2026-03', revision: 1, replaced: true },
+    ]
+    expect(editionOfPeriod(editions, '2026-03')).toBe(3)
+    expect(editionOfPeriod(editions, '2026-02')).toBeNull()
+    // March's second revision is drawn before April, and its first is not drawn at all.
+    expect(trendsOf([{ name: 'open', title: 'Open' }], editions)[0]!.trend.points.map((p) => p.value)).toEqual([9, 4])
+    const period = (number: number, key: string, open: number) => ({ ...edition(number, open, []), content: { ...edition(number, open, []).content, period: key } })
+    expect(compareEditions(period(5, '2026-04', 4), period(6, '2026-03', 9))).toMatchObject({ older: 'March 2026', newer: 'April 2026', stats: [{ older: 9, newer: 4 }] })
   })
 })
 

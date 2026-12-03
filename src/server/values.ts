@@ -21,6 +21,8 @@ export interface PushedEntry {
   observedAt?: string
   /** The value this one replaced, for the hover in the UI. */
   prev?: unknown
+  /** A value read from the past that its source gave after the fact (ORY-3004). */
+  backfilled?: true
 }
 export interface OverrideEntry {
   value: unknown
@@ -147,7 +149,7 @@ export function resolve(field: string, layers: Layers, def: FieldDef | undefined
     return { value: override.value, provenance: { layer: 'override', source: override.by, at: override.at, locked: !overridable, replaced: pushed.value, override } }
   }
   if (pushed) {
-    return { value: pushed.value, provenance: { layer: 'pushed', source: pushed.source, at: pushed.at, locked: !overridable, replaced: pushed.prev } }
+    return { value: pushed.value, provenance: { layer: 'pushed', source: pushed.source, at: pushed.at, locked: !overridable, replaced: pushed.prev, ...(pushed.backfilled ? { backfilled: true } : {}) } }
   }
   if (ui) {
     return { value: ui.value, provenance: { layer: 'ui', source: ui.by, at: ui.at, locked: !overridable } }

@@ -39,6 +39,8 @@ export interface Tab {
   loaded: boolean
   /** What the hub was last asked to read for it (`readOf`), or null before the first run. */
   ran: string | null
+  /** The moment it reads the catalog as of (ORY-3004), as an ISO time, or null for the catalog as it is. Held in memory alone, as the tab is. */
+  asOf: string | null
 }
 
 let tabs: Tab[] = []
@@ -54,7 +56,7 @@ function changed(): void {
 
 function fresh(id: string | null): Tab {
   made++
-  return { key: `t${made}`, id, draft: blankDraft(), kept: blankDraft(), loaded: id === null, ran: null }
+  return { key: `t${made}`, id, draft: blankDraft(), kept: blankDraft(), loaded: id === null, ran: null, asOf: null }
 }
 
 /** Whether a tab holds nothing a person would lose: not saved, and nothing picked. */
