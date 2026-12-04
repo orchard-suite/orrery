@@ -6,6 +6,7 @@
 // input types from it.
 
 import { readStatement, type ChangeStatement } from './change.ts'
+import { readPlanned, plannedText, type Planned } from './planned.ts'
 
 /** An option of an input's definition that only some kinds take. */
 export type InputOption = 'many' | 'values' | 'display' | 'blueprint' | 'where' | 'sort' | 'current' | 'narrows' | 'unique' | 'show'
@@ -60,8 +61,8 @@ export interface InputKind {
   bounds?: 'number' | 'day' | 'instant'
   /** How the builder asks for a default: as text, as a number, as a switch, or not at all. */
   defaultAs: 'text' | 'number' | 'toggle' | 'none'
-  /** How a page shows a stored value: as it reads, with its line breaks, as Markdown, as a moment in the reader's own time, as the entity it names, folded until the reader opens it, or as the change it states. */
-  shows: 'value' | 'lines' | 'prose' | 'instant' | 'entity' | 'attachment' | 'change'
+  /** How a page shows a stored value: as it reads, with its line breaks, as Markdown, as a moment in the reader's own time, as the entity it names, folded until the reader opens it, as the change it states, or as the things it plans to change, counted and drawn. */
+  shows: 'value' | 'lines' | 'prose' | 'instant' | 'entity' | 'attachment' | 'change' | 'planned'
   /**
    * One value checked, its rules included: the value as it is stored, or the
    * reason it is refused. The same in the browser and in the hub. Whether an
@@ -242,6 +243,12 @@ function entityShape(value: unknown, ctx: CheckContext): Checked {
   return ok(id)
 }
 
+/** A plan as it is stored: the object, each thing checked, from an object or JSON text of one. */
+const plannedShape = (value: unknown): Checked => {
+  const read = readPlanned(value)
+  return read.ok ? ok(read.planned) : no(read.error)
+}
+
 /** A change statement as it is stored: the object, checked against the platform kit's schema, from an object or JSON text of one. */
 const changeShape = (value: unknown): Checked => {
   const read = readStatement(value)
@@ -306,6 +313,17 @@ const KINDS = {
       const s = value as Partial<ChangeStatement> | null
       return s && typeof s === 'object' && typeof s.key === 'string' ? `change ${s.key}` : plain(value)
     },
+  }),
+  planned: kind({
+    title: 'Planned changes',
+    description: 'What a run will remove, replace, change, add, or take in, thing by thing, as a backend that plans first sends it: counted and drawn on the run, above the decision.',
+    options: [],
+    rules: [],
+    defaultAs: 'none',
+    shows: 'planned',
+    shape: plannedShape,
+    empty: blank,
+    text: (value) => (value && typeof value === 'object' && Array.isArray((value as Planned).items) ? plannedText(value as Planned) : plain(value)),
   }),
   number: kind({
     title: 'Number',
@@ -445,14 +463,23 @@ export function attachedInputs(inputs: Record<string, { type: InputKindName }> |
   return Object.entries(inputs ?? {}).flatMap(([name, def]) => (INPUT_KINDS[def.type]?.shows === 'attachment' ? [name] : []))
 }
 
-/** These inputs with each attachment's text left out, said in its place by its length. */
+/** These inputs with each attachment's text left out, said in its place by its length, and each plan said in one sentence in place of its things. */
 export function withoutAttached(defs: Record<string, { type: InputKindName }> | undefined, inputs: Record<string, unknown>): Record<string, unknown> {
   const out = { ...inputs }
   for (const name of attachedInputs(defs)) {
     const value = out[name]
     if (typeof value === 'string') out[name] = `attached: ${value.length} characters`
   }
+  for (const [name, def] of Object.entries(defs ?? {})) {
+    const value = out[name]
+    if (INPUT_KINDS[def.type]?.shows === 'planned' && value && typeof value === 'object') out[name] = INPUT_KINDS.planned.text(value)
+  }
   return out
+}
+
+/** The one input that carries a plan, by name, or null: the run's page counts and draws the first. */
+export function plannedInput(inputs: Record<string, { type: InputKindName }> | undefined): string | null {
+  return Object.entries(inputs ?? {}).find(([, def]) => INPUT_KINDS[def.type]?.shows === 'planned')?.[0] ?? null
 }
 
 /** The one input that carries a change statement, by name, or null: an action declares at most one. */

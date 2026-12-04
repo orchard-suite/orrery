@@ -166,9 +166,13 @@ describe('what happened to a run', () => {
     ])
   })
 
-  it('leaves who asked off the track, and how long it ran where its steps say so', () => {
+  it('draws only the steps where the backend named them, and an end that went wrong with why', () => {
     const stepped = run({ state: 'running', startedAt: at(0), steps: [{ name: 'Stop', at: at(0, 1) }] })
-    expect(trackOf(happened(stepped, action(), Date.parse(at(1)))).map((h) => h.label)).toEqual(['Started', 'Stop', 'Finished'])
+    expect(trackOf(happened(stepped, action(), Date.parse(at(1)))).map((h) => h.label)).toEqual(['Stop'])
+    const lost = run({ state: 'unknown', startedAt: at(0), finishedAt: at(2), steps: [{ name: 'Stop', at: at(0, 1) }] })
+    expect(trackOf(happened(lost, action(), Date.parse(at(3)))).map((h) => h.label)).toEqual(['Stop', 'Outcome unknown'])
+    const done = run({ state: 'succeeded', startedAt: at(0), finishedAt: at(2), steps: [{ name: 'Stop', at: at(0, 1) }] })
+    expect(trackOf(happened(done, action(), Date.parse(at(3)))).map((h) => h.label)).toEqual(['Stop'])
     const plain = run({ state: 'running', startedAt: at(0) })
     expect(trackOf(happened(plain, action(), Date.parse(at(1)))).map((h) => h.label)).toEqual(['Started', 'Running', 'Finished'])
   })

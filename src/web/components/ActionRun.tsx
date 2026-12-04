@@ -4,12 +4,14 @@
 
 import { Check, ChevronRight, CircleDot, Circle, CircleHelp, Hourglass, Minus, RotateCcw, Square, Undo2, X } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
-import { changeInput, kindOf } from '../../shared/input-kinds.ts'
+import { changeInput, kindOf, plannedInput } from '../../shared/input-kinds.ts'
+import type { Planned } from '../../shared/planned.ts'
+import { PlannedChips, PlannedView } from './Planned.tsx'
 import type { ChangeStatement } from '../../shared/change.ts'
 import { ChangeStatementView, RouteView } from './ChangeStatement.tsx'
 import { runChanges } from '../../shared/list-change.ts'
 import { entityId, isFinished, owedOf, owedWords, type Action, type ActionInputDef, type ActionRun, type ActionRunState } from '../../shared/model.ts'
-import { happened, iconOf, inputShown, named, outputsOf, ranInputs, targetOf, trackOf, waits, wroteBackOf } from '../actions.ts'
+import { happened, iconOf, pickedUp, inputShown, named, outputsOf, ranInputs, targetOf, trackOf, waits, wroteBackOf } from '../actions.ts'
 import { RUNS_PAGE, runImageUrl, useActionRun, useActionRuns, useActions, useApprovals, useCan, useDecideRun, useScheduleApprovals, useSetApprovals, useViewingAs, useWhoAmI } from '../api.ts'
 import { ago, day, duration, when } from '../format.ts'
 import { Icon } from '../icons.tsx'
@@ -71,8 +73,8 @@ function Given({ def, value, titles = {} }: { def: ActionInputDef | undefined; v
  * carries. It can be copied or kept as a file, without the colours, without
  * opening it.
  */
-function Attached({ run, name, title, text }: { run: string; name: string; title: string; text: string }) {
-  const [open, setOpen] = useState(false)
+function Attached({ run, name, title, text, first = false }: { run: string; name: string; title: string; text: string; first?: boolean }) {
+  const [open, setOpen] = useState(first)
   const lines = text.replace(/\n$/, '').split('\n').length
   const body = `attached-${name}`
   return (
@@ -101,7 +103,7 @@ function Attached({ run, name, title, text }: { run: string; name: string; title
   )
 }
 
-/** One run: what was asked, what the backend said, and the log as it grows. */
+/** One run. While it waits for a decision the page is the decision; once decided it is the run: its steps, then its log. */
 export function ActionRunPage({ id }: { id: string }) {
   const run = useActionRun(id)
   const actions = useActions()
@@ -130,20 +132,23 @@ export function ActionRunPage({ id }: { id: string }) {
   // The change the run states is read whole, above the decision it asks for.
   const stating = changeInput(action?.inputs)
   const statement = stating && r.inputs[stating] && typeof r.inputs[stating] === 'object' ? (r.inputs[stating] as ChangeStatement) : null
-  const plain = given.filter(([k, v]) => !isProse(k, v) && !isAttached(k, v) && !changed.some(([n]) => n === k) && !(statement && k === stating))
+  // What it plans to change, thing by thing: counted on the fold, drawn whole above the decision.
+  const planning = plannedInput(action?.inputs)
+  const planned = planning ? plannedOf(r.inputs[planning]) : null
+  const plain = given.filter(([k, v]) => !isProse(k, v) && !isAttached(k, v) && !changed.some(([n]) => n === k) && !(statement && k === stating) && !(planned && k === planning))
   const outputs = outputsOf(r)
   const wroteBack = wroteBackOf(r)
   const told = toldOf(r.id)
-  // While it waits for a decision the page is the decision: what it changes, then the word. Once decided, what it changes folds away and the run is the story.
   const deciding = r.state === 'awaiting'
-  const stated = changed.length > 0 || !!statement || prose.length > 0 || attached.length > 0
+  const stated = !!planned || changed.length > 0 || !!statement || prose.length > 0
   const changes = (
     <>
+      {planned && <PlannedView planned={planned} />}
       {changed.length > 0 && (
         <Panel>
-          <h2 className="border-b border-ink-800 px-4 py-2">
-            <Kicker>What it changes</Kicker>
-          </h2>
+          <h3 className="border-b border-ink-800 px-4 py-2">
+            <Kicker>What its lists hold after it</Kicker>
+          </h3>
           <div className="divide-y divide-ink-800">
             {changed.map(([k, c]) => (
               <section key={k} aria-label={action?.inputs[k]?.title ?? k} className="px-4 py-3">
@@ -161,20 +166,19 @@ export function ActionRunPage({ id }: { id: string }) {
       {statement && r.routed && <RouteView routing={r.routed} statement={statement} />}
       {prose.map(([k, v]) => (
         <Panel key={k}>
-          <h2 className="border-b border-ink-800 px-4 py-2">
+          <h3 className="border-b border-ink-800 px-4 py-2">
             <Kicker>{action?.inputs[k]?.title ?? k}</Kicker>
-          </h2>
+          </h3>
           <Markdown text={v} className="px-4 py-3" />
         </Panel>
       ))}
-      {attached.map(([k, v]) => (
-        <Attached key={k} run={r.id} name={k} title={action?.inputs[k]?.title ?? k} text={v} />
-      ))}
     </>
   )
-  // What the folded changes hold, named on the fold so the reader knows what opening it shows.
-  const holds = [...changed.map(([k]) => action?.inputs[k]?.title ?? k), ...(statement ? ['The change it states'] : []), ...prose.map(([k]) => action?.inputs[k]?.title ?? k), ...attached.map(([k]) => action?.inputs[k]?.title ?? k)]
-  const inputs = plain.length > 0 && <Inputs plain={plain} action={action} titles={r.inputTitles} />
+  const plans = (first: boolean) => attached.map(([k, v]) => <Attached key={k} run={r.id} name={k} title={action?.inputs[k]?.title ?? k} text={v} first={first} />)
+  // What the changes hold, named on the fold where no plan counts them, so the reader knows what opening it shows.
+  const holds = [...changed.map(([k]) => action?.inputs[k]?.title ?? k), ...(statement ? ['The change it states'] : []), ...prose.map(([k]) => action?.inputs[k]?.title ?? k)]
+  const record = (plain.length > 0 || statement) && <Record plain={plain} action={action} titles={r.inputTitles} statement={statement} />
+  const approver = r.decidedBy && r.decidedAt && !['awaiting', 'declined', 'returned'].includes(r.state) ? { by: r.decidedBy, at: r.decidedAt } : null
   return (
     <div className="space-y-6 py-6">
       <nav aria-label="Breadcrumb">
@@ -189,9 +193,9 @@ export function ActionRunPage({ id }: { id: string }) {
           / run <span className="font-mono normal-case tracking-normal">{r.id}</span>
         </Kicker>
       </nav>
-      <div className="flex flex-wrap items-start gap-4">
-        <span className="grid size-12 shrink-0 place-items-center rounded-xl border border-ink-800 bg-ink-850">
-          <Icon name={iconOf(action ?? {})} className="size-7" />
+      <header className="flex flex-wrap items-start gap-x-4 gap-y-3">
+        <span className="grid size-11 shrink-0 place-items-center rounded-xl border border-ink-800 bg-ink-850">
+          <Icon name={iconOf(action ?? {})} className="size-6" />
         </span>
         <div className="min-w-0 flex-1 basis-64">
           <h1 className="page-title">
@@ -202,13 +206,12 @@ export function ActionRunPage({ id }: { id: string }) {
                 <Link to={{ page: 'entity', ...r.entity }} className="hover:underline">
                   {targetOf(r)}
                 </Link>
-                {targetOf(r) !== r.entity.key && <span className="mt-1 block font-mono text-[12px] leading-snug font-normal tracking-normal wrap-anywhere text-ink-400">{r.entity.key}</span>}
               </>
             )}
           </h1>
-          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-ink-300">
-            <StateBadge run={r} large />
-            {r.label && <span className="text-ink-200">{r.label}</span>}
+          {r.entity && targetOf(r) !== r.entity.key && <p className="mt-1.5 font-mono text-[12px] wrap-anywhere text-ink-400">{r.entity.key}</p>}
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[13px] text-ink-300">
+            <StatePill run={r} now={now} />
             <span>
               {r.agent ? (
                 <>
@@ -228,7 +231,13 @@ export function ActionRunPage({ id }: { id: string }) {
               )}{' '}
               <span title={when(r.createdAt)}>{ago(r.createdAt, now)}</span>
             </span>
-            <span>{took(r, now)}</span>
+            {approver && (
+              <span>
+                Approved by <span className="text-ink-100">{approver.by}</span> <span title={when(approver.at)}>{ago(approver.at, now)}</span>
+              </span>
+            )}
+            {pickedUp(r, action) && <span>{pickedUp(r, action)}</span>}
+            {r.label && <span className="font-mono text-[12px] wrap-anywhere text-ink-400">{r.label}</span>}
           </div>
           {/* Announces each new state while the page is open. */}
           <div className="sr-only" aria-live="polite">
@@ -238,9 +247,9 @@ export function ActionRunPage({ id }: { id: string }) {
         <div className="flex flex-wrap items-center gap-2">
           {r.state === 'running' && r.canStop && <Stop run={r} />}
           {action?.canRun && (
-            <Button onClick={() => setAgain(true)}>
+            <Button kind="ghost" onClick={() => setAgain(true)}>
               <span className="flex items-center gap-1.5">
-                <RotateCcw className="size-3" /> Run again
+                <RotateCcw aria-hidden className="size-3.5" /> Run again
               </span>
             </Button>
           )}
@@ -250,7 +259,7 @@ export function ActionRunPage({ id }: { id: string }) {
             </External>
           )}
         </div>
-      </div>
+      </header>
       {r.changeSet && (
         <p className="text-sm text-ink-300">
           This run is one of a change set, decided as one.{' '}
@@ -264,34 +273,35 @@ export function ActionRunPage({ id }: { id: string }) {
       {deciding ? (
         <>
           {stated && (
-            <section aria-labelledby="asked-to-approve" className="space-y-4">
+            <section aria-labelledby="asked-to-approve" className="space-y-4 rounded-xl border border-amber/35 bg-linear-to-b from-amber/6 to-ink-900 to-60% px-4 py-5 md:px-6">
               <h2 id="asked-to-approve">
                 <Kicker>What you are asked to approve</Kicker>
               </h2>
               {changes}
             </section>
           )}
+          {plans(false)}
           {r.decidedBy && r.note && <DecisionNote run={r} />}
           {!r.changeSet && (
-            <div className="rounded-lg bg-ink-950 md:sticky md:bottom-4 md:z-10 md:shadow-[0_20px_40px_-20px_rgb(0_0_0/0.8)]">
+            <div className="md:sticky md:bottom-4 md:z-10">
               <Decide run={r} />
             </div>
           )}
-          {inputs}
+          {record}
         </>
       ) : (
         <>
-          {stated && <Folded holds={holds} open={!r.startedAt}>{changes}</Folded>}
+          {(stated || attached.length > 0) && (
+            <Approved approved={!!approver} planned={planned} holds={holds} changes={stated ? changes : null} plans={attached.length > 0 ? plans(true) : null} open={!r.startedAt} />
+          )}
           {r.decidedBy && (r.state === 'returned' || r.note) && <DecisionNote run={r} />}
           {r.state === 'queued' && !r.changeSet && <Withdraw run={r} />}
-          <Panel className="px-4 py-4">
-            <RunTrack parts={trackOf(happened(r, action, now))} now={now} onStep={(step) => setReveal({ step, at: Date.now() })} />
-          </Panel>
+          <RunTrack parts={trackOf(happened(r, action, now))} now={now} onStep={(step) => setReveal({ step, at: Date.now() })} />
           {told !== undefined && <Told answer={told} />}
           {(outputs.length > 0 || r.images.length > 0) && <Result run={r.id} outputs={outputs} images={r.images} />}
           {wroteBack.length > 0 && <WroteBack fields={wroteBack} />}
           <RunLog run={r} now={now} reveal={reveal} />
-          {inputs}
+          {record}
         </>
       )}
       {again && action && <RunDrawer action={action} start={{ entity: r.entity ? entityId(r.entity) : null, inputs: r.inputs }} onClose={() => setAgain(false)} />}
@@ -299,52 +309,109 @@ export function ActionRunPage({ id }: { id: string }) {
   )
 }
 
-/** What a run was asked to change, folded once it is decided: the reader came for how it runs now, and opens this to read again what was approved. */
-function Folded({ holds, open: first, children }: { holds: string[]; open: boolean; children: ReactNode }) {
-  const [open, setOpen] = useState(first)
+/**
+ * What a decided run was asked to change, as one bar: whether it was
+ * approved, what its plan counts, and a button for each thing it folds away,
+ * since the reader came for how it runs now. Open at first while it has not
+ * started.
+ */
+function Approved({ approved, planned, holds, changes, plans, open: first }: { approved: boolean; planned: Planned | null; holds: string[]; changes: ReactNode; plans: ReactNode; open: boolean }) {
+  const [open, setOpen] = useState(first && !!changes)
+  const [whole, setWhole] = useState(false)
   return (
     <section aria-labelledby="what-it-changes" className="space-y-4">
-      <Panel>
-        <h2 id="what-it-changes">
-          <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-left hover:bg-ink-850">
-            <span className="flex items-center gap-2">
-              <ChevronRight aria-hidden className={`size-3.5 text-ink-300 ${open ? 'rotate-90' : ''}`} />
-              <Kicker>What it changes</Kicker>
-            </span>
-            <span className="min-w-0 text-[12px] text-ink-300">{holds.join(' · ')}</span>
-          </button>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-ink-800 bg-ink-900 px-4 py-2.5 text-[13px]">
+        <h2 id="what-it-changes" className={`flex items-center gap-1.5 ${approved ? 'text-green' : 'text-ink-200'}`}>
+          {approved && <Check aria-hidden className="size-3.5" />}
+          {approved ? (planned ? 'Approved plan' : 'Approved') : planned ? 'Its plan' : 'What it changes'}
         </h2>
-      </Panel>
-      {open && children}
+        {planned && <PlannedChips planned={planned} />}
+        {!planned && holds.length > 0 && <span className="min-w-0 text-[12px] text-ink-300">{holds.join(' · ')}</span>}
+        <span className="ml-auto flex flex-wrap gap-1">
+          {changes && (
+            <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="btn btn-ghost">
+              What it changes
+            </button>
+          )}
+          {plans && (
+            <button type="button" aria-expanded={whole} onClick={() => setWhole((o) => !o)} className="btn btn-ghost">
+              Whole plan
+            </button>
+          )}
+        </span>
+      </div>
+      {open && changes}
+      {whole && plans}
     </section>
   )
 }
 
-/** The plain inputs a run was given, each under its title. One that holds JSON is a tree, folded until it is opened. */
-function Inputs({ plain, action, titles }: { plain: [string, unknown][]; action: Action | undefined; titles?: Record<string, string> }) {
+/** Where a run stands, with how long it has stood there or how long it took, as a pill in the state's colour with a dot, and the word beside it. */
+function StatePill({ run: r, now }: { run: ActionRun; now: number }) {
+  const since = (at: string | null) => (at ? duration(now - new Date(at).getTime()) : null)
+  const took = r.startedAt && r.finishedAt ? duration(new Date(r.finishedAt).getTime() - new Date(r.startedAt).getTime()) : null
+  const word = r.retryAt && r.state === 'queued' ? ((r.attempt ?? 1) > 1 ? 'Retrying' : 'Starts later') : r.state === 'awaiting' && r.canDecide ? 'Waiting for your approval' : cap(STATE_WORD[r.state])
+  const time = r.state === 'awaiting' ? since(r.createdAt) : r.state === 'running' ? since(r.startedAt) : took && `took ${took}`
   return (
-    <Panel>
-      <h2 className="border-b border-ink-800 px-4 py-2">
-        <Kicker>Inputs</Kicker>
-      </h2>
-      <dl className="divide-y divide-ink-800 text-sm">
-        {plain.map(([k, v]) => {
-          const tree = jsonOf(v)
-          return (
-            <div key={k} className="grid grid-cols-[minmax(0,1fr)] gap-x-4 gap-y-1 px-4 py-2 sm:grid-cols-[10rem_minmax(0,1fr)]">
-              <dt className="text-ink-300">{action?.inputs[k]?.title ?? k}</dt>
-              {tree ? (
-                <dd className="min-w-0">
-                  <JsonView value={tree} what={action?.inputs[k]?.title ?? k} />
-                </dd>
-              ) : (
-                <Given def={action?.inputs[k]} value={v} titles={titles} />
-              )}
-            </div>
-          )
-        })}
-      </dl>
-    </Panel>
+    <span className={`inline-flex items-center gap-2 rounded-full bg-current/12 px-2.5 py-0.5 text-[12px] font-medium ${RUN_STATE[r.state]}`}>
+      <span aria-hidden className="size-1.5 rounded-full bg-current" />
+      <span>
+        {word}
+        {(r.attempt ?? 1) > 1 && ` · try ${r.attempt}`}
+        {time && ` · ${time}`}
+      </span>
+    </span>
+  )
+}
+
+const cap = (s: string) => s[0]!.toUpperCase() + s.slice(1)
+
+/** A plan as the hub keeps it, or null when the run holds none. */
+function plannedOf(value: unknown): Planned | null {
+  return value && typeof value === 'object' && Array.isArray((value as Planned).items) ? (value as Planned) : null
+}
+
+/** What the run was asked with, for the record: its plain inputs beside the change it states, kept as the JSON it is. */
+function Record({ plain, action, titles, statement }: { plain: [string, unknown][]; action: Action | undefined; titles?: Record<string, string>; statement: ChangeStatement | null }) {
+  return (
+    <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+      {plain.length > 0 && (
+        <section aria-labelledby="run-inputs" className={`min-w-0 space-y-2 ${statement ? '' : 'lg:col-span-2'}`}>
+          <h2 id="run-inputs" className="text-[12px] text-ink-400">
+            Inputs
+          </h2>
+          <Panel>
+            <dl className="grid grid-cols-1 gap-x-5 gap-y-1.5 px-4 py-3 text-[13px] sm:grid-cols-[auto_minmax(0,1fr)]">
+              {plain.map(([k, v]) => {
+                const tree = jsonOf(v)
+                return (
+                  <div key={k} className="contents">
+                    <dt className="text-ink-400">{action?.inputs[k]?.title ?? k}</dt>
+                    {tree ? (
+                      <dd className="min-w-0">
+                        <JsonView value={tree} what={action?.inputs[k]?.title ?? k} />
+                      </dd>
+                    ) : (
+                      <Given def={action?.inputs[k]} value={v} titles={titles} />
+                    )}
+                  </div>
+                )
+              })}
+            </dl>
+          </Panel>
+        </section>
+      )}
+      {statement && (
+        <section aria-labelledby="run-statement" className={`min-w-0 space-y-2 ${plain.length ? '' : 'lg:col-span-2'}`}>
+          <h2 id="run-statement" className="text-[12px] text-ink-400">
+            Change statement
+          </h2>
+          <Panel className="px-4 py-2.5">
+            <JsonView value={jsonOf(statement) ?? {}} what="the change statement" />
+          </Panel>
+        </section>
+      )}
+    </div>
   )
 }
 
@@ -360,13 +427,6 @@ export function StateBadge({ run, large = false }: { run: Pick<ActionRun, 'state
       {(run.attempt ?? 1) > 1 && <span className="ml-1 text-ink-400">· try {run.attempt}</span>}
     </Badge>
   )
-}
-
-/** How long a run took, or has taken so far, from when it started. Nothing for a run that never started. */
-function took(r: ActionRun, now: number): string {
-  if (!r.startedAt) return ''
-  const from = new Date(r.startedAt).getTime()
-  return r.finishedAt ? `took ${duration(new Date(r.finishedAt).getTime() - from)}` : `running for ${duration(now - from)}`
 }
 
 /** What the backend said the run ended with, by name. A value that is a web address is a link. Whoever may see the run sees these. */
@@ -510,7 +570,7 @@ function Decide({ run }: { run: ActionRun }) {
   const given = run.approvedBy ?? []
   const busy = decide.approve.isPending || decide.decline.isPending || decide.sendBack.isPending
   return (
-    <Panel className="space-y-3 border-amber/40 px-4 py-3">
+    <section aria-label="Your decision" className="space-y-2 rounded-xl border border-ink-700 bg-ink-850/95 px-4 py-3 shadow-[0_20px_40px_-20px_rgb(0_0_0/0.8)] backdrop-blur">
       {need > 1 && !run.routeAsks && (
         <p className="text-sm font-medium text-ink-50" aria-live="polite">
           {given.length} of {need} approvals{given.length ? `: ${given.map((g) => g.by).join(', ')}` : ''}. It starts when {need} different people have approved; a decline from anyone ends it.
@@ -522,41 +582,49 @@ function Decide({ run }: { run: ActionRun }) {
           {given.length ? `; approved so far by ${given.map((g) => g.by).join(', ')}` : ''}. A decline from anyone ends it.
         </p>
       )}
-      <div className="text-sm text-ink-100">{waitsWords(run, own, canApprove)}</div>
-      {run.batch && (
-        <p className="text-[12px] text-ink-300">
-          This run is one of a batch.{' '}
-          <Link to={{ page: 'action-batch', id: run.batch }} className="text-ink-100 underline hover:text-ink-50">
-            {canApprove ? 'Approve every run that waits on the batch’s page' : 'Open the batch'}
-          </Link>
-        </p>
-      )}
       {canApprove && (
-        <div className="space-y-2">
-          <label className="flex flex-col gap-1 text-[12px] text-ink-300">
-            A note on your decision: why you approve or decline it, or what to change to send it back
-            <textarea className={`${input} w-full max-w-xl`} rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
-          </label>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button kind="solid" onClick={() => decide.approve.mutate(note.trim() || undefined)} disabled={busy}>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            aria-label="A note on your decision: why you approve or decline it, or what to change to send it back"
+            placeholder="A note with your decision, or what to change to send it back"
+            className={`${input} min-w-48 flex-1 basis-64`}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+          />
+          <Button kind="danger" onClick={() => decide.decline.mutate(note.trim())} disabled={busy}>
+            Decline
+          </Button>
+          <Button onClick={() => decide.sendBack.mutate(note.trim())} disabled={busy || !note.trim()} title={note.trim() ? undefined : 'Write what to change first'}>
+            Send back
+          </Button>
+          <Button kind="solid" onClick={() => decide.approve.mutate(note.trim() || undefined)} disabled={busy}>
+            <span className="flex items-center gap-1.5">
+              <Check aria-hidden className="size-3.5" />
               Approve
-            </Button>
-            <Button onClick={() => decide.sendBack.mutate(note.trim())} disabled={busy || !note.trim()} title={note.trim() ? undefined : 'Write what to change first'}>
-              Send back
-            </Button>
-            <Button kind="danger" onClick={() => decide.decline.mutate(note.trim())} disabled={busy}>
-              Decline
-            </Button>
-          </div>
+            </span>
+          </Button>
         </div>
       )}
-      {own && !viewing && (
-        <Button kind="ghost" onClick={() => decide.withdraw.mutate()} disabled={decide.withdraw.isPending}>
-          Withdraw it
-        </Button>
-      )}
+      <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-ink-300">
+        <span>{waitsWords(run, own, canApprove)}</span>
+        {run.statementDigest && (
+          <span>
+            Statement <span className="font-mono">{run.statementDigest.slice(0, 13)}…</span>
+          </span>
+        )}
+        {run.batch && (
+          <Link to={{ page: 'action-batch', id: run.batch }} className="text-ink-100 underline hover:text-ink-50">
+            {canApprove ? 'One of a batch: approve every run that waits on its page' : 'One of a batch: open it'}
+          </Link>
+        )}
+        {own && !viewing && (
+          <Button kind="ghost" onClick={() => decide.withdraw.mutate()} disabled={decide.withdraw.isPending}>
+            Withdraw it
+          </Button>
+        )}
+      </p>
       <ErrorNote error={decide.approve.error ?? decide.sendBack.error ?? decide.decline.error ?? decide.withdraw.error} />
-    </Panel>
+    </section>
   )
 }
 

@@ -1,7 +1,7 @@
 // A run's log: its lines under the steps the backend named, in a terminal's
 // colours drawn as the theme's own, with a search, a copy, and a file to keep.
 
-import { Check, ChevronRight, Circle, CircleDot, CircleHelp, Minus, X } from 'lucide-react'
+import { Check, ChevronRight, Circle, CircleDot, CircleHelp, Minus, Play, Search, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { isFinished, type ActionRun } from '../../shared/model.ts'
 import type { RunStep } from '../../shared/run-marks.ts'
@@ -45,13 +45,15 @@ const TAIL = 1000
 const NO_STEPS: RunStep[] = []
 
 /**
- * The log, oldest first. Lines before the first step sit under no heading;
- * each step is a heading that opens and closes, open while it is under way,
- * where the run failed, and when it is the only one. While it follows, each
- * new line scrolls into view. A search keeps only the lines that match.
+ * The log, oldest first. While a step is under way its lines stand at the
+ * head, under its name, and follow as they come; the lines before the first
+ * step are the Start; each other step is a heading that opens and closes,
+ * open where the run failed and when it is the only one. A search keeps only
+ * the lines that match, every step in order.
  */
 export function RunLog({ run, now, reveal }: { run: ActionRun; now: number; /** A step to open and bring into view, by its place among the run's steps; `at` tells one ask from the next. */ reveal?: { step: number; at: number } }) {
   const box = useRef<HTMLDivElement>(null)
+  const liveBox = useRef<HTMLDivElement>(null)
   const steps = run.steps ?? NO_STEPS
   const [follow, setFollow] = useState(!isFinished(run.state))
   const [query, setQuery] = useState('')
@@ -65,9 +67,16 @@ export function RunLog({ run, now, reveal }: { run: ActionRun; now: number; /** 
   const start = run.startedAt ?? run.createdAt
   const searching = query.trim() !== ''
   const headed = all.filter((g) => g.name !== null).length
+  // The step under way, and its lines, which stand at the head while nobody searches.
+  const current = times.findIndex((t) => t.status === 'now')
+  const tail = shown.at(-1)
+  const live = !searching && current >= 0 && tail?.step === current ? tail : null
+  const rest = live ? shown.slice(0, -1) : shown
+  const under = current >= 0 ? times[current]! : null
   useEffect(() => {
-    if (follow && box.current) box.current.scrollTop = box.current.scrollHeight
-  }, [follow, run.log.length])
+    const at = live ? liveBox.current : box.current
+    if (follow && at) at.scrollTop = at.scrollHeight
+  }, [follow, run.log.length, !!live])
   // A step asked for opens and the log stops following; once it is drawn open, its heading scrolls to the top of the log and of the window.
   const revealing = useRef<number | null>(null)
   useEffect(() => {
@@ -84,34 +93,49 @@ export function RunLog({ run, now, reveal }: { run: ActionRun; now: number; /** 
   useEffect(() => {
     const key = revealing.current
     if (key === null) return
-    const heading = box.current?.querySelector<HTMLDetailsElement>(`[data-group="${key}"]`)
-    if (!heading?.open) return
+    const heading = box.current?.closest('section')?.querySelector<HTMLElement>(`[data-group="${key}"]`)
+    if (!heading || (heading instanceof HTMLDetailsElement && !heading.open)) return
     revealing.current = null
     heading.scrollIntoView({ block: 'start' })
-    heading.querySelector('summary')?.focus({ preventScroll: true })
+    heading.querySelector<HTMLElement>('summary, [tabindex]')?.focus({ preventScroll: true })
   })
   const tool = 'flex shrink-0 items-center gap-1 rounded-sm px-1.5 py-1 text-[12px] text-ink-300 hover:bg-ink-800 hover:text-ink-100'
   return (
-    <Panel>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-ink-800 px-4 py-2">
-        <h2>
-          <Kicker>Log · {run.log.length}</Kicker>
-        </h2>
-        <input
-          type="search"
-          aria-label="Search the log"
-          placeholder="Search"
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value)
-            setTurnedFound({})
-          }}
-          className={`${input} min-w-24 flex-1 py-1 text-[12px] sm:max-w-56`}
-        />
-        <span aria-live="polite" className="text-[12px] text-ink-300">
-          {searching ? `${found} of ${of} lines` : ''}
-        </span>
-        <div className="ml-auto flex items-center gap-1">
+    <Panel className="overflow-hidden">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-ink-800 px-4 py-3">
+        {under ? (
+          <>
+            <span className="grid size-9 shrink-0 place-items-center rounded-[10px] border border-orbit bg-ink-850">{under.icon ? <Icon name={under.icon} className="size-5" /> : <CircleDot aria-hidden className="size-4 text-orbit" />}</span>
+            <h2 className="min-w-0">
+              <span className="block text-[12px] text-ink-400">
+                Now · step {current + 1} of {times.length}
+              </span>
+              <span className="block font-serif text-[24px] leading-tight wrap-anywhere text-ink-50">{under.name}</span>
+            </h2>
+          </>
+        ) : (
+          <h2>
+            <Kicker>Log</Kicker>
+          </h2>
+        )}
+        <div className="ml-auto flex flex-wrap items-center gap-1">
+          <label className="relative flex items-center">
+            <Search aria-hidden className="pointer-events-none absolute left-2 size-3.5 text-ink-400" />
+            <input
+              type="search"
+              aria-label="Search the log"
+              placeholder={`Search ${of.toLocaleString('en-US')} ${of === 1 ? 'line' : 'lines'}`}
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value)
+                setTurnedFound({})
+              }}
+              className={`${input} w-44 py-1 pl-7 text-[12px]`}
+            />
+          </label>
+          <span aria-live="polite" className="px-1 text-[12px] text-ink-300">
+            {searching ? `${found} of ${of}` : ''}
+          </span>
           <label className={`${tool} min-h-6 gap-1.5`}>
             <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} /> Follow
           </label>
@@ -119,23 +143,43 @@ export function RunLog({ run, now, reveal }: { run: ActionRun; now: number; /** 
           <DownloadButton text={() => logText(run.log)} file={`${run.id}.log`} />
         </div>
       </div>
-      <div ref={box} role="log" aria-label="Run log" tabIndex={0} className="max-h-[60vh] overflow-y-auto py-1 font-mono text-[12px]">
+      {under && !searching && (
+        <div ref={liveBox} role="log" aria-label={`What ${under.name} says now`} tabIndex={0} data-group={live?.lines[0]!.n} className="max-h-80 scroll-mt-16 overflow-y-auto border-b border-ink-800 bg-ink-950 py-2 font-mono text-[12px] md:scroll-mt-4">
+          {live ? (
+            <Lines lines={live.lines} start={start} earlier={earlier[live.lines[0]!.n] ?? 0} onEarlier={() => setEarlier((e) => ({ ...e, [live.lines[0]!.n]: (e[live.lines[0]!.n] ?? 0) + TAIL }))} />
+          ) : (
+            <p className="px-4 py-1 font-sans text-[13px] text-ink-400">No line from it yet.</p>
+          )}
+        </div>
+      )}
+      <div ref={box} role="log" aria-label="Run log" tabIndex={0} className="max-h-[60vh] overflow-y-auto font-mono text-[12px]">
         {shown.length === 0 && <p className="px-4 py-3 font-sans text-sm text-ink-400">{searching ? 'No line matches.' : 'No lines yet.'}</p>}
-        {shown.map((g) => {
+        {rest.map((g, i) => {
           const key = g.lines[0]!.n
           const more = () => setEarlier((e) => ({ ...e, [key]: (e[key] ?? 0) + TAIL }))
+          const turn = (to: boolean) => (searching ? setTurnedFound((t) => ({ ...t, [key]: to })) : setTurned((t) => ({ ...t, [key]: to })))
+          // The lines before the first step are the run's start, a step like any other.
+          if (g.name === null && i === 0 && headed > 0 && !searching) {
+            const first = steps[0] ? Date.parse(steps[0].at) : now
+            const time: StepTime = { name: 'Start', at: start, ms: Math.max(0, first - Date.parse(start)), status: steps.length ? 'done' : 'now' }
+            return (
+              <StepLines key={key} group={{ ...g, name: 'Start' }} time={time} glyph={<Play aria-hidden className="size-3.5 text-ink-300" />} open={turned[key] ?? false} onTurn={turn}>
+                <Lines lines={g.lines} start={start} earlier={earlier[key] ?? 0} onEarlier={more} />
+              </StepLines>
+            )
+          }
           // Lines under no step that follow a step are ruled off from it, so they never read as part of it.
           if (g.name === null)
             return (
-              <div key={key} className="border-t border-ink-800 py-1 first:border-t-0 first:pt-0">
+              <div key={key} className="border-t border-ink-800 py-1 first:border-t-0">
                 <Lines lines={g.lines} start={start} earlier={earlier[key] ?? 0} onEarlier={more} />
               </div>
             )
           const time = g.step === null ? undefined : times[g.step]
           const open = (searching ? turnedFound[key] : turned[key]) ?? (searching || !time || time.status !== 'done' || headed === 1)
-          const turn = (to: boolean) => (searching ? setTurnedFound((t) => ({ ...t, [key]: to })) : setTurned((t) => ({ ...t, [key]: to })))
+          const icon = g.step === null ? undefined : steps[g.step]?.icon
           return (
-            <StepLines key={key} group={g} time={time} icon={g.step === null ? undefined : steps[g.step]?.icon} open={open} onTurn={turn}>
+            <StepLines key={key} group={g} time={time} glyph={icon ? <Icon name={icon} className="size-4" /> : undefined} open={open} onTurn={turn}>
               <Lines lines={g.lines} start={start} earlier={earlier[key] ?? 0} onEarlier={more} />
             </StepLines>
           )
@@ -145,8 +189,8 @@ export function RunLog({ run, now, reveal }: { run: ActionRun; now: number; /** 
   )
 }
 
-/** A step's lines under its heading: its name, how it stands, how many lines, and how long it took. Closed, it draws no lines. */
-function StepLines({ group, time, icon, open, onTurn, children }: { group: Group; time: StepTime | undefined; icon: string | undefined; open: boolean; onTurn: (open: boolean) => void; children: ReactNode }) {
+/** A step's lines under its heading: its picture and name, then how many lines, how long it took, and how it stands. Closed, it draws no lines. */
+function StepLines({ group, time, glyph, open, onTurn, children }: { group: Group; time: StepTime | undefined; glyph: ReactNode; open: boolean; onTurn: (open: boolean) => void; children: ReactNode }) {
   const n = group.lines.length
   return (
     <details open={open} data-group={group.lines[0]!.n} className="scroll-mt-16 border-t border-ink-800 first:border-t-0 md:scroll-mt-4">
@@ -156,24 +200,24 @@ function StepLines({ group, time, icon, open, onTurn, children }: { group: Group
           e.preventDefault()
           onTurn(!open)
         }}
-        className="flex cursor-pointer list-none items-center gap-2 px-4 py-1.5 font-sans text-[13px] hover:bg-ink-850 [&::-webkit-details-marker]:hidden"
+        className="flex cursor-pointer list-none items-center gap-2.5 px-4 py-2 font-sans text-[13px] hover:bg-ink-850 [&::-webkit-details-marker]:hidden"
       >
         <ChevronRight aria-hidden className={`size-3.5 shrink-0 text-ink-400 ${open ? 'rotate-90' : ''}`} />
-        {time && (
-          <>
-            {STEP_ICON[time.status]}
-            <span className="sr-only">{STEP_WORD[time.status]}</span>
-          </>
-        )}
-        {icon && <Icon name={icon} className="size-4 shrink-0" />}
-        <span className="min-w-0 truncate font-medium text-ink-100">{group.name}</span>
+        <span className="grid size-4 shrink-0 place-items-center">{glyph ?? (time ? STEP_ICON[time.status] : null)}</span>
+        <span className="min-w-0 truncate text-ink-100">{group.name}</span>
         {group.continued && <span className="shrink-0 text-[12px] text-ink-400">continued</span>}
-        <span className="ml-auto shrink-0 text-[12px] text-ink-400">
-          {n === 1 ? '1 line' : `${n} lines`}
-          {time && !group.continued && ` · ${duration(time.ms)}`}
+        <span className="ml-auto flex shrink-0 items-center gap-3 font-mono text-[12px] text-ink-400">
+          <span>{n === 1 ? '1 line' : `${n} lines`}</span>
+          {time && !group.continued && <span>{duration(time.ms)}</span>}
+          {time && (
+            <>
+              {STEP_ICON[time.status]}
+              <span className="sr-only">{STEP_WORD[time.status]}</span>
+            </>
+          )}
         </span>
       </summary>
-      {open && children}
+      {open && <div className="bg-ink-950 py-1.5">{children}</div>}
     </details>
   )
 }
