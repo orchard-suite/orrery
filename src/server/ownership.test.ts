@@ -6,7 +6,7 @@ import { entityId } from '../shared/model.ts'
 import { loadConfig } from './config.ts'
 import { createHub, type Hub } from './hub.ts'
 import { createLogger } from './log.ts'
-import { JournalPruner } from './ownership.ts'
+import { IDLE_MS, JournalPruner, Ownership, PATIENCE_MS } from './ownership.ts'
 
 // Its own database: these tests write links straight into it, under every hub-level check, as any writer might.
 const DATABASE_URL = (process.env.DATABASE_URL ?? 'postgres://orrery:orrery@localhost:5433/orrery') + '_ownership'
@@ -172,6 +172,169 @@ describe('what a person owns', () => {
       else if (rand(3)) await state('thing', pick(THINGS), 'flip')
       else await state('team', pick(TEAMS), 'flip')
       for (const p of PEOPLE) expect(await kept(p), `${p} after step ${step}`).toEqual(await walked(p))
+    }
+  })
+})
+
+describe('a read of what people own beside other work', () => {
+  const CROWD = Array.from({ length: 200 }, (_, i) => `crowd${i}@example.org`)
+  const user = (address: string) => ({ blueprint: 'user', key: address })
+
+  /** Holds every step of a walk that starts from at least `size` entities until `release` is called, and says when one is held. */
+  function holdWalksOf(size: number): { held: Promise<void>; release: () => void; restore: () => void } {
+    const original = hub.db.query.bind(hub.db)
+    let release = () => {}
+    const gate = new Promise<void>((done) => (release = done))
+    let heldNow = () => {}
+    const held = new Promise<void>((done) => (heldNow = done))
+    const spy = vi.spyOn(hub.db, 'query').mockImplementation((async (sql: string, values?: unknown[]) => {
+      if (sql.includes('FROM relations r') && Array.isArray(values?.[0]) && values[0].length >= size) {
+        heldNow()
+        await gate
+      }
+      return original(sql, values)
+    }) as typeof hub.db.query)
+    return { held, release, restore: () => spy.mockRestore() }
+  }
+
+  /** The answer, or 'late' when it takes longer than `ms`. */
+  const within = <T,>(ms: number, work: Promise<T>): Promise<T | 'late'> => Promise.race([work, new Promise<'late'>((done) => setTimeout(() => done('late'), ms))])
+
+  beforeAll(async () => {
+    for (const p of CROWD) expect((await admin('/v1/entities', post({ blueprint: 'user', key: p, title: p }))).status).toBe(201)
+  })
+
+  it('answers a person walked before, and one never walked, while a walk of two hundred people is under way', async () => {
+    const owning = new Ownership(hub.db, hub.blueprints, createLogger('ownership'))
+    owning.setPaths(OWNS)
+    await owning.of([user('ada@example.org')])
+    const hold = holdWalksOf(CROWD.length)
+    try {
+      const crowd = owning.of(CROWD.map(user))
+      await hold.held
+      // Something moves while the crowd is walked: the look that reads it runs beside the walk, not after it.
+      await link('thing', 't8', 'owner', 'pushed', 'user', 'ada@example.org')
+      owning.moved()
+      const ada = await within(2_000, owning.of([user('ada@example.org')]))
+      expect(ada).not.toBe('late')
+      expect([...(ada as Map<string, { ids: ReadonlyMap<string, string[]> }>).get('user:ada@example.org')!.ids.keys()]).toContain('thing:t8')
+      // A person nobody walked yet is walked alone, at once.
+      const cy = await within(2_000, owning.of([user('cy@example.org')]))
+      expect(cy).not.toBe('late')
+      hold.release()
+      expect((await crowd).size).toBe(CROWD.length)
+    } finally {
+      hold.release()
+      hold.restore()
+    }
+  })
+
+  it("answers a person's own front page while the hub walks two hundred people for the posture", async () => {
+    await kept('bob@example.org')
+    const bob = as('bob@example.org', 'User')
+    const hold = holdWalksOf(CROWD.length)
+    try {
+      const posture = hub.visibility.warm(CROWD)
+      await hold.held
+      await link('thing', 't9', 'owner', 'pushed', 'user', 'bob@example.org')
+      const began = performance.now()
+      const mine = await within(2_000, Promise.resolve(bob('/v1/mine')))
+      expect(mine).not.toBe('late')
+      expect((mine as Response).status).toBe(200)
+      expect(performance.now() - began).toBeLessThan(1_000)
+      hold.release()
+      await posture
+    } finally {
+      hold.release()
+      hold.restore()
+    }
+  })
+
+  it("works out an open event stream's access once for a burst of writes, not once a write", async () => {
+    const views = vi.spyOn(hub.visibility, 'view')
+    const stream = await as('bob@example.org', 'User')('/v1/events')
+    const reader = stream.body!.getReader()
+    try {
+      await reader.read()
+      views.mockClear()
+      for (let i = 0; i < 50; i++) hub.events.emit({ type: 'entity', blueprint: 'user', key: CROWD[i]! })
+      await new Promise((done) => setTimeout(done, 100))
+      expect(views.mock.calls.length).toBe(1)
+      // A change to the rules is asked again at once.
+      hub.events.emit({ type: 'access' })
+      hub.events.emit({ type: 'entity', blueprint: 'user', key: CROWD[0]! })
+      await new Promise((done) => setTimeout(done, 100))
+      expect(views.mock.calls.length).toBe(2)
+    } finally {
+      await reader.cancel()
+      views.mockRestore()
+    }
+  })
+
+  it('gives what was known when the next look takes longer than a moment, and the look itself once it ends', async () => {
+    const owning = new Ownership(hub.db, hub.blueprints, createLogger('ownership'))
+    owning.setPaths(OWNS)
+    const before = [...(await owning.of([user('ada@example.org')])).get('user:ada@example.org')!.ids.keys()]
+    const original = hub.db.query.bind(hub.db)
+    let release = () => {}
+    const gate = new Promise<void>((done) => (release = done))
+    // Holds the look's read of the journal.
+    const spy = vi.spyOn(hub.db, 'query').mockImplementation((async (sql: string, values?: unknown[]) => {
+      if (sql.includes('link_journal')) await gate
+      return original(sql, values)
+    }) as typeof hub.db.query)
+    try {
+      await link('thing', 't10', 'owner', 'pushed', 'user', 'ada@example.org')
+      owning.moved()
+      const began = performance.now()
+      const meanwhile = [...(await owning.of([user('ada@example.org')])).get('user:ada@example.org')!.ids.keys()]
+      expect(performance.now() - began).toBeLessThan(PATIENCE_MS + 500)
+      expect(meanwhile).toEqual(before)
+      release()
+      // The look ends; the next read takes what it found.
+      await vi.waitFor(async () => expect([...(await owning.of([user('ada@example.org')])).get('user:ada@example.org')!.ids.keys()]).toContain('thing:t10'))
+    } finally {
+      release()
+      spy.mockRestore()
+    }
+  })
+
+  it('runs one look for many reads after many moves', async () => {
+    const owning = new Ownership(hub.db, hub.blueprints, createLogger('ownership'))
+    owning.setPaths(OWNS)
+    await owning.of([user('ada@example.org'), user('bob@example.org')])
+    const statements = vi.spyOn(hub.db, 'query')
+    try {
+      for (let i = 0; i < 5; i++) {
+        await link('thing', `t${i}`, 'team', 'pushed', 'team', 'blue')
+        owning.moved()
+      }
+      statements.mockClear()
+      await Promise.all(Array.from({ length: 20 }, (_, i) => owning.of([user(i % 2 ? 'ada@example.org' : 'bob@example.org')])))
+      expect(statements.mock.calls.filter(([sql]) => String(sql).includes('link_journal')).length).toBe(1)
+    } finally {
+      statements.mockRestore()
+    }
+  })
+
+  it('lets go of people nobody asked about lately, and walks one afresh when asked again', async () => {
+    const owning = new Ownership(hub.db, hub.blueprints, createLogger('ownership'))
+    owning.setPaths(OWNS)
+    await owning.of(CROWD.slice(0, 20).map(user))
+    await owning.of([user('ada@example.org')])
+    expect(owning.kept).toBe(21)
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now + IDLE_MS + 60_000)
+    try {
+      // Ada is asked again first; the crowd is not.
+      owning.moved()
+      const ada = await owning.of([user('ada@example.org')])
+      expect(ada.get('user:ada@example.org')!.ids.size).toBeGreaterThan(0)
+      expect(owning.kept).toBe(1)
+      expect((await owning.of([user(CROWD[0]!)])).has(`user:${CROWD[0]}`)).toBe(true)
+      expect(owning.kept).toBe(2)
+    } finally {
+      clock.mockRestore()
     }
   })
 })

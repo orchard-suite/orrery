@@ -1412,6 +1412,7 @@ issue it a token from the Sources page, then point a pusher at
 | `DERIVE_EVERY_SECONDS` | `2` | How often the leader derives and stores what writers queued |
 | `DERIVE_CLOCK_SECONDS` | `60` | How often the hub looks for stored rows whose values have reached the moment they change with the time (an age crossing a day, an entity leaving a window, a trend's span ending) and derives them again |
 | `DERIVE_INLINE_MAX` | `50` | A write of at most this many entities is derived before the request answers, and so is what read them while each round stays this small |
+| `FINDINGS_SETTLE_SECONDS` | `30` | The least time from one answer of the findings to working out the next. Every write moves them and they read the estate whole, so the last answer is given meanwhile; `0` works them out again on the next read after any move |
 | `DERIVE_BATCH` | `2000` | Queued entities one pass takes at a time |
 | `DERIVE_BUDGET_MS` | `1500` | How long one pass may run before it yields to the next tick |
 | `DATA_DIR` | `./data` | Git checkouts and the generated secret key |

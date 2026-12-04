@@ -93,6 +93,8 @@ interface Memo {
 export interface Keeping<T> {
   reads?: (answer: T) => Iterable<string> | null
   ages?: boolean
+  /** The least time, in milliseconds, from one answer being built to the next starting: a stale answer is given meanwhile. For an answer that costs much and moves with every write. */
+  settle?: number
 }
 
 /** The blueprints an answer reads, as a set; null when it may read any. */
@@ -527,6 +529,10 @@ export class Lists {
     if (hit.ages && hit.at - hit.built > FRESH_MS) hit.stale = true
     if (!hit.stale) {
       recordKept('memo', 'hit')
+      return hit.value as Promise<T>
+    }
+    if (!hit.next && keeping.settle && Date.now() - hit.built < keeping.settle) {
+      recordKept('memo', 'stale')
       return hit.value as Promise<T>
     }
     hit.next ??= this.renew(id, hit, build, keeping.reads)

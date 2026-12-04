@@ -28,8 +28,11 @@ export class Findings {
   private readonly lists: Lists
   private readonly budgets: Pick<Budgets, 'findings'>
   private readonly conventions: Pick<Conventions, 'get'>
+  private readonly settleMs: number
 
-  constructor(db: Db, blueprints: Blueprints, sources: Sources, rules: Rules, reader: Reader, lists: Lists, budgets: Pick<Budgets, 'findings'>, conventions: Pick<Conventions, 'get'>) {
+  /** `settleMs` is the least time from one answer to working out the next: every write moves them, and they read the estate whole. */
+  constructor(db: Db, blueprints: Blueprints, sources: Sources, rules: Rules, reader: Reader, lists: Lists, budgets: Pick<Budgets, 'findings'>, conventions: Pick<Conventions, 'get'>, settleMs = 0) {
+    this.settleMs = settleMs
     this.conventions = conventions
     this.budgets = budgets
     this.db = db
@@ -40,9 +43,9 @@ export class Findings {
     this.lists = lists
   }
 
-  /** Every finding, worked out once until something moves, the last ones given while the next are worked out. */
+  /** Every finding, worked out once until something moves and no more often than `settleMs`, the last ones given while the next are worked out. */
   list(): Promise<Finding[]> {
-    return this.lists.recent('findings', HUB_READER, WHOLE, () => timed('findings', () => this.collect()))
+    return this.lists.recent('findings', HUB_READER, WHOLE, () => timed('findings', () => this.collect()), { settle: this.settleMs })
   }
 
   private async collect(): Promise<Finding[]> {

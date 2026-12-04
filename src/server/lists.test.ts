@@ -245,6 +245,25 @@ describe('a page a person glances at', () => {
     expect(await hub.lists.recent('glance', 'a', basis, async () => 'never asked')).toBe('second')
   })
 
+  it('builds an answer that settles no sooner than its settle time after the last, however much moves, and the last is given meanwhile', async () => {
+    const basis = {}
+    let builds = 0
+    const ask = () => hub.lists.recent('settling', 'a', basis, async () => ++builds, { ages: false, settle: 60_000 })
+    expect(await ask()).toBe(1)
+    for (let i = 0; i < 5; i++) {
+      moved()
+      expect(await ask()).toBe(1)
+    }
+    expect(builds).toBe(1)
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 61_000)
+    try {
+      expect(await ask()).toBe(2)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
   it('waits for the next answer when it comes in time', async () => {
     const basis = {}
     await hub.lists.recent('quick', 'a', basis, async () => 'first')

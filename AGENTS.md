@@ -287,7 +287,9 @@ never restate it.
     something beyond an entity's key, title, state, owner, and one field
     adds it to `digest`. A rule or an inherited relation that changes links
     says which blueprint moved as it changes it.
-    `findings.ts` computes findings at read time from current state.
+    `findings.ts` computes findings at read time from current state, no
+    more often than `FINDINGS_SETTLE_SECONDS` (`settle` on a kept page in
+    `lists.ts`): every write moves them, and they read the estate whole.
     `conventions.ts` keeps the estate's relation conventions (the relations
     every blueprint of some groups names), declared from git under
     `config.conventions` the way the column standard is; `unmetConventions`
@@ -613,12 +615,24 @@ never restate it.
     many routes do, then moved in place. The database writes every link
     that moves, and every entity that comes, goes, or crosses into or out
     of deleted, to `link_journal` (the triggers in
-    `0041-link-journal.sql`), whoever wrote it; a read after the hub heard
-    that something moved takes what the journal holds from the oldest
-    transaction that could still have been open at the last read, and works
-    out again only the entities it names, against the database as it
-    stands, so reading a move twice is harmless and a late commit is never
-    passed over. A hop going in works out the entity holding the moved
+    `0041-link-journal.sql`), whoever wrote it; a look, started by a read
+    after the hub heard that something moved, takes what the journal holds
+    from the oldest transaction that could still have been open at the last
+    look or walk, and works out again only the entities it names, against
+    the database as it stands, so reading a move twice is harmless and a
+    late commit is never passed over. A read never queues behind work it
+    does not need: one look runs at a time, no sooner than `LOOK_EVERY_MS`
+    after the last, and a read of people already walked waits `PATIENCE_MS`
+    for it at most and is otherwise given what was known, as `Lists.recent`
+    gives a page. A person never walked is walked at once, beside any look
+    and any other walk, however many people that one walks; only that waits.
+    A person nobody asked about for `IDLE_MS` is let go, so a look moves only
+    what someone reads. Every call says how long it waited for what people
+    own (`countingOwnershipWait`, logged by the counting middleware in
+    `http.ts` at info from 100 ms). An event stream asks what its person
+    sees at most once in `STREAM_VIEW_MS`, and at once when the rules move:
+    never once an event, or a burst of writes works out access for every
+    open tab. A hop going in works out the entity holding the moved
     link, never the one it points at, which thousands may point at. The
     leader lets go of journal rows no hub still reads (`JournalPruner`); a
     hub that has not read it for half an hour walks afresh, and a model
@@ -2112,6 +2126,13 @@ to owners through a relation path (`owners.through`), as a person who owns
 two of its fifty programs, cold, warm, and after a push moves a link, and
 fails when a warm read takes over half a second. Run it when you change what
 `owners.through` or `ownership.ts` reads. It uses `orrery_bench_through`.
+
+`bench/front.ts` reads the calls a person's front page makes, as people
+who are not admins, while a source pushes moves every quarter second and
+the hub works out access for a crowd of six hundred at once, as the posture
+does, and fails when a call takes over a second. Run it when you change
+what a read waits for: what a person owns, the view, a kept answer. It uses
+`orrery_bench_front`.
 
 `bench/past.ts` reads the catalog as of a moment over a history of about a
 million points (`BENCH_SCALE` multiplies it), and the same reads now, and

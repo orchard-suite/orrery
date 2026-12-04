@@ -53,7 +53,7 @@ const MODEL = readFileSync(join(import.meta.dirname, 'fixtures/model.yaml'), 'ut
 const keys = (refs: { key: string }[] | undefined) => (refs ?? []).map((r) => r.key)
 
 beforeAll(async () => {
-  const config = loadConfig({ DATABASE_URL, DATA_DIR: mkdtempSync(join(tmpdir(), 'orrery-')), AUTH_MODE: 'none' })
+  const config = loadConfig({ DATABASE_URL, DATA_DIR: mkdtempSync(join(tmpdir(), 'orrery-')), AUTH_MODE: 'none', FINDINGS_SETTLE_SECONDS: '0' })
   hub = await createHub(config, 'test', { reset: true })
   await hub.sources.save('estate', { title: 'estate', class: 'pusher', blueprints: ['*'], deleteGrant: [], cadence: null })
   await hub.sources.save('second', { title: 'second', class: 'pusher', blueprints: ['*'], deleteGrant: [], cadence: null })

@@ -2,12 +2,21 @@
 // the person setting's `owns` is kept step by step: which entities each step
 // reaches, which link from the step before reaches each, and by how many
 // routes. The database writes every link that moves, and every entity that
-// comes, goes, or is deleted or brought back, to `link_journal`; a read first
-// takes what came since the last one and works out again only the entities it
+// comes, goes, or is deleted or brought back, to `link_journal`; a look takes
+// what came since the last one and works out again only the entities it
 // names, against the database as it stands. Working one out again twice is
 // the same as once, so a move is never feared read twice, and a transaction
 // that may still have been open at the last read is read again.
+//
+// A read never queues behind work it does not need. One look runs at a time,
+// started by a read once something moved and no sooner than `LOOK_EVERY_MS`
+// after the last; a read of people already walked waits `PATIENCE_MS` at most
+// for it and is otherwise given what was known. A person never walked is
+// walked at once, beside any look or other walk, from the database as it
+// stands: the walk keeps the oldest transaction it may not have seen, and the
+// next look reads from there for everyone.
 
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { entityId, type EntityRef, type OwnsPath } from '../shared/model.ts'
 import { parsePath, type Hop } from '../shared/filter.ts'
 import type { Blueprints } from './blueprints.ts'
@@ -16,6 +25,36 @@ import { JOURNAL_MS, STALE_MS, journalHorizon, journalSince } from './journal.ts
 import type { Logger } from './log.ts'
 import { stepsAlong } from './links.ts'
 import { timed } from './metrics.ts'
+
+/** How long a read of people already walked waits for the look under way before it is given what was known. */
+export const PATIENCE_MS = 300
+/** The least time between the starts of two looks: what moves meanwhile is read by the next one, together. */
+export const LOOK_EVERY_MS = 100
+/** A person nobody asked about for this long is let go, so a look moves only what someone still reads; asked again, they are walked afresh. */
+export const IDLE_MS = 10 * 60_000
+
+/** The time one request spent waiting for what people own, summed over every read it made. */
+interface Waiting {
+  ms: number
+}
+const waiting = new AsyncLocalStorage<Waiting>()
+
+/** Runs a request's work counting the time it waits for what people own, and gives back that time beside its result. */
+export async function countingOwnershipWait<T>(work: () => Promise<T>): Promise<{ value: T; waitedMs: number }> {
+  const tally: Waiting = { ms: 0 }
+  const value = await waiting.run(tally, work)
+  return { value, waitedMs: tally.ms }
+}
+
+/** Whether transaction id `a` is older than `b`. */
+function older(a: string, b: string): boolean {
+  return BigInt(a) < BigInt(b)
+}
+
+/** The older of two horizons; null is none. */
+function oldest(a: string | null, b: string): string {
+  return a === null || older(b, a) ? b : a
+}
 
 /**
  * A path walked from each person whose ends are not theirs: they open one
@@ -56,6 +95,8 @@ interface Walk {
 
 interface Fact {
   person: EntityRef
+  /** When someone last asked what this person owns. */
+  asked: number
   walks: Walk[]
   /** Every entity a path ends at, with the roles of every path that does: replaced, never changed, when it moves. */
   ids: Map<string, string[]>
@@ -69,15 +110,23 @@ export class Ownership {
   private readonly log: Logger
   private paths: Walked[] = []
   private readonly facts = new Map<string, Fact>()
-  /** The oldest transaction that may have been open at the last look: every row from it on is read again. */
+  /** The oldest transaction that may have been open at the last look, or at a walk since: every row from it on is read again. */
   private horizon: string | null = null
   private lookedAt = 0
-  /** One look or build at a time, in order: a fact built after a look is never passed over by it. */
-  private lane: Promise<unknown> = Promise.resolve()
-  /** A look asked for and not yet started, which later askers share. */
-  private next: Promise<void> | null = null
-  /** Whether the hub heard that links or entities moved since the last look: only then is there anything to read. */
+  /** Counts up whenever what was walked is forgotten: a walk begun before then keeps nothing. */
+  private generation = 0
+  /** Whether the hub heard that links or entities moved since the last look began: only then is there anything to read. */
   private dirty = true
+  /** The look under way, if any. Only one runs at a time. */
+  private looking: Promise<void> | null = null
+  private lookStarted = 0
+  /** A look asked for and not yet started, which every later asker shares. */
+  private next: { done: Promise<void>; resolve: () => void; reject: (error: unknown) => void } | null = null
+  private timer: ReturnType<typeof setTimeout> | null = null
+  /** The oldest horizon a walk finished with while a look ran: the look reads from there next time, whatever it read now. */
+  private floor: string | null = null
+  /** A first walk of one person under way, which the same person's next read shares. */
+  private readonly walking = new Map<string, Promise<void>>()
 
   constructor(db: Db, blueprints: Blueprints, log: Logger) {
     this.db = db
@@ -95,7 +144,7 @@ export class Ownership {
 
   /**
    * Told when a write that may move a link or an entity's state committed:
-   * the next read looks at the journal first. Every writer says so as it
+   * the next read starts a look at the journal. Every writer says so as it
    * commits, and another hub's writes are heard through the bridge.
    */
   moved(): void {
@@ -106,51 +155,141 @@ export class Ownership {
   forget(): void {
     if (this.facts.size) this.log.info('what people own is walked afresh', { people: this.facts.size })
     this.facts.clear()
+    this.walking.clear()
+    this.generation++
   }
 
-  /** What each person owns, by the person's id: every entity a path ends at, with the roles of the paths that do, and what is opened to them. */
+  /** How many people are kept walked. */
+  get kept(): number {
+    return this.facts.size
+  }
+
+  /**
+   * What each person owns, by the person's id: every entity a path ends at,
+   * with the roles of the paths that do, and what is opened to them. Once
+   * something moved, a look starts; people already walked wait a moment for
+   * it and are then given what was known, and people never walked are walked
+   * at once.
+   */
   async of(people: EntityRef[]): Promise<Map<string, Owning>> {
-    await this.fresh()
-    const missing = people.filter((p) => !this.facts.has(entityId(p)))
-    if (missing.length) await this.inLane(() => timed('ownership.walk', () => this.build([...new Map(missing.map((p) => [entityId(p), p])).values()].filter((p) => !this.facts.has(entityId(p))))))
-    return new Map(people.map((p) => {
-      const fact = this.facts.get(entityId(p))
-      return [entityId(p), { ids: fact?.ids ?? new Map(), opened: fact?.opened ?? new Map() }]
-    }))
-  }
-
-  /** Runs one look or build after every one before it. */
-  private inLane<T>(work: () => Promise<T>): Promise<T> {
-    const run = this.lane.then(work, work)
-    this.lane = run.catch(() => {})
-    return run
-  }
-
-  /** A look at the journal that starts after this call: one already under way may have read before what the caller saw. */
-  private fresh(): Promise<void> {
-    if (!this.dirty && Date.now() - this.lookedAt <= STALE_MS) return this.next ?? Promise.resolve()
-    if (!this.next) {
-      const next = this.inLane(async () => {
-        if (this.next === next) this.next = null
-        await timed('ownership.look', () => this.look())
-      })
-      this.next = next
+    const began = performance.now()
+    try {
+      if (this.facts.size && Date.now() - this.lookedAt > STALE_MS) {
+        this.log.info('what people own is walked afresh: the last look at what moved is older than the journal keeps', { people: this.facts.size })
+        this.facts.clear()
+        this.horizon = null
+      }
+      const look = this.fresh()
+      const missing = this.unwalked(people)
+      await Promise.all([missing.length ? this.walkFirst(missing) : null, look && missing.length < people.length ? this.patiently(look) : null])
+      // The look lets go of people nobody asked about lately, perhaps one asked about meanwhile.
+      const dropped = this.unwalked(people)
+      if (dropped.length) await this.walkFirst(dropped)
+      const now = Date.now()
+      return new Map(people.map((p) => {
+        const fact = this.facts.get(entityId(p))
+        if (fact) fact.asked = now
+        return [entityId(p), { ids: fact?.ids ?? new Map(), opened: fact?.opened ?? new Map() }]
+      }))
+    } finally {
+      const tally = waiting.getStore()
+      if (tally) tally.ms += performance.now() - began
     }
-    return this.next
+  }
+
+  /** The people of these never walked, or let go since, each once. */
+  private unwalked(people: EntityRef[]): EntityRef[] {
+    return [...new Map(people.filter((p) => !this.facts.has(entityId(p))).map((p) => [entityId(p), p])).values()]
+  }
+
+  /** Waits for a look a moment at most: what was known is given when it takes longer. */
+  private async patiently(look: Promise<void>): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<'late'>((done) => (timer = setTimeout(() => done('late'), PATIENCE_MS)))
+    const won = await Promise.race([look.then(() => 'looked' as const, () => 'failed' as const), late])
+    clearTimeout(timer)
+    if (won === 'late') this.log.debug('gave what people owned while the next look runs', { patienceMs: PATIENCE_MS })
+  }
+
+  /** Walks people never walked: one alone shares a walk of them already under way; many are walked together. Neither waits for a look. */
+  private walkFirst(people: EntityRef[]): Promise<void> {
+    const gen = this.generation
+    if (people.length > 1) return timed('ownership.walk', () => this.build(people, gen))
+    const id = entityId(people[0]!)
+    let walk = this.walking.get(id)
+    if (!walk) {
+      walk = timed('ownership.walk', () => this.build(people, gen)).finally(() => {
+        if (this.walking.get(id) === walk) this.walking.delete(id)
+      })
+      this.walking.set(id, walk)
+    }
+    return walk
+  }
+
+  /** The look that reads what moved before this call, or null when nothing did. */
+  private fresh(): Promise<void> | null {
+    if (!this.dirty && Date.now() - this.lookedAt <= STALE_MS) return this.next?.done ?? null
+    if (this.next) return this.next.done
+    let resolve!: () => void
+    let reject!: (error: unknown) => void
+    const done = new Promise<void>((res, rej) => {
+      resolve = res
+      reject = rej
+    })
+    done.catch(() => {})
+    this.next = { done, resolve, reject }
+    this.kick()
+    return done
+  }
+
+  /** Starts the look asked for, once the one under way ended and `LOOK_EVERY_MS` passed since it began. */
+  private kick(): void {
+    if (!this.next || this.looking || this.timer) return
+    const wait = this.lookStarted + LOOK_EVERY_MS - Date.now()
+    if (wait > 0) {
+      this.timer = setTimeout(() => {
+        this.timer = null
+        this.kick()
+      }, wait)
+      this.timer.unref?.()
+      return
+    }
+    const { resolve, reject } = this.next
+    this.next = null
+    this.lookStarted = Date.now()
+    const look = timed('ownership.look', () => this.look()).then(resolve, (error: unknown) => {
+      // What moved is read by the next look; a read meanwhile is given what was known.
+      this.dirty = true
+      this.log.warn('a look at what people own moved failed; what was known is given until the next', { error })
+      reject(error)
+    })
+    this.looking = look
+    void look.finally(() => {
+      this.looking = null
+      this.kick()
+    })
   }
 
   /** Reads what moved since the last look and moves what is kept to match. */
   private async look(): Promise<void> {
     // Cleared before the read: what is heard while it reads is read at the next look.
     this.dirty = false
-    if (!this.facts.size) {
-      this.horizon = null
-      return
-    }
-    if (Date.now() - this.lookedAt > STALE_MS) {
+    this.floor = null
+    const now = Date.now()
+    if (this.facts.size && now - this.lookedAt > STALE_MS) {
       this.log.info('what people own is walked afresh: the last look at what moved is older than the journal keeps', { people: this.facts.size })
       this.facts.clear()
       this.horizon = null
+    }
+    let idle = 0
+    for (const [id, fact] of this.facts) if (now - fact.asked > IDLE_MS) {
+      this.facts.delete(id)
+      idle++
+    }
+    if (idle) this.log.info('let go of what people own that nobody asked about lately', { people: idle, kept: this.facts.size, idleMinutes: IDLE_MS / 60_000 })
+    if (!this.facts.size) {
+      this.horizon = null
+      this.lookedAt = now
       return
     }
     const { horizon, moved } = await journalSince(this.db, this.horizon)
@@ -160,19 +299,18 @@ export class Ownership {
       if (m.targetBlueprint !== null && m.targetKey !== null) touched.add(`${m.targetBlueprint}:${m.targetKey}`)
     }
     if (touched.size) await this.move([...touched])
-    this.horizon = horizon
+    // A walk that finished while this look read may not have seen what it read: the next look reads from the walk's horizon.
+    this.horizon = this.floor === null ? horizon : oldest(horizon, this.floor)
+    this.floor = null
     this.lookedAt = Date.now()
   }
 
   /** Walks every path from each of these people, a step at a time for all of them at once. */
-  private async build(people: EntityRef[]): Promise<void> {
+  private async build(people: EntityRef[], gen: number): Promise<void> {
     if (!people.length) return
     // Taken before the walk: what moves after it is read at the next look, and what the walk already saw is read again harmlessly.
-    if (this.horizon === null) {
-      this.horizon = await journalHorizon(this.db)
-      this.lookedAt = Date.now()
-    }
-    const facts = people.map((person): Fact => ({ person, walks: this.paths.map((path) => this.walk(path, person)), ids: new Map(), opened: new Map() }))
+    const horizon = await journalHorizon(this.db)
+    const facts = people.map((person): Fact => ({ person, asked: Date.now(), walks: this.paths.map((path) => this.walk(path, person)), ids: new Map(), opened: new Map() }))
     // Paths that start alike reach the same entities along what they share, so each shared hop is read once.
     const shared = new Map<string, readonly Link[]>()
     for (const [p, path] of this.paths.entries()) {
@@ -191,6 +329,11 @@ export class Ownership {
         }
       }
     }
+    // The paths changed while it walked: what it found is of no use.
+    if (gen !== this.generation) return
+    if (this.horizon === null) this.lookedAt = Date.now()
+    this.horizon = oldest(this.horizon, horizon)
+    if (this.looking) this.floor = oldest(this.floor, horizon)
     for (const f of facts) {
       f.ids = idsOf(f.walks)
       f.opened = openedOf(f.walks)

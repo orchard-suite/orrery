@@ -45,7 +45,7 @@ async function snapshot(entities: unknown[]): Promise<{ open: number; batch?: nu
 }
 
 beforeAll(async () => {
-  hub = await createHub(loadConfig({ DATABASE_URL, DATA_DIR: mkdtempSync(join(tmpdir(), 'orrery-')), AUTH_MODE: 'proxy' }), 'test', { reset: true })
+  hub = await createHub(loadConfig({ DATABASE_URL, DATA_DIR: mkdtempSync(join(tmpdir(), 'orrery-')), AUTH_MODE: 'proxy', FINDINGS_SETTLE_SECONDS: '0' }), 'test', { reset: true })
   expect((await loadFixtureCatalog(hub)).errors).toEqual([])
   await hub.sources.save('k8s@home', { title: 'k8s home', class: 'pusher', blueprints: ['*'], deleteGrant: [], cadence: '3m' })
   pusher = (await hub.sources.issueToken('source', 'home pusher', { source: 'k8s@home' })).token

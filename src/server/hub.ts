@@ -187,7 +187,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
   const runs = new Runs(db, blueprints, sources, entities, rules, events, createLogger('runs'))
   await runs.load()
   reader.seenAt = (row) => runs.seenAt(row)
-  const findings = new Findings(db, blueprints, sources, rules, reader, lists, budgets, conventions)
+  const findings = new Findings(db, blueprints, sources, rules, reader, lists, budgets, conventions, config.FINDINGS_SETTLE_SECONDS * 1000)
   const checks = new Checks(db, blueprints, secrets, events, createLogger('checks'))
   const alerts = new Alerts(db, blueprints, reader, entities, events, createLogger('alerts'))
   await alerts.load()

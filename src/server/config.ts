@@ -28,6 +28,12 @@ const schema = z.object({
   ROLE: z.enum(['all', 'api', 'worker']).default('all'),
   /** Seconds between the leader's passes over the derive queue: what a write marked is derived and stored within this. */
   DERIVE_EVERY_SECONDS: z.coerce.number().positive().default(2),
+  /**
+   * The least seconds from one answer of the findings to working out the next. Every write moves them and they read the
+   * estate whole, so they are worked out again at most this often and the last answer is given meanwhile. 0 works them
+   * out again on the next read after any move.
+   */
+  FINDINGS_SETTLE_SECONDS: z.coerce.number().min(0).default(30),
   /** Seconds between re-derivations of the blueprints whose values read the clock: ages, windows, trends. */
   DERIVE_CLOCK_SECONDS: z.coerce.number().positive().default(60),
   /** A write of at most this many entities is derived on the request before it answers, so a hand edit shows at once. */

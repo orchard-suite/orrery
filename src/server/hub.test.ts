@@ -35,7 +35,7 @@ afterEach(() => {
 })
 
 beforeAll(async () => {
-  const config = loadConfig({ DATABASE_URL, DATA_DIR: mkdtempSync(join(tmpdir(), 'orrery-')), AUTH_MODE: 'none' })
+  const config = loadConfig({ DATABASE_URL, DATA_DIR: mkdtempSync(join(tmpdir(), 'orrery-')), AUTH_MODE: 'none', FINDINGS_SETTLE_SECONDS: '0' })
   hub = await createHub(config, 'test', { reset: true })
   const report = await loadFixtureCatalog(hub)
   expect(report.errors).toEqual([])

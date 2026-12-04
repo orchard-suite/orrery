@@ -67,6 +67,7 @@ import type { IdTokenVerifier } from './signin.ts'
 import { MCP_SCOPE, oauthRoutes, type OAuth } from './oauth.ts'
 import { reachesOut, type Lists } from './lists.ts'
 import { PolicyError, type View, type Visibility } from './visibility.ts'
+import { countingOwnershipWait } from './ownership.ts'
 import { holdOn, normalizePolicy, type AccessPolicy, type PolicyState } from '../shared/policy.ts'
 import { tally, type Writes } from './writes.ts'
 import { recordRefusal, recordRequest, timed, working } from './metrics.ts'
@@ -163,6 +164,10 @@ const writeInputSchema = z.object({
   vet: z.boolean().optional(),
 })
 const batchSchema = z.object({ entities: z.array(writeInputSchema).max(1000), observedAt: z.string().optional() })
+/** A call that waited this long for what people own says so at info; a shorter wait is logged at debug. */
+const OWNERSHIP_WAIT_LOGGED_MS = 100
+/** How long an event stream keeps what its person may see before it asks again. */
+const STREAM_VIEW_MS = 15_000
 const runOpenSchema = z.object({ mode: z.enum(['snapshot', 'incremental']), scope: z.string().min(1), write: z.enum(['upsert', 'enrich']).default('upsert') })
 const singleWriteSchema = writeInputSchema.omit({ blueprint: true, key: true, digest: true }).extend({ observedAt: z.string().optional(), mode: z.enum(['upsert', 'enrich']).default('upsert'), scope: z.string().optional() })
 const uiPatchSchema = z.object({ fields: z.record(z.string(), z.unknown()).optional(), relations: z.record(z.string(), z.union([z.string(), z.array(z.string()), z.null()])).optional() })
@@ -418,8 +423,9 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   const counted: MiddlewareHandler<AppEnv> = async (c, next) => {
     if (uncounted(c.req.path)) return next()
     const began = performance.now()
+    let waited = 0
     try {
-      await next()
+      waited = (await countingOwnershipWait(() => next())).waitedMs
     } finally {
       // Set once the caller is known: a call refused before that is nobody's. While an admin views as someone, the admin is calling.
       const id = c.get('identity') as Identity | undefined
@@ -428,6 +434,9 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
       const ms = performance.now() - began
       deps.load.note('read', caller, { calls: 1, ms })
       deps.load.note('route', route, { calls: 1, ms })
+      // Read straight from the logs: how long a call waited for what people own, beside how long it took.
+      if (waited >= OWNERSHIP_WAIT_LOGGED_MS) log.info('a call waited for what people own', { route: `${c.req.method} ${routePath(c)}`, waitedMs: Math.round(waited), ms: Math.round(ms) })
+      else if (waited > 0) log.debug('a call waited for what people own', { route: `${c.req.method} ${routePath(c)}`, waitedMs: Math.round(waited), ms: Math.round(ms) })
       const body = c.res.body
       if (body) {
         // The bytes are counted as they leave, so an answer is never read twice or held to be measured.
@@ -1283,10 +1292,23 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const identity = c.get('identity')
     return streamSSE(c, async (stream) => {
       let id = 0
+      // What the person may see is asked again as the stream goes, at most once in `STREAM_VIEW_MS` and at once when the
+      // rules move: asked for every event, a burst of writes worked out access again for every open tab, viewed or not.
+      let seen: { view: Promise<View>; at: number } | null = null
+      const viewNow = (): Promise<View> => {
+        if (seen && Date.now() - seen.at <= STREAM_VIEW_MS) return seen.view
+        const view = visibility.view(identity)
+        const asked = { view, at: Date.now() }
+        seen = asked
+        view.catch(() => {
+          if (seen === asked) seen = null
+        })
+        return view
+      }
       const unsubscribe = events.subscribe((event) => {
+        if (event.type === 'access' || event.type === 'blueprints' || event.type === 'actions') seen = null
         void (async () => {
-          // The model changes what a person may see, so it is asked again for every event, not once for the stream.
-          if (event.type === 'entity' && !(await visibility.view(identity)).seesEntity(event)) return
+          if (event.type === 'entity' && !(await viewNow()).seesEntity(event)) return
           await stream.writeSSE({ event: event.type, data: JSON.stringify(event), id: String(id++) })
         })()
       })
