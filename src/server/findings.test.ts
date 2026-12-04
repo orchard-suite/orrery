@@ -18,6 +18,10 @@ beforeAll(async () => {
   await serving.bridge.start()
   await working.blueprints.save({ id: 'gadget', title: 'Gadget', fields: {}, relations: { part: { target: 'gadget' } } }, { kind: 'ui' }, 'test', async () => [])
   await serving.catchUp()
+  // The serving hub hears of the save on its own time, and reads everything again then: let it, before a test counts its reads.
+  await vi.waitFor(() => expect(serving.blueprints.get('gadget')).toBeTruthy())
+  await new Promise((done) => setTimeout(done, 200))
+  await serving.bridge.settled()
 })
 
 afterAll(async () => {
