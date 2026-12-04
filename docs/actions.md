@@ -3656,14 +3656,17 @@ rules:
   - { apiGroups: [agents.x-k8s.io], resources: [sandboxes], verbs: [create, get, list, patch, delete] }   # patch: a failed suspend's reason
   - { apiGroups: [extensions.agents.x-k8s.io], resources: [sandboxclaims], verbs: [create, list, delete] }
   - { apiGroups: [extensions.agents.x-k8s.io], resources: [sandboxtemplates, sandboxwarmpools], verbs: [get] }
-  - { apiGroups: [podsnapshot.aks.azure.com], resources: [podsnapshotmanualtriggers], verbs: [create, list, delete] }
-  - { apiGroups: [podsnapshot.aks.azure.com], resources: [podsnapshots], verbs: [get, list, delete] }   # list: the snapshots a failed trigger began
+  - { apiGroups: [podsnapshot.aks.azure.com], resources: [podsnapshotmanualtriggers], verbs: [create, list, delete] }   # only where a template names a snapshot policy
+  - { apiGroups: [podsnapshot.aks.azure.com], resources: [podsnapshots], verbs: [get, list, delete] }   # the same; list: the snapshots a failed trigger began
   - { apiGroups: [""], resources: [pods], verbs: [get] }
   - { apiGroups: [""], resources: [secrets], verbs: [create] }   # only for a template that hands the credential
   - { apiGroups: [metrics.k8s.io], resources: [pods], verbs: [list] }   # its runs' peak memory and CPU
 ```
 
 It holds no `restore` verb: the agent-sandbox controller restores the pod.
+A namespace where no template names a snapshot policy needs neither
+snapshot rule, and a cluster without the Pod snapshot extension needs no
+rights to its kinds.
 
 ### Ended, suspended, and resumed by whoever asked
 

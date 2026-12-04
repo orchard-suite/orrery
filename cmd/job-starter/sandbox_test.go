@@ -3,17 +3,20 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 // The estate's SandboxTemplate: its own pod, runtime class, and service.
@@ -329,6 +332,26 @@ func TestSandboxSeenSaysWhereItStandsAndItsAddress(t *testing.T) {
 	stands(t, dyn, sandboxesGVR, "orrery-5db7e019c2fa-1", map[string]any{"conditions": []any{map[string]any{"type": "Finished", "status": "True", "reason": "PodFailed", "message": "exit 137", "lastTransitionTime": "2030-01-02T11:00:00Z"}}})
 	if s = only(t, p); s.Phase != Failed || s.Why != "PodFailed: exit 137" || s.Ended.IsZero() {
 		t.Fatalf("seen %+v", s)
+	}
+}
+
+func TestASandboxNoTemplateSuspendsNeedsNoRightToSnapshots(t *testing.T) {
+	p, dyn, _ := sandboxes(t, map[string]Template{"desk": madeTemplate})
+	// A cluster with no snapshot extension, where the starter holds no
+	// right to its kind, answers a list of it as forbidden.
+	dyn.PrependReactor("list", "podsnapshotmanualtriggers", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(triggersGVR.GroupResource(), "", nil)
+	})
+	if _, err := p.Start(context.Background(), p.Config.Templates["desk"], session("desk")); err != nil {
+		t.Fatal(err)
+	}
+	if s := only(t, p); s.Sandbox != SandboxStarting || s.Template != "desk" {
+		t.Fatalf("seen %+v", s)
+	}
+	// Where a template suspends, the starter needs that right and says so.
+	p.Config.Templates["desk"] = suspendTemplate
+	if _, err := p.Seen(context.Background()); err == nil || !apierrors.IsForbidden(errors.Unwrap(err)) {
+		t.Fatalf("seen with no right to snapshots: %v", err)
 	}
 }
 
