@@ -731,9 +731,9 @@ export class Visibility {
     // A look that moves what someone owns names the kinds it moved, so the pages showing them read again.
     this.ownership = new Ownership(db, blueprints, log, (moved) => events.emit({ type: 'estate', blueprints: moved }))
     events.subscribe((event) => {
-      // What a reader owns moves in place with the links its paths walk through (`ownership.ts`); a model change walks it afresh.
-      // A write of values alone, and a derived row landing, move no link and no entity's state.
-      if (event.type === 'blueprints' && !event.offered) this.ownership.forget()
+      // What a reader owns moves in place with the links its paths walk through (`ownership.ts`); a model change that moves
+      // what the paths read walks it afresh, through `refresh` below. A write of values alone, and a derived row landing,
+      // move no link and no entity's state.
       if ((event.type === 'entity' && !event.values) || event.type === 'estate') this.ownership.moved()
       // Who a sign-in address is moves with the person blueprint's entities, values and all.
       if ((event.type === 'entity' && event.blueprint === this.person?.blueprint) || (event.type === 'estate' && (!event.blueprints || (!!this.person && event.blueprints.includes(this.person.blueprint)))) || event.type === 'blueprints') this.people.clear()
