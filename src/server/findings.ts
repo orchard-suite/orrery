@@ -1,5 +1,8 @@
-// Hygiene problems, computed at read time from the current state. Findings
-// are the to-do list that makes the graph richer over time.
+// Hygiene problems, computed from the current state. Findings are the to-do
+// list that makes the graph richer over time. They read the estate whole, so
+// they are worked out only where the background work runs, and kept in
+// `findings_kept` for every hub: a hub that only serves reads what was kept,
+// and never works them out on a person's request.
 
 import { RUNNER_BLUEPRINT, SOURCE_BLUEPRINT, entityId, type EntityRef, type Finding, type StatusLevel } from '../shared/model.ts'
 import type { Blueprints } from './blueprints.ts'
@@ -8,6 +11,7 @@ import type { Conventions } from './conventions.ts'
 import { unmetConventions } from '../shared/conventions.ts'
 import type { Db } from './db.ts'
 import type { Lists } from './lists.ts'
+import type { Logger } from './log.ts'
 import type { Reader } from './read.ts'
 import type { Rules } from './rules.ts'
 import type { Sources } from './sources.ts'
@@ -18,6 +22,8 @@ const PENDING_TOLERANCE_MS = 24 * 3_600_000
 /** Findings are the hub's, not a reader's: one answer every reader's view is put on. */
 const HUB_READER = '\u0000hub'
 const WHOLE = Object.freeze({})
+/** The one row of `findings_kept`. */
+const KEPT_ID = 'estate'
 
 export class Findings {
   private readonly db: Db
@@ -29,10 +35,25 @@ export class Findings {
   private readonly budgets: Pick<Budgets, 'findings'>
   private readonly conventions: Pick<Conventions, 'get'>
   private readonly settleMs: number
+  private readonly works: boolean
+  private readonly log: Logger
+  /** The findings last kept in the database, by this hub or another: what a hub that only serves gives, and any hub gives until it worked them out itself. */
+  private kept: Finding[] | null = null
+  /** The read of what was kept under way, which every asker meanwhile shares. */
+  private reading: Promise<void> | null = null
+  /** Whether this hub has worked the findings out since it started. */
+  private worked = false
 
-  /** `settleMs` is the least time from one answer to working out the next: every write moves them, and they read the estate whole. */
-  constructor(db: Db, blueprints: Blueprints, sources: Sources, rules: Rules, reader: Reader, lists: Lists, budgets: Pick<Budgets, 'findings'>, conventions: Pick<Conventions, 'get'>, settleMs = 0) {
-    this.settleMs = settleMs
+  /**
+   * `settleMs` is the least time from one answer to working out the next:
+   * every write moves them, and they read the estate whole. `works` says the
+   * hub does background work and so works them out; a hub that only serves
+   * reads what the others kept.
+   */
+  constructor(db: Db, blueprints: Blueprints, sources: Sources, rules: Rules, reader: Reader, lists: Lists, budgets: Pick<Budgets, 'findings'>, conventions: Pick<Conventions, 'get'>, opts: { settleMs?: number; works?: boolean; log: Logger }) {
+    this.settleMs = opts.settleMs ?? 0
+    this.works = opts.works ?? true
+    this.log = opts.log
     this.conventions = conventions
     this.budgets = budgets
     this.db = db
@@ -43,12 +64,57 @@ export class Findings {
     this.lists = lists
   }
 
-  /** Every finding, worked out once until something moves and no more often than `settleMs`, the last ones given while the next are worked out. */
-  list(): Promise<Finding[]> {
-    return this.lists.recent('findings', HUB_READER, WHOLE, () => timed('findings', () => this.collect()), { settle: this.settleMs })
+  /**
+   * Every finding. A hub that works them out does so once until something
+   * moves and no more often than `settleMs`, the last ones given while the
+   * next are worked out, and until its first are, what was kept. A hub that
+   * only serves gives what was kept, and none while nothing was.
+   */
+  async list(): Promise<Finding[]> {
+    if (!this.works) {
+      if (!this.kept) await this.load()
+      return this.kept ?? []
+    }
+    const fresh = this.lists.recent('findings', HUB_READER, WHOLE, () => timed('findings', () => this.collect()), { settle: this.settleMs })
+    if (this.worked) return fresh
+    if (!this.kept) await this.load()
+    if (!this.kept) return fresh
+    // What another hub, or this one before it started, kept is given while this hub works out its first.
+    fresh.catch(() => undefined)
+    return this.kept
   }
 
+  /** Reads the findings kept in the database: at the first ask, and when another hub kept new ones. */
+  load(): Promise<void> {
+    this.reading ??= (async () => {
+      try {
+        const row = await this.db.query<{ findings: Finding[]; built_at: Date }>('SELECT findings, built_at FROM findings_kept WHERE id = $1', [KEPT_ID])
+        const found = row.rows[0]
+        this.kept = found?.findings ?? this.kept
+        this.log.debug('read the findings kept', { kept: !!found, findings: found?.findings.length ?? 0, builtAt: found?.built_at.toISOString() ?? null })
+      } finally {
+        this.reading = null
+      }
+    })()
+    return this.reading
+  }
+
+  /** Works the findings out and keeps them for every hub; a write only when they moved. */
   private async collect(): Promise<Finding[]> {
+    const began = performance.now()
+    const found = await this.work()
+    this.worked = true
+    this.kept = found
+    const stored = await this.db.query(
+      `INSERT INTO findings_kept (id, findings, built_at) VALUES ($1, $2::jsonb, now())
+       ON CONFLICT (id) DO UPDATE SET findings = EXCLUDED.findings, built_at = EXCLUDED.built_at WHERE findings_kept.findings IS DISTINCT FROM EXCLUDED.findings`,
+      [KEPT_ID, JSON.stringify(found)],
+    )
+    this.log.debug('worked out the findings', { findings: found.length, ms: Math.round(performance.now() - began), kept: !!stored.rowCount })
+    return found
+  }
+
+  private async work(): Promise<Finding[]> {
     const out: Finding[] = []
     out.push(...(await this.danglingRelations()))
     out.push(...(await this.missingRequired()))

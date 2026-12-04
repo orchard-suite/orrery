@@ -29,6 +29,16 @@ import { timed } from './metrics.ts'
 export const OWN_WRITE_MS = 500
 /** The least time between the starts of two looks: what moves meanwhile is read by the next one, together. */
 export const LOOK_EVERY_MS = 100
+/**
+ * The connections the walks and looks of a hub have of their own: a page waits
+ * for them, so they never queue behind a slow read. A walk or a look holds one
+ * at a time, a depth a statement.
+ */
+export const WALK_CONNECTIONS = 3
+/** How many first walks run at once: the rest of those connections is kept for the look, which a read after a write waits for. */
+const WALK_AT_ONCE = WALK_CONNECTIONS - 1
+/** A first walk this slow is logged at info, with where its time went depth by depth. */
+const SLOW_WALK_MS = 250
 /** A look this slow is logged at info, with where its time went. */
 const SLOW_LOOK_MS = 1000
 /** A person nobody asked about for this long is let go, so a look moves only what someone still reads; asked again, they are walked afresh. */
@@ -216,8 +226,12 @@ export class Ownership {
   private timer: ReturnType<typeof setTimeout> | null = null
   /** Snapshots of walks that finished while a look ran: the look's own reads do not cover what those walks did not see. */
   private floor: string[] = []
-  /** A first walk of one person under way, which the same person's next read shares, ending in what it spent on the database. */
+  /** By person, the first walk under way or waiting that walks them, which their next read shares, ending in what it spent on the database. */
   private readonly walking = new Map<string, Promise<DbSpent>>()
+  /** The walk that waits to start, which everyone who asks meanwhile joins. */
+  private forming: { members: Map<string, EntityRef>; start: () => void; done: Promise<DbSpent> } | null = null
+  /** How many walks are under way. */
+  private walks = 0
 
   constructor(db: Db, blueprints: Blueprints, log: Logger, onMoved: (blueprints: string[]) => void = () => {}) {
     this.db = db
@@ -370,22 +384,63 @@ export class Ownership {
     return [...new Map(people.filter((p) => !this.held.facts.has(entityId(p))).map((p) => [entityId(p), p])).values()]
   }
 
-  /** Walks people never walked: one alone shares a walk of them already under way; many are walked together. Neither waits for a look. What the walk spent on the database. */
+  /**
+   * Walks people never walked. A person whose walk is under way or waiting
+   * shares it; the rest join the walk that waits to start, so however many
+   * ask at once, as when a hub starts and every page reconnects, they are
+   * walked together in a few walks, never one a person. Neither waits for a
+   * look. What the walks it waited on spent on the database.
+   */
   private walkFirst(people: EntityRef[]): Promise<DbSpent> {
-    const gen = this.generation
-    const tree = this.tree
-    // Outside the request: what the walk does is no part of it.
-    const walk = async () => (await waiting.exit(() => spendingDb(() => timed('ownership.walk', () => this.build(people, gen, tree))))).spent
-    if (people.length > 1) return walk()
-    const id = entityId(people[0]!)
-    let one = this.walking.get(id)
-    if (!one) {
-      one = walk().finally(() => {
-        if (this.walking.get(id) === one) this.walking.delete(id)
-      })
-      this.walking.set(id, one)
+    const waits = new Set<Promise<DbSpent>>()
+    const fresh: EntityRef[] = []
+    for (const p of people) {
+      const under = this.walking.get(entityId(p))
+      if (under) waits.add(under)
+      else fresh.push(p)
     }
-    return one
+    if (fresh.length) waits.add(this.join(fresh))
+    return Promise.all(waits).then((spent) => spent.reduce((all, s) => ({ queuedMs: all.queuedMs + s.queuedMs, runMs: all.runMs + s.runMs, statements: all.statements + s.statements }), { queuedMs: 0, runMs: 0, statements: 0 }))
+  }
+
+  /** Puts people in the walk that waits to start, and starts it when a walk may. */
+  private join(people: EntityRef[]): Promise<DbSpent> {
+    let batch = this.forming
+    if (!batch) {
+      let start!: () => void
+      const ready = new Promise<void>((go) => (start = go))
+      const members = new Map<string, EntityRef>()
+      // Outside the request: what the walk does is no part of it. The paths are the ones that stand as it starts.
+      const done: Promise<DbSpent> = ready
+        .then(() => {
+          const gen = this.generation
+          const tree = this.tree
+          return waiting.exit(() => spendingDb(() => timed('ownership.walk', () => this.build([...members.values()], gen, tree))))
+        })
+        .then((r) => r.spent)
+        .finally(() => {
+          for (const id of members.keys()) if (this.walking.get(id) === done) this.walking.delete(id)
+          this.walks--
+          this.pump()
+        })
+      batch = this.forming = { members, start, done }
+    }
+    for (const p of people) {
+      batch.members.set(entityId(p), p)
+      this.walking.set(entityId(p), batch.done)
+    }
+    const done = batch.done
+    this.pump()
+    return done
+  }
+
+  /** Starts the walk that waits, while fewer than `WALK_AT_ONCE` are under way. */
+  private pump(): void {
+    if (!this.forming || this.walks >= WALK_AT_ONCE) return
+    const batch = this.forming
+    this.forming = null
+    this.walks++
+    batch.start()
   }
 
   /** The look that reads what moved before this call, or null when nothing did. `force` asks for one whatever was heard. */
@@ -492,11 +547,17 @@ export class Ownership {
   /** Walks every path from each of these people, a depth at a time for all of them and every path at once. */
   private async build(people: EntityRef[], gen: number, tree: Tree): Promise<void> {
     if (!people.length) return
+    const began = performance.now()
     // Taken before the walk: what moves after it is read at the next look, and what the walk already saw is read again harmlessly.
     const snapshot = await journalSnapshot(this.db)
     const facts = people.map((person) => factOf(tree, person))
+    /** Where the walk's time went, a depth a statement: how many hops and relations it read, from how many entities, the links it found, and how long it took. */
+    const depths: { hops: number; relations: number; from: number; links: number; ms: number }[] = []
     for (const level of tree.levels) {
-      const read = await this.links(level.map((at) => ({ hop: tree.nodes[at]!.hop!, way: 'forward', ids: [...stepUnion(facts, tree.nodes[at]!.parent)] })))
+      const asks = level.map((at): StepAsk => ({ hop: tree.nodes[at]!.hop!, way: 'forward', ids: [...stepUnion(facts, tree.nodes[at]!.parent)] }))
+      const stepBegan = performance.now()
+      const read = await this.links(asks)
+      depths.push({ hops: level.length, relations: new Set(asks.filter((a) => a.ids.length).map((a) => `${a.hop.incoming ? '<-' : ''}${a.hop.relation}`)).size, from: new Set(asks.flatMap((a) => a.ids)).size, links: read.reduce((n, r) => n + r.length, 0), ms: Math.round(performance.now() - stepBegan) })
       for (const [i, at] of level.entries()) {
         const parent = tree.nodes[at]!.parent
         const on = groupBy(read[i]!, (l) => l[0], (l) => l[1])
@@ -516,7 +577,10 @@ export class Ownership {
       f.opened = openedOf(tree, f)
       this.held.add(f)
     }
-    this.log.debug('what people own walked', { people: facts.length, paths: tree.ends.length, nodes: tree.nodes.length - 1, owned: facts.length > 20 ? undefined : facts.map((f) => f.ids.size) })
+    const ms = performance.now() - began
+    const said = { people: facts.length, paths: tree.ends.length, nodes: tree.nodes.length - 1, ms: Math.round(ms), depths, owned: facts.length > 20 ? undefined : facts.map((f) => f.ids.size) }
+    if (ms >= SLOW_WALK_MS) this.log.info('a first walk of what people own took long', said)
+    else this.log.debug('what people own walked', said)
   }
 
   /**

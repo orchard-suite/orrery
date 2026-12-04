@@ -723,13 +723,14 @@ export class Visibility {
   private readonly reader: Reader
   private readonly log: Logger
 
-  constructor(db: Db, blueprints: Blueprints, reader: Reader, events: Events, log: Logger) {
+  /** `walks` is the database as the walks of what people own reach it: connections of their own. */
+  constructor(db: Db, walks: Db, blueprints: Blueprints, reader: Reader, events: Events, log: Logger) {
     this.db = db
     this.blueprints = blueprints
     this.reader = reader
     this.log = log
     // A look that moves what someone owns names the kinds it moved, so the pages showing them read again.
-    this.ownership = new Ownership(db, blueprints, log, (moved) => events.emit({ type: 'estate', blueprints: moved }))
+    this.ownership = new Ownership(walks, blueprints, log, (moved) => events.emit({ type: 'estate', blueprints: moved }))
     events.subscribe((event) => {
       // What a reader owns moves in place with the links its paths walk through (`ownership.ts`); a model change that moves
       // what the paths read walks it afresh, through `refresh` below. A write of values alone, and a derived row landing,

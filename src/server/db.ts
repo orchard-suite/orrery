@@ -314,7 +314,7 @@ export class Db {
 
   /** Empties every table. Tests only. */
   async reset(): Promise<void> {
-    await this.pool.query('TRUNCATE blueprints, entities, relations, derived, derive_queue, sources, tokens, agents, runs, changes, relation_rules, grid_layouts, settings, scorecards, scorecard_history, field_history, value_history, relation_history, secrets, check_results, alerts, alert_rules, users, roles, actions, action_runs, action_batches, action_run_images, action_schedules, saved_queries, icons, source_writes, browser_tabs, run_seen, scope_seen, load_hours, pins, person_preferences, ingest_digests, list_stamps, column_profiles, report_versions, report_editions, report_previews, dataset_answers')
+    await this.pool.query('TRUNCATE blueprints, entities, relations, derived, derive_queue, sources, tokens, agents, runs, changes, relation_rules, grid_layouts, settings, scorecards, scorecard_history, field_history, value_history, relation_history, secrets, check_results, alerts, alert_rules, users, roles, actions, action_runs, action_batches, action_run_images, action_schedules, saved_queries, icons, source_writes, browser_tabs, run_seen, scope_seen, load_hours, pins, person_preferences, ingest_digests, list_stamps, column_profiles, report_versions, report_editions, report_previews, dataset_answers, findings_kept')
   }
 
   async close(): Promise<void> {

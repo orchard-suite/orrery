@@ -59,6 +59,7 @@ import { Behalf, parseDelegates } from './behalf.ts'
 import { identityFromEnv, type WorkloadIdentity } from './workload.ts'
 import { Holds } from './holds.ts'
 import { Visibility } from './visibility.ts'
+import { WALK_CONNECTIONS } from './ownership.ts'
 import { holdOn } from '../shared/policy.ts'
 import { Writes } from './writes.ts'
 import { ColumnStandards } from './standard.ts'
@@ -74,6 +75,8 @@ import { OAuth } from './oauth.ts'
 export interface Hub {
   app: Hono<AppEnv>
   db: Db
+  /** The database as the walks of what people own reach it: connections of their own. */
+  walks: Db
   blueprints: Blueprints
   standards: ColumnStandards
   conventions: Conventions
@@ -143,6 +146,10 @@ export async function createHub(config: Config, version: string, opts: { reset?:
   // The ledger is made from the database, so the statements are counted through a holder it fills once it is there.
   const spent: { note: Load['note'] } = { note: () => undefined }
   timeQueries(db.pool, dbLog, (work, ms, rows) => spent.note('db', work, { calls: 1, ms, rows }))
+  // What a person owns is read before a page answers: its walks and looks have connections of their own, so a slow read
+  // never holds the ones they wait for, and they never hold a page's.
+  const walking = new Db(connectionOf(config), dbLog, { max: WALK_CONNECTIONS, statementSeconds: config.DATABASE_STATEMENT_SECONDS })
+  timeQueries(walking.pool, dbLog, (work, ms, rows) => spent.note('db', work, { calls: 1, ms, rows }))
   await db.migrate(log)
   if (opts.reset) await db.reset()
   const secrets = SecretBox.load(config.SECRET_KEY, dataDir, log)
@@ -187,7 +194,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
   const runs = new Runs(db, blueprints, sources, entities, rules, events, createLogger('runs'))
   await runs.load()
   reader.seenAt = (row) => runs.seenAt(row)
-  const findings = new Findings(db, blueprints, sources, rules, reader, lists, budgets, conventions, config.FINDINGS_SETTLE_SECONDS * 1000)
+  const findings = new Findings(db, blueprints, sources, rules, reader, lists, budgets, conventions, { settleMs: config.FINDINGS_SETTLE_SECONDS * 1000, works: config.ROLE !== 'api', log: createLogger('findings') })
   const checks = new Checks(db, blueprints, secrets, events, createLogger('checks'))
   const alerts = new Alerts(db, blueprints, reader, entities, events, createLogger('alerts'))
   await alerts.load()
@@ -204,7 +211,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
   const walks = new Walks(db, createLogger('walks'))
   const preferences = new Preferences(db, createLogger('preferences'))
   observeHub({ queued: async () => Number((await db.query<{ n: string }>('SELECT count(*)::text AS n FROM derive_queue')).rows[0]?.n ?? 0), present: () => presence.count() }, version, log)
-  const visibility = new Visibility(db, blueprints, reader, events, createLogger('visibility'))
+  const visibility = new Visibility(db, walking, blueprints, reader, events, createLogger('visibility'))
   await visibility.load()
   // Held entities (ORY-2005): the view leaves out what waits to be vetted, and a write holds what arrives on a held blueprint.
   const holds = new Holds(db, createLogger('holds'))
@@ -338,7 +345,8 @@ export async function createHub(config: Config, version: string, opts: { reset?:
     // The tables every run moves are read alone; any other change reads everything again, as taking the lead does.
     reload: (tables) =>
       timed('hub.reload', async () => {
-        const rest = [...tables].filter((t) => t !== 'sources' && t !== 'scope_seen' && t !== 'source_writes' && t !== 'pictures' && t !== 'entity_holds')
+        if (tables.has('findings_kept')) await findings.load()
+        const rest = [...tables].filter((t) => t !== 'sources' && t !== 'scope_seen' && t !== 'source_writes' && t !== 'pictures' && t !== 'entity_holds' && t !== 'findings_kept')
         if (rest.length) return readAgain()
         if (tables.has('entity_holds')) await holds.load()
         if (tables.has('pictures')) await pictures.load()
@@ -348,7 +356,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
       }),
     catchUp,
   })
-  return { people, app, db, blueprints, standards, conventions, welcome, preferences, entities, reader, rules, runs, sources, writes, load, cardinality, budgets, previews, holds, access, findings, git, scorecards, history, values, past, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, scheduleRecords, safePaths, events, visibility, lists, icons, pictures, log, webDir: existsSync(webDir) ? webDir : null, deriver, tick, catchUp, bridge,
+  return { people, app, db, walks: walking, blueprints, standards, conventions, welcome, preferences, entities, reader, rules, runs, sources, writes, load, cardinality, budgets, previews, holds, access, findings, git, scorecards, history, values, past, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, scheduleRecords, safePaths, events, visibility, lists, icons, pictures, log, webDir: existsSync(webDir) ? webDir : null, deriver, tick, catchUp, bridge,
     drain: () => {
       draining = true
     },
@@ -359,6 +367,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
       await writes.flush()
       await load.flush()
       await lists.store()
+      await walking.close()
       await db.close()
     },
   }

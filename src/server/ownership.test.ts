@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { entityId } from '../shared/model.ts'
 import { loadConfig } from './config.ts'
+import type { Db } from './db.ts'
 import { createHub, type Hub } from './hub.ts'
 import { createLogger } from './log.ts'
 import { IDLE_MS, JournalPruner, Ownership, countingOwnershipWait } from './ownership.ts'
@@ -133,7 +134,7 @@ describe('what a person owns', () => {
   it('never walks again what it keeps, however much moves', async () => {
     await kept('ada@example.org')
     const walks = vi.spyOn(hub.reader, 'reachAll')
-    const statements = vi.spyOn(hub.db, 'query')
+    const statements = vi.spyOn(hub.walks, 'query')
     try {
       await link('thing', 't4', 'owner', 'pushed', 'user', 'ada@example.org')
       statements.mockClear()
@@ -181,20 +182,20 @@ describe('a read of what people own beside other work', () => {
   const CROWD = Array.from({ length: 200 }, (_, i) => `crowd${i}@example.org`)
   const user = (address: string) => ({ blueprint: 'user', key: address })
 
-  /** Holds every step of a walk that starts from at least `size` entities until `release` is called, and says when one is held. */
-  function holdWalksOf(size: number): { held: Promise<void>; release: () => void; restore: () => void } {
-    const original = hub.db.query.bind(hub.db)
+  /** Holds every step of a walk on `db` that starts from at least `size` entities until `release` is called, and says when one is held. */
+  function holdWalksOf(size: number, db: Db = hub.db): { held: Promise<void>; release: () => void; restore: () => void } {
+    const original = db.query.bind(db)
     let release = () => {}
     const gate = new Promise<void>((done) => (release = done))
     let heldNow = () => {}
     const held = new Promise<void>((done) => (heldNow = done))
-    const spy = vi.spyOn(hub.db, 'query').mockImplementation((async (sql: string, values?: unknown[]) => {
-      if (sql.includes('FROM relations r') && Array.isArray(values?.[0]) && values[0].length >= size) {
+    const spy = vi.spyOn(db, 'query').mockImplementation((async (sql: string, values?: unknown[]) => {
+      if (sql.includes('JOIN relations r') && Array.isArray(values?.[0]) && values[0].length >= size) {
         heldNow()
         await gate
       }
       return original(sql, values)
-    }) as typeof hub.db.query)
+    }) as typeof db.query)
     return { held, release, restore: () => spy.mockRestore() }
   }
 
@@ -234,7 +235,7 @@ describe('a read of what people own beside other work', () => {
   it("answers a person's own front page while the hub walks two hundred people for the posture", async () => {
     await kept('bob@example.org')
     const bob = as('bob@example.org', 'User')
-    const hold = holdWalksOf(CROWD.length)
+    const hold = holdWalksOf(CROWD.length, hub.walks)
     try {
       const posture = hub.visibility.warm(CROWD)
       await hold.held
@@ -312,12 +313,12 @@ describe('a read of what people own beside other work', () => {
   it("waits for the look only on the caller's own write, and reads it", async () => {
     await kept('bob@example.org')
     await kept('cy@example.org')
-    const original = hub.db.query.bind(hub.db)
+    const original = hub.walks.query.bind(hub.walks)
     // Every look takes a while.
-    const spy = vi.spyOn(hub.db, 'query').mockImplementation((async (sql: string, values?: unknown[]) => {
+    const spy = vi.spyOn(hub.walks, 'query').mockImplementation((async (sql: string, values?: unknown[]) => {
       if (sql.includes('link_journal')) await new Promise((done) => setTimeout(done, 150))
       return original(sql, values)
-    }) as typeof hub.db.query)
+    }) as typeof hub.walks.query)
     try {
       const asBob = await countingOwnershipWait(async () => {
         // Bob's own write, told in his own request.
@@ -345,11 +346,11 @@ describe('a read of what people own beside other work', () => {
     await kept('bob@example.org')
     const bob = as('bob@example.org', 'User')
     // Writes stream in, and every look is slow.
-    const original = hub.db.query.bind(hub.db)
-    const spy = vi.spyOn(hub.db, 'query').mockImplementation((async (sql: string, values?: unknown[]) => {
+    const original = hub.walks.query.bind(hub.walks)
+    const spy = vi.spyOn(hub.walks, 'query').mockImplementation((async (sql: string, values?: unknown[]) => {
       if (sql.includes('link_journal')) await new Promise((done) => setTimeout(done, 200))
       return original(sql, values)
-    }) as typeof hub.db.query)
+    }) as typeof hub.walks.query)
     let going = true
     const writing = (async () => {
       for (let i = 0; going; i++) {
@@ -421,7 +422,7 @@ describe('a read of what people own beside other work', () => {
       statements.mockClear()
       owning.moved()
       await owning.settled()
-      expect(statements.mock.calls.filter(([sql]) => String(sql).includes('FROM relations r')).length).toBeLessThan(10)
+      expect(statements.mock.calls.filter(([sql]) => String(sql).includes('JOIN relations r')).length).toBeLessThan(10)
       const got = await owning.of([user(crowd[0]!)])
       const ids = Object.fromEntries([...got.get(`user:${crowd[0]}`)!.ids].map(([id, roles]) => [id, [...roles].sort()]))
       expect(ids).toEqual(await walked(crowd[0]!))
@@ -469,6 +470,25 @@ describe('a read of what people own beside other work', () => {
       await owning.settled()
       // The reads share the look the moves started, and the one that settles them.
       expect(statements.mock.calls.filter(([sql]) => String(sql).includes('link_journal')).length).toBeLessThanOrEqual(2)
+    } finally {
+      statements.mockRestore()
+    }
+  })
+
+  it('walks people who ask at once together, in a few walks, never one a person', async () => {
+    const owning = new Ownership(hub.db, hub.blueprints, createLogger('ownership'))
+    owning.setPaths(OWNS)
+    const people = CROWD.slice(100, 160).map(user)
+    const statements = vi.spyOn(hub.db, 'query')
+    try {
+      // Sixty people ask at once, each alone, as when a hub starts and every page reconnects.
+      const got = await Promise.all(people.map((p) => owning.of([p])))
+      const walks = statements.mock.calls.filter(([sql]) => String(sql).includes('pg_current_snapshot()::text AS snapshot')).length
+      // The first two start at once; everyone who asks while they run is walked together in the next.
+      expect(walks).toBeLessThanOrEqual(3)
+      expect(statements.mock.calls.length).toBeLessThanOrEqual(walks * (1 + 3))
+      expect(got.every((m, i) => m.has(entityId(people[i]!)))).toBe(true)
+      expect(owning.kept).toBe(people.length)
     } finally {
       statements.mockRestore()
     }
@@ -538,22 +558,24 @@ describe('many paths that start alike', () => {
     }
   })
 
-  it('walks a person in a few statements a depth, not one a path, and finds what a fresh walk finds', async () => {
+  it('walks a person in one statement a depth, however many paths and relations, and finds what a fresh walk finds', async () => {
     const owning = new Ownership(hub.db, hub.blueprints, createLogger('ownership'))
     owning.setPaths(OWNS, OPENS)
     const statements = vi.spyOn(hub.db, 'query')
     const { value, waited } = await countingOwnershipWait(() => owning.of([DEE], entityId(DEE)))
     const sent = statements.mock.calls.map(([sql]) => String(sql))
     statements.mockRestore()
-    // Forty-four paths, three hops deep at most: the journal's snapshot and a few reads a depth.
-    expect(sent.filter((sql) => sql.includes('FROM relations r')).length).toBeLessThanOrEqual(6)
+    // Forty-four paths over twenty-two relations, three hops deep at most: the journal's snapshot and one read a depth
+    // that reaches anything.
+    expect(sent.filter((sql) => sql.includes('JOIN relations r')).length).toBeLessThanOrEqual(3)
+    expect(sent.length).toBeLessThanOrEqual(4)
     expect(waited.walked).toBe(1)
     expect(waited.walk.statements).toBe(sent.length)
     expect(waited.walk.runMs).toBeGreaterThan(0)
     expect(opened(value)).toEqual(await fresh())
   })
 
-  it('moves a person in place in a few statements a depth, not one a path', async () => {
+  it('moves a person in place in two statements a depth at most, not one a path', async () => {
     const owning = new Ownership(hub.db, hub.blueprints, createLogger('ownership'))
     owning.setPaths(OWNS, OPENS)
     await owning.of([DEE])
@@ -565,7 +587,8 @@ describe('many paths that start alike', () => {
       statements.mockClear()
       owning.moved()
       await owning.settled()
-      expect(statements.mock.calls.filter(([sql]) => String(sql).includes('FROM relations r')).length).toBeLessThanOrEqual(8)
+      // Two reads a depth at most: the links of what moved, and the links on from what arrived.
+      expect(statements.mock.calls.filter(([sql]) => String(sql).includes('JOIN relations r')).length).toBeLessThanOrEqual(6)
       expect(opened(await owning.of([DEE]))).toEqual(await fresh())
     } finally {
       statements.mockRestore()
