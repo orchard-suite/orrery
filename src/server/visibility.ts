@@ -17,7 +17,7 @@ import type { Db } from './db.ts'
 import type { Events } from './events.ts'
 import type { Logger } from './log.ts'
 import { equal } from './values.ts'
-import { Ownership, type OpensPath } from './ownership.ts'
+import { Ownership, askingNow, type OpensPath } from './ownership.ts'
 import type { Reader } from './read.ts'
 import { parseWhere } from './rules.ts'
 
@@ -728,7 +728,8 @@ export class Visibility {
     this.blueprints = blueprints
     this.reader = reader
     this.log = log
-    this.ownership = new Ownership(db, blueprints, log)
+    // A look that moves what someone owns names the kinds it moved, so the pages showing them read again.
+    this.ownership = new Ownership(db, blueprints, log, (moved) => events.emit({ type: 'estate', blueprints: moved }))
     events.subscribe((event) => {
       // What a reader owns moves in place with the links its paths walk through (`ownership.ts`); a model change walks it afresh.
       // A write of values alone, and a derived row landing, move no link and no entity's state.
@@ -830,6 +831,11 @@ export class Visibility {
   attach(actions: { list(): Action[] }): void {
     this.actions = actions
     this.refresh()
+  }
+
+  /** Waits until what people own has read everything heard to move before the call. */
+  ownershipSettled(): Promise<void> {
+    return this.ownership.settled()
   }
 
   /** What a person owns, by every path of the setting's `owns`, as it is kept (`ownership.ts`). */
@@ -1610,7 +1616,9 @@ export class Visibility {
     if (!paths.length) return new Map(keys.map((k) => [k, { state: 'unset' }]))
     const refs = await this.peopleKept(keys)
     const found = [...new Map([...refs.values()].map((r) => [entityId(r), r])).values()]
-    const owned = await this.ownership.of(found)
+    const asker = askingNow()
+    const self = asker === undefined ? undefined : refs.get(asker)
+    const owned = await this.ownership.of(found, self && entityId(self))
     const out = new Map<string, Owned>()
     for (const key of keys) {
       const me = refs.get(key)

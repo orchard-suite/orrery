@@ -27,6 +27,35 @@ export async function journalHorizon(db: Db): Promise<string> {
   return at.rows[0]!.xmin
 }
 
+/** What the database shows now, as a snapshot's text: a reader that keeps it reads only what it did not show. */
+export async function journalSnapshot(db: Db): Promise<string> {
+  const at = await db.query<{ snapshot: string }>('SELECT pg_current_snapshot()::text AS snapshot')
+  return at.rows[0]!.snapshot
+}
+
+/**
+ * Every row no snapshot of `seen` hides from the reader: what a transaction
+ * that was still open, or not yet begun, in any of them wrote. A reader that
+ * brought everything it keeps past each of `seen` reads each row once, however
+ * long an old transaction stays open. With `seen` empty, every row. The
+ * snapshot to keep is the one this read was taken in.
+ */
+export async function journalAfter(db: Db, seen: readonly string[]): Promise<{ snapshot: string; moved: Moved[] }> {
+  const from = seen.reduce<bigint | null>((least, s) => {
+    const xmin = BigInt(s.slice(0, s.indexOf(':')))
+    return least === null || xmin < least ? xmin : least
+  }, null)
+  const rows = await db.query<{ snapshot: string; seq: string | null; blueprint: string | null; key: string | null; relation: string | null; target_blueprint: string | null; target_key: string | null }>(
+    `SELECT pg_current_snapshot()::text AS snapshot, j.seq::text AS seq, j.blueprint, j.key, j.relation, j.target_blueprint, j.target_key
+     FROM (SELECT 1) AS one LEFT JOIN link_journal j ON j.xid >= $1::xid8
+       AND NOT coalesce((SELECT bool_and(pg_visible_in_snapshot(j.xid, s::pg_snapshot)) FROM unnest($2::text[]) AS s), false)`,
+    [String(from ?? 0n), seen],
+  )
+  const moved: Moved[] = []
+  for (const r of rows.rows) if (r.seq !== null && r.blueprint !== null && r.key !== null) moved.push({ seq: r.seq, blueprint: r.blueprint, key: r.key, relation: r.relation, targetBlueprint: r.target_blueprint, targetKey: r.target_key })
+  return { snapshot: rows.rows[0]!.snapshot, moved }
+}
+
 /** Every row from `horizon` on, and the horizon to read from next time. */
 export async function journalSince(db: Db, horizon: string | null): Promise<{ horizon: string; moved: Moved[] }> {
   const rows = await db.query<{ xmin: string; seq: string | null; blueprint: string | null; key: string | null; relation: string | null; target_blueprint: string | null; target_key: string | null }>(

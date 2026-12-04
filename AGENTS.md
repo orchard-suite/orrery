@@ -615,20 +615,28 @@ never restate it.
     many routes do, then moved in place. The database writes every link
     that moves, and every entity that comes, goes, or crosses into or out
     of deleted, to `link_journal` (the triggers in
-    `0041-link-journal.sql`), whoever wrote it; a look, started by a read
-    after the hub heard that something moved, takes what the journal holds
-    from the oldest transaction that could still have been open at the last
-    look or walk, and works out again only the entities it names, against
-    the database as it stands, so reading a move twice is harmless and a
-    late commit is never passed over. A read never queues behind work it
-    does not need: one look runs at a time, no sooner than `LOOK_EVERY_MS`
-    after the last, and a read of people already walked waits `PATIENCE_MS`
-    for it at most and is otherwise given what was known, as `Lists.recent`
-    gives a page. A person never walked is walked at once, beside any look
-    and any other walk, however many people that one walks; only that waits.
-    A person nobody asked about for `IDLE_MS` is let go, so a look moves only
-    what someone reads. Every call says how long it waited for what people
-    own (`countingOwnershipWait`, logged by the counting middleware in
+    `0041-link-journal.sql`), whoever wrote it; a look, started as soon as
+    the hub hears that something moved, takes the rows no snapshot it or a
+    walk since was taken in shows (`journalAfter` in `journal.ts`), so each
+    row is read once however long an old transaction stays open, and works
+    out again only the entities they name, against the database as it
+    stands, a step at a time for every person at once: one statement a step
+    for what the rows name and one for what arrived there, never one a
+    person. Reading a move twice is harmless and a late commit is never
+    passed over. One look runs at a time, no sooner than `LOOK_EVERY_MS`
+    after the last, and a look that moves what someone owns or is opened to
+    emits an `estate` event naming those kinds, so the pages showing them
+    read again. A read never waits for a look: people already walked are
+    given what is known. The one wait is a person's read after their own
+    write, told in their own request (`asker` on `countingOwnershipWait`),
+    which waits `OWN_WRITE_MS` at most for a look that read it. A person
+    never walked is walked at once, every path beside the others, beside any
+    look and any other walk; only that waits. A person nobody asked about
+    for `IDLE_MS` is let go, so a look moves only what someone reads. Every
+    call says what it waited on for what people own (a look after its own
+    write, a first walk of the caller, of someone else, or of many), how
+    many people it asked about and walked, and how long the last look took
+    (`countingOwnershipWait`, logged by the counting middleware in
     `http.ts` at info from 100 ms). An event stream asks what its person
     sees at most once in `STREAM_VIEW_MS`, and at once when the rules move:
     never once an event, or a burst of writes works out access for every
@@ -2128,10 +2136,15 @@ fails when a warm read takes over half a second. Run it when you change what
 `owners.through` or `ownership.ts` reads. It uses `orrery_bench_through`.
 
 `bench/front.ts` reads the calls a person's front page makes, as people
-who are not admins, while a source pushes moves every quarter second and
-the hub works out access for a crowd of six hundred at once, as the posture
-does, and fails when a call takes over a second. Run it when you change
-what a read waits for: what a person owns, the view, a kept answer. It uses
+who are not admins, while a source commits moves every quarter second, a
+long read holds a transaction open, and the hub works out access for a
+crowd of six hundred at once, as the posture does. Its actions are open to
+the people who own their homes. It reads each reader's first page on a hub
+that just restarted, their pages over and over, and now and then the first
+page of someone never walked, and fails when a call takes over a second, a
+cold one over two, or the middle of a steady call over 150 ms: a fixed wait
+on every call fails it though no call is slow. Run it when you change what
+a read waits for: what a person owns, the view, a kept answer. It uses
 `orrery_bench_front`.
 
 `bench/past.ts` reads the catalog as of a moment over a history of about a

@@ -255,6 +255,8 @@ describe('a class opened to owners', () => {
     const u = await json<Entity>(await admin('/v1/entities/user/owner@example.org'))
     expect(u).toBeTruthy()
     expect((await admin('/v1/entities/user/owner@example.org', { method: 'PATCH', body: JSON.stringify({ relations: { programs: ['beta'] } }) })).status).toBe(200)
+    // An admin's write is read behind the owner's reads: wait for it, as for a re-link.
+    await hub.visibility.ownershipSettled()
     expect(await fieldsOf(owner, 'server', 'a1')).not.toHaveProperty('cost_monthly_cents')
     expect(await fieldsOf(owner, 'server', 'b1')).toHaveProperty('cost_monthly_cents', 400)
     const sorted = await json<{ entities: Entity[] }>(await owner('/v1/entities?blueprint=server&sort=-cost_monthly_cents'))

@@ -1275,9 +1275,12 @@ describe('an action with a home', () => {
 
   it('follows what a person owns as it moves', async () => {
     expect((await squad('core', 'Core', { lead_crew: 'web', member_crew: 'web' })).status).toBeLessThan(300)
+    // Another person's write is read behind their reads: wait for it, as for a re-link.
+    await hub.visibility.ownershipSettled()
     expect(await listed(ada, 'core_tool')).toBeUndefined()
     expect((await listed(bob, 'core_tool'))?.canRun).toBe(true)
     expect((await squad('core', 'Core', { lead_crew: 'platform', member_crew: 'web' })).status).toBeLessThan(300)
+    await hub.visibility.ownershipSettled()
     expect((await listed(ada, 'core_tool'))?.canRun).toBe(true)
     expect(await listed(bob, 'core_tool')).toBeUndefined()
   })

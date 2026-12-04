@@ -902,10 +902,12 @@ describe('a blueprint opened to its owners through a relation path', () => {
   it('follows a link that moves, with no change to the model', async () => {
     expect((await admin('/v1/entities/repository/r-platform', patch({ relations: { program: 'p-sales' } }))).status).toBe(200)
     await hub.rules.settled()
+    await hub.visibility.ownershipSettled()
     expect(await keys(outsider, 'issue')).toEqual(['i-platform', 'i-sales'])
     expect(await keys(outsider, 'pipeline')).toEqual(['pl-platform', 'pl-sales'])
     expect((await admin('/v1/entities/repository/r-platform', patch({ relations: { program: 'p-platform' } }))).status).toBe(200)
     await hub.rules.settled()
+    await hub.visibility.ownershipSettled()
     expect(await keys(outsider, 'issue')).toEqual(['i-sales'])
     expect(await keys(outsider, 'pipeline')).toEqual(['pl-sales'])
   })

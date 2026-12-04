@@ -67,7 +67,7 @@ import type { IdTokenVerifier } from './signin.ts'
 import { MCP_SCOPE, oauthRoutes, type OAuth } from './oauth.ts'
 import { reachesOut, type Lists } from './lists.ts'
 import { PolicyError, type View, type Visibility } from './visibility.ts'
-import { countingOwnershipWait } from './ownership.ts'
+import { countingOwnershipWait, type OwnershipWait, type WaitedOn } from './ownership.ts'
 import { holdOn, normalizePolicy, type AccessPolicy, type PolicyState } from '../shared/policy.ts'
 import { tally, type Writes } from './writes.ts'
 import { recordRefusal, recordRequest, timed, working } from './metrics.ts'
@@ -423,9 +423,14 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   const counted: MiddlewareHandler<AppEnv> = async (c, next) => {
     if (uncounted(c.req.path)) return next()
     const began = performance.now()
-    let waited = 0
+    let waited: OwnershipWait | null = null
+    // The person a call is for, once it is known: a write they make is read by their own next read of what they own.
+    const asker = () => {
+      const id = c.get('identity') as Identity | undefined
+      return id?.kind === 'user' && !id.viewAs ? id.name : undefined
+    }
     try {
-      waited = (await countingOwnershipWait(() => next())).waitedMs
+      waited = (await countingOwnershipWait(() => next(), asker)).waited
     } finally {
       // Set once the caller is known: a call refused before that is nobody's. While an admin views as someone, the admin is calling.
       const id = c.get('identity') as Identity | undefined
@@ -435,8 +440,22 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
       deps.load.note('read', caller, { calls: 1, ms })
       deps.load.note('route', route, { calls: 1, ms })
       // Read straight from the logs: how long a call waited for what people own, beside how long it took.
-      if (waited >= OWNERSHIP_WAIT_LOGGED_MS) log.info('a call waited for what people own', { route: `${c.req.method} ${routePath(c)}`, waitedMs: Math.round(waited), ms: Math.round(ms) })
-      else if (waited > 0) log.debug('a call waited for what people own', { route: `${c.req.method} ${routePath(c)}`, waitedMs: Math.round(waited), ms: Math.round(ms) })
+      if (waited && waited.ms > 0) {
+        const on = (Object.entries(waited.on) as [WaitedOn, number][]).sort((a, b) => b[1] - a[1])
+        const said = {
+          route: `${c.req.method} ${routePath(c)}`,
+          waitedMs: Math.round(waited.ms),
+          ms: Math.round(ms),
+          // What it waited on: a look after the caller's own write, a first walk of the caller, of someone else, or of many.
+          on: on[0]![1] > 0 ? on[0]![0] : null,
+          waits: Object.fromEntries(on.filter(([, t]) => t > 0).map(([k, t]) => [k, Math.round(t)])),
+          people: waited.people,
+          walked: waited.walked,
+          lookMs: Math.round(waited.lookMs),
+        }
+        if (waited.ms >= OWNERSHIP_WAIT_LOGGED_MS) log.info('a call waited for what people own', said)
+        else log.debug('a call waited for what people own', said)
+      }
       const body = c.res.body
       if (body) {
         // The bytes are counted as they leave, so an answer is never read twice or held to be measured.
