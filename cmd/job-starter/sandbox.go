@@ -392,13 +392,14 @@ func restoredFrom(box *unstructured.Unstructured) string {
 // Seen lists every sandbox, claim, and suspend this starter made in every
 // namespace its templates name, one for each try of a run.
 func (p Sandboxes) Seen(ctx context.Context) ([]Seen, error) {
+	// A namespace suspends when one of its templates does.
 	spaces := map[string]bool{}
 	for _, t := range p.Config.Templates {
-		spaces[t.Namespace] = true
+		spaces[t.Namespace] = spaces[t.Namespace] || p.Suspends(t)
 	}
 	var out []Seen
-	for ns := range spaces {
-		all, err := p.look(ctx, ns, LabelStarter+"="+labelValue(p.Starter))
+	for ns, suspends := range spaces {
+		all, err := p.look(ctx, ns, LabelStarter+"="+labelValue(p.Starter), suspends)
 		if err != nil {
 			return nil, err
 		}
@@ -418,8 +419,10 @@ func (p Sandboxes) Seen(ctx context.Context) ([]Seen, error) {
 }
 
 // look reads what the platform holds in one namespace under a label selector,
-// gathered by run and try.
-func (p Sandboxes) look(ctx context.Context, ns, selector string) ([]*held, error) {
+// gathered by run and try. It reads snapshot triggers only where a template
+// suspends: a cluster with no snapshot extension grants no right to them,
+// and its API answers a list of them as forbidden, not as missing.
+func (p Sandboxes) look(ctx context.Context, ns, selector string, suspends bool) ([]*held, error) {
 	opts := metav1.ListOptions{LabelSelector: selector}
 	claims, err := p.Dynamic.Resource(claimsGVR).Namespace(ns).List(ctx, opts)
 	if err != nil {
@@ -429,9 +432,15 @@ func (p Sandboxes) look(ctx context.Context, ns, selector string) ([]*held, erro
 	if err != nil {
 		return nil, fmt.Errorf("sandboxes in %s: %w", ns, err)
 	}
-	triggers, err := p.Dynamic.Resource(triggersGVR).Namespace(ns).List(ctx, opts)
-	if err != nil && !apierrors.IsNotFound(err) {
-		return nil, fmt.Errorf("snapshot triggers in %s: %w", ns, err)
+	triggers := &unstructured.UnstructuredList{}
+	if suspends {
+		triggers, err = p.Dynamic.Resource(triggersGVR).Namespace(ns).List(ctx, opts)
+		if apierrors.IsNotFound(err) {
+			triggers, err = &unstructured.UnstructuredList{}, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("snapshot triggers in %s: %w", ns, err)
+		}
 	}
 	byTry := map[string]*held{}
 	var order []string
@@ -599,7 +608,7 @@ func (p Sandboxes) one(ctx context.Context, s Seen) (*held, Template, error) {
 	if !ok {
 		return nil, Template{}, fmt.Errorf("sandbox %s: the starter has no template %q", s.Ref, s.Template)
 	}
-	all, err := p.look(ctx, ns, fmt.Sprintf("%s=%s,%s=%s,%s=%d", LabelStarter, labelValue(p.Starter), LabelRun, labelValue(s.Run), LabelTry, s.Try))
+	all, err := p.look(ctx, ns, fmt.Sprintf("%s=%s,%s=%s,%s=%d", LabelStarter, labelValue(p.Starter), LabelRun, labelValue(s.Run), LabelTry, s.Try), p.Suspends(t))
 	if err != nil {
 		return nil, t, err
 	}
