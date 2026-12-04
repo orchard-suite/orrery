@@ -240,7 +240,11 @@ export interface AccessSettingsResponse {
 
 /**
  * How the list of blueprints is laid out, shared by everyone. Groups `order`
- * names come first, in its order; the rest follow by name. Groups `closed`
+ * names come first, in its order. `sections` follow, each under a line of its
+ * own: a section holds the groups it names, in their order (`curated`) or by
+ * name (`name`). A group nothing names joins the last part by name: the
+ * section at the bottom, or `order` while there is none. How that reads is
+ * `partsOf` in `catalog-layout.ts`, on either side. Groups `closed`
  * names start folded shut: a person opens one for themselves, and it is shut
  * again the next time they come. `blueprints` holds, for a group, the ids
  * that come first inside it, in order; the rest follow by title, so a new
@@ -251,14 +255,26 @@ export interface AccessSettingsResponse {
  */
 export interface CatalogLayout {
   order: string[]
+  /** A hub one release back sends none. */
+  sections?: CatalogSection[]
   closed: string[]
   blueprints: Record<string, string[]>
   hidden: string[]
   source?: string
 }
 
+/** How a section of the catalog keeps its groups: in the order an organizer sets, or by name. */
+export type SectionSort = 'curated' | 'name'
+
+/** A line across the catalog's list, with the title it shows (or none) and the groups under it until the next line. */
+export interface CatalogSection {
+  title: string
+  sort: SectionSort
+  groups: string[]
+}
+
 /** What a change to the layout carries: each part it names is set, and the rest stays. */
-export type CatalogLayoutPatch = Partial<Pick<CatalogLayout, 'order' | 'closed' | 'blueprints' | 'hidden'>>
+export type CatalogLayoutPatch = Partial<Pick<CatalogLayout, 'order' | 'sections' | 'closed' | 'blueprints' | 'hidden'>>
 
 /** The key `CatalogLayout.blueprints` keeps the order of the blueprints with no group under. */
 export const UNGROUPED = ''

@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { neighbourWheres, parsePath, renamedIn, splitMirror, usesIncoming } from '../shared/filter.ts'
-import { UNGROUPED, type CatalogLayout, type CatalogLayoutPatch } from '../shared/api.ts'
+import { type CatalogLayout, type CatalogLayoutPatch } from '../shared/api.ts'
+import { arrange } from '../shared/catalog-layout.ts'
 import { type AccessRule, AGGREGATION_FNS, FIELD_TYPES, PIVOT_LIMIT, TREND_POINTS, VALUE_COLORS, ICON_FIELD, RESERVED_PREFIX, TITLE_FIELD, inheritCases, inheritPaths, isDerived, isLocked, isTrendHistory, parseDuration, type Blueprint, type BlueprintInput, type BlueprintOrigin, type FieldDef, type Filter, type InheritCase, type StatusRollup } from '../shared/model.ts'
 import { record } from './activity.ts'
 import type { Db } from './db.ts'
@@ -196,7 +197,7 @@ export class Blueprints {
   /** A former id to the blueprint that carries it now. */
   private aliases = new Map<string, string>()
   private maxNestingDepth = 2
-  private shared: CatalogLayout = { order: [], closed: [], blueprints: {}, hidden: [] }
+  private shared: CatalogLayout = { order: [], sections: [], closed: [], blueprints: {}, hidden: [] }
   /** `list` as last sorted; null once a blueprint or the layout has changed. Every change to `cache` or `shared` calls `moved`. */
   private sorted: Blueprint[] | null = null
   private changes = 0
@@ -279,26 +280,14 @@ export class Blueprints {
     const depth = await this.db.query<{ value: number }>(`SELECT value FROM settings WHERE key = 'canvas.maxNestingDepth'`)
     this.maxNestingDepth = depth.rows[0]?.value ?? 2
     const shared = await this.db.query<{ value: Partial<CatalogLayout> }>(`SELECT value FROM settings WHERE key = '${LAYOUT_KEY}'`)
-    this.shared = { order: [], closed: [], blueprints: {}, hidden: [], ...shared.rows[0]?.value }
+    this.shared = { order: [], sections: [], closed: [], blueprints: {}, hidden: [], ...shared.rows[0]?.value }
     this.moved()
     this.log.info('blueprints loaded', { count: this.cache.size })
   }
 
-  /**
-   * Groups the layout names first, in its order; other groups by name; ungrouped blueprints last. Within a group,
-   * the blueprints the layout names first, in its order; the rest by title.
-   */
+  /** Every blueprint in the catalog's order, as `arrange` reads the layout. */
   list(): Blueprint[] {
-    const rank = (group: string | undefined): number => {
-      const at = group === undefined ? -1 : this.shared.order.indexOf(group)
-      return at < 0 ? this.shared.order.length : at
-    }
-    const place = (bp: Blueprint): number => {
-      const named = this.shared.blueprints[bp.group ?? UNGROUPED] ?? []
-      const at = named.indexOf(bp.id)
-      return at < 0 ? named.length : at
-    }
-    this.sorted ??= [...this.cache.values()].sort((a, b) => rank(a.group) - rank(b.group) || (a.group ?? '\uffff').localeCompare(b.group ?? '\uffff') || place(a) - place(b) || a.title.localeCompare(b.title))
+    this.sorted ??= arrange([...this.cache.values()], this.shared)
     return [...this.sorted]
   }
 
@@ -337,8 +326,14 @@ export class Blueprints {
   private async writeLayout(patch: CatalogLayoutPatch, source: string | null): Promise<CatalogLayout> {
     const names = (list: string[]) => [...new Set(list.map((g) => g.trim()).filter(Boolean))]
     const before = this.shared
+    // A group sits in one part: where it is named first.
+    const placed = new Set<string>()
+    const once = (list: string[]) => names(list).filter((g) => !placed.has(g) && (placed.add(g), true))
+    const order = once(patch.order ?? before.order)
+    const sections = (patch.sections ?? before.sections ?? []).map((s) => ({ title: s.title.trim(), sort: s.sort === 'name' ? ('name' as const) : ('curated' as const), groups: once(s.groups) }))
     const next: CatalogLayout = {
-      order: names(patch.order ?? before.order),
+      order,
+      sections,
       closed: names(patch.closed ?? before.closed).sort(),
       // A group with nothing named has no order of its own, so it is not kept.
       blueprints: Object.fromEntries(Object.entries(patch.blueprints ?? before.blueprints).map(([group, ids]) => [group.trim(), names(ids)] as const).filter(([, ids]) => ids.length)),
@@ -350,7 +345,7 @@ export class Blueprints {
     const released = before.source && !source ? { releasedBy: before.source } : {}
     const folded = { closed: next.closed.filter((g) => !before.closed.includes(g)), opened: before.closed.filter((g) => !next.closed.includes(g)) }
     const hid = { hidden: next.hidden.filter((id) => !before.hidden.includes(id)), shown: before.hidden.filter((id) => !next.hidden.includes(id)) }
-    const groups = stable(next.order) !== stable(before.order)
+    const groups = stable(next.order) !== stable(before.order) || stable(next.sections) !== stable(before.sections ?? [])
     // Only the groups whose blueprints moved are written down, each with how it stood.
     const moved = [...new Set([...Object.keys(next.blueprints), ...Object.keys(before.blueprints)])].filter((group) => stable(next.blueprints[group] ?? []) !== stable(before.blueprints[group] ?? []))
     const quiet = !folded.closed.length && !folded.opened.length && !hid.hidden.length && !hid.shown.length
@@ -358,9 +353,9 @@ export class Blueprints {
     if (hid.hidden.length || hid.shown.length) await record(this.db, 'catalog.hidden', null, source, null, hid)
     if (groups || moved.length || quiet) {
       const blueprints = moved.length ? { blueprints: Object.fromEntries(moved.map((group) => [group, { order: next.blueprints[group] ?? [], before: before.blueprints[group] ?? [] }])) } : {}
-      await record(this.db, 'catalog.ordered', null, source, null, { ...(groups || !moved.length ? { order: next.order, before: before.order } : {}), ...blueprints, ...released })
+      await record(this.db, 'catalog.ordered', null, source, null, { ...(groups || !moved.length ? { order: next.order, sections: next.sections, before: before.order, sectionsBefore: before.sections ?? [] } : {}), ...blueprints, ...released })
     }
-    this.log.info('catalog layout set', { order: next.order, closed: next.closed, blueprints: next.blueprints, hidden: next.hidden, source })
+    this.log.info('catalog layout set', { order: next.order, sections: next.sections, closed: next.closed, blueprints: next.blueprints, hidden: next.hidden, source })
     this.shared = next
     this.moved()
     return next

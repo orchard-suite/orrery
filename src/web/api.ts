@@ -3,6 +3,7 @@ import { useEffect, useMemo } from 'react'
 import type { ColumnStandard } from '../shared/columns.ts'
 import type { ChangeSetApproval, ChangeSetResponse, ChangeSetSummary, ChangeSetsResponse, ActionInsights, DatasetsResponse, ReportsResponse, ActionSchedule, MyApprovals, ScheduleHistory, ScheduleRequest, SchedulesResponse, QueryAudiencesResponse, QueryResult, QuerySpec, SaveQueryRequest, SavedQueriesResponse, SavedQuery, ActionBatchResponse, ActionBatchSummary, ActionBatchesResponse, BatchAgainRequest, BatchApproval, BatchPreview, BatchRefusal, BatchRequest, Budgets, AccessSettingsResponse, ActionReport, ActionRunsResponse, ActionTargetsResponse, ActionsLayout, ActionsResponse, Alert, AlertRule, AssignedCheckView, BlueprintsResponse, BulkEditResponse, ChangesResponse, EntitiesResponse, LoadResponse, EntityPageResponse, EntityPatch, MineResponse, PinsOrderRequest, PinsResponse, StarResponse, StarsResponse, EntityQuery, IconsResponse, CatalogLayout, CatalogLayoutPatch, GridLayout, GridLayoutPatch, ImportReport, ModelLayout, ModelPlaceRequest, ModelPlacement, ModelTemplate, RolesResponse, RulesResponse, Scorecard, ScorecardResults, ScorecardTrend, ServerEvent, SourceDetailResponse, StreamHello, SourcesResponse, AgentsResponse, TokenIssued, TokenSummary, UsersResponse, WallResponse, WhoAmIResponse, SummaryResponse, GroundIndexResponse, GroundItemResponse, GroundResponse, MapIndexResponse, MapResponse, PreviewName, Previews, PreviewsResponse, HoldsResponse, HeldBlueprintsRequest, WalkResponse, WalkStep, WalkStepRequest, MyPerson } from '../shared/api.ts'
 import { TARGET_PAGE_MAX } from '../shared/api.ts'
+import { arrange } from '../shared/catalog-layout.ts'
 import type { LayoutIssue } from '../shared/report.ts'
 import { blueprintNamer, can, datasetBlueprint, entityId, parseEntityId, type AccessRule, type Action, type BlueprintNamer, type ActionRun, type Blueprint, type Entity, type EntityRef, type Filter, type Permission, type PersonSetting, type Pin, type RoleDef, type Run, type User, SOURCE_STANDING, REPORT_BLUEPRINT } from '../shared/model.ts'
 import { actionsMoved, reordered } from './actions.ts'
@@ -537,10 +538,24 @@ export function useRefreshSource() {
 }
 
 /** Sets a part of how the list of blueprints is laid out, for everyone. */
+/**
+ * Changes the catalog's shared layout. The list shows the change at once, in
+ * the order the hub will answer with (`arrange`), so a dropped row lands where
+ * it was dropped; the hub's answer is read again after.
+ */
 export function useSetCatalogLayout() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (patch: CatalogLayoutPatch) => call<CatalogLayout>('/v1/catalog/layout', { method: 'PUT', body: JSON.stringify(patch) }),
+    onMutate: async (patch) => {
+      await client.cancelQueries({ queryKey: keys.blueprints })
+      client.setQueryData<BlueprintsResponse>(keys.blueprints, (was) => {
+        if (!was) return was
+        // As the hub does: a group the patch does not name keeps its order of blueprints.
+        const layout: CatalogLayout = { ...was.layout, ...patch, blueprints: { ...was.layout.blueprints, ...patch.blueprints } }
+        return { ...was, layout, blueprints: arrange(was.blueprints, layout) }
+      })
+    },
     onSettled: () => void client.invalidateQueries({ queryKey: keys.blueprints }),
   })
 }

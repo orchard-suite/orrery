@@ -1506,7 +1506,15 @@ never restate it.
   lets go, on a tile, on an action's own page, and beside a blueprint's
   name on its grid; `PinMoves` there, over `usePinMoves`, is the one that
   moves a pin a place earlier or later, on a pinned tile and on a starred
-  kind in the rail and on a phone. It, like every control that moves a row,
+  kind on a phone. On a desk's rail a row moves by `Grip` in
+  `components/Grip.tsx`, over `useDrag`: one handle a row, dragged within
+  its own list (`scope`) or moved a place by the arrow keys, for a starred
+  kind, a group, a line, and a kind inside its group. The lines that part
+  the catalog's groups into sections are `sections` on the layout, and
+  `src/shared/catalog-layout.ts` is the one reading of them: the parts each
+  group sits in (`partsOf`), the order the hub lists blueprints in
+  (`arrange`), and how a moved line or group is laid out again
+  (`marksOf`, `placed`, `laidOut`). It, like every control that moves a row,
   keeps the focus on itself as its row moves; `EntityStar` there the one that stars an entity, on
   a grid row, a phone card, and an entity page; the favorites page is
   `components/Favorites.tsx`, drawn by `QueryGrid`; `usePins` in `api.ts` reads

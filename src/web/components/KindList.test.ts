@@ -82,19 +82,18 @@ describe('a move in the rail', () => {
   const shown = ['a', 'b', 'c']
   const tucked = ['x', 'y']
 
-  it('steps a shown item over its shown neighbour, the hidden ones keeping their places', () => {
-    expect(moved(members, shown, 'b', 1)).toEqual(['a', 'x', 'y', 'c', 'b'])
-    expect(moved(members, shown, 'b', -1)).toEqual(['b', 'a', 'x', 'y', 'c'])
+  it('puts a shown item beside another shown one, the hidden ones keeping their places', () => {
+    expect(moved(members, shown, 'b', 'c', true)).toEqual(['a', 'x', 'c', 'y', 'b'])
+    expect(moved(members, shown, 'c', 'a', false)).toEqual(['c', 'x', 'a', 'y', 'b'])
   })
 
-  it('steps a hidden item over its hidden neighbour, the shown ones keeping their places', () => {
-    expect(moved(members, tucked, 'y', -1)).toEqual(['a', 'y', 'x', 'b', 'c'])
-    expect(moved(members, tucked, 'x', 1)).toEqual(['a', 'b', 'y', 'x', 'c'])
+  it('puts a hidden item beside another hidden one, the shown ones keeping their places', () => {
+    expect(moved(members, tucked, 'y', 'x', false)).toEqual(['a', 'y', 'b', 'x', 'c'])
   })
 
-  it('moves nothing past either end of its list', () => {
-    expect(moved(members, tucked, 'x', -1)).toBeNull()
-    expect(moved(members, tucked, 'y', 1)).toBeNull()
+  it('moves nothing onto where it stands, or among the other list', () => {
+    expect(moved(members, tucked, 'x', 'y', false)).toBeNull()
+    expect(moved(members, tucked, 'x', 'b', true)).toBeNull()
   })
 })
 
@@ -118,14 +117,11 @@ describe('the kinds a person starred', () => {
     expect(html).toContain('>Delivery<')
   })
 
-  it('move a place earlier or later from their rows under Starred, and only there', () => {
+  it('move by a handle on their rows under Starred, and only there', () => {
     const html = rail([{ kind: 'blueprint', id: 'storage' }, { kind: 'blueprint', id: 'pipeline' }])
-    expect(html.match(/aria-label="Move storage earlier"/g)).toHaveLength(1)
-    expect(html.match(/aria-label="Move pipeline later"/g)).toHaveLength(1)
-    // The ends say they are off and stay in the tab order.
-    expect(html).toMatch(/aria-disabled="true" aria-label="Move storage earlier"/)
-    expect(html).toMatch(/aria-disabled="true" aria-label="Move pipeline later"/)
-    expect(html).not.toMatch(/aria-disabled="true" aria-label="Move storage later"/)
+    expect(html.match(/aria-label="Move storage, for you/g)).toHaveLength(1)
+    expect(html.match(/aria-label="Move pipeline, for you/g)).toHaveLength(1)
+    expect(html).toMatch(/draggable="true"[^>]*aria-label="Move storage, for you/)
   })
 
   it('have nothing to move while only one is starred', () => {

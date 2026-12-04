@@ -16,7 +16,7 @@ import { TypePill } from './FieldType.tsx'
 import { Badge, ErrorNote, input, Kicker, Link, Panel, useNarrow } from './ui.tsx'
 import { ModelWalk } from './ModelWalk.tsx'
 import { BlueprintEditor, ImportPanel, lockOf, ORIGIN_LABEL, RelationPopover } from './BlueprintEditor.tsx'
-import { GroupHeading, useFolds } from './GroupHeading.tsx'
+import { GroupHeading, SectionLine, useCatalogParts, useFolds } from './GroupHeading.tsx'
 import { useVisit } from '../trail.ts'
 
 /** A row on a card's field table: a field or a relation, by name. */
@@ -64,6 +64,7 @@ function Inner({ id, focus: arriveAt }: { id: string | null; focus: string | nul
   const [search, setSearch] = useVisit('model.search', '')
   const [find, setFind] = useVisit('model.find', '')
   const folds = useFolds()
+  const catalogParts = useCatalogParts()
   const [expanded, setExpanded] = useVisit<Set<string>>('model.expanded', new Set())
   const [mode3, setMode3] = useVisit<'graph' | 'cards' | 'rules'>('model.mode', 'graph')
   const [editing, setEditing] = useState<string | null>(null)
@@ -274,6 +275,7 @@ function Inner({ id, focus: arriveAt }: { id: string | null; focus: string | nul
         <nav aria-label="Blueprints" className="min-h-0 flex-1 overflow-y-auto p-2">
           {grouped(visible).map(({ starts, group, item: b }) => (
             <div key={b.id}>
+              {starts && group !== null && catalogParts.lineAbove(group) && <SectionLine part={catalogParts.lineAbove(group)!} />}
               {starts && <GroupHeading heading={group} />}
             <div className={!search && folds.shut(group) ? 'hidden' : 'contents'}>
             <div className={`group flex items-center rounded-sm ${editing === b.id ? 'bg-ink-800 text-ink-100' : 'text-ink-300 hover:bg-ink-850'}`}>

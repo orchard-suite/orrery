@@ -6,7 +6,7 @@ import { readFile, readdir } from 'node:fs/promises'
 import { glob } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
 import { parseAllDocuments } from 'yaml'
-import type { ImportReport, ModelTemplate } from '../shared/api.ts'
+import type { CatalogSection, ImportReport, ModelTemplate } from '../shared/api.ts'
 import type { Source } from '../shared/model.ts'
 import type { Blueprints } from './blueprints.ts'
 import type { Db } from './db.ts'
@@ -231,11 +231,12 @@ export async function applyCatalog(
   const isNames = (o: unknown): o is string[] => Array.isArray(o) && o.every((g) => typeof g === 'string')
   const isOrders = (o: unknown): o is Record<string, string[]> => !!o && typeof o === 'object' && !Array.isArray(o) && Object.values(o).every(isNames)
   const last = <T>(key: string, fits: (o: unknown) => o is T): T | undefined => files.map((f) => (f.config?.catalog as Record<string, unknown> | undefined)?.[key]).filter(fits).at(-1)
-  const declared = { order: last('groupOrder', isNames), closed: last('closedGroups', isNames), blueprints: last('blueprintOrder', isOrders), hidden: last('hiddenBlueprints', isNames) }
+  const isSections = (o: unknown): o is CatalogSection[] => Array.isArray(o) && o.every((s) => !!s && typeof s === 'object' && typeof (s as CatalogSection).title === 'string' && ['curated', 'name'].includes((s as CatalogSection).sort) && isNames((s as CatalogSection).groups))
+  const declared = { order: last('groupOrder', isNames), sections: last('sections', isSections), closed: last('closedGroups', isNames), blueprints: last('blueprintOrder', isOrders), hidden: last('hiddenBlueprints', isNames) }
   const declares = Object.values(declared).some(Boolean)
   const owner = blueprints.layout().source
   if (declares && owner && owner !== source.id) report.errors.push({ file: '?', reason: `config.catalog: the layout of the catalog is already declared by source "${owner}"` })
-  else if (declares) await blueprints.setLayout({ order: declared.order ?? [], closed: declared.closed ?? [], blueprints: declared.blueprints ?? {}, hidden: declared.hidden ?? [] }, source.id)
+  else if (declares) await blueprints.setLayout({ order: declared.order ?? [], sections: declared.sections ?? [], closed: declared.closed ?? [], blueprints: declared.blueprints ?? {}, hidden: declared.hidden ?? [] }, source.id)
   else if (await blueprints.releaseLayout(source.id)) log.info('catalog layout released: the catalog no longer declares it', { source: source.id })
 
   // The column standard: the last file to declare `config.columns` wins, and git owns it while it does.

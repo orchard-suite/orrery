@@ -19,6 +19,11 @@ export interface ReleaseNote {
 /** Newest first. */
 export const NOTES: ReleaseNote[] = [
   {
+    after: '3.27.2',
+    title: 'Sections and drag to move in the catalog',
+    text: 'If you organize the catalog, you can now **draw a line** between its groups: point at a group\'s heading and choose the line button to draw one above it. Click a line to give it a title, to keep the groups under it **in the order you set** or **by name**, or to take it away. Drag a line like any group. Groups, kinds, and starred kinds now move by a **handle**: drag it to where the row belongs. With the handle focused, the up and down arrow keys move it one place.',
+  },
+  {
     after: '3.26.0',
     title: 'Report tables that stay readable',
     text: 'A long value, such as every group an account is in, no longer turns a report\'s table into a wall of text. Each cell now shows **one line**, cut short, with the whole value when you hover it. **Click a cell** (or press Enter on it) to open the whole value in place, and again to close it. **Drag a column\'s edge** to widen it. Big tables scroll inside their own box, with the header kept in view. Printing the page, or saving it as a PDF, still shows every value whole.',

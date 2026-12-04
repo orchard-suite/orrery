@@ -1466,10 +1466,11 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     events.emit({ type: 'blueprints' })
     return c.json(saved)
   })
-  // The order of the groups and of the blueprints inside them, which groups start closed, and which blueprints are hidden, is one shared view of the catalog, the same for everyone.
+  // The order of the groups and of the blueprints inside them, the lines that part the groups into sections, which groups start closed, and which blueprints are hidden, is one shared view of the catalog, the same for everyone.
   app.put('/v1/catalog/layout', allow('catalog.organize', 'catalog.ordered', { deep: true }), async (c) => {
     const names = z.array(z.string().min(1)).max(500)
-    const patch = z.object({ order: names.optional(), closed: names.optional(), blueprints: z.record(z.string(), names).optional(), hidden: names.optional() }).parse(await c.req.json())
+    const sections = z.array(z.object({ title: z.string().max(80), sort: z.enum(['curated', 'name']), groups: names })).max(50)
+    const patch = z.object({ order: names.optional(), sections: sections.optional(), closed: names.optional(), blueprints: z.record(z.string(), names).optional(), hidden: names.optional() }).parse(await c.req.json())
     // A person orders one group at a time, so the groups the patch does not name keep their order.
     const saved = await blueprints.setLayout({ ...patch, ...(patch.blueprints ? { blueprints: { ...blueprints.layout().blueprints, ...patch.blueprints } } : {}) }, null)
     events.emit({ type: 'blueprints' })

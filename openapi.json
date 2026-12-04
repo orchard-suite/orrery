@@ -2703,7 +2703,7 @@
     },
     "/v1/catalog/layout": {
       "put": {
-        "summary": "Set any part of how the list of blueprints is laid out, for everyone: the order of the group headings, which of them start closed, the order of the blueprints inside the groups it names, and which blueprints are hidden from the list: body {order, closed, blueprints: {group: [ids]}, hidden} (needs catalog.organize)",
+        "summary": "Set any part of how the list of blueprints is laid out, for everyone: the order of the group headings, the lines that part them into sections (each with a title, its groups, and whether it keeps them in the order given or by name), which of them start closed, the order of the blueprints inside the groups it names, and which blueprints are hidden from the list: body {order, sections: [{title, sort: curated|name, groups}], closed, blueprints: {group: [ids]}, hidden} (needs catalog.organize)",
         "security": [
           {
             "bearerAuth": []

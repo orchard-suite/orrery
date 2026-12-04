@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { BlueprintsResponse, ChangesResponse, RolesResponse, UsersResponse, WhoAmIResponse } from '../shared/api.ts'
+import type { BlueprintsResponse, CatalogLayout, ChangesResponse, RolesResponse, UsersResponse, WhoAmIResponse } from '../shared/api.ts'
 import { applyCatalog } from './catalog.ts'
 import { loadConfig } from './config.ts'
 import { createHub, type Hub } from './hub.ts'
@@ -110,7 +110,7 @@ describe('the order of the groups', () => {
     }
     expect((await dev('/v1/catalog/layout', put({ order: [] }))).status).toBe(200)
     expect(await headings()).toEqual(['Catalog', 'Fruit', 'Orrery', 'Zoo', undefined])
-    expect(await json(await dev('/v1/catalog/layout', put({ order: ['Zoo', 'Catalog'] })))).toEqual({ order: ['Zoo', 'Catalog'], closed: [], blueprints: {}, hidden: [] })
+    expect(await json(await dev('/v1/catalog/layout', put({ order: ['Zoo', 'Catalog'] })))).toEqual({ order: ['Zoo', 'Catalog'], sections: [], closed: [], blueprints: {}, hidden: [] })
     expect(await headings()).toEqual(['Zoo', 'Catalog', 'Fruit', 'Orrery', undefined])
     const [last] = await activity('kind=catalog.ordered&limit=1')
     expect(last).toMatchObject({ actor: 'dev@example.com', actorKind: 'user', category: 'layout', detail: { order: ['Zoo', 'Catalog'] } })
@@ -127,19 +127,38 @@ describe('the order of the groups', () => {
     expect((await json<BlueprintsResponse>(await viewer('/v1/blueprints'))).layout.closed).toEqual(['Orrery'])
   })
 
+  it('parts the groups by lines into sections, each in its own order or by name, and puts a group nothing names in the last', async () => {
+    const sections = [
+      { title: ' Showcase ', sort: 'curated', groups: ['Zoo', 'Catalog'] },
+      { title: '', sort: 'name', groups: ['Orrery', 'Zoo'] },
+    ]
+    const saved = await json<CatalogLayout>(await dev('/v1/catalog/layout', put({ order: [], sections })))
+    // A title is trimmed, and a group named twice sits where it is named first.
+    expect(saved.sections).toEqual([
+      { title: 'Showcase', sort: 'curated', groups: ['Zoo', 'Catalog'] },
+      { title: '', sort: 'name', groups: ['Orrery'] },
+    ])
+    expect(await headings()).toEqual(['Zoo', 'Catalog', 'Fruit', 'Orrery', undefined])
+    const [last] = await activity('kind=catalog.ordered&limit=1')
+    expect(last).toMatchObject({ actor: 'dev@example.com', category: 'layout', detail: { sections: saved.sections, sectionsBefore: [] } })
+    expect((await dev('/v1/catalog/layout', put({ sections: [{ title: 'x', sort: 'shuffled', groups: [] }] }))).status).toBe(400)
+    expect((await as('viewer@example.com', 'User')('/v1/catalog/layout', put({ sections: [] }))).status).toBe(403)
+    expect((await dev('/v1/catalog/layout', put({ order: ['Zoo', 'Catalog'], sections: [] }))).status).toBe(200)
+  })
+
   it('belongs to git while a git source declares it, and to people again when it stops', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'orrery-layout-'))
     mkdirSync(dir, { recursive: true })
-    writeFileSync(join(dir, 'config.yaml'), 'config:\n  catalog:\n    groupOrder: [Fruit, Zoo]\n    closedGroups: [Zoo]\n    blueprintOrder:\n      Zoo: [zebra]\n    hiddenBlueprints: [apple]\n')
+    writeFileSync(join(dir, 'config.yaml'), 'config:\n  catalog:\n    groupOrder: [Fruit, Zoo]\n    sections:\n      - { title: More, sort: name, groups: [Orrery] }\n    closedGroups: [Zoo]\n    blueprintOrder:\n      Zoo: [zebra]\n    hiddenBlueprints: [apple]\n')
     const source = await hub.sources.save('layout', { title: 'Layout', class: 'git', blueprints: ['*'], deleteGrant: [], cadence: null, git: { url: 'https://example.org/layout.git', branch: 'main', glob: '**/*.yaml' } })
     expect((await applyCatalog(hub, source, dir, '**/*.yaml')).errors).toEqual([])
-    expect((await json<BlueprintsResponse>(await dev('/v1/blueprints'))).layout).toEqual({ order: ['Fruit', 'Zoo'], closed: ['Zoo'], blueprints: { Zoo: ['zebra'] }, hidden: ['apple'], source: 'layout' })
+    expect((await json<BlueprintsResponse>(await dev('/v1/blueprints'))).layout).toEqual({ order: ['Fruit', 'Zoo'], sections: [{ title: 'More', sort: 'name', groups: ['Orrery'] }], closed: ['Zoo'], blueprints: { Zoo: ['zebra'] }, hidden: ['apple'], source: 'layout' })
     const locked = await dev('/v1/catalog/layout', put({ hidden: [] }))
     expect(locked.status).toBe(400)
     expect((await json(locked)).error).toMatch(/declared in git/)
     writeFileSync(join(dir, 'config.yaml'), 'config: {}\n')
     await applyCatalog(hub, source, dir, '**/*.yaml')
-    expect(hub.blueprints.layout()).toEqual({ order: ['Fruit', 'Zoo'], closed: ['Zoo'], blueprints: { Zoo: ['zebra'] }, hidden: ['apple'] })
+    expect(hub.blueprints.layout()).toEqual({ order: ['Fruit', 'Zoo'], sections: [{ title: 'More', sort: 'name', groups: ['Orrery'] }], closed: ['Zoo'], blueprints: { Zoo: ['zebra'] }, hidden: ['apple'] })
     expect((await dev('/v1/catalog/layout', put({ order: ['Zoo'] }))).status).toBe(200)
   })
 })

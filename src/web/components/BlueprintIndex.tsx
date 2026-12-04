@@ -4,7 +4,8 @@
 // blueprints hidden from the catalog wait inside their group until this person
 // asks for them or searches for one. Where a page passes what the person
 // starred, those come first, under Starred, and stay in their groups too;
-// under Starred, the person moves each a place up or down for themselves.
+// under Starred, the person moves each a place up or down for themselves. The
+// lines the catalog draws between its sections are drawn here too.
 
 import { ChevronDown, ChevronRight, EyeOff, FolderOpen, Search } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
@@ -13,7 +14,7 @@ import type { Blueprint } from '../../shared/model.ts'
 import { useBlueprintName } from '../api.ts'
 import { BlueprintIcon } from '../icons.tsx'
 import type { Route } from '../../shared/routes.ts'
-import { useFolds, useReveals } from './GroupHeading.tsx'
+import { useCatalogParts, useFolds, useReveals } from './GroupHeading.tsx'
 import { PinMoves, usePinMoves } from './Star.tsx'
 import { Empty, input, Link } from './ui.tsx'
 
@@ -25,6 +26,7 @@ export function BlueprintIndex({ title, intro, all, counts, hidden = new Set(), 
   const name = useBlueprintName()
   const folds = useFolds()
   const reveals = useReveals()
+  const catalog = useCatalogParts()
   const words = find.trim().toLowerCase()
   const found = (b: Blueprint) => !words || name(b).toLowerCase().includes(words)
   const moves = usePinMoves(starred.map((b) => ({ kind: 'blueprint', id: b.id })))
@@ -77,8 +79,17 @@ export function BlueprintIndex({ title, intro, all, counts, hidden = new Set(), 
               // A search opens every group and finds the hidden blueprints too, as the rail does.
               const open = !!words || !folds.shut(group)
               const revealing = tucked.length > 0 && (words ? tucked.some(found) : reveals.shown(group))
+              // The line the catalog draws above a section, while nothing is searched.
+              const line = group !== null && !words ? catalog.lineAbove(group) : undefined
               return (
                 <li key={group ?? UNGROUPED}>
+                  {line && (
+                    <div className="flex items-center gap-2 border-b border-ink-800 px-3 pt-4 pb-2">
+                      <span aria-hidden className="h-px flex-1 bg-ink-700" />
+                      {line.title && <span className="label text-ink-400">{line.title}</span>}
+                      {line.title && <span aria-hidden className="h-px flex-1 bg-ink-700" />}
+                    </div>
+                  )}
                   <button type="button" aria-expanded={open} disabled={!!words} onClick={() => folds.toggle(group)} className="flex w-full items-center gap-2 bg-ink-950/40 px-3 py-2.5 text-left text-[12px] font-medium text-ink-400">
                     {open ? <ChevronDown className="size-4 shrink-0" aria-hidden /> : <ChevronRight className="size-4 shrink-0" aria-hidden />}
                     <span className="min-w-0 flex-1 truncate">{group ?? 'Other'}</span>

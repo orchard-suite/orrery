@@ -309,12 +309,22 @@ same for everyone: the groups it names come first, the rest follow by name,
 and blueprints with no group come last. A group can also start closed for
 everyone. Anyone opens or closes a group for themselves with a click on its
 heading, and it goes back to how it starts when they reload. Whoever holds
-`catalog.organize` moves a group, and sets whether it starts open or closed,
-from its heading in the sidebar.
+`catalog.organize` drags a group by its handle to where it belongs, and sets
+whether it starts open or closed, from its heading in the sidebar. With the
+handle focused, the up and down arrows move it a place.
+
+Lines part the groups into sections. Whoever holds `catalog.organize` draws a
+line above a group from its heading, and drags a line among the groups like
+one of them. A click on a line names it (or leaves it a plain line), says how
+its section keeps its groups (in the order they set, or by name), and takes
+it away; its groups then join the section above. A line drawn above the first
+group sets the whole catalog apart from what a person starred. A group nobody
+placed lands in the last section, by name, so a section kept by name at the
+bottom takes every new group in its place.
 
 Inside a group, blueprints are listed by title until someone orders them.
-Whoever holds `catalog.organize` moves a blueprint up or down from its row in
-the catalog's sidebar, for everyone. From then on the group keeps that order,
+Whoever holds `catalog.organize` drags a blueprint by its handle in the
+catalog's sidebar, for everyone. From then on the group keeps that order,
 and a new blueprint lands at the bottom, by title. The same person hides a
 blueprint from its row, to keep a long group short. A hidden blueprint is
 still there, with its entities, its page, and its place in the model: it is
@@ -330,6 +340,8 @@ Each key is optional, and the key for blueprints with no group is `""`:
 config:
   catalog:
     groupOrder: [Catalog, Cloud, Kubernetes]
+    sections:
+      - { title: Everything else, sort: name, groups: [Office 365, On-premises] }
     closedGroups: [Kubernetes]
     blueprintOrder:
       Catalog: [sw_service, sw_api, sw_repository]
