@@ -1,10 +1,12 @@
 /**
  * How a backend names the steps of a run and the values it ends with, inside the lines it reports.
- * `::step:: <name>` starts a step, `::output:: <name>=<value>` sets an output, `::refresh:: <field>=<json>`
+ * `::step:: <name>` starts a step (`::step icon=<icon>:: <name>` names the icon it is drawn with), `::output:: <name>=<value>` sets an output, `::refresh:: <field>=<json>`
  * hands back a value of the run's entity to write once it succeeds, `::final::` says the try's failure is the answer, so a run whose action retries is not tried again, and a JSON log line
- * that carries a `step` starts that step. A marker that breaks a rule here is an ordinary line:
+ * that carries a `step` starts that step, drawn with its `icon` where it names one. A marker that breaks a rule here is an ordinary line:
  * nothing a backend says is ever dropped.
  */
+
+import { CUSTOM_ICON_NAME } from './icons.ts'
 
 /** The longest a step's name may be. */
 export const STEP_NAME_MAX = 80
@@ -47,15 +49,16 @@ export interface RunLine {
   step?: string
 }
 
-/** A step a backend named, and when it started. */
+/** A step a backend named, when it started, and the icon it is drawn with, where the backend named one. */
 export interface RunStep {
   name: string
   at: string
+  icon?: string
 }
 
 export type Mark =
   /** The line starts a step. `kept` is false for the marker, which is not a log line itself. */
-  | { kind: 'step'; name: string; kept: boolean }
+  | { kind: 'step'; name: string; kept: boolean; icon?: string }
   | { kind: 'output'; name: string; value: string }
   /** A value of the run's entity the backend hands back, to write once the run succeeds. */
   | { kind: 'refresh'; field: string; value: unknown }
@@ -63,7 +66,7 @@ export type Mark =
   | { kind: 'final' }
   | { kind: 'line' }
 
-const STEP = /^::step::\s+(.+)$/
+const STEP = /^::step(?:\s+icon=(\S+))?::\s+(.+)$/
 const OUTPUT = /^::output::\s+([^=]+)=(.*)$/
 const REFRESH = /^::refresh::\s+([^=]+)=(.*)$/
 const FIELD_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/
@@ -76,12 +79,20 @@ export function stepName(raw: unknown): string | null {
   return name && name.length <= STEP_NAME_MAX ? name : null
 }
 
+/** An icon a step may name: a name of the icon set or a custom icon, never a picture's address. */
+export function stepIcon(raw: unknown): string | null {
+  return typeof raw === 'string' && CUSTOM_ICON_NAME.test(raw) ? raw : null
+}
+
 /** What one reported line is, given the step under way. */
 export function readMark(under: string | null, line: string): Mark {
   if (line.trimEnd() === '::final::') return { kind: 'final' }
-  if (line.startsWith('::step::')) {
-    const name = stepName(STEP.exec(line.trimEnd())?.[1])
-    return name ? { kind: 'step', name, kept: false } : LINE
+  if (line.startsWith('::step::') || line.startsWith('::step ')) {
+    const found = STEP.exec(line.trimEnd())
+    const name = stepName(found?.[2])
+    const icon = found?.[1] === undefined ? undefined : stepIcon(found[1])
+    if (!name || icon === null) return LINE
+    return icon ? { kind: 'step', name, kept: false, icon } : { kind: 'step', name, kept: false }
   }
   if (line.startsWith('::output::')) {
     const found = OUTPUT.exec(line.trimEnd())
@@ -98,8 +109,11 @@ export function readMark(under: string | null, line: string): Mark {
     return FIELD_NAME.test(field) && raw.length <= REFRESH_VALUE_MAX ? { kind: 'refresh', field, value: refreshValue(raw) } : LINE
   }
   if (line.startsWith('{')) {
-    const name = stepName(jsonStep(line))
-    return name && name !== under ? { kind: 'step', name, kept: true } : LINE
+    const fields = jsonFields(line)
+    const name = stepName(fields?.step)
+    if (!name || name === under) return LINE
+    const icon = stepIcon(fields?.icon)
+    return icon ? { kind: 'step', name, kept: true, icon } : { kind: 'step', name, kept: true }
   }
   return LINE
 }
@@ -113,10 +127,10 @@ export function refreshValue(raw: string): unknown {
   }
 }
 
-function jsonStep(line: string): unknown {
+function jsonFields(line: string): Record<string, unknown> | undefined {
   try {
     const parsed: unknown = JSON.parse(line)
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>).step : undefined
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : undefined
   } catch {
     return undefined
   }
@@ -161,7 +175,7 @@ export function readLines(lines: readonly string[], from: { step: string | null;
       continue
     }
     if (mark.kind === 'step') {
-      if (mark.name !== read.under) read.steps.push({ name: mark.name, at })
+      if (mark.name !== read.under) read.steps.push(mark.icon ? { name: mark.name, at, icon: mark.icon } : { name: mark.name, at })
       read.under = mark.name
       if (!mark.kept) continue
     }

@@ -6,6 +6,18 @@ describe('reading one reported line', () => {
     expect(readMark(null, '::step:: Stop the app')).toEqual({ kind: 'step', name: 'Stop the app', kept: false })
     expect(readMark('Stop the app', '::step::   Verify  \r')).toEqual({ kind: 'step', name: 'Verify', kept: false })
   })
+  it('names the icon a step is drawn with', () => {
+    expect(readMark(null, '::step icon=terraform:: Terraform apply')).toEqual({ kind: 'step', name: 'Terraform apply', kept: false, icon: 'terraform' })
+    expect(readMark(null, '::step icon=azure_container_apps:: Start the job')).toEqual({ kind: 'step', name: 'Start the job', kept: false, icon: 'azure_container_apps' })
+    expect(readMark(null, JSON.stringify({ msg: 'paused', step: 'Pause drift', icon: 'azure' }))).toEqual({ kind: 'step', name: 'Pause drift', kept: true, icon: 'azure' })
+  })
+  it('leaves a step marker whose icon is no icon name as a plain line, and a JSON line its step without it', () => {
+    expect(readMark(null, '::step icon=https://example.org/a.svg:: Apply')).toEqual({ kind: 'line' })
+    expect(readMark(null, '::step icon=:: Apply')).toEqual({ kind: 'line' })
+    expect(readMark(null, '::step icon=Terraform:: Apply')).toEqual({ kind: 'line' })
+    expect(readMark(null, '::step icon=terraform::Apply')).toEqual({ kind: 'line' })
+    expect(readMark(null, JSON.stringify({ msg: 'x', step: 'Apply', icon: 'photo:abc' }))).toEqual({ kind: 'step', name: 'Apply', kept: true })
+  })
   it('starts a step from a JSON line that names another step, and keeps the line', () => {
     const line = JSON.stringify({ level: 'info', msg: 'asked azure to restart', step: 'Restart' })
     expect(readMark(null, line)).toEqual({ kind: 'step', name: 'Restart', kept: true })
@@ -65,6 +77,10 @@ describe('reading the lines of a report', () => {
     expect(read.steps).toEqual([{ name: 'Stop', at }, { name: 'Start', at }])
     expect(read.outputs).toEqual({ was: 'running' })
     expect(read.under).toBe('Start')
+  })
+  it('keeps the icon a step names on the step', () => {
+    const read = readLines(['::step icon=terraform:: Terraform apply', 'applying', '::step:: Verify'], { step: null, held: [] }, at)
+    expect(read.steps).toEqual([{ name: 'Terraform apply', at, icon: 'terraform' }, { name: 'Verify', at }])
   })
   it('goes on in the step a run is already in, and never starts it twice in a row', () => {
     const json = JSON.stringify({ msg: 'looking', step: 'Verify' })

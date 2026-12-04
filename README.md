@@ -2340,8 +2340,9 @@ a summary to `POST /v1/action-runs/{id}/report` with an access token whose
 role holds `actions.report`; `orrery report` in the CLI does it from a
 workflow step. It may also name the steps it goes through and the outputs
 the run ended with, on the report or as `::step::` and `::output::` lines
-in what it logs; the run's page draws them as a timeline, a Result panel,
-and a log folded by step. An output is shown to whoever may see the run, so
+in what it logs (a step may name its icon: `::step icon=terraform:: Apply`);
+the run's page draws them as a track of steps, a Result panel, and a log
+folded by step. An output is shown to whoever may see the run, so
 it never holds a secret. An action that `refreshes` fields of what it runs on
 takes their new values back on `::refresh::` lines, and writes them on the
 entity, as its owning source, once the run succeeds, so the catalog shows

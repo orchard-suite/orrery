@@ -8,6 +8,7 @@ import type { RunStep } from '../../shared/run-marks.ts'
 import type { Happened } from '../actions.ts'
 import { duration, exact } from '../format.ts'
 import { ansi, groups, logText, searched, since, stepTimes, type AnsiColor, type Group, type Line, type Span, type StepTime } from '../runlog.ts'
+import { Icon } from '../icons.tsx'
 import { CopyButton, DownloadButton, Kicker, Panel, input } from './ui.tsx'
 
 /** How a part of a run stands, as a shape. `STEP_WORD` says it beside the shape, so it is never the colour alone. */
@@ -34,6 +35,11 @@ const INK: Record<AnsiColor, [plain: string, bright: string]> = {
 }
 const look = (s: Span): string => [s.color && INK[s.color][s.bright ? 1 : 0], s.bold && 'font-semibold'].filter(Boolean).join(' ')
 
+/** Text in a terminal's colours, drawn in the theme's own. Every other escape is dropped. */
+export function AnsiText({ text }: { text: string }) {
+  return <>{ansi(text).map((s, i) => (s.color || s.bold ? <span key={i} className={look(s)}>{s.text}</span> : s.text))}</>
+}
+
 /** How many of a group's last lines are drawn until a person asks for the ones before them: a very long log stays light. */
 const TAIL = 1000
 const NO_STEPS: RunStep[] = []
@@ -44,7 +50,7 @@ const NO_STEPS: RunStep[] = []
  * where the run failed, and when it is the only one. While it follows, each
  * new line scrolls into view. A search keeps only the lines that match.
  */
-export function RunLog({ run, now }: { run: ActionRun; now: number }) {
+export function RunLog({ run, now, reveal }: { run: ActionRun; now: number; /** A step to open and bring into view, by its place among the run's steps; `at` tells one ask from the next. */ reveal?: { step: number; at: number } }) {
   const box = useRef<HTMLDivElement>(null)
   const steps = run.steps ?? NO_STEPS
   const [follow, setFollow] = useState(!isFinished(run.state))
@@ -62,6 +68,28 @@ export function RunLog({ run, now }: { run: ActionRun; now: number }) {
   useEffect(() => {
     if (follow && box.current) box.current.scrollTop = box.current.scrollHeight
   }, [follow, run.log.length])
+  // A step asked for opens and the log stops following; once it is drawn open, its heading scrolls to the top of the log and of the window.
+  const revealing = useRef<number | null>(null)
+  useEffect(() => {
+    if (!reveal) return
+    const group = all.find((g) => g.step === reveal.step)
+    if (!group) return
+    const key = group.lines[0]!.n
+    revealing.current = key
+    setQuery('')
+    setFollow(false)
+    setTurned((t) => ({ ...t, [key]: true }))
+    // Only a new ask moves the log: the groups growing does not.
+  }, [reveal?.at])
+  useEffect(() => {
+    const key = revealing.current
+    if (key === null) return
+    const heading = box.current?.querySelector<HTMLDetailsElement>(`[data-group="${key}"]`)
+    if (!heading?.open) return
+    revealing.current = null
+    heading.scrollIntoView({ block: 'start' })
+    heading.querySelector('summary')?.focus({ preventScroll: true })
+  })
   const tool = 'flex shrink-0 items-center gap-1 rounded-sm px-1.5 py-1 text-[12px] text-ink-300 hover:bg-ink-800 hover:text-ink-100'
   return (
     <Panel>
@@ -107,7 +135,7 @@ export function RunLog({ run, now }: { run: ActionRun; now: number }) {
           const open = (searching ? turnedFound[key] : turned[key]) ?? (searching || !time || time.status !== 'done' || headed === 1)
           const turn = (to: boolean) => (searching ? setTurnedFound((t) => ({ ...t, [key]: to })) : setTurned((t) => ({ ...t, [key]: to })))
           return (
-            <StepLines key={key} group={g} time={time} open={open} onTurn={turn}>
+            <StepLines key={key} group={g} time={time} icon={g.step === null ? undefined : steps[g.step]?.icon} open={open} onTurn={turn}>
               <Lines lines={g.lines} start={start} earlier={earlier[key] ?? 0} onEarlier={more} />
             </StepLines>
           )
@@ -118,10 +146,10 @@ export function RunLog({ run, now }: { run: ActionRun; now: number }) {
 }
 
 /** A step's lines under its heading: its name, how it stands, how many lines, and how long it took. Closed, it draws no lines. */
-function StepLines({ group, time, open, onTurn, children }: { group: Group; time: StepTime | undefined; open: boolean; onTurn: (open: boolean) => void; children: ReactNode }) {
+function StepLines({ group, time, icon, open, onTurn, children }: { group: Group; time: StepTime | undefined; icon: string | undefined; open: boolean; onTurn: (open: boolean) => void; children: ReactNode }) {
   const n = group.lines.length
   return (
-    <details open={open} className="border-t border-ink-800 first:border-t-0">
+    <details open={open} data-group={group.lines[0]!.n} className="scroll-mt-16 border-t border-ink-800 first:border-t-0 md:scroll-mt-4">
       {/* The page decides what is open, so the browser's own toggle is taken over. A key press on a summary is a click. */}
       <summary
         onClick={(e) => {
@@ -137,6 +165,7 @@ function StepLines({ group, time, open, onTurn, children }: { group: Group; time
             <span className="sr-only">{STEP_WORD[time.status]}</span>
           </>
         )}
+        {icon && <Icon name={icon} className="size-4 shrink-0" />}
         <span className="min-w-0 truncate font-medium text-ink-100">{group.name}</span>
         {group.continued && <span className="shrink-0 text-[12px] text-ink-400">continued</span>}
         <span className="ml-auto shrink-0 text-[12px] text-ink-400">
@@ -167,7 +196,7 @@ function Lines({ lines, start, earlier, onEarlier }: { lines: Line[]; start: str
             </time>
             <span className={`min-w-0 whitespace-pre-wrap break-words ${line.level === 'error' ? 'text-red' : line.level === 'warn' ? 'text-amber' : 'text-ink-200'}`} title={line.text === line.raw ? undefined : line.raw}>
               {line.level !== 'info' && <span className="font-semibold">{line.level === 'error' ? 'Error: ' : 'Warning: '}</span>}
-              {ansi(line.text).map((s, i) => (s.color || s.bold ? <span key={i} className={look(s)}>{s.text}</span> : s.text))}
+              <AnsiText text={line.text} />
             </span>
           </li>
         ))}

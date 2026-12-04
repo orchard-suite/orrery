@@ -326,10 +326,11 @@ func (c *Client) send(ctx context.Context, method, path, contentType string, pay
 // in one.
 //
 // A line may say the same itself, which is how a shell job does it:
-// "::step:: <name>" starts a step, "::output:: <name>=<value>" sets an output,
+// "::step:: <name>" starts a step ("::step icon=<icon>:: <name>" names the
+// icon the run page draws it with), "::output:: <name>=<value>" sets an output,
 // "::refresh:: <field>=<json>" hands back a value of the run's entity to write
 // once the run succeeds (only a field its action refreshes), and a JSON log
-// line that carries "step" starts that step.
+// line that carries "step" starts that step, with its "icon" where it has one.
 type ActionReport struct {
 	State   string         `json:"state,omitempty"`
 	Label   string         `json:"label,omitempty"`

@@ -19,6 +19,11 @@ export interface ReleaseNote {
 /** Newest first. */
 export const NOTES: ReleaseNote[] = [
   {
+    after: '3.28.0',
+    title: 'A run page that follows the run',
+    text: 'A run that waits for your word now opens on **what you are asked to approve**, with the decision kept in view at the bottom of the window as you read. Once it is decided, what it changes **folds into one line** you can open again, and the run takes the page: a **track of its steps**, each with the icon its backend names (Terraform, Azure, and the rest), above the log. Press a step to open its lines in the log. A long attachment, such as a plan, now shows the **colours** its backend sent, and an input that holds JSON is a tree you open, fold, and copy.',
+  },
+  {
     after: '3.27.2',
     title: 'Sections and drag to move in the catalog',
     text: 'If you organize the catalog, you can now **draw a line** between its groups: point at a group\'s heading and choose the line button to draw one above it. Click a line to give it a title, to keep the groups under it **in the order you set** or **by name**, or to take it away. Drag a line like any group. Groups, kinds, and starred kinds now move by a **handle**: drag it to where the row belongs. With the handle focused, the up and down arrow keys move it one place.',

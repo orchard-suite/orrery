@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Action, Home, ActionInputDef, ActionRun, Blueprint, Entity, Pin } from '../shared/model.ts'
 import type { ServerEvent } from '../shared/api.ts'
-import { actionsMoved, optionLine, ranInputs, walkSteps, failing, happened, homeOf, iconOf, movedPin, movedSection, reordered, outputsOf, pinnedOf, recent, sectionOf, sectionsOf, targetOf, usual, waitingWords, waits, type Shown } from './actions.ts'
+import { actionsMoved, optionLine, ranInputs, walkSteps, failing, happened, trackOf, homeOf, iconOf, movedPin, movedSection, reordered, outputsOf, pinnedOf, recent, sectionOf, sectionsOf, targetOf, usual, waitingWords, waits, type Shown } from './actions.ts'
 
 const action = (extra: Partial<Shown> = {}): Shown => ({ id: 'restart', title: 'Restart', inputs: {}, backend: { type: 'webhook', url: 'https://hooks.example.com/restart' }, origin: { kind: 'ui' }, updatedAt: '2026-01-05T15:00:00Z', ...extra })
 
@@ -155,6 +155,22 @@ describe('what happened to a run', () => {
       ['Start', 'now', '55s so far', true],
       ['Finished', 'waiting', '', false],
     ])
+  })
+
+  it('carries the icon each step names, and its place among the steps', () => {
+    const r = run({ state: 'running', startedAt: at(0), steps: [{ name: 'Apply', at: at(0, 1), icon: 'terraform' }, { name: 'Verify', at: at(0, 5) }] })
+    const steps = happened(r, action(), Date.parse(at(1))).filter((h) => h.under)
+    expect(steps.map((h) => [h.label, h.step, h.icon])).toEqual([
+      ['Apply', 0, 'terraform'],
+      ['Verify', 1, undefined],
+    ])
+  })
+
+  it('leaves who asked off the track, and how long it ran where its steps say so', () => {
+    const stepped = run({ state: 'running', startedAt: at(0), steps: [{ name: 'Stop', at: at(0, 1) }] })
+    expect(trackOf(happened(stepped, action(), Date.parse(at(1)))).map((h) => h.label)).toEqual(['Started', 'Stop', 'Finished'])
+    const plain = run({ state: 'running', startedAt: at(0) })
+    expect(trackOf(happened(plain, action(), Date.parse(at(1)))).map((h) => h.label)).toEqual(['Started', 'Running', 'Finished'])
   })
 
   it('ends at whoever declined it or withdrew it, with nothing started', () => {

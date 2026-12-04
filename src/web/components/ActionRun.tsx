@@ -2,21 +2,25 @@
 // ended with, and the log as it grows, and the list of runs the Self-service
 // pages show.
 
-import { Check, ChevronRight, CircleDot, Circle, CircleHelp, Hourglass, Minus, RotateCcw, Undo2, X } from 'lucide-react'
+import { Check, ChevronRight, CircleDot, Circle, CircleHelp, Hourglass, Minus, RotateCcw, Square, Undo2, X } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { changeInput, kindOf } from '../../shared/input-kinds.ts'
 import type { ChangeStatement } from '../../shared/change.ts'
 import { ChangeStatementView, RouteView } from './ChangeStatement.tsx'
 import { runChanges } from '../../shared/list-change.ts'
 import { entityId, isFinished, owedOf, owedWords, type Action, type ActionInputDef, type ActionRun, type ActionRunState } from '../../shared/model.ts'
-import { happened, iconOf, inputShown, named, outputsOf, ranInputs, targetOf, waits, wroteBackOf } from '../actions.ts'
+import { happened, iconOf, inputShown, named, outputsOf, ranInputs, targetOf, trackOf, waits, wroteBackOf } from '../actions.ts'
 import { RUNS_PAGE, runImageUrl, useActionRun, useActionRuns, useActions, useApprovals, useCan, useDecideRun, useScheduleApprovals, useSetApprovals, useViewingAs, useWhoAmI } from '../api.ts'
 import { ago, day, duration, when } from '../format.ts'
 import { Icon } from '../icons.tsx'
 import { RUN_STATE, RunDrawer } from './ActionForm.tsx'
 import { ListChangeView } from './ListChange.tsx'
 import { Markdown } from './Markdown.tsx'
-import { RunLog, STEP_ICON, STEP_WORD } from './RunLog.tsx'
+import { AnsiText, RunLog } from './RunLog.tsx'
+import { RunTrack } from './RunTrack.tsx'
+import { JsonView } from './JsonView.tsx'
+import { jsonOf } from '../json.ts'
+import { plain as plainText } from '../runlog.ts'
 import { toldOf, toldText } from '../told.ts'
 import { Badge, Button, CopyButton, DownloadButton, Empty, ErrorNote, External, Kicker, Link, Panel, TabPanel, Tabs, input, useNow } from './ui.tsx'
 import { BatchRunRow } from './BatchLine.tsx'
@@ -63,8 +67,9 @@ function Given({ def, value, titles = {} }: { def: ActionInputDef | undefined; v
 
 /**
  * A long text a run was given, such as a plan: folded under its title until
- * the reader opens it, then read exactly as it was sent. It can be copied or
- * kept as a file without opening it.
+ * the reader opens it, then read as it was sent, in the terminal colours it
+ * carries. It can be copied or kept as a file, without the colours, without
+ * opening it.
  */
 function Attached({ run, name, title, text }: { run: string; name: string; title: string; text: string }) {
   const [open, setOpen] = useState(false)
@@ -74,7 +79,7 @@ function Attached({ run, name, title, text }: { run: string; name: string; title
     <Panel>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2">
         <h2>
-          <button type="button" aria-expanded={open} aria-controls={body} onClick={() => setOpen((o) => !o)} className="flex items-center gap-2 rounded-sm text-left hover:text-ink-100">
+          <button type="button" aria-expanded={open} aria-controls={body} onClick={() => setOpen((o) => !o)} className="flex min-h-6 items-center gap-2 rounded-sm text-left hover:text-ink-100">
             <ChevronRight aria-hidden className={`size-3.5 text-ink-300 ${open ? 'rotate-90' : ''}`} />
             <Kicker>{title}</Kicker>
             <span className="text-[12px] text-ink-300">
@@ -83,13 +88,13 @@ function Attached({ run, name, title, text }: { run: string; name: string; title
           </button>
         </h2>
         <div className="ml-auto flex items-center gap-1">
-          <CopyButton text={text} what={title} />
-          <DownloadButton text={text} file={`${run}-${name}.txt`} what={title} />
+          <CopyButton text={() => plainText(text)} what={title} />
+          <DownloadButton text={() => plainText(text)} file={`${run}-${name}.txt`} what={title} />
         </div>
       </div>
       {open && (
         <pre id={body} tabIndex={0} aria-label={title} className="max-h-[70vh] overflow-auto whitespace-pre border-t border-ink-800 px-4 py-3 font-mono text-[12px] text-ink-100">
-          {text}
+          <AnsiText text={text} />
         </pre>
       )}
     </Panel>
@@ -101,6 +106,8 @@ export function ActionRunPage({ id }: { id: string }) {
   const run = useActionRun(id)
   const actions = useActions()
   const [again, setAgain] = useState(false)
+  // A step the track asked the log to open, with when it asked, so asking for the same step again moves the log again.
+  const [reveal, setReveal] = useState<{ step: number; at: number }>()
   // One clock for the whole page while the run is under way, so every time on it moves together.
   const now = useNow(!!run.data && !isFinished(run.data.state))
   useHere(run.data && named(actions.data?.actions.find((a) => a.id === run.data.action)?.title ?? run.data.action, run.data))
@@ -127,6 +134,47 @@ export function ActionRunPage({ id }: { id: string }) {
   const outputs = outputsOf(r)
   const wroteBack = wroteBackOf(r)
   const told = toldOf(r.id)
+  // While it waits for a decision the page is the decision: what it changes, then the word. Once decided, what it changes folds away and the run is the story.
+  const deciding = r.state === 'awaiting'
+  const stated = changed.length > 0 || !!statement || prose.length > 0 || attached.length > 0
+  const changes = (
+    <>
+      {changed.length > 0 && (
+        <Panel>
+          <h2 className="border-b border-ink-800 px-4 py-2">
+            <Kicker>What it changes</Kicker>
+          </h2>
+          <div className="divide-y divide-ink-800">
+            {changed.map(([k, c]) => (
+              <section key={k} aria-label={action?.inputs[k]?.title ?? k} className="px-4 py-3">
+                <p className="mb-1.5 text-sm text-ink-300">
+                  {action?.inputs[k]?.title ?? k}
+                  <span className="text-ink-400">, against what it held when it was asked</span>
+                </p>
+                <ListChangeView change={c} text={(v) => kindOf(action!.inputs[k]!.type).text(v)} />
+              </section>
+            ))}
+          </div>
+        </Panel>
+      )}
+      {statement && <ChangeStatementView statement={statement} digest={r.statementDigest} waiting={deciding} />}
+      {statement && r.routed && <RouteView routing={r.routed} statement={statement} />}
+      {prose.map(([k, v]) => (
+        <Panel key={k}>
+          <h2 className="border-b border-ink-800 px-4 py-2">
+            <Kicker>{action?.inputs[k]?.title ?? k}</Kicker>
+          </h2>
+          <Markdown text={v} className="px-4 py-3" />
+        </Panel>
+      ))}
+      {attached.map(([k, v]) => (
+        <Attached key={k} run={r.id} name={k} title={action?.inputs[k]?.title ?? k} text={v} />
+      ))}
+    </>
+  )
+  // What the folded changes hold, named on the fold so the reader knows what opening it shows.
+  const holds = [...changed.map(([k]) => action?.inputs[k]?.title ?? k), ...(statement ? ['The change it states'] : []), ...prose.map(([k]) => action?.inputs[k]?.title ?? k), ...attached.map(([k]) => action?.inputs[k]?.title ?? k)]
+  const inputs = plain.length > 0 && <Inputs plain={plain} action={action} titles={r.inputTitles} />
   return (
     <div className="space-y-6 py-6">
       <nav aria-label="Breadcrumb">
@@ -142,7 +190,9 @@ export function ActionRunPage({ id }: { id: string }) {
         </Kicker>
       </nav>
       <div className="flex flex-wrap items-start gap-4">
-        <Icon name={iconOf(action ?? {})} className="mt-1 size-8" />
+        <span className="grid size-12 shrink-0 place-items-center rounded-xl border border-ink-800 bg-ink-850">
+          <Icon name={iconOf(action ?? {})} className="size-7" />
+        </span>
         <div className="min-w-0 flex-1 basis-64">
           <h1 className="page-title">
             {title}
@@ -185,7 +235,8 @@ export function ActionRunPage({ id }: { id: string }) {
             {`Run ${STATE_WORD[r.state]}`}
           </div>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {r.state === 'running' && r.canStop && <Stop run={r} />}
           {action?.canRun && (
             <Button onClick={() => setAgain(true)}>
               <span className="flex items-center gap-1.5">
@@ -210,75 +261,90 @@ export function ActionRunPage({ id }: { id: string }) {
       )}
       {r.summary && <p className="max-w-3xl whitespace-pre-line text-sm text-ink-200">{r.summary}</p>}
       <Asks run={r} />
-      {changed.length > 0 && (
-        <Panel>
-          <h2 className="border-b border-ink-800 px-4 py-2">
-            <Kicker>What it changes</Kicker>
-          </h2>
-          <div className="divide-y divide-ink-800">
-            {changed.map(([k, c]) => (
-              <section key={k} aria-label={action?.inputs[k]?.title ?? k} className="px-4 py-3">
-                <p className="mb-1.5 text-sm text-ink-300">
-                  {action?.inputs[k]?.title ?? k}
-                  <span className="text-ink-400">, against what it held when it was asked</span>
-                </p>
-                <ListChangeView change={c} text={(v) => kindOf(action!.inputs[k]!.type).text(v)} />
-              </section>
-            ))}
-          </div>
-        </Panel>
-      )}
-      {statement && <ChangeStatementView statement={statement} digest={r.statementDigest} waiting={r.state === 'awaiting'} />}
-      {statement && r.routed && <RouteView routing={r.routed} statement={statement} />}
-      {r.decidedBy && (r.state === 'returned' || r.note) && <DecisionNote run={r} />}
-      {r.state === 'awaiting' && !r.changeSet && <Decide run={r} />}
-      {r.state === 'queued' && !r.changeSet && <Withdraw run={r} />}
-      {r.state === 'running' && r.canStop && <Stop run={r} />}
-      {prose.map(([k, v]) => (
-        <Panel key={k}>
-          <h2 className="border-b border-ink-800 px-4 py-2">
-            <Kicker>{action?.inputs[k]?.title ?? k}</Kicker>
-          </h2>
-          <Markdown text={v} className="px-4 py-3" />
-        </Panel>
-      ))}
-      {attached.map(([k, v]) => (
-        <Attached key={k} run={r.id} name={k} title={action?.inputs[k]?.title ?? k} text={v} />
-      ))}
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        <div className="min-w-0 space-y-6">
+      {deciding ? (
+        <>
+          {stated && (
+            <section aria-labelledby="asked-to-approve" className="space-y-4">
+              <h2 id="asked-to-approve">
+                <Kicker>What you are asked to approve</Kicker>
+              </h2>
+              {changes}
+            </section>
+          )}
+          {r.decidedBy && r.note && <DecisionNote run={r} />}
+          {!r.changeSet && (
+            <div className="rounded-lg bg-ink-950 md:sticky md:bottom-4 md:z-10 md:shadow-[0_20px_40px_-20px_rgb(0_0_0/0.8)]">
+              <Decide run={r} />
+            </div>
+          )}
+          {inputs}
+        </>
+      ) : (
+        <>
+          {stated && <Folded holds={holds} open={!r.startedAt}>{changes}</Folded>}
+          {r.decidedBy && (r.state === 'returned' || r.note) && <DecisionNote run={r} />}
+          {r.state === 'queued' && !r.changeSet && <Withdraw run={r} />}
+          <Panel className="px-4 py-4">
+            <RunTrack parts={trackOf(happened(r, action, now))} now={now} onStep={(step) => setReveal({ step, at: Date.now() })} />
+          </Panel>
           {told !== undefined && <Told answer={told} />}
           {(outputs.length > 0 || r.images.length > 0) && <Result run={r.id} outputs={outputs} images={r.images} />}
           {wroteBack.length > 0 && <WroteBack fields={wroteBack} />}
-          <RunLog run={r} now={now} />
-        </div>
-        <div className="space-y-6">
-          <Panel>
-            <h2 className="border-b border-ink-800 px-4 py-2">
-              <Kicker>What happened</Kicker>
-            </h2>
-            <Timeline run={r} action={action} now={now} />
-          </Panel>
-          {(plain.length > 0 || prose.length + attached.length + changed.length + (statement ? 1 : 0) === 0) && (
-            <Panel>
-              <h2 className="border-b border-ink-800 px-4 py-2">
-                <Kicker>Inputs</Kicker>
-              </h2>
-              <dl className="divide-y divide-ink-800 text-sm">
-                {plain.map(([k, v]) => (
-                  <div key={k} className="flex gap-3 px-4 py-2">
-                    <dt className="w-32 shrink-0 text-ink-300">{action?.inputs[k]?.title ?? k}</dt>
-                    <Given def={action?.inputs[k]} value={v} titles={r.inputTitles} />
-                  </div>
-                ))}
-                {plain.length === 0 && <div className="px-4 py-3 text-ink-400">None.</div>}
-              </dl>
-            </Panel>
-          )}
-        </div>
-      </div>
+          <RunLog run={r} now={now} reveal={reveal} />
+          {inputs}
+        </>
+      )}
       {again && action && <RunDrawer action={action} start={{ entity: r.entity ? entityId(r.entity) : null, inputs: r.inputs }} onClose={() => setAgain(false)} />}
     </div>
+  )
+}
+
+/** What a run was asked to change, folded once it is decided: the reader came for how it runs now, and opens this to read again what was approved. */
+function Folded({ holds, open: first, children }: { holds: string[]; open: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(first)
+  return (
+    <section aria-labelledby="what-it-changes" className="space-y-4">
+      <Panel>
+        <h2 id="what-it-changes">
+          <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-left hover:bg-ink-850">
+            <span className="flex items-center gap-2">
+              <ChevronRight aria-hidden className={`size-3.5 text-ink-300 ${open ? 'rotate-90' : ''}`} />
+              <Kicker>What it changes</Kicker>
+            </span>
+            <span className="min-w-0 text-[12px] text-ink-300">{holds.join(' · ')}</span>
+          </button>
+        </h2>
+      </Panel>
+      {open && children}
+    </section>
+  )
+}
+
+/** The plain inputs a run was given, each under its title. One that holds JSON is a tree, folded until it is opened. */
+function Inputs({ plain, action, titles }: { plain: [string, unknown][]; action: Action | undefined; titles?: Record<string, string> }) {
+  return (
+    <Panel>
+      <h2 className="border-b border-ink-800 px-4 py-2">
+        <Kicker>Inputs</Kicker>
+      </h2>
+      <dl className="divide-y divide-ink-800 text-sm">
+        {plain.map(([k, v]) => {
+          const tree = jsonOf(v)
+          return (
+            <div key={k} className="grid grid-cols-[minmax(0,1fr)] gap-x-4 gap-y-1 px-4 py-2 sm:grid-cols-[10rem_minmax(0,1fr)]">
+              <dt className="text-ink-300">{action?.inputs[k]?.title ?? k}</dt>
+              {tree ? (
+                <dd className="min-w-0">
+                  <JsonView value={tree} what={action?.inputs[k]?.title ?? k} />
+                </dd>
+              ) : (
+                <Given def={action?.inputs[k]} value={v} titles={titles} />
+              )}
+            </div>
+          )
+        })}
+      </dl>
+    </Panel>
   )
 }
 
@@ -301,45 +367,6 @@ function took(r: ActionRun, now: number): string {
   if (!r.startedAt) return ''
   const from = new Date(r.startedAt).getTime()
   return r.finishedAt ? `took ${duration(new Date(r.finishedAt).getTime() - from)}` : `running for ${duration(now - from)}`
-}
-
-/** What happened to the run, in order, each part with how it stands and how long it took. A step the backend named sits under the running of the run. */
-function Timeline({ run, action, now }: { run: ActionRun; action: Action | undefined; now: number }) {
-  const all = happened(run, action, now)
-  return (
-    <ol aria-label="What happened" className="px-4 py-3">
-      {all.map((s, i) => (
-        <li key={i} className={`relative flex gap-3 last:pb-0 ${all[i + 1]?.under ? 'pb-2' : 'pb-4'}`}>
-          {i < all.length - 1 && <span aria-hidden className="absolute left-[11px] top-6 bottom-0 w-px bg-ink-700" />}
-          <span className={`flex shrink-0 items-center justify-center rounded-full border border-ink-700 bg-ink-850 ${s.under ? 'm-[3px] size-[18px]' : 'size-6'}`}>{STEP_ICON[s.status]}</span>
-          {s.under ? (
-            <div className="flex min-w-0 flex-1 items-baseline gap-3 pt-0.5 text-[13px]">
-              <span className="min-w-0 break-words text-ink-200">
-                {s.label}
-                <span className="sr-only">, {STEP_WORD[s.status]}</span>
-              </span>
-              <span className="ml-auto shrink-0 text-[12px] text-ink-400">{s.detail}</span>
-            </div>
-          ) : (
-            <div className="min-w-0 pt-0.5 text-sm">
-              <div className={s.status === 'waiting' || s.status === 'skipped' ? 'text-ink-400' : 'text-ink-100'}>
-                {s.label}
-                <span className="sr-only">, {STEP_WORD[s.status]}</span>
-              </div>
-              <div className="text-[12px] text-ink-400">
-                {[s.detail, s.at && <span key="at" title={when(s.at)}>{ago(s.at, now)}</span>].filter(Boolean).map((part, j) => (
-                  <span key={j}>
-                    {j > 0 && ' · '}
-                    {part}
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-        </li>
-      ))}
-    </ol>
-  )
 }
 
 /** What the backend said the run ended with, by name. A value that is a web address is a link. Whoever may see the run sees these. */
@@ -564,25 +591,25 @@ function Stop({ run }: { run: ActionRun }) {
   const decide = useDecideRun(run.id)
   const [sure, setSure] = useState(false)
   if (viewing) return null
+  if (!sure)
+    return (
+      <Button kind="danger" onClick={() => setSure(true)}>
+        <span className="flex items-center gap-1.5">
+          <Square aria-hidden className="size-3" /> Stop it
+        </span>
+      </Button>
+    )
   return (
-    <div className="flex flex-wrap items-center gap-3 text-sm text-ink-300">
-      {sure ? 'Stop its job now? What it has done so far stays done.' : 'Its job is running.'}
-      {sure ? (
-        <>
-          <Button kind="danger" onClick={() => decide.withdraw.mutate()} disabled={decide.withdraw.isPending}>
-            Stop the job
-          </Button>
-          <Button kind="ghost" onClick={() => setSure(false)} disabled={decide.withdraw.isPending}>
-            Keep it running
-          </Button>
-        </>
-      ) : (
-        <Button kind="ghost" onClick={() => setSure(true)}>
-          Stop it
-        </Button>
-      )}
+    <span className="flex flex-wrap items-center gap-2 text-sm text-ink-200">
+      Stop its job now? What it has done so far stays done.
+      <Button kind="danger" onClick={() => decide.withdraw.mutate()} disabled={decide.withdraw.isPending}>
+        Stop the job
+      </Button>
+      <Button kind="ghost" onClick={() => setSure(false)} disabled={decide.withdraw.isPending}>
+        Keep it running
+      </Button>
       <ErrorNote error={decide.withdraw.error} />
-    </div>
+    </span>
   )
 }
 

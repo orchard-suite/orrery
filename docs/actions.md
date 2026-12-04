@@ -1402,10 +1402,17 @@ until the next step starts:
   itself is not kept;
 - a JSON log line that carries a `step` starts it, and the line is kept.
 
+A step may name the **icon** it is drawn with: `::step icon=<icon>:: <name>`,
+or an `icon` beside the `step` on a JSON line. An icon is any name of the icon
+set or a custom icon (`terraform`, `azure`, `shield_check`). A marker whose
+icon is no such name is kept as an ordinary line; on a JSON line, the step
+starts without it.
+
 Naming the step a run is already in starts nothing. A step has no end of its
 own: it ends when the next one starts or the run finishes, and the step
 under way when a run fails is the one that failed. The run page draws the
-steps on its timeline with how long each took, and folds the log under them.
+steps on its track, each with its icon and how long it took, and folds the log
+under them; pressing a step on the track opens its lines in the log.
 
 An **output** is a named value the run ended with: a version, an address, a
 count. It is set in one of two ways:
@@ -1443,7 +1450,7 @@ command's output on as it is, and the hub reads the markers. So a shell job
 names its steps and outputs with `echo`:
 
 ```bash
-echo "::step:: Restart"
+echo "::step icon=kubernetes:: Restart"
 kubectl -n "$NAMESPACE" rollout restart "deployment/$NAME"
 
 echo "::step:: Verify"

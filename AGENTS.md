@@ -1471,8 +1471,14 @@ never restate it.
   its rows, Control, Command, or Option leaves them out, and the condition's
   own choices are counted without the conditions on its field. What a button does to an
   action's sections in the builder is worked out in `builder.ts`. A run's page (`ActionRunPage` in
-  `components/ActionRun.tsx`) reads what happened to the run from `happened`
-  in `actions.ts` and draws its log with `components/RunLog.tsx`; `runlog.ts`
+  `components/ActionRun.tsx`) is the decision while the run waits for one
+  (what it changes, then the word, kept in view), and the run once decided:
+  what it changes folds to one line, and the track (`components/RunTrack.tsx`,
+  over `trackOf` and `happened` in `actions.ts`, each step with the icon its
+  backend named) stands above the log, which `components/RunLog.tsx` draws;
+  pressing a step opens its lines there. An input that holds JSON is a tree
+  (`json.ts`, `components/JsonView.tsx`), and an attachment draws the
+  terminal colours it carries. `runlog.ts`
   is everything that log is worked out from: a line's reading, a terminal's
   colours as spans, the groups by step, and the text that is copied and
   downloaded. A colour in a log is one of the `ansi` tokens, never the

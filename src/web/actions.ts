@@ -119,6 +119,12 @@ export interface Happened {
   detail?: string
   /** A step the backend named, which sits under the running of the run. */
   under?: boolean
+  /** Which of the run's steps it is, by its place among them. */
+  step?: number
+  /** The icon the backend named for the step. */
+  icon?: string
+  /** The part that says who asked, or the part that says how long it ran, which a page that shows those elsewhere leaves out. */
+  part?: 'asked' | 'ran'
 }
 
 /**
@@ -129,7 +135,7 @@ export interface Happened {
  */
 export function happened(r: ActionRun, action: (Pick<Action, 'approval'> & Partial<Pick<Action, 'backend'>>) | undefined, now: number): Happened[] {
   const asked = Date.parse(r.createdAt)
-  const out: Happened[] = [{ label: 'Asked', status: 'done', at: r.createdAt, detail: `by ${r.by}` }]
+  const out: Happened[] = [{ label: 'Asked', status: 'done', at: r.createdAt, detail: `by ${r.by}`, part: 'asked' }]
   const withdrawn = r.state === 'cancelled' ? { label: 'Cancelled', status: 'failed' as const, at: r.finishedAt, detail: cancelledWhy(r) } : null
   if (action?.approval || r.decidedAt || r.state === 'awaiting') {
     const waited = r.decidedAt ? duration(Date.parse(r.decidedAt) - asked) : null
@@ -149,8 +155,8 @@ export function happened(r: ActionRun, action: (Pick<Action, 'approval'> & Parti
     const waited = started - queued
     out.push({ label: waited >= 1000 ? `Queued ${duration(waited)}` : 'Started', status: 'done', at: r.startedAt, detail: r.claimedBy ? `Picked up by ${action?.backend?.type === 'job' ? 'starter' : 'runner'} ${r.claimedBy}` : undefined })
     const ran = (r.finishedAt ? Date.parse(r.finishedAt) : now) - started
-    out.push(finished ? { label: `Ran for ${duration(ran)}`, status: 'done' } : { label: 'Running', status: 'now', detail: `for ${duration(ran)}` })
-    for (const step of stepTimes(r, now)) out.push({ label: step.name, status: step.status, detail: step.status === 'now' ? `${duration(step.ms)} so far` : duration(step.ms), under: true })
+    out.push(finished ? { label: `Ran for ${duration(ran)}`, status: 'done', part: 'ran' } : { label: 'Running', status: 'now', detail: `for ${duration(ran)}`, part: 'ran' })
+    for (const [i, step] of stepTimes(r, now).entries()) out.push({ label: step.name, status: step.status, detail: step.status === 'now' ? `${duration(step.ms)} so far` : duration(step.ms), under: true, step: i, ...(step.icon ? { icon: step.icon } : {}) })
   } else if (r.state === 'queued') out.push({ label: 'Queued', status: 'now', detail: `Waiting to be picked up, ${duration(now - queued)} so far` })
   else out.push({ label: 'Started', status: finished ? 'skipped' : 'waiting', detail: finished ? 'Never started' : undefined })
   if (r.state === 'succeeded') out.push({ label: 'Succeeded', status: 'done', at: r.finishedAt })
@@ -159,6 +165,12 @@ export function happened(r: ActionRun, action: (Pick<Action, 'approval'> & Parti
   else if (withdrawn && !out.includes(withdrawn)) out.push(withdrawn)
   else if (!finished) out.push({ label: 'Finished', status: 'waiting' })
   return out
+}
+
+/** What the run page's track draws of what happened: who asked is in its heading, and how long it ran is told by its steps where it has any. */
+export function trackOf(all: Happened[]): Happened[] {
+  const stepped = all.some((h) => h.under)
+  return all.filter((h) => h.part !== 'asked' && !(stepped && h.part === 'ran'))
 }
 
 /** Why a run was cancelled: the log line that ended it. */

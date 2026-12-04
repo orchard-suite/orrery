@@ -308,7 +308,9 @@ describe("a run's page", () => {
     const happened = /<ol\b[^>]*aria-label="What happened"[^>]*>.*?<\/ol>/s.exec(html)?.[0] ?? ''
     expect(happened).toContain('Queued 12s')
     expect(happened).toContain('Picked up by runner east')
-    expect(happened).toContain('Ran for 38s')
+    // The steps stand for the run between its start and its end, each with how long it took.
+    expect(happened).not.toContain('Ran for')
+    expect(happened).toMatch(/Stop<span class="sr-only">, done<\/span><\/span><span[^>]*>7s</)
     expect(happened).toMatch(/Verify<span class="sr-only">, failed<\/span>/)
     expect(happened).toMatch(/Stop<span class="sr-only">, done<\/span>/)
     expect(happened).toContain('Failed')
