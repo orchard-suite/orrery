@@ -1778,7 +1778,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     return sources
   }
   const xlsx = (c: Context<AppEnv>, bytes: Buffer, title: string) => {
-    const name = `${title.replace(/[^\w .-]+/g, ' ').trim().slice(0, 80) || 'query'}.xlsx`
+    const name = `${title.replace(/[^\w .-]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, 120) || 'query'}.xlsx`
     return c.body(new Uint8Array(bytes), 200, { 'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'content-disposition': `attachment; filename="${name}"` })
   }
   // `shaped=true` answers as the query's view shows it (the rows it keeps, in its order, up to `limit`, with its groups and
@@ -1880,13 +1880,29 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const { content } = await reports.edition(key, number, c.get('identity'))
     const profile = c.req.query('profile') === 'web' ? 'web' : 'email'
     // A body is the hub's own markup: every value in it is escaped, and it runs nothing.
-    return c.body(drawEdition(content, profile, reports.pageUrl(key, number)), 200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:", 'cache-control': 'private, max-age=86400, immutable' })
+    return c.body(drawEdition(content, profile, reports.pageUrl(key, number), reports.exportsOf(key, number)), 200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:", 'cache-control': 'private, max-age=86400, immutable' })
   })
   app.get('/v1/reports/:key/editions/:number/data', async (c) => {
     const key = c.req.param('key')
     const number = editionNumber(c)
     const { data } = await reports.edition(key, number, c.get('identity'))
     return c.body(JSON.stringify(data, null, 2), 200, { 'content-type': 'application/json; charset=utf-8', 'content-disposition': `attachment; filename="${key}-${number}.json"` })
+  })
+  // One data set an edition or a preview kept, as a workbook of the rows it kept, never read again; `table` (a block's index) gives that table's columns.
+  const tableAsked = (c: Context<AppEnv>) => {
+    const raw = c.req.query('table')
+    if (raw === undefined) return undefined
+    const n = Number(raw)
+    if (!Number.isInteger(n) || n < 0) throw new ReportError('table is the index of a table block in the edition, from 0', 400)
+    return n
+  }
+  app.get('/v1/reports/:key/editions/:number/data/:set/export', async (c) => {
+    const { bytes, name } = await reports.workbookOf(c.req.param('key'), { edition: editionNumber(c) }, c.req.param('set'), tableAsked(c), c.get('identity'))
+    return xlsx(c, bytes, name)
+  })
+  app.get('/v1/reports/:key/previews/:run/data/:set/export', async (c) => {
+    const { bytes, name } = await reports.workbookOf(c.req.param('key'), { preview: c.req.param('run') }, c.req.param('set'), tableAsked(c), c.get('identity'))
+    return xlsx(c, bytes, name)
   })
   // A period's edition is found by its key (ORY-5012): the newest revision of it, with its number.
   app.get('/v1/reports/:key/periods/:period', async (c) => c.json((await reports.periodEdition(c.req.param('key'), c.req.param('period'), c.get('identity'))) satisfies ReportEditionRead))

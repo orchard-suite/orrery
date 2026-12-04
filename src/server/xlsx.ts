@@ -114,6 +114,11 @@ export function text(value: unknown): string {
   return t.length > 32_767 ? t.slice(0, 32_767) : t
 }
 
+/** A value as a workbook cell holds it: numbers and booleans as they are, lists joined, anything else as text. */
+export function cellValue(v: unknown): unknown {
+  return typeof v === 'number' || typeof v === 'boolean' || v === null || v === undefined ? v : text(v)
+}
+
 // Characters XML 1.0 cannot hold are dropped; the five it reserves are escaped.
 function escape(t: string): string {
   return t

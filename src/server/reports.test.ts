@@ -1,6 +1,7 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { inflateRawSync } from 'node:zlib'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { QueryAnswer, ReportEditionRead, ReportPage, ReportsResponse, RunnerJob, SavedQuery, TokenIssued } from '../shared/api.ts'
 import { EDITION_BLUEPRINT, REPORT_BLUEPRINT, isFinished, type ActionRun, type Entity } from '../shared/model.ts'
@@ -8,7 +9,8 @@ import { loadConfig } from './config.ts'
 import { createHub, type Hub } from './hub.ts'
 import { createLogger } from './log.ts'
 import { NoticeForwarder, type NoticeEvent } from './notices.ts'
-import { dataOfAnswer, summaryOf } from './reports.ts'
+import { dataOfAnswer, keptWorkbook, summaryOf } from './reports.ts'
+import { capped } from '../shared/report.ts'
 
 const DATABASE_URL = process.env.DATABASE_URL ?? 'postgres://orrery:orrery@localhost:5433/orrery'
 
@@ -71,6 +73,24 @@ async function carried(who: ReturnType<typeof as>, action: string, entity: { blu
   throw new Error(`run ${asked.id} did not end`)
 }
 
+/** One sheet of a workbook, its cells as text, row by row: the header first. */
+function sheetOf(bytes: Buffer, n: number): string[][] {
+  const end = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]))
+  let at = bytes.readUInt32LE(end + 16)
+  for (let i = 0; i < bytes.readUInt16LE(end + 10); i++) {
+    const nameLength = bytes.readUInt16LE(at + 28)
+    const name = bytes.subarray(at + 46, at + 46 + nameLength).toString()
+    if (name === `xl/worksheets/sheet${n}.xml`) {
+      const local = bytes.readUInt32LE(at + 42)
+      const data = local + 30 + bytes.readUInt16LE(local + 26) + bytes.readUInt16LE(local + 28)
+      const xml = inflateRawSync(bytes.subarray(data, data + bytes.readUInt32LE(at + 20))).toString()
+      return [...xml.matchAll(/<row [^>]*>(.*?)<\/row>/g)].map((r) => [...r[1]!.matchAll(/<c [^>]*>(?:<v>([^<]*)<\/v>|<is><t[^>]*>([^<]*)<\/t><\/is>)<\/c>/g)].map((c) => c[1] ?? c[2] ?? ''))
+    }
+    at += 46 + nameLength + bytes.readUInt16LE(at + 30) + bytes.readUInt16LE(at + 32)
+  }
+  throw new Error(`no sheet ${n}`)
+}
+
 const report = async (key: string): Promise<Entity> => (await hub.reader.get({ blueprint: REPORT_BLUEPRINT, key }, { includeDeleted: true }))!
 
 beforeAll(async () => {
@@ -129,6 +149,15 @@ describe('a saved query as a data set', () => {
     const totalled = dataOfAnswer({ ...answer, totals: { cost: 1550 } }, { totals: { cost: 'sum' } })
     expect(totalled.shape?.totals).toEqual([{ name: 'cost', title: 'Cost', value: 1550, format: usd }])
     expect(counted.shape?.totals).toEqual([{ name: 'cost', title: 'Cost (count)', value: null }])
+  })
+})
+
+describe('a data set\'s download', () => {
+  it('says so when the edition kept only its first rows', () => {
+    const set = capped([{ id: 'n', title: 'N' }], Array.from({ length: 6000 }, (_v, i) => [i]))
+    const bytes = keptWorkbook({ title: 'Big', number: 4, publishedAt: '2026-11-18T12:00:00Z', blocks: [] }, set, 'big', ['n'], 'Big rows', false)
+    expect(sheetOf(bytes, 1)).toHaveLength(5001)
+    expect(sheetOf(bytes, 2)).toEqual(expect.arrayContaining([['Rows', '5000'], ['Truncated', 'The edition kept the first 5,000 of 6,000 rows. The rest were not kept, so this sheet cannot hold them.']]))
   })
 })
 
@@ -252,6 +281,68 @@ describe('a report', () => {
     expect(stats).toMatchObject({ items: [{ name: 'members', value: 4, was: 3 }, { name: 'total', value: 10, was: 8 }] })
     const page = await json<ReportPage>(await bob(`/v1/reports/${key}`))
     expect(page).toMatchObject({ canChange: false, editions: [{ number: 2 }, { number: 1 }] })
+  })
+
+  it('downloads each table as a workbook of the rows its edition kept, however the estate moved since', async () => {
+    const one = await json<ReportEditionRead>(await ada(`/v1/reports/${key}/editions/1`))
+    const table = one.content.blocks.findIndex((b) => b.kind === 'table')
+    expect(one.content.blocks[table]).toMatchObject({ kind: 'table', data: 'counts', ids: ['thing', 'things'] })
+    const download = async (who: ReturnType<typeof as>, path: string) => {
+      const res = await who(path)
+      expect(res.status, path).toBe(200)
+      expect(res.headers.get('content-type')).toContain('spreadsheetml')
+      return { name: res.headers.get('content-disposition'), bytes: Buffer.from(await res.arrayBuffer()) }
+    }
+    const kept = one.data.crew!.rows.map((r) => r.map((v) => String(v ?? '')))
+    const before = await download(ada, `/v1/reports/${key}/editions/1/data/crew/export`)
+    expect(before.name).toBe('attachment; filename="Weekly crew - edition 1 - crew.xlsx"')
+    expect(sheetOf(before.bytes, 1)).toEqual([one.data.crew!.columns.map((c) => c.title), ...kept])
+
+    // The estate moves: a member's number changes and another joins. The edition's download does not.
+    await machine('/v1/ingest/entities/member/ada', put({ title: 'ada', fields: { email: 'ada@example.org', things: 99 }, relations: { crews: ['builders'] } }))
+    await machine('/v1/ingest/entities/member/max', put({ title: 'max', fields: { email: 'max@example.org', things: 7 }, relations: { crews: ['builders'] } }))
+    await hub.deriver.backfill()
+    const after = await download(ada, `/v1/reports/${key}/editions/1/data/crew/export`)
+    expect(sheetOf(after.bytes, 1)).toEqual(sheetOf(before.bytes, 1))
+    expect(sheetOf(after.bytes, 1).flat()).not.toContain('99')
+
+    // A table's download is its columns, in its order and with its titles; the About sheet says what it is.
+    const shown = await download(ada, `/v1/reports/${key}/editions/1/data/counts/export?table=${table}`)
+    expect(sheetOf(shown.bytes, 1)).toEqual([['thing', 'things'], ['a', '2'], ['b', '5']])
+    const about = sheetOf(shown.bytes, 2)
+    expect(about).toEqual(expect.arrayContaining([['Report', 'Weekly crew'], ['Edition', '1'], ['Data set', 'counts'], ['Rows', '2']]))
+    expect(about.flat().join(' ')).not.toContain('Truncated')
+
+    // Nobody who may not read the edition downloads it, and what it did not keep is unknown.
+    const kim = as('kim@example.org')
+    await kim('/v1/whoami')
+    expect((await kim(`/v1/reports/${key}/editions/1/data/crew/export`)).status).toBe(404)
+    expect((await ada(`/v1/reports/${key}/editions/1/data/nope/export`)).status).toBe(404)
+    expect((await ada(`/v1/reports/${key}/editions/1/data/crew/export?table=${table}`)).status).toBe(404)
+    expect((await ada(`/v1/reports/${key}/editions/1/data/counts/export?table=0`)).status).toBe(404)
+    expect((await ada(`/v1/reports/${key}/editions/1/data/counts/export?table=x`)).status).toBe(400)
+    expect((await ada(`/v1/reports/${key}/editions/99/data/counts/export`)).status).toBe(404)
+
+    // A preview downloads the same way, for whoever may see the report.
+    const previewed = (await hub.db.query<{ id: string }>(`SELECT id FROM action_runs WHERE action = 'preview_report' LIMIT 1`)).rows[0]!.id
+    const draft = await download(bob, `/v1/reports/${key}/previews/${previewed}/data/counts/export?table=${table}`)
+    expect(draft.name).toBe('attachment; filename="Weekly crew - preview - counts.xlsx"')
+    expect(sheetOf(draft.bytes, 2)).toEqual(expect.arrayContaining([['Preview', expect.stringContaining('sent to nobody')]]))
+    expect((await kim(`/v1/reports/${key}/previews/${previewed}/data/counts/export`)).status).toBe(404)
+
+    // The page draws the download on the table; the mail, a plain link to the hub.
+    const mail = await (await ada(`/v1/reports/${key}/editions/1/body`)).text()
+    expect(mail).toContain(`https://hub.example.org/v1/reports/${key}/editions/1/data/counts/export?table=${table}`)
+  })
+
+  it('downloads a table of an edition kept before tables named their data, through the layout it was published from', async () => {
+    await hub.db.query(`UPDATE report_editions SET content = jsonb_set(content, '{blocks}', (SELECT jsonb_agg(b - 'data' - 'ids' ORDER BY i) FROM jsonb_array_elements(content->'blocks') WITH ORDINALITY AS x(b, i))) WHERE report = $1 AND number = 1`, [key])
+    const one = await json<ReportEditionRead>(await ada(`/v1/reports/${key}/editions/1`))
+    const table = one.content.blocks.findIndex((b) => b.kind === 'table')
+    expect(one.content.blocks[table]).toMatchObject({ data: 'counts', ids: ['thing', 'things'] })
+    const res = await ada(`/v1/reports/${key}/editions/1/data/counts/export?table=${table}`)
+    expect(res.status).toBe(200)
+    expect(sheetOf(Buffer.from(await res.arrayBuffer()), 1)).toEqual([['thing', 'things'], ['a', '2'], ['b', '5']])
   })
 
   it('draws an edition as a page to forward, escaping everything it read', async () => {

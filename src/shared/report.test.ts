@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildContent, cellOf, changeOf, draftOf, leadOf, formatNumber, gap, headlineOf, iconsOf, parseLayout, printLayout, tableOf, toneOf, writerData, WRITER_DATA_MAX, type DataSet, type EditionBlock } from './report.ts'
+import { buildContent, cellOf, withTableSources, changeOf, draftOf, leadOf, formatNumber, gap, headlineOf, iconsOf, parseLayout, printLayout, tableOf, toneOf, writerData, WRITER_DATA_MAX, type DataSet, type EditionBlock } from './report.ts'
 import { axisLabels, coversOf, drawEdition, whenOf } from './report-draw.ts'
 
 const front = '---\nwriter: write_prose\ndata:\n  runs: { query: q1 }\n  flaky: { tool: flaky_tests, entity: repo:api, inputs: { days: 7 } }\n---\n'
@@ -152,6 +152,28 @@ describe('drawing an edition', () => {
       expect(html).not.toContain('<b>Head')
       expect(html).toContain('&lt;script&gt;')
     }
+  })
+
+  it('names what each table shows, and offers its download only where it is given an address for one', () => {
+    expect(content.blocks[1]).toMatchObject({ kind: 'table', data: 'd', ids: ['day', 'n'] })
+    const at = (block: number, data: string) => `https://hub.example.org/v1/reports/r/editions/1/data/${data}/export?table=${block}`
+    const web = drawEdition(content, 'web', undefined, at)
+    expect(web).toContain('<a class="rp-download" href="https://hub.example.org/v1/reports/r/editions/1/data/d/export?table=1" download')
+    expect(web).toContain('Download as Excel</a>')
+    expect(drawEdition(content, 'web')).not.toContain('rp-download')
+    const mail = drawEdition(content, 'email', 'https://hub.example.org/x', at)
+    expect(mail).toContain('href="https://hub.example.org/v1/reports/r/editions/1/data/d/export?table=1"')
+    expect(mail).not.toContain('<svg')
+    expect(mail).not.toContain('class=')
+    expect(drawEdition(content, 'email', 'https://hub.example.org/x')).not.toContain('Download as Excel')
+  })
+
+  it('names what an older edition\'s tables show from the layout it was drawn from, and only that layout', () => {
+    const old: typeof content = { ...content, blocks: content.blocks.map((b) => (b.kind === 'table' ? { ...b, data: undefined, ids: undefined } : b)) }
+    const layout = parseLayout('---\ndata:\n  d: { query: q }\n---\n# <b>Head</b>\n```table\ndata: d\ncolumns: [n]\n```\n```chart\ntype: trend\ndata: d\nx: day\ny: n\n```').layout!
+    expect(withTableSources(old, layout, { d: set(['day', 'n'], []) }).blocks[1]).toMatchObject({ data: 'd', ids: ['n'] })
+    const other = parseLayout('---\ndata:\n  d: { query: q }\n---\n```table\ndata: d\n```').layout!
+    expect(withTableSources(old, other, { d: set(['day', 'n'], []) })).toBe(old)
   })
 
   it('draws the web with theme tokens, and the mail with inline styles and no picture', () => {

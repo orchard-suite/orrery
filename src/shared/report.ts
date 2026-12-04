@@ -927,8 +927,11 @@ export type EditionBlock =
   | { kind: 'chart'; type: ChartType; title?: string; x: string; series: { name: string; points: ChartPoint[] }[]; format?: FieldFormat; gap?: string; estimated?: string }
   /** `format` is how every amount is said, where every list of links reads a column of one format; `below` counts the rows left out for flowing less than nothing. */
   | { kind: 'flow'; title?: string; nodes: FlowNode[]; links: FlowEdge[]; format?: FieldFormat; below?: number; gap?: string; estimated?: string }
-  /** `tones` lies over `rows`, cell for cell, when the layout judged a column; `links` does, where a column's cells are links. `marked` names the rows, by index, that hold an estimate. */
-  | { kind: 'table'; title?: string; columns: string[]; rows: string[][]; tones?: (Tone | null)[][]; links?: (EditionLink[] | null)[][]; total: number; gap?: string; estimated?: string; marked?: number[] }
+  /**
+   * `tones` lies over `rows`, cell for cell, when the layout judged a column; `links` does, where a column's cells are links. `marked` names the rows, by index, that hold an estimate.
+   * `data` names the data set it shows and `ids` its columns there, in the order shown, so its download is the kept rows of what it shows (`tableSource`).
+   */
+  | { kind: 'table'; title?: string; columns: string[]; rows: string[][]; tones?: (Tone | null)[][]; links?: (EditionLink[] | null)[][]; total: number; gap?: string; estimated?: string; marked?: number[]; data?: string; ids?: string[] }
   | { kind: 'scorecard'; title?: string; label: string; columns: string[]; trend?: string; rows: ScoreRow[]; total: number; gap?: string; estimated?: string }
   /** `lead` marks the one paragraph that stands before the rest of its prose, which a later block draws. */
   | { kind: 'narrative'; title?: string; text: string | null; gap?: string; lead?: boolean }
@@ -1027,16 +1030,17 @@ export function buildContent(layout: ReportLayout, data: Record<string, DataSet>
       case 'table': {
         const set = data[b.data] ?? gap('not read')
         const title = b.title ? { title: b.title } : {}
-        if (set.error) return { kind: 'table', columns: [], rows: [], total: 0, gap: set.error, ...title }
+        const source = tableSource(b, set)
+        if (set.error) return { kind: 'table', columns: [], rows: [], total: 0, gap: set.error, ...title, ...source }
         const wanted = b.columns ?? set.columns.map((c) => c.id)
         const missing = wanted.find((c) => columnIndex(set, c) < 0)
-        if (missing) return { kind: 'table', columns: [], rows: [], total: set.total, gap: `no column "${missing}"`, ...title }
+        if (missing) return { kind: 'table', columns: [], rows: [], total: set.total, gap: `no column "${missing}"`, ...title, ...source }
         const idx = wanted.map((c) => columnIndex(set, c))
         const marks = marksOf(b.health, set, idx)
-        if ('gap' in marks) return { kind: 'table', columns: [], rows: [], total: set.total, gap: marks.gap, ...title }
+        if ('gap' in marks) return { kind: 'table', columns: [], rows: [], total: set.total, gap: marks.gap, ...title, ...source }
         const rows = set.rows.slice(0, b.limit)
         const linked = idx.some((i) => set.columns[i]!.link)
-        return { kind: 'table', columns: idx.map((i) => set.columns[i]!.title), rows: rows.map((r) => idx.map((i) => cellOf(r[i], set.columns[i]))), ...(b.health ? { tones: rows.map((r) => idx.map((i, k) => (marks.by[k] ? toneOf(numberOf(r[i]), marks.by[k]) : null))) } : {}), ...(linked ? { links: rows.map((r) => idx.map((i) => linksIn(r[i], set.columns[i]!))) } : {}), total: set.total, ...title }
+        return { kind: 'table', columns: idx.map((i) => set.columns[i]!.title), rows: rows.map((r) => idx.map((i) => cellOf(r[i], set.columns[i]))), ...(b.health ? { tones: rows.map((r) => idx.map((i, k) => (marks.by[k] ? toneOf(numberOf(r[i]), marks.by[k]) : null))) } : {}), ...(linked ? { links: rows.map((r) => idx.map((i) => linksIn(r[i], set.columns[i]!))) } : {}), total: set.total, ...title, ...source }
       }
       case 'scorecard': {
         const set = data[b.data] ?? gap('not read')
@@ -1081,6 +1085,35 @@ export function buildContent(layout: ReportLayout, data: Record<string, DataSet>
     }
   })
   return { ...head, ...(layout.covers ? { covers: layout.covers } : {}), blocks: blocks.map((b, i) => estimatedIn(b, layout.blocks[i]!, data)) }
+}
+
+/**
+ * What a table shows of its data set: the set's name, and the ids of the
+ * columns it shows there, in its order, where every one is in the set. Its
+ * download reads the kept rows through it, so the sheet holds the table's
+ * columns and every row the edition kept of them.
+ */
+export function tableSource(b: Pick<Extract<LayoutBlock, { kind: 'table' }>, 'data' | 'columns'>, set: DataSet | undefined): { data: string; ids?: string[] } {
+  if (!set || set.error) return { data: b.data }
+  const idx = (b.columns ?? set.columns.map((c) => c.id)).map((c) => columnIndex(set, c))
+  return idx.some((i) => i < 0) ? { data: b.data } : { data: b.data, ids: idx.map((i) => set.columns[i]!.id) }
+}
+
+/**
+ * An edition with what each table shows of its data set (`tableSource`),
+ * worked out from the layout it was drawn from where it was kept before
+ * tables said so: an edition's blocks are its layout's, one for one.
+ */
+export function withTableSources(content: EditionContent, layout: ReportLayout, data: Record<string, DataSet>): EditionContent {
+  // A layout that is not the one it was drawn from names nothing: its blocks would not line up.
+  if (!content.blocks.some((b) => b.kind === 'table' && !b.data) || layout.blocks.length !== content.blocks.length) return content
+  return {
+    ...content,
+    blocks: content.blocks.map((b, i) => {
+      const def = layout.blocks[i]
+      return b.kind === 'table' && !b.data && def?.kind === 'table' && def.title === b.title ? { ...b, ...tableSource(def, data[def.data]) } : b
+    }),
+  }
 }
 
 /** What an estimate in a data set says on the block that shows it: a block never passes off an estimate as a measure. */

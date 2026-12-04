@@ -25,8 +25,9 @@
 // a preview, its schedules, or its home, and nothing an edition links to
 // opens for them: those keep the reader's own view.
 
-import { type ReportVerb, buildContent, capped, DATA_ROWS_MAX, amountOf, gap, headlineOf, iconsOf, parseLayout, tableOf, writerData, type Before, type DataSet, type EditionContent, type EditionIcon, type LayoutIssue, type Prose, type ReportLayout } from '../shared/report.ts'
-import { drawEdition } from '../shared/report-draw.ts'
+import { type ReportVerb, buildContent, capped, columnIndex, DATA_ROWS_MAX, amountOf, gap, headlineOf, iconsOf, parseLayout, tableOf, withTableSources, writerData, type Before, type DataSet, type EditionContent, type EditionIcon, type LayoutIssue, type Prose, type ReportLayout } from '../shared/report.ts'
+import { sheetMoney } from '../shared/currency.ts'
+import { drawEdition, type ExportOf } from '../shared/report-draw.ts'
 import { cadenceWords, type Cadence } from '../shared/cadence.ts'
 import { closed, lastClosed, namesPeriod, parsePeriod, periodWords, previousPeriod, withPeriod, type Period } from '../shared/period.ts'
 import { EDITION_BLUEPRINT, entityId, isFinished, parseEntityId, REPORT_BLUEPRINT, type ActionRun, type Entity, type EntityRef, type Identity } from '../shared/model.ts'
@@ -46,6 +47,7 @@ import type { Reader } from './read.ts'
 import type { Schedules } from './schedules.ts'
 import type { Sources } from './sources.ts'
 import type { View } from './visibility.ts'
+import { cellValue, workbook } from './xlsx.ts'
 
 /** The most people one report is sent to: what one event to the notification desk addresses. A wider audience subscribes to the report on the desk. */
 export const RECIPIENTS_MAX = 20
@@ -750,7 +752,52 @@ export class Reports {
     await this.readable(key, who)
     const row = (await this.deps.db.query<{ content: EditionContent; data: Record<string, DataSet> }>('SELECT content, data FROM report_editions WHERE report = $1 AND number = $2', [key, number])).rows[0]
     if (!row) throw new ReportError(`Report "${key}" has no edition ${number}`, 404)
-    return { content: row.content, data: row.data }
+    return { content: await this.sourced(key, number, row.content, row.data), data: row.data }
+  }
+
+  /**
+   * An edition whose every table says what it shows of its data set: one kept
+   * before tables said so reads it from the layout version it was published
+   * from, so its tables download as the newer ones do.
+   */
+  private async sourced(key: string, number: number, content: EditionContent, data: Record<string, DataSet>): Promise<EditionContent> {
+    if (!content.blocks.some((b) => b.kind === 'table' && !b.data)) return content
+    const record_ = await this.deps.reader.get({ blueprint: EDITION_BLUEPRINT, key: editionKey(key, number) })
+    const version = Number(record_?.fields.layout_version ?? 0)
+    const kept = version ? (await this.deps.db.query<{ layout: string }>('SELECT layout FROM report_versions WHERE report = $1 AND version = $2', [key, version])).rows[0] : undefined
+    const { layout } = parseLayout(kept?.layout ?? '')
+    if (!layout) {
+      this.deps.log.debug('edition tables not sourced: its layout version is not kept', { report: key, edition: number, version })
+      return content
+    }
+    this.deps.log.debug('edition tables sourced from the layout version it was published from', { report: key, edition: number, version })
+    return withTableSources(content, layout, data)
+  }
+
+  /**
+   * One data set an edition or a preview kept, as a workbook: the rows it kept
+   * when it was drawn, never read again. With `table`, the index of a table
+   * block over it, the sheet holds that table's columns, in its order and with
+   * its titles; without, every column of the set. Whoever may read the edition
+   * (or the preview) may download it.
+   */
+  async workbookOf(key: string, of: { edition: number } | { preview: string }, set: string, table: number | undefined, who: Identity): Promise<{ bytes: Buffer; name: string }> {
+    const read = 'edition' in of ? await this.edition(key, of.edition, who) : await this.preview(key, of.preview, who)
+    const which = 'edition' in of ? `Edition ${of.edition} of report "${key}"` : `The preview of report "${key}"`
+    const kept = Object.hasOwn(read.data, set) ? read.data[set] : undefined
+    if (!kept) throw new ReportError(`${which} kept no data set "${set}"`, 404)
+    let title = set
+    let ids = kept.columns.map((c) => c.id)
+    if (table !== undefined) {
+      const b = read.content.blocks[table]
+      if (b?.kind !== 'table' || b.data !== set) throw new ReportError(`${which} has no table ${table} over data set "${set}"`, 404)
+      title = b.title ?? set
+      if (b.ids) ids = b.ids
+    }
+    const preview = 'preview' in of
+    const c = read.content
+    const when = preview ? 'preview' : c.period ? `${periodWords(c.period)}${(c.revision ?? 1) > 1 ? ` revision ${c.revision}` : ''}` : `edition ${c.number}`
+    return { bytes: keptWorkbook(c, kept, set, ids, title, preview), name: `${c.title} - ${when} - ${title}` }
   }
 
   /** The newest revision of one period's edition, as one person reads it: whoever sees the report, and its readers. */
@@ -758,7 +805,7 @@ export class Reports {
     await this.readable(key, who)
     const row = await this.periodRow(key, period)
     if (!row) throw new ReportError(`Report "${key}" has no edition for ${periodWords(period)}`, 404)
-    return { content: row.content, data: row.data, number: row.number }
+    return { content: await this.sourced(key, row.number, row.content, row.data), data: row.data, number: row.number }
   }
 
   /** The newest revision of a period's edition, as kept. */
@@ -783,8 +830,14 @@ export class Reports {
 
   /** An edition drawn as a mail, for the desk to send to the recipients the publish named; null when it is gone. */
   async mailOf(key: string, number: number): Promise<string | null> {
-    const row = (await this.deps.db.query<{ content: EditionContent }>('SELECT content FROM report_editions WHERE report = $1 AND number = $2', [key, number])).rows[0]
-    return row ? drawEdition(row.content, 'email', this.pageUrl(key, number)) : null
+    const row = (await this.deps.db.query<{ content: EditionContent; data: Record<string, DataSet> }>('SELECT content, data FROM report_editions WHERE report = $1 AND number = $2', [key, number])).rows[0]
+    return row ? drawEdition(await this.sourced(key, number, row.content, row.data), 'email', this.pageUrl(key, number), this.exportsOf(key, number)) : null
+  }
+
+  /** Where each table of an edition downloads from, on the hub's own address: it opens signed in, for whoever may read the edition. None where the hub knows no address of its own. */
+  exportsOf(key: string, number: number): ExportOf | undefined {
+    if (!/^https?:\/\//.test(this.deps.publicUrl)) return undefined
+    return (block, data) => `${this.deps.publicUrl}/v1/reports/${encodeURIComponent(key)}/editions/${number}/data/${encodeURIComponent(data)}/export?table=${block}`
   }
 
   /** One layout version, as whoever may see the report reads it. */
@@ -817,6 +870,40 @@ export class Reports {
 }
 
 /** The key of a report's edition: the report's key and its number, so they sort in order. */
+/**
+ * The rows one data set kept, as a workbook: a sheet of the columns asked, in
+ * their order and with their titles, money as amounts in Excel's money format,
+ * and a sheet that says what it is, and that it is cut where the edition kept
+ * only the first rows.
+ */
+export function keptWorkbook(content: EditionContent, set: DataSet, name: string, ids: readonly string[], title: string, preview: boolean): Buffer {
+  const idx = ids.map((id) => columnIndex(set, id)).filter((i) => i >= 0)
+  const columns = idx.map((i) => set.columns[i]!)
+  const money = columns.map((col) => (col.format?.kind === 'currency' ? sheetMoney(col.format) : undefined))
+  const rows = set.rows.map((r) => idx.map((i, k) => {
+    const v = r[i]
+    const m = money[k]
+    return m && typeof v === 'number' ? m.amount(v) : cellValue(v)
+  }))
+  const kept = set.rows.length
+  const about: unknown[][] = [
+    ['Report', content.title],
+    ...(preview ? [['Preview', `drawn as edition ${content.number} would be, and sent to nobody`]] : [['Edition', content.number]]),
+    ...(content.period ? [['Period', periodWords(content.period)], ['Revision', content.revision ?? 1]] : []),
+    [preview ? 'Drawn (UTC)' : 'Published (UTC)', content.publishedAt],
+    ['Data set', name],
+    ['Rows', kept],
+    ...(set.truncated ? [['Truncated', `The ${preview ? 'preview' : 'edition'} kept the first ${kept.toLocaleString('en-US')} of ${set.total.toLocaleString('en-US')} rows. The rest were not kept, so this sheet cannot hold them.`]] : []),
+    ...(set.error ? [['Not read', set.error]] : []),
+    ...(set.estimated ? [['Estimated', `${set.estimated.why}. ${set.estimated.rows.length.toLocaleString('en-US')} rows hold an estimate.`]] : []),
+    ['Read from', `the rows the ${preview ? 'preview' : 'edition'} kept when it was drawn, never read again`],
+  ]
+  return workbook([
+    { name: title, columns: columns.map((col) => col.title), formats: money.map((m) => m?.code), rows },
+    { name: 'About', columns: ['About this download', ''], rows: about },
+  ])
+}
+
 export function editionKey(report: string, number: number): string {
   return `${report}/${String(number).padStart(4, '0')}`
 }

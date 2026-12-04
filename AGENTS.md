@@ -836,7 +836,12 @@ never restate it.
     names the period (`namesPeriod`) reads live with it filled in
     (`withPeriod`), any other reads as of the period's end through
     `past.ts`, and publishing a period again keeps the next `revision`, the
-    newest standing for the period. A publish reads every data set as the
+    newest standing for the period. A table's download (`workbookOf`) is
+    the rows its edition or preview kept, never a query run again: a table
+    names the data set and the columns it shows (`tableSource` in
+    `src/shared/report.ts`), and an edition kept before tables said so reads
+    them from the layout version it was published from (`withTableSources`).
+    A publish reads every data set as the
     report's owner, never as the hub or the asker, calls the report's writer
     (a runner tool) for prose, and tells the recipients who may see it, or
     are among its readers, through a `report.published` row the notice

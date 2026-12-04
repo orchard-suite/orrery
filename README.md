@@ -2435,8 +2435,17 @@ changed on the Query page. A home's own page lists its reports.
 
 `/reports/<key>` shows the newest edition, every edition, each headline
 number's trend across them, the layout's versions, and two editions side by
-side. The routes under `/v1/reports` read; agents use `get_report` and
-`check_report_layout`. The grammar is in docs/modelling.md, Reports; the
+side. Each table on an edition has a **Download as Excel** link beside its
+title: a workbook of every row the edition kept of that table, in its
+columns, read from what was published and never from the catalog as it is
+now, so it stays evidence of what the edition said. A sheet beside it names
+the report, the edition or period, and whether the edition kept only the
+first rows. The mail carries the same link under each table. A preview's
+tables download the same way. The route is
+`GET /v1/reports/<key>/editions/<number>/data/<set>/export?table=<block>`
+(`/previews/<run>/` for a preview), for whoever may read the edition. The
+routes under `/v1/reports` read; agents use `get_report`, which names each
+table's download, and `check_report_layout`. The grammar is in docs/modelling.md, Reports; the
 actions in docs/actions.md, Reports.
 
 Reports are catalog data and frozen snapshots for people. A live time series

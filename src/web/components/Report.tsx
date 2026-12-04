@@ -56,7 +56,7 @@ export function ReportPage({ reportKey, edition, compare: compareNumber, period,
         {compare && one.data && two.data ? (
           <Compared a={one.data} b={two.data} onClose={() => go({ edition: shown })} />
         ) : reading ? (
-          <Edition read={reading} reportKey={reportKey} preview={!!preview} />
+          <Edition read={reading} reportKey={reportKey} preview={preview ?? null} />
         ) : (preview ? drawn.error : one.error) ? (
           <ErrorNote error={preview ? drawn.error : one.error} />
         ) : !preview && !editions.length ? (
@@ -142,9 +142,11 @@ function Head({ report, actionsOn, canChange, schedules, reader }: { report: Ent
 }
 
 /** An edition as the hub draws it: the drawer's own markup, every value in it escaped there. */
-function Edition({ read, reportKey, preview }: { read: ReportEditionRead; reportKey: string; preview: boolean }) {
-  const html = useMemo(() => drawEdition(read.content, 'web'), [read])
+function Edition({ read, reportKey, preview }: { read: ReportEditionRead; reportKey: string; preview: string | null }) {
   const base = `/v1/reports/${encodeURIComponent(reportKey)}/editions/${read.content.number}`
+  // Each table downloads the rows this edition, or this preview, kept of it.
+  const kept = preview ? `/v1/reports/${encodeURIComponent(reportKey)}/previews/${encodeURIComponent(preview)}` : base
+  const html = useMemo(() => drawEdition(read.content, 'web', undefined, (block, data) => `${kept}/data/${encodeURIComponent(data)}/export?table=${block}`), [read, kept])
   return (
     <Panel className="p-4">
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">

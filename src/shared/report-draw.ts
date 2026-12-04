@@ -331,8 +331,20 @@ function flowRows(b: Pick<Flow, 'nodes' | 'links'>): { from: string; to: string;
  * is a whole document. `link` is the edition's page, which the email ends
  * with.
  */
-export function drawEdition(content: EditionContent, profile: DrawProfile, link?: string): string {
-  const body = content.blocks.map((b) => { const shown = withMarks(b); return profile === 'web' ? `${webBlock(shown, content.zone, content.icons ?? {})}${webEstimate(b)}` : `${mailBlock(shown, content.zone)}${mailEstimate(b)}` }).join('\n')
+/**
+ * The address a table's rows download from as a workbook, given the block's
+ * index and the data set it shows: a table is offered as a download only where
+ * the drawer is given one, and only when it says what it shows.
+ */
+export type ExportOf = (block: number, data: string) => string
+
+/** A table's download, where it is offered: its address, or null. */
+function exportFor(b: EditionBlock, index: number, exportOf: ExportOf | undefined): string | null {
+  return exportOf && b.kind === 'table' && b.data && b.columns.length ? exportOf(index, b.data) : null
+}
+
+export function drawEdition(content: EditionContent, profile: DrawProfile, link?: string, exportOf?: ExportOf): string {
+  const body = content.blocks.map((b, i) => { const shown = withMarks(b); const download = exportFor(b, i, exportOf); return profile === 'web' ? `${webBlock(shown, content.zone, content.icons ?? {}, download)}${webEstimate(b)}` : `${mailBlock(shown, content.zone, download)}${mailEstimate(b)}` }).join('\n')
   const covers = coversOf(content)
   if (profile === 'web') return `<article class="rp">${covers ? `<p class="rp-note">${escapeHtml(covers)}</p>` : ''}${body}</article>`
   const foot = link ? `<p style="margin:24px 0 0;font-size:13px;color:${MAIL.soft}"><a href="${escapeHtml(link)}" style="color:${MAIL.accent}">Open this edition</a> to read it whole and compare it with others.</p>` : ''
@@ -413,7 +425,17 @@ function webScorecard(b: Extract<EditionBlock, { kind: 'scorecard' }>): string {
   return `<div class="rp-scroll"><table class="rp-table rp-score"><thead><tr><th>${escapeHtml(b.label)}</th>${b.columns.map((c) => `<th>${escapeHtml(c)}</th>`).join('')}${b.trend ? `<th>${escapeHtml(b.trend)}</th>` : ''}</tr></thead><tbody>${rows.join('')}</tbody></table></div>${b.total > b.rows.length ? `<p class="rp-note">${b.rows.length} of ${b.total.toLocaleString('en-US')} rows</p>` : ''}`
 }
 
-function webBlock(b: EditionBlock, zone: string | undefined, icons: Record<string, EditionIcon>): string {
+/** The small icon a download wears: an arrow into a tray, in the text's colour. */
+const DOWNLOAD_ICON = '<svg class="rp-download-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 2v8m0 0L5 7m3 3 3-3M3 12.5h10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+
+/** A table's title with its download beside it, at the right. */
+function webTableHead(title: string | undefined, download: string | null): string {
+  if (!download) return webTitle(title)
+  const what = title ? `every row of ${title}` : 'every row of this table'
+  return `<div class="rp-table-head">${webTitle(title)}<a class="rp-download" href="${escapeHtml(download)}" download title="${escapeHtml(`Download ${what} this edition kept, as an Excel workbook`)}">${DOWNLOAD_ICON}Download as Excel</a></div>`
+}
+
+function webBlock(b: EditionBlock, zone: string | undefined, icons: Record<string, EditionIcon>, download: string | null = null): string {
   switch (b.kind) {
     case 'heading':
       return `<h${b.level + 1} class="rp-h${b.level + 1}">${escapeHtml(b.text)}</h${b.level + 1}>`
@@ -424,7 +446,7 @@ function webBlock(b: EditionBlock, zone: string | undefined, icons: Record<strin
     case 'narrative':
       return `<section class="rp-block">${webTitle(b.title)}${b.text ? `<div class="rp-prose${b.lead ? ' rp-lead' : ''}">${prose(b.text, WEB_PROSE)}</div>` : ''}${webGap(b.gap)}</section>`
     case 'table':
-      return `<section class="rp-block">${webTitle(b.title)}${b.columns.length ? `<div class="rp-scroll"><table class="rp-table"><thead><tr>${b.columns.map((c) => `<th>${escapeHtml(c)}</th>`).join('')}</tr></thead><tbody>${b.rows.map((r, i) => `<tr>${r.map((c, k) => { const links = b.links?.[i]?.[k]; return links ? `<td>${links.map((l) => webLink(l, icons)).join(' ')}</td>` : webCell(c, b.tones?.[i]?.[k]) }).join('')}</tr>`).join('')}</tbody></table></div>${b.total > b.rows.length ? `<p class="rp-note">${b.rows.length} of ${b.total.toLocaleString('en-US')} rows</p>` : ''}` : ''}${webGap(b.gap)}</section>`
+      return `<section class="rp-block">${webTableHead(b.title, download)}${b.columns.length ? `<div class="rp-scroll"><table class="rp-table"><thead><tr>${b.columns.map((c) => `<th>${escapeHtml(c)}</th>`).join('')}</tr></thead><tbody>${b.rows.map((r, i) => `<tr>${r.map((c, k) => { const links = b.links?.[i]?.[k]; return links ? `<td>${links.map((l) => webLink(l, icons)).join(' ')}</td>` : webCell(c, b.tones?.[i]?.[k]) }).join('')}</tr>`).join('')}</tbody></table></div>${b.total > b.rows.length ? `<p class="rp-note">${b.rows.length} of ${b.total.toLocaleString('en-US')} rows</p>` : ''}` : ''}${webGap(b.gap)}</section>`
     case 'scorecard':
       return `<section class="rp-block">${webTitle(b.title)}${b.rows.length ? webScorecard(b) : ''}${webGap(b.gap)}</section>`
     case 'chart':
@@ -570,7 +592,7 @@ function mailEstimate(b: EditionBlock): string {
   return words ? `<p style="margin:4px 0 12px;font-size:12px;color:${MAIL.soft}">${escapeHtml(words)}</p>` : ''
 }
 
-function mailBlock(b: EditionBlock, zone?: string): string {
+function mailBlock(b: EditionBlock, zone?: string, download: string | null = null): string {
   switch (b.kind) {
     case 'heading':
       return `<h${b.level + 1} style="margin:24px 0 8px;font-size:${b.level === 1 ? 20 : b.level === 2 ? 17 : 15}px">${escapeHtml(b.text)}</h${b.level + 1}>`
@@ -596,8 +618,11 @@ function mailBlock(b: EditionBlock, zone?: string): string {
       if (!b.columns.length) return `${mailTitle(b.title)}${mailGap(b.gap)}`
       const th = b.columns.map((c) => `<th align="left" style="${MAIL_TH}">${escapeHtml(c)}</th>`).join('')
       const trs = b.rows.map((r, i) => `<tr>${r.map((c, k) => { const links = b.links?.[i]?.[k]; return links ? `<td style="${MAIL_TD}">${links.map(mailLink).join(' ')}</td>` : mailCell(c, b.tones?.[i]?.[k]) }).join('')}</tr>`).join('')
-      const more = b.total > b.rows.length ? `<p style="margin:4px 0;font-size:12px;color:${MAIL.soft}">${b.rows.length} of ${b.total.toLocaleString('en-US')} rows</p>` : ''
-      return `${mailTitle(b.title)}<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%"><tr>${th}</tr>${trs}</table>${more}${mailGap(b.gap)}`
+      const more = b.total > b.rows.length ? `${b.rows.length} of ${b.total.toLocaleString('en-US')} rows` : ''
+      // A mail can offer the download only as a link: it opens in the hub, signed in, for whoever may read the edition.
+      const get = download ? `<a href="${escapeHtml(download)}" style="color:${MAIL.accent}">Download as Excel</a>` : ''
+      const note = more || get ? `<p style="margin:4px 0;font-size:12px;color:${MAIL.soft}">${[more, get].filter(Boolean).join(' · ')}</p>` : ''
+      return `${mailTitle(b.title)}<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%"><tr>${th}</tr>${trs}</table>${note}${mailGap(b.gap)}`
     }
     case 'scorecard':
       return `${mailTitle(b.title)}${b.rows.length ? mailScorecard(b) : ''}${mailGap(b.gap)}`

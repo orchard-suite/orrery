@@ -4438,6 +4438,109 @@
         }
       }
     },
+    "/v1/reports/{key}/editions/{number}/data/{set}/export": {
+      "get": {
+        "summary": "One data set an edition kept, as an Excel workbook of the rows it kept when it was published, never read again: a sheet of its rows and an About sheet that says what it is and whether the edition kept only the first rows. With table, the columns that table shows, in its order and with its titles; without, every column of the set. Whoever may read the edition may download it; a data set or table the edition did not keep answers 404",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "set",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The data set's name in the layout, as a table block's data names it"
+          },
+          {
+            "name": "table",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "The index of a table block in the edition's blocks that shows this data set"
+          }
+        ],
+        "operationId": "getReportsEditionsDataExportByKeyNumberSet",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/reports/{key}/previews/{run}/data/{set}/export": {
+      "get": {
+        "summary": "One data set a preview kept, as an Excel workbook, the same as an edition's: for whoever may see the report",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "run",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "set",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "table",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "The index of a table block in the preview's blocks that shows this data set"
+          }
+        ],
+        "operationId": "getReportsPreviewsDataExportByKeyRunSet",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/v1/reports/{key}/previews/{run}": {
       "get": {
         "summary": "The preview a report preview run drew, kept with the run: the same shape as an edition",

@@ -19,6 +19,11 @@ export interface ReleaseNote {
 /** Newest first. */
 export const NOTES: ReleaseNote[] = [
   {
+    after: '3.25.3',
+    title: 'Download a report\'s table as Excel',
+    text: 'Every table on a report edition now has **Download as Excel** beside its title. The workbook holds every row that edition kept, exactly as it was published, even if the catalog has changed since. A second sheet says which report and edition it came from, and says so when the edition kept only the first rows. The emailed report has the same link under each table.',
+  },
+  {
     after: '3.22.1',
     title: 'Reports for a month, and queries as of a date',
     text: 'A report can now cover a **month**, a **quarter**, or a **week**. Publish it for the one that just closed, or pick any earlier one, such as `2026-03`, and it reads the catalog as it stood at that period\'s end. Publish a period again and the new revision is shown, the old one kept. Pick two periods on a report to lay them side by side. A saved query can also be read **as of** a moment, and a value the hub had not kept yet is marked as an estimate.',

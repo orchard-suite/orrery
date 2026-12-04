@@ -25,7 +25,7 @@ import type { Logger } from './log.ts'
 import { PastTooLarge, type Carried, type Past, type PastBuilt, type PastMoment } from './past.ts'
 import type { Reader } from './read.ts'
 import type { View, Visibility } from './visibility.ts'
-import { text, workbook, type Sheet } from './xlsx.ts'
+import { cellValue, workbook, type Sheet } from './xlsx.ts'
 import { conditionsFilter, typesIn } from '../shared/clauses.ts'
 
 /** The most blueprints one query reads. */
@@ -759,11 +759,6 @@ function valueOf(e: Entity, id: string, bp: Blueprint): unknown {
     return refs?.length ? refs.map((r) => r.title ?? r.key) : null
   }
   return e.fields[id] ?? null
-}
-
-/** A value as a workbook cell holds it: numbers and booleans as they are, lists joined, anything else as text. */
-function cellValue(v: unknown): unknown {
-  return typeof v === 'number' || typeof v === 'boolean' || v === null || v === undefined ? v : text(v)
 }
 
 /** One column's value for one run: the columns every row has, read as a run's, and the run's own. */
