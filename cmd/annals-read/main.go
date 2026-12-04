@@ -8,11 +8,15 @@
 //
 //	annals-read gate-families [--weeks 12]
 //	annals-read gate-drafts [--weeks 12]
+//	annals-read gate-unstated [--weeks 12]
 //
 // gate-families is the change gate's four numbers by week and effect
 // family, each with its coverage: needless asks, misses, unknowns, and the
 // wait. gate-drafts is each draft gate pack's replay by week: how many asks
-// it would have sent to no one, and how many of those did harm. --weeks is
+// it would have sent to no one, and how many of those did harm.
+// gate-unstated is the changes nobody stated, a row a week and log: how
+// many, how many the watch closed on, saw harm in, or could not see at all,
+// counted apart from the gate's score. --weeks is
 // how many weeks, the current one counted, from 1 to 52; empty is the same
 // as leaving it out, which is Annals' own default.
 //
@@ -55,12 +59,14 @@ const (
 
 const usage = `Usage:
   annals-read gate-families [--weeks 12]
-  annals-read gate-drafts [--weeks 12]`
+  annals-read gate-drafts [--weeks 12]
+  annals-read gate-unstated [--weeks 12]`
 
 // tables is each command and the one path it reads.
 var tables = map[string]string{
 	"gate-families": "/v1/gate/families",
 	"gate-drafts":   "/v1/gate/drafts",
+	"gate-unstated": "/v1/gate/unstated",
 }
 
 type settings struct{ URL, Token string }

@@ -45,6 +45,9 @@ func TestReadsATable(t *testing.T) {
 	if code, _, _ := call(t, env, "gate-drafts", "--weeks", ""); code != 0 || asked != "/v1/gate/drafts" {
 		t.Errorf("an empty --weeks is Annals' default: %d %s", code, asked)
 	}
+	if code, _, _ := call(t, env, "gate-unstated", "--weeks", "2"); code != 0 || asked != "/v1/gate/unstated?weeks=2" {
+		t.Errorf("the unstated changes, a row a week and log: %d %s", code, asked)
+	}
 }
 
 func TestAskedWrongly(t *testing.T) {
