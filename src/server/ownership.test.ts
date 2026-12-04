@@ -431,6 +431,29 @@ describe('a read of what people own beside other work', () => {
     }
   })
 
+  it('works a look out for the people a move reaches, never everyone kept', async () => {
+    const log = createLogger('ownership')
+    const said = vi.spyOn(log, 'debug')
+    const owning = new Ownership(hub.db, hub.blueprints, log)
+    owning.setPaths(OWNS)
+    await owning.of([...CROWD.map(user), user('ada@example.org')])
+    expect(owning.kept).toBe(CROWD.length + 1)
+    try {
+      // A thing moves to Ada's own name: the crowd owns nothing it reaches.
+      await link('thing', 't11', 'owner', 'ui', 'user', 'ada@example.org')
+      said.mockClear()
+      owning.moved()
+      await owning.settled()
+      const moved = said.mock.calls.find(([msg]) => msg === 'what people own moved in place')?.[1]
+      expect(moved?.people).toBe(CROWD.length + 1)
+      expect(moved?.moved).toBe(1)
+      const ada = await owning.of([user('ada@example.org')])
+      expect(Object.fromEntries([...ada.get('user:ada@example.org')!.ids].map(([id, roles]) => [id, [...roles].sort()]))).toEqual(await walked('ada@example.org'))
+    } finally {
+      await unlink('thing', 't11', 'owner', 'ui')
+    }
+  })
+
   it('runs one look for many reads after many moves', async () => {
     const owning = new Ownership(hub.db, hub.blueprints, createLogger('ownership'))
     owning.setPaths(OWNS)
@@ -470,6 +493,84 @@ describe('a read of what people own beside other work', () => {
       expect(owning.kept).toBe(2)
     } finally {
       clock.mockRestore()
+    }
+  })
+})
+
+describe('what people own across a change of the model', () => {
+  it('keeps every walk when the hub catches up, and walks afresh once a hop reads otherwise', async () => {
+    const ask = () => countingOwnershipWait(() => hub.visibility.ownedKept('ada@example.org'), () => 'ada@example.org')
+    await ask()
+    // Taking the lead reads everything again and says the model moved: nothing any path reads did.
+    await hub.catchUp()
+    const kept = await ask()
+    expect(kept.waited.walked).toBe(0)
+    // A kind gains the relation an incoming hop of every kind reads (`team.<-team`): what it reaches may move.
+    expect((await admin('/v1/blueprints/gadget', put({ title: 'Gadget', fields: {}, relations: { team: { target: 'team' } } }))).status).toBe(200)
+    const after = await ask()
+    expect(after.waited.walked).toBe(1)
+    expect(after.value.state).toBe('known')
+  })
+})
+
+describe('many paths that start alike', () => {
+  const KINDS = Array.from({ length: 20 }, (_, i) => `kind${i}`)
+  // Each kind is opened to the people of a team two ways, as a rule's `owners.through` opens many kinds through one relation.
+  const OPENS = KINDS.flatMap((k) => [{ path: `team.<-${k}:team`, opens: k }, { path: `<-lead.<-${k}:team`, opens: k }])
+  const DEE = { blueprint: 'user', key: 'dee@example.org' }
+
+  /** What each kind is opened to Dee, as a fresh walk of the database finds it. */
+  async function fresh(): Promise<Record<string, string[]>> {
+    const ends = await hub.reader.reachAll([DEE], OPENS.map((p) => p.path))
+    const out: Record<string, string[]> = {}
+    for (const p of OPENS) for (const id of ends.get(p.path)?.get(entityId(DEE)) ?? []) (out[p.opens] ??= []).push(id)
+    for (const k of Object.keys(out)) out[k] = [...new Set(out[k])].sort()
+    return out
+  }
+  const opened = (got: Map<string, { opened: ReadonlyMap<string, ReadonlySet<string>> }>) =>
+    Object.fromEntries([...got.get(entityId(DEE))!.opened].filter(([, ids]) => ids.size).map(([k, ids]) => [k, [...ids].sort()]))
+
+  beforeAll(async () => {
+    for (const k of KINDS) expect((await admin(`/v1/blueprints/${k}`, put({ title: k, fields: {}, relations: { team: { target: 'team' } } }))).status).toBe(200)
+    expect((await admin('/v1/entities', post({ blueprint: 'user', key: DEE.key, title: 'Dee', relations: { team: 'red' } }))).status).toBe(201)
+    for (const [i, k] of KINDS.entries()) for (let n = 0; n < 3; n++) {
+      expect((await admin('/v1/entities', post({ blueprint: k, key: `${k}-${n}`, title: `${k} ${n}`, relations: { team: TEAMS[(i + n) % TEAMS.length] } }))).status).toBe(201)
+    }
+  })
+
+  it('walks a person in a few statements a depth, not one a path, and finds what a fresh walk finds', async () => {
+    const owning = new Ownership(hub.db, hub.blueprints, createLogger('ownership'))
+    owning.setPaths(OWNS, OPENS)
+    const statements = vi.spyOn(hub.db, 'query')
+    const { value, waited } = await countingOwnershipWait(() => owning.of([DEE], entityId(DEE)))
+    const sent = statements.mock.calls.map(([sql]) => String(sql))
+    statements.mockRestore()
+    // Forty-four paths, three hops deep at most: the journal's snapshot and a few reads a depth.
+    expect(sent.filter((sql) => sql.includes('FROM relations r')).length).toBeLessThanOrEqual(6)
+    expect(waited.walked).toBe(1)
+    expect(waited.walk.statements).toBe(sent.length)
+    expect(waited.walk.runMs).toBeGreaterThan(0)
+    expect(opened(value)).toEqual(await fresh())
+  })
+
+  it('moves a person in place in a few statements a depth, not one a path', async () => {
+    const owning = new Ownership(hub.db, hub.blueprints, createLogger('ownership'))
+    owning.setPaths(OWNS, OPENS)
+    await owning.of([DEE])
+    const statements = vi.spyOn(hub.db, 'query')
+    try {
+      // Things of every kind move between teams, and Dee moves team: every path moves.
+      for (const k of KINDS) await link(k, `${k}-0`, 'team', 'ui', 'team', 'blue')
+      await link('user', DEE.key, 'team', 'ui', 'team', 'green')
+      statements.mockClear()
+      owning.moved()
+      await owning.settled()
+      expect(statements.mock.calls.filter(([sql]) => String(sql).includes('FROM relations r')).length).toBeLessThanOrEqual(8)
+      expect(opened(await owning.of([DEE]))).toEqual(await fresh())
+    } finally {
+      statements.mockRestore()
+      for (const k of KINDS) await unlink(k, `${k}-0`, 'team', 'ui')
+      await unlink('user', DEE.key, 'team', 'ui')
     }
   })
 })

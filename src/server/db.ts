@@ -61,6 +61,26 @@ export function migrations(dir = MIGRATIONS_DIR): Migration[] {
 
 export type Queryable = Pick<pg.PoolClient, 'query'>
 
+/** What a piece of work spent on the database: waiting for a pooled connection, and running its own statements. */
+export interface DbSpent {
+  queuedMs: number
+  runMs: number
+  statements: number
+}
+const spending = new AsyncLocalStorage<DbSpent>()
+
+/**
+ * Runs `work` counting what it spends on the database beside its result:
+ * the time its calls waited for a connection, and the time and number of the
+ * statements `Db.query` ran for it. Work nested in it counts to the inner
+ * tally alone.
+ */
+export async function spendingDb<T>(work: () => Promise<T>): Promise<{ value: T; spent: DbSpent }> {
+  const spent: DbSpent = { queuedMs: 0, runMs: 0, statements: 0 }
+  const value = await spending.run(spent, work)
+  return { value, spent }
+}
+
 /** The transaction a call runs inside, and what waits for it to commit. */
 const open = new AsyncLocalStorage<{ client: object; committed: (() => void)[] }>()
 
@@ -210,6 +230,8 @@ export class Db {
     } finally {
       this.waits.delete(wait)
       const ms = performance.now() - wait.since
+      const spent = spending.getStore()
+      if (spent) spent.queuedMs += ms
       if (!wait.collector) recordConnectionWait(ms / 1000)
       if (ms >= SLOW_WAIT_MS) this.log.warn('slow connection wait', { ms: Math.round(ms), work: wait.work ?? null, from: callerOf(wait.from), idle: this.pool.idleCount, total: this.pool.totalCount })
     }
@@ -256,6 +278,7 @@ export class Db {
   private async run<T extends pg.QueryResultRow>(text: string, params: unknown[]): Promise<pg.QueryResult<T>> {
     const client = await this.acquire()
     let failed: Error | undefined
+    const began = performance.now()
     try {
       return await client.query<T>(text, params)
     } catch (error) {
@@ -263,6 +286,11 @@ export class Db {
       throw error
     } finally {
       client.release(failed)
+      const spent = spending.getStore()
+      if (spent) {
+        spent.runMs += performance.now() - began
+        spent.statements++
+      }
     }
   }
 

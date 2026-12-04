@@ -452,6 +452,8 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
           people: waited.people,
           walked: waited.walked,
           lookMs: Math.round(waited.lookMs),
+          // Of a first walk: how long its reads queued for a database connection, how long its own statements ran, and how many.
+          ...(waited.walked ? { walkQueuedMs: Math.round(waited.walk.queuedMs), walkRunMs: Math.round(waited.walk.runMs), walkStatements: waited.walk.statements } : {}),
         }
         if (waited.ms >= OWNERSHIP_WAIT_LOGGED_MS) log.info('a call waited for what people own', said)
         else log.debug('a call waited for what people own', said)

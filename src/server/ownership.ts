@@ -19,16 +19,18 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { entityId, type EntityRef, type OwnsPath } from '../shared/model.ts'
 import { parsePath, type Hop } from '../shared/filter.ts'
 import type { Blueprints } from './blueprints.ts'
-import type { Db } from './db.ts'
+import { spendingDb, type Db, type DbSpent } from './db.ts'
 import { JOURNAL_MS, STALE_MS, journalAfter, journalHorizon, journalSnapshot } from './journal.ts'
 import type { Logger } from './log.ts'
-import { stepsAlong } from './links.ts'
+import { stepsAlongMany, type Step, type StepAsk } from './links.ts'
 import { timed } from './metrics.ts'
 
 /** How long a read after the caller's own write waits for a look that read it, before it is given what was known. */
 export const OWN_WRITE_MS = 500
 /** The least time between the starts of two looks: what moves meanwhile is read by the next one, together. */
 export const LOOK_EVERY_MS = 100
+/** A look this slow is logged at info, with where its time went. */
+const SLOW_LOOK_MS = 1000
 /** A person nobody asked about for this long is let go, so a look moves only what someone still reads; asked again, they are walked afresh. */
 export const IDLE_MS = 10 * 60_000
 
@@ -46,6 +48,8 @@ export interface OwnershipWait {
   walked: number
   /** How long the longest look it waited on took, or else the last look the hub finished. */
   lookMs: number
+  /** Of the first walks it waited on, the time their reads waited for a database connection, the time their own statements ran, and how many they sent. */
+  walk: DbSpent
 }
 
 interface Waiting extends OwnershipWait {
@@ -60,7 +64,7 @@ const waiting = new AsyncLocalStorage<Waiting>()
  * a write they make is read by their next read before it answers.
  */
 export async function countingOwnershipWait<T>(work: () => Promise<T>, asker: () => string | undefined = () => undefined): Promise<{ value: T; waited: OwnershipWait }> {
-  const tally: Waiting = { ms: 0, on: { look: 0, self: 0, others: 0, batch: 0 }, people: 0, walked: 0, lookMs: 0, asker }
+  const tally: Waiting = { ms: 0, on: { look: 0, self: 0, others: 0, batch: 0 }, people: 0, walked: 0, lookMs: 0, walk: { queuedMs: 0, runMs: 0, statements: 0 }, asker }
   const value = await waiting.run(tally, work)
   const { asker: _asker, ...waited } = tally
   return { value, waited }
@@ -93,34 +97,79 @@ export interface Owning {
   opened: ReadonlyMap<string, ReadonlySet<string>>
 }
 
-/** Who links to whom along one hop: [the entity that holds the link, the entity it points at]. */
-type Link = readonly [string, string]
+/**
+ * One hop of the paths, shared by every path that starts alike: the paths are
+ * a tree from the person, so what several paths share is walked and moved once.
+ */
+interface Node {
+  /** Its place in the tree's nodes; 0 is the person. */
+  at: number
+  /** The hop that reaches it from its parent; null for the person. */
+  hop: Hop | null
+  parent: number
+  children: number[]
+}
 
-/** One path walked from one person. */
-interface Walk {
-  path: Walked
-  hops: Hop[]
-  /** By step, each entity reached and by how many routes. Step 0 is the person. */
-  steps: Map<string, number>[]
-  /** By step from 1, each entity reached and the entities of the step before it is reached from. */
-  from: Map<string, Set<string>>[]
-  /** By step from 1, each entity of the step before and the entities it reaches. */
-  to: Map<string, Set<string>>[]
+/** Every path walked, as one tree from the person. */
+interface Tree {
+  nodes: Node[]
+  /** By depth from 1, the nodes at it. */
+  levels: number[][]
+  /** Each path and the node it ends at. */
+  ends: { path: Walked; node: number }[]
+  /** The nodes an owns path ends at. */
+  owning: Set<number>
+  /** By blueprint, the nodes a path that opens it ends at. */
+  opens: Map<string, number[]>
+}
+
+/** The paths as a tree: a hop two paths reach the same way is one node. */
+function treeOf(paths: Walked[]): Tree {
+  const nodes: Node[] = [{ at: 0, hop: null, parent: -1, children: [] }]
+  const depth = [0]
+  const known = new Map<string, number>()
+  const ends = paths.map((path) => {
+    let at = 0
+    for (const hop of parsePath(path.path)) {
+      const key = `${at}\n${hop.incoming ? '<-' : ''}${hop.from ?? ''}:${hop.relation}`
+      let next = known.get(key)
+      if (next === undefined) {
+        next = nodes.length
+        nodes.push({ at: next, hop, parent: at, children: [] })
+        depth.push(depth[at]! + 1)
+        nodes[at]!.children.push(next)
+        known.set(key, next)
+      }
+      at = next
+    }
+    return { path, node: at }
+  })
+  const levels: number[][] = []
+  for (const n of nodes) if (n.at) (levels[depth[n.at]! - 1] ??= []).push(n.at)
+  const owning = new Set(ends.filter((e) => !e.path.opens).map((e) => e.node))
+  const opens = new Map<string, number[]>()
+  for (const e of ends) if (e.path.opens) opens.set(e.path.opens, [...(opens.get(e.path.opens) ?? []), e.node])
+  return { nodes, levels, ends, owning, opens }
 }
 
 interface Fact {
   person: EntityRef
   /** When someone last asked what this person owns. */
   asked: number
-  walks: Walk[]
+  /** By node, each entity reached and by how many routes. Node 0 is the person. */
+  steps: Map<string, number>[]
+  /** By node, each entity reached and the entities at its parent it is reached from. */
+  from: Map<string, Set<string>>[]
+  /** By node, each entity at its parent and the entities it reaches here. */
+  to: Map<string, Set<string>>[]
   /** Every entity a path ends at, with the roles of every path that does: replaced, never changed, when it moves. */
   ids: Map<string, string[]>
   /** By blueprint, what a path that opens it ends at: replaced, never changed, when it moves. */
   opened: Map<string, Set<string>>
 }
 
-/** By walk, the entities of one step whose routes are counted again. */
-type Due = Map<Walk, Set<string>>
+/** By node, by person, the entities there whose routes are counted again. */
+type Due = Map<number, Map<Fact, Set<string>>>
 
 /** A look asked for and not yet started, which every later asker shares. */
 interface Asked {
@@ -136,7 +185,12 @@ export class Ownership {
   /** Told the kinds whose entities a look moved into or out of what someone owns or is opened to. */
   private readonly onMoved: (blueprints: string[]) => void
   private paths: Walked[] = []
-  private readonly facts = new Map<string, Fact>()
+  /** The paths as one tree from the person: what several share is walked and moved once. */
+  private tree: Tree = treeOf([])
+  /** Everyone kept walked along the tree, and who reaches what. */
+  private held = new Kept(this.tree)
+  /** What the model says of every hop the paths take, as text: a walk stands while it reads the same. */
+  private reads = ''
   /**
    * Snapshots every kept fact was brought past: what each of them showed is
    * read no more. A row is read again until every one of them shows it.
@@ -162,8 +216,8 @@ export class Ownership {
   private timer: ReturnType<typeof setTimeout> | null = null
   /** Snapshots of walks that finished while a look ran: the look's own reads do not cover what those walks did not see. */
   private floor: string[] = []
-  /** A first walk of one person under way, which the same person's next read shares. */
-  private readonly walking = new Map<string, Promise<void>>()
+  /** A first walk of one person under way, which the same person's next read shares, ending in what it spent on the database. */
+  private readonly walking = new Map<string, Promise<DbSpent>>()
 
   constructor(db: Db, blueprints: Blueprints, log: Logger, onMoved: (blueprints: string[]) => void = () => {}) {
     this.db = db
@@ -172,12 +226,23 @@ export class Ownership {
     this.onMoved = onMoved
   }
 
-  /** The paths every person owns by, and those that open a blueprint to them. A change of them forgets everything walked. */
+  /**
+   * The paths every person owns by, and those that open a blueprint to them,
+   * given again whenever the model may have moved. Everything walked is
+   * forgotten only when they change, or when the model moved what they read:
+   * which blueprints hold each hop's relation, and what it points at. Any
+   * other change of the model leaves every walk as it was.
+   */
   setPaths(owns: OwnsPath[], opens: OpensPath[] = []): void {
     const paths: Walked[] = [...owns.map((p) => ({ path: p.path, ...(p.as ? { as: p.as } : {}) })), ...opens.map((p) => ({ path: p.path, opens: p.opens }))]
     const same = paths.length === this.paths.length && paths.every((p, i) => p.path === this.paths[i]!.path && p.as === this.paths[i]!.as && p.opens === this.paths[i]!.opens)
+    const tree = same ? this.tree : treeOf(paths)
+    const reads = this.readsOf(tree)
+    if (same && reads === this.reads) return
     this.paths = paths
-    if (!same) this.forget()
+    this.tree = tree
+    this.reads = reads
+    this.forget()
   }
 
   /**
@@ -191,13 +256,13 @@ export class Ownership {
     this.movedSeq++
     const who = askingNow()
     if (who) this.writes.set(who, this.movedSeq)
-    if (this.facts.size) void this.fresh()
+    if (this.held.facts.size) void this.fresh()
   }
 
   /** Forgets everything walked: the next read walks afresh. For a change to the model, which every path reads. */
   forget(): void {
-    if (this.facts.size) this.log.info('what people own is walked afresh', { people: this.facts.size })
-    this.facts.clear()
+    if (this.held.facts.size) this.log.info('what people own is walked afresh', { people: this.held.facts.size })
+    this.held = new Kept(this.tree)
     this.walking.clear()
     this.seen = []
     this.generation++
@@ -205,7 +270,7 @@ export class Ownership {
 
   /** How many people are kept walked. */
   get kept(): number {
-    return this.facts.size
+    return this.held.facts.size
   }
 
   /** Waits until a look has read everything heard to move before the call. */
@@ -225,25 +290,30 @@ export class Ownership {
     const began = performance.now()
     const tally = waiting.getStore()
     try {
-      if (this.facts.size && Date.now() - this.lookedAt > STALE_MS) {
-        this.log.info('what people own is walked afresh: the last look at what moved is older than the journal keeps', { people: this.facts.size })
-        this.facts.clear()
+      if (this.held.facts.size && Date.now() - this.lookedAt > STALE_MS) {
+        this.log.info('what people own is walked afresh: the last look at what moved is older than the journal keeps', { people: this.held.facts.size })
+        this.held.clear()
         this.seen = []
       }
-      if (this.dirty && this.facts.size) void this.fresh()
+      if (this.dirty && this.held.facts.size) void this.fresh()
       const missing = this.unwalked(people)
       const wrote = this.ownWrite()
-      await Promise.all([missing.length ? this.counted(this.walkFirst(missing), missing.length > 1 ? 'batch' : entityId(missing[0]!) === self ? 'self' : 'others') : null, wrote ? this.counted(this.readTo(wrote, OWN_WRITE_MS), 'look') : null])
+      const [walked] = await Promise.all([missing.length ? this.counted(this.walkFirst(missing), missing.length > 1 ? 'batch' : entityId(missing[0]!) === self ? 'self' : 'others') : null, wrote ? this.counted(this.readTo(wrote, OWN_WRITE_MS), 'look') : null])
       // A look lets go of people nobody asked about lately, perhaps one asked about meanwhile.
       const dropped = this.unwalked(people)
-      if (dropped.length) await this.counted(this.walkFirst(dropped), dropped.length > 1 ? 'batch' : 'others')
+      const again = dropped.length ? await this.counted(this.walkFirst(dropped), dropped.length > 1 ? 'batch' : 'others') : null
+      if (tally) for (const spent of [walked, again]) if (spent) {
+        tally.walk.queuedMs += spent.queuedMs
+        tally.walk.runMs += spent.runMs
+        tally.walk.statements += spent.statements
+      }
       if (tally) {
         tally.people += people.length
         tally.walked += missing.length + dropped.length
       }
       const now = Date.now()
       return new Map(people.map((p) => {
-        const fact = this.facts.get(entityId(p))
+        const fact = this.held.facts.get(entityId(p))
         if (fact) fact.asked = now
         return [entityId(p), { ids: fact?.ids ?? new Map(), opened: fact?.opened ?? new Map() }]
       }))
@@ -279,7 +349,7 @@ export class Ownership {
   /** Waits, `ms` at most, until a look that began after what moved at `seq` has ended. Whether one did. */
   private async readTo(seq: number, ms: number): Promise<boolean> {
     const until = performance.now() + ms
-    while (this.covered < seq && this.facts.size) {
+    while (this.covered < seq && this.held.facts.size) {
       const look = this.next?.done ?? this.looking ?? this.fresh(true)
       if (!look) return true
       let timer: ReturnType<typeof setTimeout> | undefined
@@ -297,14 +367,15 @@ export class Ownership {
 
   /** The people of these never walked, or let go since, each once. */
   private unwalked(people: EntityRef[]): EntityRef[] {
-    return [...new Map(people.filter((p) => !this.facts.has(entityId(p))).map((p) => [entityId(p), p])).values()]
+    return [...new Map(people.filter((p) => !this.held.facts.has(entityId(p))).map((p) => [entityId(p), p])).values()]
   }
 
-  /** Walks people never walked: one alone shares a walk of them already under way; many are walked together. Neither waits for a look. */
-  private walkFirst(people: EntityRef[]): Promise<void> {
+  /** Walks people never walked: one alone shares a walk of them already under way; many are walked together. Neither waits for a look. What the walk spent on the database. */
+  private walkFirst(people: EntityRef[]): Promise<DbSpent> {
     const gen = this.generation
+    const tree = this.tree
     // Outside the request: what the walk does is no part of it.
-    const walk = () => waiting.exit(() => timed('ownership.walk', () => this.build(people, gen)))
+    const walk = async () => (await waiting.exit(() => spendingDb(() => timed('ownership.walk', () => this.build(people, gen, tree))))).spent
     if (people.length > 1) return walk()
     const id = entityId(people[0]!)
     let one = this.walking.get(id)
@@ -366,41 +437,48 @@ export class Ownership {
   /** Reads what moved since the last look and moves what is kept to match. */
   private async look(): Promise<void> {
     const began = performance.now()
+    const { tree } = this.held
     // Cleared before the read: what is heard while it reads is read at the next look.
     this.dirty = false
     const reads = this.movedSeq
     this.floor = []
     const now = Date.now()
-    if (this.facts.size && now - this.lookedAt > STALE_MS) {
-      this.log.info('what people own is walked afresh: the last look at what moved is older than the journal keeps', { people: this.facts.size })
-      this.facts.clear()
+    if (this.held.facts.size && now - this.lookedAt > STALE_MS) {
+      this.log.info('what people own is walked afresh: the last look at what moved is older than the journal keeps', { people: this.held.facts.size })
+      this.held.clear()
       this.seen = []
     }
     let idle = 0
-    for (const [id, fact] of this.facts) if (now - fact.asked > IDLE_MS) {
-      this.facts.delete(id)
+    for (const [id, fact] of [...this.held.facts]) if (now - fact.asked > IDLE_MS) {
+      this.held.remove(id)
       idle++
     }
-    if (idle) this.log.info('let go of what people own that nobody asked about lately', { people: idle, kept: this.facts.size, idleMinutes: IDLE_MS / 60_000 })
-    if (!this.facts.size) {
+    if (idle) this.log.info('let go of what people own that nobody asked about lately', { people: idle, kept: this.held.facts.size, idleMinutes: IDLE_MS / 60_000 })
+    if (!this.held.facts.size) {
       this.seen = []
       this.lookedAt = now
       this.ended(reads, began)
       return
     }
-    const { snapshot, moved } = await journalAfter(this.db, this.seen)
-    const touched = new Set<string>()
-    for (const m of moved) {
-      touched.add(`${m.blueprint}:${m.key}`)
-      if (m.targetBlueprint !== null && m.targetKey !== null) touched.add(`${m.targetBlueprint}:${m.targetKey}`)
-    }
-    const kinds = touched.size ? await this.move([...touched]) : new Set<string>()
+    const { value: { snapshot, moved, touched, kinds }, spent } = await spendingDb(async () => {
+      const { snapshot, moved } = await journalAfter(this.db, this.seen)
+      const touched = new Set<string>()
+      for (const m of moved) {
+        touched.add(`${m.blueprint}:${m.key}`)
+        if (m.targetBlueprint !== null && m.targetKey !== null) touched.add(`${m.targetBlueprint}:${m.targetKey}`)
+      }
+      const kinds = touched.size ? await this.move([...touched]) : new Set<string>()
+      return { snapshot, moved, touched, kinds }
+    })
     // A walk that finished while this look read may not have seen what it read: those rows are read again next time.
     this.seen = [snapshot, ...this.floor]
     this.floor = []
     this.lookedAt = Date.now()
     this.ended(reads, began)
-    if (moved.length) this.log.debug('looked at what people own moved', { rows: moved.length, touched: touched.size, people: this.facts.size, ms: Math.round(this.lookMs) })
+    // Where a look's time went: waiting for a connection, or its own statements.
+    const said = { rows: moved.length, touched: touched.size, people: this.held.facts.size, nodes: tree.nodes.length - 1, ms: Math.round(this.lookMs), queuedMs: Math.round(spent.queuedMs), runMs: Math.round(spent.runMs), statements: spent.statements }
+    if (this.lookMs >= SLOW_LOOK_MS) this.log.info('a look at what people own moved took long', said)
+    else if (moved.length) this.log.debug('looked at what people own moved', said)
     if (kinds.size) this.onMoved([...kinds].sort())
   }
 
@@ -411,199 +489,163 @@ export class Ownership {
     for (const [who, at] of this.writes) if (at <= this.covered) this.writes.delete(who)
   }
 
-  /** Walks every path from each of these people, a step at a time for all of them at once, every path beside the others. */
-  private async build(people: EntityRef[], gen: number): Promise<void> {
+  /** Walks every path from each of these people, a depth at a time for all of them and every path at once. */
+  private async build(people: EntityRef[], gen: number, tree: Tree): Promise<void> {
     if (!people.length) return
     // Taken before the walk: what moves after it is read at the next look, and what the walk already saw is read again harmlessly.
     const snapshot = await journalSnapshot(this.db)
-    const facts = people.map((person): Fact => ({ person, asked: Date.now(), walks: this.paths.map((path) => this.walk(path, person)), ids: new Map(), opened: new Map() }))
-    // Paths that start alike reach the same entities along what they share, so each shared hop is read once.
-    const shared = new Map<string, Promise<readonly Link[]>>()
-    await Promise.all(this.paths.map(async (_path, p) => {
-      const walks = facts.map((f) => f.walks[p]!)
-      for (const [i, hop] of walks[0]!.hops.entries()) {
-        const prefix = JSON.stringify(walks[0]!.hops.slice(0, i + 1))
-        let links = shared.get(prefix)
-        if (!links) {
-          const before = new Set(walks.flatMap((w) => [...w.steps[i]!.keys()]))
-          links = this.links(hop, 'forward', [...before])
-          shared.set(prefix, links)
-        }
-        const read = await links
-        for (const w of walks) {
-          for (const [prev, nextId] of read) if (w.steps[i]!.has(prev)) this.link(w, i + 1, prev, nextId)
-          for (const nextId of w.from[i + 1]!.keys()) w.steps[i + 1]!.set(nextId, this.routes(w, i + 1, nextId))
+    const facts = people.map((person) => factOf(tree, person))
+    for (const level of tree.levels) {
+      const read = await this.links(level.map((at) => ({ hop: tree.nodes[at]!.hop!, way: 'forward', ids: [...stepUnion(facts, tree.nodes[at]!.parent)] })))
+      for (const [i, at] of level.entries()) {
+        const parent = tree.nodes[at]!.parent
+        const on = groupBy(read[i]!, (l) => l[0], (l) => l[1])
+        for (const f of facts) {
+          for (const prev of f.steps[parent]!.keys()) for (const next of on.get(prev) ?? []) linkFact(f, at, prev, next)
+          for (const next of f.from[at]!.keys()) f.steps[at]!.set(next, routes(tree, f, at, next))
         }
       }
-    }))
+    }
     // The paths changed while it walked: what it found is of no use.
-    if (gen !== this.generation) return
+    if (gen !== this.generation || this.held.tree !== tree) return
     if (!this.seen.length) this.lookedAt = Date.now()
     this.seen.push(snapshot)
     if (this.looking) this.floor.push(snapshot)
     for (const f of facts) {
-      f.ids = idsOf(f.walks)
-      f.opened = openedOf(f.walks)
-      this.facts.set(entityId(f.person), f)
+      f.ids = idsOf(tree, f)
+      f.opened = openedOf(tree, f)
+      this.held.add(f)
     }
-    this.log.debug('what people own walked', { people: facts.length, paths: this.paths.length, owned: facts.length > 20 ? undefined : facts.map((f) => f.ids.size) })
-  }
-
-  private walk(path: Walked, person: EntityRef): Walk {
-    const hops = parsePath(path.path)
-    return {
-      path,
-      hops,
-      steps: [new Map([[entityId(person), 1]]), ...hops.map(() => new Map<string, number>())],
-      from: [new Map(), ...hops.map(() => new Map<string, Set<string>>())],
-      to: [new Map(), ...hops.map(() => new Map<string, Set<string>>())],
-    }
+    this.log.debug('what people own walked', { people: facts.length, paths: tree.ends.length, nodes: tree.nodes.length - 1, owned: facts.length > 20 ? undefined : facts.map((f) => f.ids.size) })
   }
 
   /**
    * Works out again, in every kept walk, each of these entities where it can
-   * stand in one: what reaches it at each step, and what it reaches at the
-   * next. The steps go in order, each settled for every walk before the next
-   * is read, and every read is one statement for every walk: the links at a
-   * step of what touched names, and the links on from what arrived there.
-   * Gives the kinds whose entities moved into or out of what someone owns or
-   * is opened to.
+   * stand in one: what reaches it at each node, and what it reaches at the
+   * next. The depths go in order, each settled for every person before the
+   * next is read, and each depth is two reads for every node and person at
+   * once: the links of what touched names, and the links on from what arrived.
+   * Only the people who reach a touched entity, or the entity it moves from,
+   * are looked at: a look costs what moved, never everyone kept. Gives the
+   * kinds whose entities moved into or out of what someone owns or is opened to.
    */
   private async move(touched: string[]): Promise<Set<string>> {
-    const facts = [...this.facts.values()]
+    const kept = this.held
+    const { tree } = kept
+    kept.takeChanged()
     let changed = 0
     let reads = 0
-    for (const [p, path] of this.paths.entries()) {
-      const walks = facts.map((f) => f.walks[p]!)
-      const hops = parsePath(path.path)
-      let due: Due = new Map()
-      for (const [i, hop] of hops.entries()) {
-        const step = i + 1
-        const after: Due = new Map()
-        // What reaches each touched entity this hop can reach. Going out, also what each touched entity of the step
-        // before reaches: a link it now holds may win over the one that reached something else. Going in, a link that
-        // moves names the entity that holds it, which this hop reaches, so the entity it points at needs no reading:
-        // a busy one is pointed at by thousands. An entity no walk holds at the step before reaches nothing here.
+    const due: Due = new Map()
+    for (const level of tree.levels) {
+      // What reaches each touched entity a node's hop can reach. Going out, also what each touched entity at the parent
+      // reaches: a link it now holds may win over the one that reached something else. Going in, a link that moves names
+      // the entity that holds it, which this hop reaches, so the entity it points at needs no reading: a busy one is
+      // pointed at by thousands. An entity no person holds at the parent reaches nothing here.
+      const asks: StepAsk[] = []
+      const plan: { at: number; ends: string[]; starts: string[] }[] = []
+      for (const at of level) {
+        const node = tree.nodes[at]!
+        const hop = node.hop!
         const kinds = this.reaches(hop)
         const ends = touched.filter((id) => kinds.has(id.slice(0, id.indexOf(':'))))
-        const before = hop.incoming ? null : stepUnion(walks, step - 1)
-        const starts = before ? touched.filter((id) => before.has(id)) : []
-        if (ends.length || starts.length) {
-          reads += (ends.length ? 1 : 0) + (starts.length ? 1 : 0)
-          const [back, forward] = await Promise.all([this.links(hop, 'back', ends), this.links(hop, 'forward', starts)])
-          const reachedFrom = groupBy(back, (l) => l[1], (l) => l[0])
-          const reaching = groupBy(forward, (l) => l[0], (l) => l[1])
-          for (const w of walks) {
-            const prevStep = w.steps[step - 1]!
-            for (const id of ends) {
-              const prevs = new Set([...(reachedFrom.get(id) ?? [])].filter((prev) => prevStep.has(prev)))
-              if (prevs.size || w.from[step]!.has(id)) changed += this.setFrom(w, step, id, prevs, due)
+        const starts = hop.incoming ? [] : touched.filter((id) => kept.who(node.parent, id))
+        if (!ends.length && !starts.length) continue
+        plan.push({ at, ends, starts })
+        asks.push({ hop, way: 'back', ids: ends }, { hop, way: 'forward', ids: starts })
+      }
+      if (plan.length) {
+        reads++
+        const read = await this.links(asks)
+        for (const [i, { at, ends, starts }] of plan.entries()) {
+          const parent = tree.nodes[at]!.parent
+          const reachedFrom = groupBy(read[2 * i]!, (l) => l[1], (l) => l[0])
+          const reaching = groupBy(read[2 * i + 1]!, (l) => l[0], (l) => l[1])
+          for (const id of ends) {
+            const froms = reachedFrom.get(id) ?? new Set<string>()
+            // Whoever reaches an entity it is reached from now, and whoever a link reached it for before.
+            const people = new Set(kept.whoLinks(at, id))
+            for (const prev of froms) for (const f of kept.who(parent, prev) ?? []) people.add(f)
+            for (const f of people) {
+              const prevStep = f.steps[parent]!
+              const prevs = new Set([...froms].filter((prev) => prevStep.has(prev)))
+              changed += setFrom(kept, f, at, id, prevs, due)
             }
-            for (const id of starts) if (prevStep.has(id)) changed += this.setTo(w, step, id, reaching.get(id) ?? new Set(), due)
           }
+          for (const id of starts) for (const f of [...(kept.who(parent, id) ?? [])]) changed += setTo(kept, f, at, id, reaching.get(id) ?? new Set(), due)
         }
-        // Count again what moved at this step. What arrives reaches on at the next, read for every walk at once.
-        const arrived = new Map<Walk, string[]>()
-        for (const [w, ids] of due) for (const id of ids) {
-          const was = w.steps[step]!.get(id) ?? 0
-          const now = this.routes(w, step, id)
+      }
+      // Count again what moved at this depth. What arrives reaches on at each node below, read for every person at once.
+      const arrived = new Map<number, Map<Fact, string[]>>()
+      for (const at of level) {
+        const node = tree.nodes[at]!
+        for (const [f, ids] of due.get(at) ?? []) for (const id of ids) {
+          const was = f.steps[at]!.get(id) ?? 0
+          const now = routes(tree, f, at, id)
           if (now === was) continue
-          if (now) w.steps[step]!.set(id, now)
-          else w.steps[step]!.delete(id)
-          if (step === hops.length) continue
-          const led = w.to[step + 1]!.get(id)
-          if (led) for (const reached of [...led]) {
-            if (!now) this.unlink(w, step + 1, id, reached)
-            add(after, w, reached)
-          }
-          if (!was) {
-            const list = arrived.get(w)
+          kept.step(f, at, id, now)
+          for (const child of node.children) {
+            const led = f.to[child]!.get(id)
+            if (led) for (const reached of [...led]) {
+              if (!now) kept.unlink(f, child, id, reached)
+              add(due, child, f, reached)
+            }
+            if (was) continue
+            let byFact = arrived.get(child)
+            if (!byFact) arrived.set(child, (byFact = new Map()))
+            const list = byFact.get(f)
             if (list) list.push(id)
-            else arrived.set(w, [id])
+            else byFact.set(f, [id])
           }
         }
-        if (arrived.size) {
-          reads++
-          const on = groupBy(await this.links(hops[step]!, 'forward', [...new Set([...arrived.values()].flat())]), (l) => l[0], (l) => l[1])
-          for (const [w, ids] of arrived) for (const id of ids) for (const reached of on.get(id) ?? []) {
-            changed += this.link(w, step + 1, id, reached)
-            add(after, w, reached)
+      }
+      if (arrived.size) {
+        reads++
+        const children = [...arrived.keys()]
+        const read = await this.links(children.map((child) => ({ hop: tree.nodes[child]!.hop!, way: 'forward', ids: [...new Set([...arrived.get(child)!.values()].flat())] })))
+        for (const [i, child] of children.entries()) {
+          const on = groupBy(read[i]!, (l) => l[0], (l) => l[1])
+          for (const [f, ids] of arrived.get(child)!) for (const id of ids) for (const reached of on.get(id) ?? []) {
+            changed += kept.link(f, child, id, reached)
+            add(due, child, f, reached)
           }
         }
-        due = after
       }
     }
+    // Only the people whose steps moved can own or be opened to anything else, and only where a path ends at a node that moved.
     const kinds = new Set<string>()
-    for (const f of facts) {
-      const ids = idsOf(f.walks)
-      if (!sameIds(f.ids, ids)) {
-        for (const id of ids.keys()) if (!f.ids.has(id)) kinds.add(id.slice(0, id.indexOf(':')))
-        for (const id of f.ids.keys()) if (!ids.has(id)) kinds.add(id.slice(0, id.indexOf(':')))
-        f.ids = ids
+    const people = kept.takeChanged()
+    for (const [f, nodes] of people) {
+      if ([...nodes].some((at) => tree.owning.has(at))) {
+        const ids = idsOf(tree, f)
+        if (!sameIds(f.ids, ids)) {
+          for (const id of ids.keys()) if (!f.ids.has(id)) kinds.add(id.slice(0, id.indexOf(':')))
+          for (const id of f.ids.keys()) if (!ids.has(id)) kinds.add(id.slice(0, id.indexOf(':')))
+          f.ids = ids
+        }
       }
-      const opened = openedOf(f.walks)
-      if (!sameOpened(f.opened, opened)) {
-        for (const bp of new Set([...opened.keys(), ...f.opened.keys()])) if (!sameSet(opened.get(bp), f.opened.get(bp))) kinds.add(bp)
-        f.opened = opened
+      let opened: Map<string, Set<string>> | null = null
+      for (const [bp, ends] of tree.opens) {
+        if (!ends.some((at) => nodes.has(at))) continue
+        const now = openedAt(f, ends)
+        if (sameSet(now, f.opened.get(bp))) continue
+        opened ??= new Map(f.opened)
+        opened.set(bp, now)
+        kinds.add(bp)
       }
+      if (opened) f.opened = opened
     }
-    this.log.debug('what people own moved in place', { touched: touched.length, people: facts.length, links: changed, reads, kinds: [...kinds] })
+    this.log.debug('what people own moved in place', { touched: touched.length, people: kept.facts.size, moved: people.size, links: changed, reads, kinds: [...kinds] })
     return kinds
   }
 
-  /** Sets what reaches an entity at a step; one that changes is counted again. The links that changed. */
-  private setFrom(w: Walk, step: number, id: string, prevs: Set<string>, due: Due): number {
-    const was = new Set(w.from[step]!.get(id) ?? [])
-    let changed = 0
-    for (const prev of was) if (!prevs.has(prev)) changed += this.unlink(w, step, prev, id)
-    for (const prev of prevs) if (!was.has(prev)) changed += this.link(w, step, prev, id)
-    if (changed) add(due, w, id)
-    return changed
-  }
-
-  /** Sets what an entity of the step before reaches at a step; each it gains or loses is counted again. The links that changed. */
-  private setTo(w: Walk, step: number, prev: string, nexts: Set<string>, due: Due): number {
-    const was = new Set(w.to[step]!.get(prev) ?? [])
-    let changed = 0
-    for (const id of was) {
-      if (nexts.has(id)) continue
-      changed += this.unlink(w, step, prev, id)
-      add(due, w, id)
-    }
-    for (const id of nexts) {
-      if (was.has(id)) continue
-      changed += this.link(w, step, prev, id)
-      add(due, w, id)
-    }
-    return changed
-  }
-
-  private link(w: Walk, step: number, prev: string, id: string): number {
-    let from = w.from[step]!.get(id)
-    if (!from) w.from[step]!.set(id, (from = new Set()))
-    if (from.has(prev)) return 0
-    from.add(prev)
-    let to = w.to[step]!.get(prev)
-    if (!to) w.to[step]!.set(prev, (to = new Set()))
-    to.add(id)
-    return 1
-  }
-
-  private unlink(w: Walk, step: number, prev: string, id: string): number {
-    const from = w.from[step]!.get(id)
-    if (!from?.delete(prev)) return 0
-    if (!from.size) w.from[step]!.delete(id)
-    const to = w.to[step]!.get(prev)
-    to?.delete(id)
-    if (to && !to.size) w.to[step]!.delete(prev)
-    return 1
-  }
-
-  /** How many routes reach an entity at a step: the sum of those that reach each entity it is reached from. */
-  private routes(w: Walk, step: number, id: string): number {
-    let n = 0
-    for (const prev of w.from[step]!.get(id) ?? []) n += w.steps[step - 1]!.get(prev) ?? 0
-    return n
+  /** For every hop of the tree, the blueprints that hold its relation and what each points it at, as text. */
+  private readsOf(tree: Tree): string {
+    const list = this.blueprints.list()
+    return tree.nodes.filter((n) => n.hop).map((n) => {
+      const hop = n.hop!
+      const held = list.filter((bp) => !!bp.relations[hop.relation] && (!hop.incoming || !hop.from || bp.id === hop.from)).map((bp) => `${bp.id}>${bp.relations[hop.relation]!.target}`).sort()
+      return `${hop.incoming ? '<-' : ''}${hop.from ?? ''}:${hop.relation}=${held.join(',')}`
+    }).join('\n')
   }
 
   /** The blueprints an entity this hop reaches may be of: what holds the relation going in, what it points at going out. */
@@ -618,21 +660,197 @@ export class Ownership {
     return out
   }
 
-  private links(hop: Hop, way: 'forward' | 'back', ids: string[]): Promise<readonly Link[]> {
-    return stepsAlong(this.db, this.blueprints, hop, way, ids)
+  private links(asks: StepAsk[]): Promise<Step[][]> {
+    return stepsAlongMany(this.db, this.blueprints, asks)
   }
 }
 
-function add(due: Due, w: Walk, id: string): void {
-  const ids = due.get(w)
-  if (ids) ids.add(id)
-  else due.set(w, new Set([id]))
+/**
+ * Every person kept walked along one tree, and by node who reaches what: a
+ * look finds the people a move touches from it, so it costs what moved and
+ * never everyone kept. Replaced whole when the tree is.
+ */
+class Kept {
+  readonly tree: Tree
+  readonly facts = new Map<string, Fact>()
+  /** By node, each entity reached there and the people who reach it. */
+  private readonly holds: Map<string, Set<Fact>>[]
+  /** By node, each entity a kept link reaches there and the people whose walk holds that link. */
+  private readonly linked: Map<string, Set<Fact>>[]
+  /** The people whose steps moved since this was last asked, and the nodes they moved at. */
+  private changed = new Map<Fact, Set<number>>()
+
+  constructor(tree: Tree) {
+    this.tree = tree
+    this.holds = tree.nodes.map(() => new Map())
+    this.linked = tree.nodes.map(() => new Map())
+  }
+
+  /** Keeps a person's finished walk, in place of one kept before. */
+  add(f: Fact): void {
+    const id = entityId(f.person)
+    const old = this.facts.get(id)
+    if (old) this.remove(id)
+    this.facts.set(id, f)
+    for (const [at, steps] of f.steps.entries()) for (const e of steps.keys()) put(this.holds[at]!, e, f)
+    for (const [at, from] of f.from.entries()) for (const e of from.keys()) put(this.linked[at]!, e, f)
+  }
+
+  remove(id: string): void {
+    const f = this.facts.get(id)
+    if (!f) return
+    this.facts.delete(id)
+    this.changed.delete(f)
+    for (const [at, steps] of f.steps.entries()) for (const e of steps.keys()) drop(this.holds[at]!, e, f)
+    for (const [at, from] of f.from.entries()) for (const e of from.keys()) drop(this.linked[at]!, e, f)
+  }
+
+  clear(): void {
+    this.facts.clear()
+    this.changed.clear()
+    for (const m of this.holds) m.clear()
+    for (const m of this.linked) m.clear()
+  }
+
+  /** The people who reach an entity at a node. */
+  who(at: number, id: string): ReadonlySet<Fact> | undefined {
+    return this.holds[at]!.get(id)
+  }
+
+  /** The people whose walk holds a link that reaches an entity at a node. */
+  whoLinks(at: number, id: string): ReadonlySet<Fact> {
+    return this.linked[at]!.get(id) ?? NO_ONE
+  }
+
+  /** Sets how many routes reach an entity at a node for one person; none drops it. */
+  step(f: Fact, at: number, id: string, routes: number): void {
+    const steps = f.steps[at]!
+    if (routes) {
+      if (!steps.has(id)) put(this.holds[at]!, id, f)
+      steps.set(id, routes)
+    } else if (steps.delete(id)) drop(this.holds[at]!, id, f)
+    const nodes = this.changed.get(f)
+    if (nodes) nodes.add(at)
+    else this.changed.set(f, new Set([at]))
+  }
+
+  link(f: Fact, at: number, prev: string, id: string): number {
+    const had = f.from[at]!.has(id)
+    const n = linkFact(f, at, prev, id)
+    if (!had && n) put(this.linked[at]!, id, f)
+    return n
+  }
+
+  unlink(f: Fact, at: number, prev: string, id: string): number {
+    const n = unlinkFact(f, at, prev, id)
+    if (n && !f.from[at]!.has(id)) drop(this.linked[at]!, id, f)
+    return n
+  }
+
+  /** The people whose steps moved since the last ask, and the nodes they moved at; and starts afresh. */
+  takeChanged(): Map<Fact, Set<number>> {
+    const out = this.changed
+    this.changed = new Map()
+    return out
+  }
 }
 
-/** Every entity any of these walks holds at a step. */
-function stepUnion(walks: Walk[], step: number): Set<string> {
+const NO_ONE: ReadonlySet<Fact> = new Set()
+
+function put(index: Map<string, Set<Fact>>, id: string, f: Fact): void {
+  const set = index.get(id)
+  if (set) set.add(f)
+  else index.set(id, new Set([f]))
+}
+
+function drop(index: Map<string, Set<Fact>>, id: string, f: Fact): void {
+  const set = index.get(id)
+  if (!set?.delete(f)) return
+  if (!set.size) index.delete(id)
+}
+
+/** A person's walk before it is read: the person alone, at the root. */
+function factOf(tree: Tree, person: EntityRef): Fact {
+  return {
+    person,
+    asked: Date.now(),
+    steps: tree.nodes.map((n) => (n.at ? new Map<string, number>() : new Map([[entityId(person), 1]]))),
+    from: tree.nodes.map(() => new Map<string, Set<string>>()),
+    to: tree.nodes.map(() => new Map<string, Set<string>>()),
+    ids: new Map(),
+    opened: new Map(),
+  }
+}
+
+/** Sets what reaches an entity at a node; one that changes is counted again. The links that changed. */
+function setFrom(kept: Kept, f: Fact, at: number, id: string, prevs: Set<string>, due: Due): number {
+  const was = new Set(f.from[at]!.get(id) ?? [])
+  let changed = 0
+  for (const prev of was) if (!prevs.has(prev)) changed += kept.unlink(f, at, prev, id)
+  for (const prev of prevs) if (!was.has(prev)) changed += kept.link(f, at, prev, id)
+  if (changed) add(due, at, f, id)
+  return changed
+}
+
+/** Sets what an entity at a node's parent reaches at the node; each it gains or loses is counted again. The links that changed. */
+function setTo(kept: Kept, f: Fact, at: number, prev: string, nexts: Set<string>, due: Due): number {
+  const was = new Set(f.to[at]!.get(prev) ?? [])
+  let changed = 0
+  for (const id of was) {
+    if (nexts.has(id)) continue
+    changed += kept.unlink(f, at, prev, id)
+    add(due, at, f, id)
+  }
+  for (const id of nexts) {
+    if (was.has(id)) continue
+    changed += kept.link(f, at, prev, id)
+    add(due, at, f, id)
+  }
+  return changed
+}
+
+/** Links a step of one person's walk alone; `Kept` keeps its index beside it. */
+function linkFact(f: Fact, at: number, prev: string, id: string): number {
+  let from = f.from[at]!.get(id)
+  if (!from) f.from[at]!.set(id, (from = new Set()))
+  if (from.has(prev)) return 0
+  from.add(prev)
+  let to = f.to[at]!.get(prev)
+  if (!to) f.to[at]!.set(prev, (to = new Set()))
+  to.add(id)
+  return 1
+}
+
+function unlinkFact(f: Fact, at: number, prev: string, id: string): number {
+  const from = f.from[at]!.get(id)
+  if (!from?.delete(prev)) return 0
+  if (!from.size) f.from[at]!.delete(id)
+  const to = f.to[at]!.get(prev)
+  to?.delete(id)
+  if (to && !to.size) f.to[at]!.delete(prev)
+  return 1
+}
+
+/** How many routes reach an entity at a node: the sum of those that reach each entity at the parent it is reached from. */
+function routes(tree: Tree, f: Fact, at: number, id: string): number {
+  const parent = f.steps[tree.nodes[at]!.parent]!
+  let n = 0
+  for (const prev of f.from[at]!.get(id) ?? []) n += parent.get(prev) ?? 0
+  return n
+}
+
+function add(due: Due, at: number, f: Fact, id: string): void {
+  let byFact = due.get(at)
+  if (!byFact) due.set(at, (byFact = new Map()))
+  const ids = byFact.get(f)
+  if (ids) ids.add(id)
+  else byFact.set(f, new Set([id]))
+}
+
+/** Every entity any of these people holds at a node. */
+function stepUnion(facts: Fact[], at: number): Set<string> {
   const out = new Set<string>()
-  for (const w of walks) for (const id of w.steps[step]!.keys()) out.add(id)
+  for (const f of facts) for (const id of f.steps[at]!.keys()) out.add(id)
   return out
 }
 
@@ -641,14 +859,14 @@ function sameSet(a: ReadonlySet<string> | undefined, b: ReadonlySet<string> | un
   return a.size === b.size && [...a].every((id) => b.has(id))
 }
 
-/** Every entity a walk ends at, with the role of each path that does. A path that opens a blueprint owns nothing. */
-function idsOf(walks: Walk[]): Map<string, string[]> {
+/** Every entity a path ends at, with the role of each path that does. A path that opens a blueprint owns nothing. */
+function idsOf(tree: Tree, f: Fact): Map<string, string[]> {
   const ids = new Map<string, string[]>()
-  for (const w of walks) {
-    if (w.path.opens) continue
-    for (const id of w.steps[w.hops.length]!.keys()) {
+  for (const { path, node } of tree.ends) {
+    if (path.opens) continue
+    for (const id of f.steps[node]!.keys()) {
       const roles = ids.get(id) ?? []
-      if (w.path.as && !roles.includes(w.path.as)) roles.push(w.path.as)
+      if (path.as && !roles.includes(path.as)) roles.push(path.as)
       ids.set(id, roles)
     }
   }
@@ -656,24 +874,15 @@ function idsOf(walks: Walk[]): Map<string, string[]> {
 }
 
 /** By blueprint, every entity a path that opens it ends at. */
-function openedOf(walks: Walk[]): Map<string, Set<string>> {
-  const out = new Map<string, Set<string>>()
-  for (const w of walks) {
-    if (!w.path.opens) continue
-    let ids = out.get(w.path.opens)
-    if (!ids) out.set(w.path.opens, (ids = new Set()))
-    for (const id of w.steps[w.hops.length]!.keys()) ids.add(id)
-  }
-  return out
+function openedOf(tree: Tree, f: Fact): Map<string, Set<string>> {
+  return new Map([...tree.opens].map(([bp, ends]) => [bp, openedAt(f, ends)]))
 }
 
-function sameOpened(a: Map<string, Set<string>>, b: Map<string, Set<string>>): boolean {
-  if (a.size !== b.size) return false
-  for (const [bp, ids] of a) {
-    const other = b.get(bp)
-    if (!other || other.size !== ids.size || [...ids].some((id) => !other.has(id))) return false
-  }
-  return true
+/** Every entity one person reaches at any of these nodes. */
+function openedAt(f: Fact, ends: number[]): Set<string> {
+  const ids = new Set<string>()
+  for (const at of ends) for (const id of f.steps[at]!.keys()) ids.add(id)
+  return ids
 }
 
 function sameIds(a: Map<string, string[]>, b: Map<string, string[]>): boolean {
