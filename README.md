@@ -2435,7 +2435,14 @@ changed on the Query page. A home's own page lists its reports.
 
 `/reports/<key>` shows the newest edition, every edition, each headline
 number's trend across them, the layout's versions, and two editions side by
-side. Each table on an edition has a **Download as Excel** link beside its
+side. A table on the page keeps each cell to one line, cut with an
+ellipsis, with the whole value in its tooltip, inside a box that scrolls
+sideways and down under a header that stays put. Drag a column's header edge
+(or focus it and press the arrow keys) to widen it; click a cell, or move to
+it with the arrow keys and press Enter, to open its whole value in place, and
+again to close it. A printed page, or one saved as PDF, shows every value
+whole, and the mail always does.
+Each table on an edition has a **Download as Excel** link beside its
 title: a workbook of every row the edition kept of that table, in its
 columns, read from what was published and never from the catalog as it is
 now, so it stays evidence of what the edition said. A sheet beside it names

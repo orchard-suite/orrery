@@ -552,6 +552,30 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
 :root[data-theme='light'] .rp-link-icon.rp-on-light { display: inline; }
 .rp-table th { text-align: left; color: var(--color-ink-300); font-weight: 500; border-bottom: 1px solid var(--color-edge); padding: 6px 8px; white-space: nowrap; }
 .rp-table td { border-bottom: 1px solid var(--color-ink-700); padding: 6px 8px; font-variant-numeric: tabular-nums; }
+/* A table of rows: one line a cell, cut and whole in its tooltip, in a box that scrolls both ways under a header that stays put (`webGrid`). */
+.rp-grid-box { overflow: auto; max-height: min(70vh, 640px); border: 1px solid var(--color-ink-700); border-radius: 6px; }
+.rp-grid { table-layout: fixed; min-width: 100%; border-collapse: separate; border-spacing: 0; }
+.rp-grid th { position: sticky; top: 0; z-index: 1; background: var(--color-ink-900); padding: 6px 10px 6px 8px; }
+.rp-grid td { cursor: pointer; vertical-align: top; }
+.rp-grid td:focus-visible { outline-offset: -2px; }
+.rp-grid tbody tr:hover td { background: var(--color-ink-850); }
+.rp-grid tbody tr:last-child td { border-bottom: 0; }
+.rp-cut { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-grid td[aria-expanded='true'] .rp-cut { white-space: normal; overflow-wrap: anywhere; }
+.rp-grid td[aria-expanded='true'] .rp-link { white-space: normal; }
+.rp-resize { position: absolute; top: 0; right: 0; bottom: 0; width: 7px; cursor: col-resize; touch-action: none; }
+.rp-resize::after { content: ''; position: absolute; top: 6px; bottom: 6px; right: 3px; width: 1px; background: var(--color-ink-700); }
+.rp-resize:hover::after, .rp-resize:focus-visible::after { top: 0; bottom: 0; right: 2px; width: 3px; background: var(--color-orbit); }
+.rp-resize:focus-visible { outline-offset: -2px; }
+/* A printed report is evidence: every value whole, nothing cut, no box to scroll. */
+@media print {
+  .rp-grid-box { max-height: none; overflow: visible; border: 0; }
+  .rp-grid { width: 100% !important; table-layout: auto; }
+  .rp-grid th { position: static; width: auto !important; }
+  .rp-grid .rp-cut { white-space: normal; overflow: visible; overflow-wrap: break-word; }
+  .rp-grid .rp-link { white-space: normal; }
+  .rp-resize { display: none; }
+}
 .rp-bars { display: grid; gap: 4px; }
 .rp-bar-row { display: grid; grid-template-columns: minmax(80px, 30%) 1fr auto; gap: 8px; align-items: center; font-size: 13px; }
 .rp-bar-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

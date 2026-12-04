@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { buildContent, cellOf, withTableSources, changeOf, draftOf, leadOf, formatNumber, gap, headlineOf, iconsOf, parseLayout, printLayout, tableOf, toneOf, writerData, WRITER_DATA_MAX, type DataSet, type EditionBlock } from './report.ts'
-import { axisLabels, coversOf, drawEdition, whenOf } from './report-draw.ts'
+import { axisLabels, coversOf, drawEdition, GRID_OPEN_MAX, GRID_OPEN_MIN, gridWidth, whenOf } from './report-draw.ts'
 
 const front = '---\nwriter: write_prose\ndata:\n  runs: { query: q1 }\n  flaky: { tool: flaky_tests, entity: repo:api, inputs: { days: 7 } }\n---\n'
 
@@ -537,5 +537,37 @@ describe('a table of links', () => {
     const mail = drawEdition(content, 'email')
     expect(mail).toContain('>Vantage</a>')
     expect(mail).not.toContain('<img')
+  })
+})
+
+describe('a table of rows on the page', () => {
+  const groups = Array.from({ length: 60 }, (_, i) => `group-${i}`).join(', ')
+  const review = buildContent(parseLayout('---\ndata:\n  d: { query: q }\n---\n```table\ndata: d\n```').layout!, { d: set(['account', 'admin', 'access'], [['a.user', 'No', groups], ['b.user & co', 'Yes', 'one']]) }, new Map(), null, { title: 'Review', number: 1, publishedAt: '2026-11-18T12:00:00Z' })
+
+  it('cuts each cell to one line and carries its whole value in the cell and its tooltip', () => {
+    const web = drawEdition(review, 'web')
+    expect(web).toContain('<div class="rp-grid-box"><table class="rp-table rp-grid" role="grid"')
+    expect(web).toContain(`<td title="${groups}" aria-expanded="false" tabindex="-1"><div class="rp-cut">${groups}</div></td>`)
+    expect(web).toContain('<td title="b.user &amp; co" aria-expanded="false" tabindex="-1"><div class="rp-cut">b.user &amp; co</div></td>')
+    // One cell is the table's tab stop: the first; the arrow keys walk the rest.
+    expect(web.match(/<td[^>]*tabindex="0"/g)).toHaveLength(1)
+    expect(web).toMatch(/<td title="a\.user" aria-expanded="false" tabindex="0">/)
+  })
+
+  it('opens a short column to fit what it holds, and a long one at a width a reader may widen', () => {
+    expect(gridWidth('on', ['No', 'Yes'])).toBe(GRID_OPEN_MIN)
+    expect(gridWidth('access', [groups])).toBe(GRID_OPEN_MAX)
+    expect(gridWidth('account', ['a.user', 'b.user & co'])).toBeGreaterThan(GRID_OPEN_MIN)
+    const web = drawEdition(review, 'web')
+    expect(web).toContain(`<th scope="col" style="width:${GRID_OPEN_MAX}px" data-width="${GRID_OPEN_MAX}" title="access">`)
+    expect(web).toMatch(/role="separator" aria-orientation="vertical" aria-label="Width of access"/)
+  })
+
+  it('leaves the mail as it was: whole values, no box, no cut, no tooltip', () => {
+    const mail = drawEdition(review, 'email')
+    expect(mail).toContain(`font-size:13px">${groups}</td>`)
+    expect(mail).not.toContain('class=')
+    expect(mail).not.toContain('ellipsis')
+    expect(mail).not.toContain(`title="${groups}"`)
   })
 })

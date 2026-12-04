@@ -411,6 +411,55 @@ function webLink(l: EditionLink, icons: Record<string, EditionIcon>): string {
   return `<a class="rp-link" href="${escapeHtml(l.url)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(l.url)}">${picture}${escapeHtml(l.label)}</a>`
 }
 
+/**
+ * A cell of a table on the page: its markup, already escaped, and the whole of
+ * what it says as plain text, which its tooltip carries when the cell is cut.
+ */
+export interface GridCell { html: string; text: string; tone?: Tone | null }
+
+/** A plain value as a cell of a table on the page. */
+export function textCell(text: string, tone?: Tone | null): GridCell {
+  return { html: tone ? `${webMark(tone)} ${escapeHtml(text)}` : escapeHtml(text), text, ...(tone ? { tone } : {}) }
+}
+
+/** The narrowest and the widest a column of a table on the page opens at, and the least it is dragged to. */
+export const GRID_OPEN_MIN = 72
+export const GRID_OPEN_MAX = 320
+export const GRID_DRAG_MIN = 48
+
+/**
+ * The width, in pixels, a column opens at: wide enough for its longest value
+ * and its name, up to `GRID_OPEN_MAX`, so a short column fits what it holds
+ * and a long one is cut where a reader may widen it.
+ */
+export function gridWidth(name: string, texts: readonly string[]): number {
+  const longest = Math.max(name.length + 2, ...texts.slice(0, 500).map((t) => t.length))
+  return Math.min(GRID_OPEN_MAX, Math.max(GRID_OPEN_MIN, Math.round(longest * 7.2) + 24))
+}
+
+/**
+ * The one table of rows on the page: every cell one line, cut with an
+ * ellipsis and whole in its tooltip, inside a box that scrolls both ways
+ * under a header that stays put. A column widens by its header's edge, and a
+ * cell opens whole in place; `src/web/report-grid.ts` is what does both.
+ * Every value is in the markup whole, so a printed page shows it whole.
+ */
+export function webGrid(columns: readonly string[], rows: readonly (readonly GridCell[])[], label: string): string {
+  const widths = columns.map((c, k) => gridWidth(c, rows.map((r) => r[k]?.text ?? '')))
+  const total = widths.reduce((a, b) => a + b, 0)
+  const head = columns.map((c, k) => `<th scope="col" style="width:${widths[k]}px" data-width="${widths[k]}" title="${escapeHtml(c)}"><span class="rp-cut">${escapeHtml(c)}</span><span class="rp-resize" role="separator" aria-orientation="vertical" aria-label="${escapeHtml(`Width of ${c}`)}" aria-valuemin="${GRID_DRAG_MIN}" aria-valuemax="1600" aria-valuenow="${widths[k]}" tabindex="0"></span></th>`).join('')
+  let first = true
+  const body = rows.map((r) => `<tr>${columns.map((_c, k) => {
+    const cell = r[k] ?? { html: '', text: '' }
+    const focus = first ? '0' : '-1'
+    first = false
+    const tone = cell.tone ? ` class="rp-tone-${cell.tone}"` : ''
+    const said = cell.text ? ` title="${escapeHtml(cell.text)}" aria-expanded="false"` : ''
+    return `<td${tone}${said} tabindex="${focus}"><div class="rp-cut">${cell.html}</div></td>`
+  }).join('')}</tr>`).join('')
+  return `<div class="rp-grid-box"><table class="rp-table rp-grid" role="grid" aria-label="${escapeHtml(label)}" style="width:${total}px"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`
+}
+
 /** A cell, marked and coloured where it was judged. */
 function webCell(text: string, tone?: Tone | null): string {
   return tone ? `<td class="rp-tone-${tone}">${webMark(tone)} ${escapeHtml(text)}</td>` : `<td>${escapeHtml(text)}</td>`
@@ -446,7 +495,7 @@ function webBlock(b: EditionBlock, zone: string | undefined, icons: Record<strin
     case 'narrative':
       return `<section class="rp-block">${webTitle(b.title)}${b.text ? `<div class="rp-prose${b.lead ? ' rp-lead' : ''}">${prose(b.text, WEB_PROSE)}</div>` : ''}${webGap(b.gap)}</section>`
     case 'table':
-      return `<section class="rp-block">${webTableHead(b.title, download)}${b.columns.length ? `<div class="rp-scroll"><table class="rp-table"><thead><tr>${b.columns.map((c) => `<th>${escapeHtml(c)}</th>`).join('')}</tr></thead><tbody>${b.rows.map((r, i) => `<tr>${r.map((c, k) => { const links = b.links?.[i]?.[k]; return links ? `<td>${links.map((l) => webLink(l, icons)).join(' ')}</td>` : webCell(c, b.tones?.[i]?.[k]) }).join('')}</tr>`).join('')}</tbody></table></div>${b.total > b.rows.length ? `<p class="rp-note">${b.rows.length} of ${b.total.toLocaleString('en-US')} rows</p>` : ''}` : ''}${webGap(b.gap)}</section>`
+      return `<section class="rp-block">${webTableHead(b.title, download)}${b.columns.length ? `${webGrid(b.columns, b.rows.map((r, i) => r.map((c, k) => { const links = b.links?.[i]?.[k]; return links ? { html: links.map((l) => webLink(l, icons)).join(' '), text: links.map((l) => l.label).join(', ') } : textCell(c, b.tones?.[i]?.[k]) })), b.title ?? 'Table')}${b.total > b.rows.length ? `<p class="rp-note">${b.rows.length} of ${b.total.toLocaleString('en-US')} rows</p>` : ''}` : ''}${webGap(b.gap)}</section>`
     case 'scorecard':
       return `<section class="rp-block">${webTitle(b.title)}${b.rows.length ? webScorecard(b) : ''}${webGap(b.gap)}</section>`
     case 'chart':

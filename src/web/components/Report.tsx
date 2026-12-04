@@ -6,11 +6,12 @@
 // headline numbers, and each data set's rows as each kept them. Every change to a
 // report is one of its actions, run from here as from its entity page.
 
-import { useMemo } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import type { ReportEditionRead, ReportSchedule } from '../../shared/api.ts'
 import { REPORT_BLUEPRINT, type Entity } from '../../shared/model.ts'
 import { amountOf } from '../../shared/report.ts'
-import { drawEdition } from '../../shared/report-draw.ts'
+import { drawEdition, textCell, webGrid } from '../../shared/report-draw.ts'
+import { useReportGrids } from '../report-grid.ts'
 import { useEntity, useReport, useReportEdition, useReportPreview, useReportVersion, useRunAction } from '../api.ts'
 import { ago } from '../format.ts'
 import { compareEditions, editionName, editionOfPeriod, nextOf, trendsOf, type ComparedData } from '../report.ts'
@@ -20,7 +21,6 @@ import { EntityActions } from './ActionForm.tsx'
 import { EditReport } from './ReportCompose.tsx'
 import { TrendCell } from './Trend.tsx'
 import { Badge, Empty, ErrorNote, Fold, Kicker, Lamp, Link, Panel } from './ui.tsx'
-import { useState } from 'react'
 
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
 
@@ -147,6 +147,8 @@ function Edition({ read, reportKey, preview }: { read: ReportEditionRead; report
   // Each table downloads the rows this edition, or this preview, kept of it.
   const kept = preview ? `/v1/reports/${encodeURIComponent(reportKey)}/previews/${encodeURIComponent(preview)}` : base
   const html = useMemo(() => drawEdition(read.content, 'web', undefined, (block, data) => `${kept}/data/${encodeURIComponent(data)}/export?table=${block}`), [read, kept])
+  const drawn = useRef<HTMLDivElement>(null)
+  useReportGrids(drawn, html)
   return (
     <Panel className="p-4">
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
@@ -158,7 +160,7 @@ function Edition({ read, reportKey, preview }: { read: ReportEditionRead; report
           </p>
         )}
       </div>
-      <div dangerouslySetInnerHTML={{ __html: html }} />
+      <div ref={drawn} dangerouslySetInnerHTML={{ __html: html }} />
     </Panel>
   )
 }
@@ -266,18 +268,19 @@ function DataSide({ label, d, side }: { label: string; d: ComparedData; side: Co
       ) : side.error ? (
         <p className="text-[12px] text-ink-400">{side.error}</p>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-[12px]">
-            <thead>
-              <tr>{d.columns.map((col) => <th key={col} className="whitespace-nowrap border-b border-edge px-1.5 py-1 text-left font-medium text-ink-300">{col}</th>)}</tr>
-            </thead>
-            <tbody>
-              {side.rows.map((r, i) => <tr key={i}>{r.map((v, j) => <td key={j} className="border-b border-ink-700 px-1.5 py-1 tabular-nums">{v}</td>)}</tr>)}
-            </tbody>
-          </table>
+        <div>
+          <DrawnGrid columns={d.columns} rows={side.rows} label={`${d.name}, ${label}`} />
           {side.total > side.rows.length && <p className="mt-1 text-[12px] text-ink-400">{side.rows.length} of {side.total.toLocaleString('en-US')} rows</p>}
         </div>
       )}
     </div>
   )
+}
+
+/** A data set's rows as the report page draws every table of rows: the drawer's own markup, every value in it escaped there. */
+function DrawnGrid({ columns, rows, label }: { columns: readonly string[]; rows: readonly (readonly string[])[]; label: string }) {
+  const html = useMemo(() => webGrid(columns, rows.map((r) => r.map((v) => textCell(v))), label), [columns, rows, label])
+  const drawn = useRef<HTMLDivElement>(null)
+  useReportGrids(drawn, html)
+  return <div ref={drawn} className="text-[12px]" dangerouslySetInnerHTML={{ __html: html }} />
 }

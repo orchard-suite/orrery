@@ -19,6 +19,11 @@ export interface ReleaseNote {
 /** Newest first. */
 export const NOTES: ReleaseNote[] = [
   {
+    after: '3.26.0',
+    title: 'Report tables that stay readable',
+    text: 'A long value, such as every group an account is in, no longer turns a report\'s table into a wall of text. Each cell now shows **one line**, cut short, with the whole value when you hover it. **Click a cell** (or press Enter on it) to open the whole value in place, and again to close it. **Drag a column\'s edge** to widen it. Big tables scroll inside their own box, with the header kept in view. Printing the page, or saving it as a PDF, still shows every value whole.',
+  },
+  {
     after: '3.25.3',
     title: 'Download a report\'s table as Excel',
     text: 'Every table on a report edition now has **Download as Excel** beside its title. The workbook holds every row that edition kept, exactly as it was published, even if the catalog has changed since. A second sheet says which report and edition it came from, and says so when the edition kept only the first rows. The emailed report has the same link under each table.',

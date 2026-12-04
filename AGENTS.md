@@ -858,7 +858,14 @@ never restate it.
     names every problem with its line; `buildContent` takes every number from
     data); `src/shared/report-draw.ts` is the one drawer, `web` on the
     theme's tokens and `email` inline, escaping everything it draws, a
-    writer's little Markdown included. A number is judged by two marks,
+    writer's little Markdown included. A table of rows on the page is
+    `webGrid` there, the one table every report table and the comparison of
+    two editions draw: one line a cell, the whole value in the markup and its
+    tooltip, in a box that scrolls under a sticky header, and whole again in
+    print (`@media print` in `styles.css`). What it does in the browser (fit
+    its box as it opens, widen a column, open a cell, walk by key) is
+    `src/web/report-grid.ts`, wired once on the element the markup is drawn
+    into. The mail draws every value whole and never cuts one. A number is judged by two marks,
     `good` and `bad` (`toneOf`, ORY-5006): a layout never names a colour or
     writes a condition, and a tone is drawn as a shape with a name, never
     colour alone. A new block is one kind in
