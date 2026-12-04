@@ -29,15 +29,26 @@ export async function stepsAlong(db: Db, blueprints: Blueprints, hop: Hop, way: 
   return (await stepsAlongMany(db, blueprints, [{ hop, way, ids }]))[0]!
 }
 
+/** The asks that read one relation from one side: one part of the statement. */
+interface Group {
+  hop: Hop
+  atHolder: boolean
+  ids: Set<string>
+  holders: Set<string>
+  asks: { at: number; ids: Set<string>; holders: Set<string> }[]
+}
+
 /**
  * The links of many hops at once, by ask, each as `stepsAlong` gives it. Asks
- * that read the same relation from the same side are one statement, over every
- * id and holder they name, and the statements run side by side: a walk of many
- * paths reads each step in a few statements, never one a path.
+ * that read the same relation from the same side are one part, over every id
+ * and holder they name, and every part is read in one statement whose shape
+ * is the same however many parts it holds: a walk reads each depth in one
+ * statement, on one connection, however many paths and relations it steps
+ * along, and the statement costs no more to plan for more of them.
  */
 export async function stepsAlongMany(db: Db, blueprints: Blueprints, asks: readonly StepAsk[]): Promise<Step[][]> {
   const list = blueprints.list()
-  const groups = new Map<string, { hop: Hop; atHolder: boolean; ids: Set<string>; holders: Set<string>; asks: { at: number; ids: Set<string>; holders: Set<string> }[] }>()
+  const groups = new Map<string, Group>()
   for (const [at, ask] of asks.entries()) {
     if (!ask.ids.length) continue
     const { hop, way } = ask
@@ -53,28 +64,60 @@ export async function stepsAlongMany(db: Db, blueprints: Blueprints, asks: reado
     group.asks.push({ at, ids: new Set(ask.ids), holders })
   }
   const out: Step[][] = asks.map(() => [])
-  await Promise.all([...groups.values()].map(async (g) => {
+  // One statement, its shape the same however many hops it reads: each group is a part, numbered so its rows are told
+  // apart and come in the order its hop reaches them, and a part is looked up by the side it is asked from.
+  const read: Group[] = []
+  const asked: { part: number[]; blueprint: string[]; key: string[] } = { part: [], blueprint: [], key: [] }
+  const parts: { relation: string[]; incoming: boolean[]; atHolder: boolean[] } = { relation: [], incoming: [], atHolder: [] }
+  const held: { part: number[]; blueprint: string[] } = { part: [], blueprint: [] }
+  for (const g of groups.values()) {
     const refs = [...g.ids].map((id) => parseEntityId(id)).filter((r): r is EntityRef => !!r)
-    if (!refs.length) return
-    const side = g.atHolder ? '(r.blueprint, r.key)' : '(r.target_blueprint, r.target_key)'
-    const reached = g.hop.incoming ? 'r.blueprint, r.key' : 'r.target_blueprint, r.target_key'
-    const rows = await db.query<{ blueprint: string; key: string; target_blueprint: string; target_key: string }>(
-      `SELECT DISTINCT r.blueprint, r.key, r.target_blueprint, r.target_key FROM relations r
+    if (!refs.length) continue
+    const part = read.length
+    read.push(g)
+    for (const r of refs) {
+      asked.part.push(part)
+      asked.blueprint.push(r.blueprint)
+      asked.key.push(r.key)
+    }
+    parts.relation.push(g.hop.relation)
+    parts.incoming.push(!!g.hop.incoming)
+    parts.atHolder.push(g.atHolder)
+    for (const h of g.holders) {
+      held.part.push(part)
+      held.blueprint.push(h)
+    }
+  }
+  if (!read.length) return out
+  const rows = await db.query<{ part: number; blueprint: string; key: string; target_blueprint: string; target_key: string }>(
+    `WITH asked AS (SELECT * FROM unnest($1::int[], $2::text[], $3::text[]) AS a(part, blueprint, key)),
+       part AS (SELECT ord - 1 AS part, relation, incoming, at_holder FROM unnest($4::text[], $5::boolean[], $6::boolean[]) WITH ORDINALITY AS p(relation, incoming, at_holder, ord)),
+       held AS (SELECT * FROM unnest($7::int[], $8::text[]) AS h(part, blueprint)),
+       step AS (
+         SELECT a.part, r.blueprint, r.key, r.relation, r.layer, r.target_blueprint, r.target_key FROM asked a JOIN part p ON p.part = a.part AND p.at_holder
+           JOIN relations r ON r.blueprint = a.blueprint AND r.key = a.key AND r.relation = p.relation
+         UNION ALL
+         SELECT a.part, r.blueprint, r.key, r.relation, r.layer, r.target_blueprint, r.target_key FROM asked a JOIN part p ON p.part = a.part AND NOT p.at_holder
+           JOIN relations r ON r.target_blueprint = a.blueprint AND r.target_key = a.key AND r.relation = p.relation
+       )
+     SELECT DISTINCT r.part, r.blueprint, r.key, r.target_blueprint, r.target_key,
+       CASE WHEN p.incoming THEN r.blueprint ELSE r.target_blueprint END AS reached_blueprint, CASE WHEN p.incoming THEN r.key ELSE r.target_key END AS reached_key
+     FROM step r JOIN part p ON p.part = r.part
+       JOIN held h ON h.part = r.part AND h.blueprint = r.blueprint
        JOIN entities s ON s.blueprint = r.blueprint AND s.key = r.key AND s.state <> 'deleted'
        JOIN entities t ON t.blueprint = r.target_blueprint AND t.key = r.target_key AND t.state <> 'deleted'
-       WHERE ${side} IN (SELECT * FROM unnest($1::text[], $2::text[])) AND r.relation = $3 AND r.blueprint = ANY($4::text[])
-         AND NOT EXISTS (SELECT 1 FROM relations w WHERE w.blueprint = r.blueprint AND w.key = r.key AND w.relation = r.relation AND w.layer = ANY(${ABOVE}))
-       ORDER BY ${reached}`,
-      [refs.map((r) => r.blueprint), refs.map((r) => r.key), g.hop.relation, [...g.holders]],
-    )
-    for (const r of rows.rows) {
-      const holder = `${r.blueprint}:${r.key}`
-      const target = `${r.target_blueprint}:${r.target_key}`
-      const asked = g.atHolder ? holder : target
-      const step = g.hop.incoming ? ([target, holder] as const) : ([holder, target] as const)
-      for (const a of g.asks) if (a.ids.has(asked) && a.holders.has(r.blueprint)) out[a.at]!.push(step)
-    }
-  }))
+     WHERE NOT EXISTS (SELECT 1 FROM relations w WHERE w.blueprint = r.blueprint AND w.key = r.key AND w.relation = r.relation AND w.layer = ANY(${ABOVE}))
+     ORDER BY r.part, reached_blueprint, reached_key`,
+    [asked.part, asked.blueprint, asked.key, parts.relation, parts.incoming, parts.atHolder, held.part, held.blueprint],
+  )
+  for (const r of rows.rows) {
+    const g = read[r.part]!
+    const holder = `${r.blueprint}:${r.key}`
+    const target = `${r.target_blueprint}:${r.target_key}`
+    const asked = g.atHolder ? holder : target
+    const step = g.hop.incoming ? ([target, holder] as const) : ([holder, target] as const)
+    for (const a of g.asks) if (a.ids.has(asked) && a.holders.has(r.blueprint)) out[a.at]!.push(step)
+  }
   return out
 }
 

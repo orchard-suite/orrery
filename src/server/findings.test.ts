@@ -1,0 +1,62 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { loadConfig } from './config.ts'
+import { createHub, type Hub } from './hub.ts'
+
+const DATABASE_URL = process.env.DATABASE_URL ?? 'postgres://orrery:orrery@localhost:5433/orrery'
+const config = (role: 'all' | 'api') => loadConfig({ DATABASE_URL, DATA_DIR: mkdtempSync(join(tmpdir(), 'orrery-')), AUTH_MODE: 'none', ROLE: role, FINDINGS_SETTLE_SECONDS: '0' })
+
+// A hub that does the background work, and one beside it that only serves, on one database.
+let working: Hub
+let serving: Hub
+
+beforeAll(async () => {
+  working = await createHub(config('all'), 'test', { reset: true })
+  serving = await createHub(config('api'), 'test')
+  await serving.bridge.start()
+  await working.blueprints.save({ id: 'gadget', title: 'Gadget', fields: {}, relations: { part: { target: 'gadget' } } }, { kind: 'ui' }, 'test', async () => [])
+  await serving.catchUp()
+})
+
+afterAll(async () => {
+  await serving.close()
+  await working.close()
+})
+
+const lonely = (found: { kind: string; entity?: { key: string } }[]) => found.filter((f) => f.kind === 'no_relations').map((f) => f.entity?.key).sort()
+
+describe('findings on a hub that only serves', () => {
+  it('gives what the working hub kept, and never works them out itself', async () => {
+    await working.entities.createFromUi({ blueprint: 'gadget', key: 'g1', title: 'G1' }, 'test')
+    expect(lonely(await working.findings.list())).toEqual(['g1'])
+    const statements = vi.spyOn(serving.db, 'query')
+    try {
+      expect(lonely(await serving.findings.list())).toEqual(['g1'])
+      // One read of what was kept; nothing that reads the estate.
+      expect(statements.mock.calls.map(([sql]) => String(sql)).filter((sql) => !sql.includes('findings_kept'))).toEqual([])
+    } finally {
+      statements.mockRestore()
+    }
+  })
+
+  it('reads them again when the working hub keeps new ones', async () => {
+    await working.entities.createFromUi({ blueprint: 'gadget', key: 'g2', title: 'G2' }, 'test')
+    working.lists.moved(null)
+    await vi.waitFor(async () => expect(lonely(await working.findings.list())).toEqual(['g1', 'g2']))
+    await vi.waitFor(async () => expect(lonely(await serving.findings.list())).toEqual(['g1', 'g2']))
+  })
+
+  it('gives what was kept while a working hub that just started works out its first', async () => {
+    const again = await createHub(config('all'), 'test')
+    try {
+      const first = await again.findings.list()
+      // What the hub before it kept, at once; the hub's own are worked out behind it.
+      expect(lonely(first)).toEqual(['g1', 'g2'])
+      await vi.waitFor(async () => expect(lonely(await again.findings.list())).toEqual(['g1', 'g2']))
+    } finally {
+      await again.close()
+    }
+  })
+})

@@ -287,9 +287,15 @@ never restate it.
     something beyond an entity's key, title, state, owner, and one field
     adds it to `digest`. A rule or an inherited relation that changes links
     says which blueprint moved as it changes it.
-    `findings.ts` computes findings at read time from current state, no
-    more often than `FINDINGS_SETTLE_SECONDS` (`settle` on a kept page in
+    `findings.ts` computes findings from current state, no more often
+    than `FINDINGS_SETTLE_SECONDS` (`settle` on a kept page in
     `lists.ts`): every write moves them, and they read the estate whole.
+    Only a hub that does background work works them out (the leader on its
+    `findings` job, and whoever asks on such a hub); it keeps them in
+    `findings_kept`, and a hub that only serves (`ROLE=api`) gives what was
+    kept and reads it again when the table moves, so a page never waits on
+    a read of the estate whole on the hub that answers it. A working hub
+    that just started gives what was kept until its own first are in.
     `conventions.ts` keeps the estate's relation conventions (the relations
     every blueprint of some groups names), declared from git under
     `config.conventions` the way the column standard is; `unmetConventions`
@@ -615,9 +621,12 @@ never restate it.
     paths reach the same way is walked and moved once. Each person is
     walked once along it, node by node, with the link from the node before
     that reaches each entity and how many routes do, then moved in place.
-    A walk reads a depth at a time, every node of the depth in a few
-    statements (`stepsAlongMany` in `links.ts`: one a relation and a side,
-    whatever the paths), never one a path. `Kept` holds everyone walked
+    A walk reads a depth at a time, every node of the depth in one
+    statement (`stepsAlongMany` in `links.ts`: each relation and side is a
+    part of the same statement, whose shape is the same however many it
+    holds), never one a path or a relation. Walks read on their own pool of
+    `WALK_CONNECTIONS` connections, so the rest of the hub's work never
+    holds the connections a first walk needs. `Kept` holds everyone walked
     with, by node, who reaches each entity: a look works out only the
     people a move reaches, and their opened sets only for the kinds whose
     ends moved, so it costs what moved, never everyone kept. The database writes every link
@@ -638,8 +647,11 @@ never restate it.
     given what is known. The one wait is a person's read after their own
     write, told in their own request (`asker` on `countingOwnershipWait`),
     which waits `OWN_WRITE_MS` at most for a look that read it. A person
-    never walked is walked at once, every path beside the others, beside any
-    look and any other walk; only that waits. A person nobody asked about
+    never walked is walked at once, beside any look; people asked about
+    at once are walked together, in one walk of the tree for all of them,
+    a few walks at a time (`walkFirst`), and only that waits. A first walk
+    that takes over `SLOW_WALK_MS` logs each depth it read: the hops, the
+    relations, how many it stepped from, the links, and the time. A person nobody asked about
     for `IDLE_MS` is let go, so a look moves only what someone reads. Every
     call says what it waited on for what people own (a look after its own
     write, a first walk of the caller, of someone else, or of many), how
@@ -2176,7 +2188,11 @@ sixty event streams reconnect. It reads each reader's first page on that
 hub, their pages over and over, and now and then the first page of
 someone never walked, and fails when any call, cold or not, takes over
 a second, or the middle of a steady call over 150 ms: a fixed wait on
-every call fails it though no call is slow. Run it when you change what
+every call fails it though no call is slow. The restart runs as a
+cluster does: the worker is a process of its own and the serving hub
+does no background work. It also fails when a first walk sends more
+statements than its deepest paths have depths, or waits over 50 ms for a
+connection. Run it when you change what
 a read waits for: what a person owns, the view, a kept answer. It uses
 `orrery_bench_front`.
 

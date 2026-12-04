@@ -52,6 +52,8 @@ jobs.add('action schedules', 30_000, () => hub.schedules.due())
 jobs.add('approval records', 30_000, () => hub.approvals.pass())
 // Every schedule that is still a job reaches the hub's schedule blueprint within half a minute, firings on any hub included.
 jobs.add('schedule records', 30_000, () => hub.scheduleRecords.pass())
+// The findings read the estate whole: the leader works them out and keeps them, so a hub that only serves never does.
+jobs.add('findings', Math.max(config.FINDINGS_SETTLE_SECONDS, 5) * 1000, async () => void (await hub.findings.list()))
 jobs.add('action retention', 60 * 60_000, () => hub.actions.prune(config.RUN_KEEP_DAYS, config.RUN_IMAGE_DAYS))
 // The journal of moved links lets go of what every hub has read.
 const journal = new JournalPruner(hub.db, createLogger('ownership'))
