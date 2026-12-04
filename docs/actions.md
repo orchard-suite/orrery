@@ -3923,13 +3923,17 @@ asks one fixed path. The `orrery-telemetry-runner` image carries it, at
 ```
 annals-read gate-families [--weeks 12]
 annals-read gate-drafts [--weeks 12]
+annals-read gate-unstated [--weeks 12]
 ```
 
 `gate-families` is the change gate's four numbers, one row a week and
 effect family, each with its coverage: needless asks, misses, unknowns,
 and the wait, and whether the family was scored or its watch too blind.
 `gate-drafts` is each draft gate pack's replay, one row a week: how many
-asks it would have sent to no one, and how many of those did harm. What
+asks it would have sent to no one, and how many of those did harm.
+`gate-unstated` is the changes nobody stated, one row a week and log: how
+many, how many the watch closed on, saw harm in, or could not see at all,
+counted apart from the gate's score. What
 each column counts is Annals' own to say, in its README. `--weeks` is how
 many weeks, the current one counted, from 1 to 52; empty or left out is
 Annals' default, 12.
@@ -3943,7 +3947,7 @@ It exits 0 when Annals answered a table; 1 when Annals did not answer,
 refused, answered something that is not a table, or answered more than a
 tool call carries (ask fewer weeks); and 2 when it was asked wrongly.
 
-The gate's numbers as two datasets, each read by a saved query or a report
+The gate's numbers as three datasets, each read by a saved query or a report
 as `$data:<id>`. Like the telemetry tools above, they name no entity, so an
 admin and the people the dataset's `access` names read them:
 
@@ -3978,6 +3982,22 @@ admin and the people the dataset's `access` names read them:
       - { id: harmed, title: Of those, did harm, type: number }
       - { id: coverage, title: Coverage, type: number }
   backend: { type: runner, runner: telemetry-runner, command: [/annals-read, gate-drafts, --weeks, "12"], timeout: 30s }
+  access: { audiences: [platform] }
+  tool: { tier: read }
+
+- id: gate_unstated
+  title: Changes nobody stated
+  description: The changes nobody stated, a row a week and log, with those the watch could not see, from Annals.
+  dataset:
+    fresh: 1h
+    columns:
+      - { id: week, title: Week, type: datetime }
+      - { id: log, title: Log }
+      - { id: changes, title: Unstated changes, type: number }
+      - { id: watched, title: Watched, type: number }
+      - { id: harm, title: Did harm, type: number }
+      - { id: blind, title: Could not be seen, type: number }
+  backend: { type: runner, runner: telemetry-runner, command: [/annals-read, gate-unstated, --weeks, "12"], timeout: 30s }
   access: { audiences: [platform] }
   tool: { tier: read }
 ```

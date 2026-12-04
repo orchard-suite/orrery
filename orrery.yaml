@@ -391,7 +391,7 @@ features:
   surfaces:
     api: ["GET /v1/datasets", "POST /v1/datasets/{id}/refresh"]
     tools: [list_datasets]
-    commands: [annals-read gate-families, annals-read gate-drafts, vantage-read runs-weekly, vantage-read shipped-weekly, vantage-read waits-weekly]
+    commands: [annals-read gate-families, annals-read gate-drafts, annals-read gate-unstated, vantage-read runs-weekly, vantage-read shipped-weekly, vantage-read waits-weekly]
 # Ground and maps
 - id: ground
   title: Ground
