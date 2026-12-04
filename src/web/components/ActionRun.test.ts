@@ -159,7 +159,7 @@ describe("a run's page", () => {
   it('is headed by the action and the title of what it ran on, with the key beside it', () => {
     const h = shown(mine('r1', billing))
     expect(h).toMatch(/<a href="\/entities\/service\/svc-17"[^>]*>Billing<\/a>/)
-    expect(h).toContain('svc-17</span>')
+    expect(page(mine('r1', billing))).toMatch(/<\/h1><p[^>]*>svc-17<\/p>/)
   })
 
   it('is headed by the key alone when the hub sends no title', () => {
@@ -288,8 +288,9 @@ describe("a run's page", () => {
     expect(html).toContain('The app never answered · tries: 4')
     expect(html).not.toContain('stopping the old one')
     expect(html).not.toContain('starting the new one')
-    // A line under no step has no heading, and every line says how long after the start it came.
-    expect(html).toContain('claimed by runner east')
+    // The lines before the first step are the Start, closed once the steps began; every line says how long after the start it came.
+    expect(html).toMatch(/<summary\b(?:(?!<\/summary>).)*lucide-play(?:(?!<\/summary>).)*>Start<\/span>(?:(?!<\/summary>).)*1 line/s)
+    expect(html).not.toContain('claimed by runner east')
     expect(html).toMatch(/<time[^>]*>\+0:18<\/time>/)
     expect(html).toMatch(/<time[^>]*>\+0:38<\/time>/)
   })
@@ -303,17 +304,17 @@ describe("a run's page", () => {
     expect(one).toMatch(/<span class="[^"]*\btext-green\b[^"]*">stopped<\/span>/)
   })
 
-  it('says what happened with how long each part took, and marks the step it failed in', () => {
+  it('draws its steps with how long each took, marks the one it failed in, and says who picked it up in its heading', () => {
     const html = page(failed)
     const happened = /<ol\b[^>]*aria-label="What happened"[^>]*>.*?<\/ol>/s.exec(html)?.[0] ?? ''
-    expect(happened).toContain('Queued 12s')
-    expect(happened).toContain('Picked up by runner east')
+    expect(html).toContain('Picked up by runner east after 12s')
     // The steps stand for the run between its start and its end, each with how long it took.
     expect(happened).not.toContain('Ran for')
+    expect(happened).not.toContain('Queued')
     expect(happened).toMatch(/Stop<span class="sr-only">, done<\/span><\/span><span[^>]*>7s</)
     expect(happened).toMatch(/Verify<span class="sr-only">, failed<\/span>/)
     expect(happened).toMatch(/Stop<span class="sr-only">, done<\/span>/)
-    expect(happened).toContain('Failed')
+    expect(html).toMatch(/Failed · took /)
   })
 
   it('offers whoever may decide it three answers, and sending it back needs a note', () => {
@@ -341,5 +342,35 @@ describe("a run's page", () => {
     expect(html).toContain('succeeded: done')
     expect(html).toMatch(/<time[^>]*>\+0:08<\/time>/)
     expect(html).toContain('Ran for 8s')
+  })
+
+  const things = { items: [{ act: 'add', kind: 'blob_container', name: 'reports' }, { act: 'remove', kind: 'app_registration', name: 'legacy-portal' }, { act: 'replace', kind: 'federated_credential', name: 'deploy', parts: [{ name: 'issuer', how: 'replaces' }] }] }
+  const planInputs = { things: { type: 'planned' as const, title: 'Things' }, whole: { type: 'attachment' as const, title: 'Whole plan' } }
+
+  it('asks its decider about the plan it counts, riskiest first, with the whole plan folded', () => {
+    const html = page({ ...awaiting('r1', 'deploy'), inputs: { things, whole: 'plan text' } }, planInputs)
+    expect(html).toMatch(/What you are asked to approve.*Removes <span class="[^"]*text-red">1<\/span>, replaces <span class="[^"]*text-amber">1<\/span>, and adds <span class="[^"]*text-green">1<\/span>\./s)
+    const cards = [...html.matchAll(/text-ink-50">([^<]+)<\/div>/g)].map((m) => m[1])
+    expect(cards).toEqual(['legacy-portal', 'deploy', 'reports'])
+    expect(html).toMatch(/issuer<span[^>]*>forces replacement</)
+    expect(html).toContain('Whole plan')
+    expect(html).not.toContain('plan text')
+    expect(html).not.toMatch(/<dt[^>]*>Things</)
+  })
+
+  it('folds what an approved run changes to one bar that counts its plan', () => {
+    const html = page(mine('r2', { state: 'running', finishedAt: null, decidedBy: 'approver@example.com', decidedAt: '2026-01-05T15:00:00Z', inputs: { things, whole: 'plan text' } }), planInputs)
+    expect(html).toMatch(/<h2 id="what-it-changes"[^>]*>.*Approved plan<\/h2>/s)
+    expect(html).toContain('aria-label="Removes 1, replaces 1, and adds 1."')
+    expect(html).toContain('Approved by <span class="text-ink-100">approver@example.com</span>')
+    expect(html).not.toContain('legacy-portal')
+    expect(html).not.toContain('plan text')
+  })
+
+  it('heads the log with the step under way, its lines live above the rest', () => {
+    const html = page(mine('r3', { state: 'running', startedAt: at(0), finishedAt: null, steps: [{ name: 'Apply', at: at(1), icon: 'terraform' }, { name: 'Verify', at: at(5) }], log: [{ at: at(1), message: 'applying', step: 'Apply' }, { at: at(6), message: 'waiting for the catalog', step: 'Verify' }] }))
+    expect(html).toMatch(/Now · step 2 of 2<\/span><span[^>]*>Verify</)
+    expect(html).toMatch(/role="log" aria-label="What Verify says now"[^>]*>.*waiting for the catalog.*<div[^>]*role="log" aria-label="Run log"/s)
+    expect(heading(html, 'Apply')).toContain('1 line')
   })
 })

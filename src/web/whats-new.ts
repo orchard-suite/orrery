@@ -19,6 +19,11 @@ export interface ReleaseNote {
 /** Newest first. */
 export const NOTES: ReleaseNote[] = [
   {
+    after: '3.29.1',
+    title: 'Plans you can read at a glance',
+    text: 'An action can now send **what it plans to change, thing by thing**. A run that waits for your word then opens on one sentence, such as "Removes 1, replaces 1, and adds 3", a bar of how it splits, and a **card for each thing**, riskiest first, with the parts that move. Once approved, the plan folds into one bar with its counts. While a run is under way, its log is headed by **the step it is on**, with that step\'s newest lines on top, and the lines before the first step sit under **Start**. The decision is now one row: your note, then Decline, Send back, and Approve.',
+  },
+  {
     after: '3.28.0',
     title: 'A run page that follows the run',
     text: 'A run that waits for your word now opens on **what you are asked to approve**, with the decision kept in view at the bottom of the window as you read. Once it is decided, what it changes **folds into one line** you can open again, and the run takes the page: a **track of its steps**, each with the icon its backend names (Terraform, Azure, and the rest), above the log. Press a step to open its lines in the log. A long attachment, such as a plan, now shows the **colours** its backend sent, and an input that holds JSON is a tree you open, fold, and copy.',

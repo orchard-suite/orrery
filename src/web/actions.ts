@@ -167,10 +167,22 @@ export function happened(r: ActionRun, action: (Pick<Action, 'approval'> & Parti
   return out
 }
 
-/** What the run page's track draws of what happened: who asked is in its heading, and how long it ran is told by its steps where it has any. */
+/** Who took a run that started, and how long it waited for them when that was a second or more: "Picked up by runner east after 12s". Null before it started or when nobody claimed it. */
+export function pickedUp(r: Pick<ActionRun, 'startedAt' | 'claimedBy' | 'decidedAt' | 'createdAt'>, action: { backend?: { type: string } } | undefined): string | null {
+  if (!r.startedAt || !r.claimedBy) return null
+  const waited = Date.parse(r.startedAt) - Date.parse(r.decidedAt ?? r.createdAt)
+  return `Picked up by ${action?.backend?.type === 'job' ? 'starter' : 'runner'} ${r.claimedBy}${waited >= 1000 ? ` after ${duration(waited)}` : ''}`
+}
+
+/**
+ * What the run page's track draws of what happened. Where the backend named
+ * steps, the steps alone, and an end that went wrong with why: who asked, who
+ * approved, and how long it took are in the page's heading. Without steps,
+ * every part but the ask.
+ */
 export function trackOf(all: Happened[]): Happened[] {
-  const stepped = all.some((h) => h.under)
-  return all.filter((h) => h.part !== 'asked' && !(stepped && h.part === 'ran'))
+  if (!all.some((h) => h.under)) return all.filter((h) => h.part !== 'asked')
+  return all.filter((h) => h.under || ((h.status === 'failed' || h.status === 'unknown') && !!h.detail && h.part === undefined))
 }
 
 /** Why a run was cancelled: the log line that ended it. */

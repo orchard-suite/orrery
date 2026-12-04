@@ -70,6 +70,7 @@ page shows and what an agent reads to decide when to run the action.
 | `markdown` | a text area; the run's page shows it formatted, above everything else | the text | `narrows` | `minLength`, `maxLength` |
 | `attachment` | a text area in a fixed-width font; the run's page shows it folded under its title, to open, copy, or download | the text exactly as sent, at most 1,000,000 characters | | `maxLength` |
 | `change` | a text area for a change statement as JSON; the run's page shows the change it states, above the decision | the statement, checked against the change statement contract | | |
+| `planned` | a text area for a plan as JSON; the run's page counts it and draws a card a thing, above the decision, and folds it to its counts once decided | the plan, each thing checked: at most 2,000 things | | |
 | `number` | a number box | the number | `many`, `narrows`, `unique`, `current` | `min`, `max` |
 | `boolean` | a checkbox | true or false | `narrows` | |
 | `date` | a calendar | the day, as `YYYY-MM-DD` | `narrows` | `min`, `max` |
@@ -215,6 +216,29 @@ such as the full plan of an infrastructure apply. The run's page keeps it
 folded under its title until the reader opens it, and offers it to copy or
 download either way. Only the run keeps it: a list of runs, the activity log,
 and a notice say only how long it is.
+
+### A plan
+
+A `planned` input is for a backend that plans before it changes, such as an
+infrastructure apply: it names each thing the run will remove, replace,
+change, add, or take in (`act`: `remove`, `replace`, `change`, `add`,
+`import`), what kind of thing it is (`kind`, in the backend's words), which
+one (`name`), and the parts of it that move (`parts`, each a `name` and how:
+`added`, `removed`, `changed`, `later` for one known only once it runs, or
+`replaces` for one that forces the thing to be replaced):
+
+```json
+{ "inputs": { "planned": { "items": [
+  { "act": "replace", "kind": "federated_credential", "name": "deploy", "parts": [{ "name": "issuer", "how": "replaces" }] },
+  { "act": "add", "kind": "blob_container", "name": "reports" }
+] } } }
+```
+
+The run's page says the plan in one sentence ("Replaces 1 and adds 1."),
+draws a bar of how it splits and a card a thing, riskiest first, and once the
+run is decided folds it to one bar with its counts. A list of runs, the
+activity log, and a notice carry only the sentence. A plan of no things
+changes nothing; send `{ "items": [] }`.
 
 ### A change statement
 
