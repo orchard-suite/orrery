@@ -6,7 +6,8 @@ import { entityId } from '../shared/model.ts'
 import { loadConfig } from './config.ts'
 import { createHub, type Hub } from './hub.ts'
 import { createLogger } from './log.ts'
-import { IDLE_MS, JournalPruner, Ownership, countingOwnershipWait } from './ownership.ts'
+import pg from 'pg'
+import { FIRST_MS, IDLE_MS, JournalPruner, Ownership, countingOwnershipWait } from './ownership.ts'
 
 // Its own database: these tests write links straight into it, under every hub-level check, as any writer might.
 const DATABASE_URL = (process.env.DATABASE_URL ?? 'postgres://orrery:orrery@localhost:5433/orrery') + '_ownership'
@@ -229,8 +230,8 @@ describe('a read of what people own', () => {
     const statements = vi.spyOn(hub.walks, 'query')
     try {
       const { value, waited } = await countingOwnershipWait(() => reader.of([...CROWD, 'ada@example.org'].map(user)))
-      expect(waited.walked).toBe(0)
-      expect(waited.on.self + waited.on.others + waited.on.batch).toBe(0)
+      expect(waited.first).toBe(0)
+      expect(waited.on.first).toBe(0)
       const sent = statements.mock.calls.map(([sql]) => String(sql))
       expect(sent.some((sql) => sql.includes('relations'))).toBe(false)
       // Where the keeping stands, who is kept, and the sets twenty people a statement.
@@ -276,12 +277,12 @@ describe('a read of what people own', () => {
     }, () => 'bob@example.org')
     const bob = asBob.value
     expect(bob.state === 'known' && bob.ids.has('thing:t11')).toBe(true)
-    expect(asBob.waited.walked).toBe(0)
+    expect(asBob.waited.first).toBe(0)
     // Cy did not write: her read waits for no pass.
     await link('thing', 't11', 'owner', 'ui', 'user', 'cy@example.org')
     const asCy = await countingOwnershipWait(() => hub.visibility.ownedKept('cy@example.org'), () => 'cy@example.org')
     expect(asCy.waited.on.look).toBe(0)
-    expect(asCy.waited.walked).toBe(0)
+    expect(asCy.waited.first).toBe(0)
     await unlink('thing', 't11', 'owner', 'ui')
   })
 
@@ -389,8 +390,59 @@ describe('a read of what people own', () => {
     await link('thing', 't10', 'owner', 'pushed', 'user', 'fay@example.org')
     await hub.visibility.ownershipSettled()
     const { value, waited } = await countingOwnershipWait(() => serving().of([user('fay@example.org')]))
-    expect(waited.walked).toBe(0)
+    expect(waited.first).toBe(0)
     expect(idsOf(value, 'fay@example.org')).toEqual({ 'thing:t10': ['owner'] })
+  })
+
+  it('asks the keeper for a person it keeps nothing for, who keeps them first, and never walks for the read', async () => {
+    // A person the keeper never heard arrive: their row is written with the journal's line about it taken out.
+    await hub.db.tx(async (c) => {
+      await c.query(`INSERT INTO entities (blueprint, key, title, owner) VALUES ('user', 'gus@example.org', 'Gus', 'test')`)
+      await c.query(`INSERT INTO relations (blueprint, key, relation, layer, source, target_blueprint, target_key) VALUES ('user', 'gus@example.org', 'team', 'pushed', 'test:gus', 'team', 'red')`)
+      await c.query(`DELETE FROM link_journal WHERE key = 'gus@example.org'`)
+    })
+    const walks = vi.spyOn(hub.reader, 'reachAll')
+    const listen = new pg.Client({ connectionString: DATABASE_URL })
+    await listen.connect()
+    const told: string[] = []
+    listen.on('notification', (n) => told.push(String(n.payload)))
+    await listen.query('LISTEN orrery_definitions')
+    try {
+      // A hub that only serves asks, and every hub is told; the keeper hears it as the bridge tells it.
+      const reader = serving()
+      const asking = countingOwnershipWait(() => reader.of([user('gus@example.org')]))
+      while (!told.some((t) => t.endsWith(' owned_asks'))) await new Promise((done) => setTimeout(done, 5))
+      hub.visibility.ownershipAsked()
+      const { value, waited } = await asking
+      expect(walks).not.toHaveBeenCalled()
+      expect(waited.on.first).toBeGreaterThan(0)
+      expect(waited.on.first).toBeLessThan(FIRST_MS + 200)
+      expect(waited.first).toBe(0)
+      expect(idsOf(value, 'gus@example.org')).toEqual(await walked('gus@example.org'))
+      expect(Object.keys(idsOf(value, 'gus@example.org')).length).toBeGreaterThan(0)
+    } finally {
+      walks.mockRestore()
+      await listen.end()
+    }
+  })
+
+  it('answers that what a person owns is not known yet when the keeper does not keep them in time, and never walks', async () => {
+    // Paths no keeper keeps: nobody keeps anything for this reader.
+    const reader = new Ownership(hub.walks, hub.blueprints, createLogger('ownership'))
+    reader.setPaths(OWNS.slice(0, 2), [], 'user')
+    const walks = vi.spyOn(hub.reader, 'reachAll')
+    try {
+      const { value, waited } = await countingOwnershipWait(() => reader.of([user('ada@example.org')]))
+      expect(value.has('user:ada@example.org')).toBe(false)
+      expect(waited.first).toBe(1)
+      expect(waited.on.first).toBeLessThan(FIRST_MS + 200)
+      // Asked again at once, it does not wait again.
+      const again = await countingOwnershipWait(() => reader.of([user('ada@example.org')]))
+      expect(again.waited.on.first).toBeLessThan(50)
+      expect(walks).not.toHaveBeenCalled()
+    } finally {
+      walks.mockRestore()
+    }
   })
 
   it('lets go of people nobody asked about lately, and reads one afresh when asked again', async () => {
@@ -415,14 +467,40 @@ describe('what people own across a change of the model', () => {
     await ask()
     // Taking the lead reads everything again and says the model moved: nothing any path reads did.
     await hub.catchUp()
-    expect((await ask()).waited.walked).toBe(0)
+    expect((await ask()).waited.first).toBe(0)
     // A kind gains the relation an incoming hop of every kind reads (`team.<-team`): what it reaches may move.
     expect((await admin('/v1/blueprints/gadget', put({ title: 'Gadget', fields: {}, relations: { team: { target: 'team' } } }))).status).toBe(200)
     await hub.visibility.ownershipSettled()
     const after = await ask()
-    expect(after.waited.walked).toBe(0)
+    expect(after.waited.first).toBe(0)
     expect(after.value.state).toBe('known')
     expect(await kept('ada@example.org')).toEqual(await walked('ada@example.org'))
+  })
+})
+
+describe('a keeper with nothing to do', () => {
+  it('reads nothing and writes nothing, though the journal carries rows another server wrote', async () => {
+    await link('team', 'blue', 'lead', 'pushed', 'user', 'cy@example.org')
+    await link('thing', 't3', 'team', 'pushed', 'team', 'blue')
+    await hub.visibility.ownershipSettled()
+    // Rows stamped past what this database has counted, as a database restored from another server's copy carries.
+    const carried = await hub.db.query(
+      `INSERT INTO link_journal (xid, blueprint, key, relation, target_blueprint, target_key)
+       SELECT (pg_current_xact_id()::text::bigint + 1000000)::text::xid8, blueprint, key, relation, target_blueprint, target_key FROM relations LIMIT 50`,
+    )
+    expect(carried.rowCount).toBeGreaterThan(0)
+    await hub.visibility.ownershipSettled()
+    const before = { ...hub.visibility.ownershipKeeper }
+    await new Promise((done) => setTimeout(done, 3500))
+    const after = hub.visibility.ownershipKeeper
+    // The keeper still passes, every second, and finds nothing to read or to say.
+    expect(after.passes - before.passes).toBeGreaterThanOrEqual(2)
+    expect(after.read - before.read).toBe(0)
+    expect(after.wrote - before.wrote).toBe(0)
+    // The pruner lets the carried rows go at once.
+    await new JournalPruner(hub.db, createLogger('ownership')).pass()
+    const left = await hub.db.query('SELECT 1 FROM link_journal WHERE xid >= pg_snapshot_xmax(pg_current_snapshot())')
+    expect(left.rowCount).toBe(0)
   })
 })
 
@@ -460,23 +538,10 @@ describe('many paths that start alike', () => {
     await keeper.stop()
   })
 
-  it('walks a person the keeper keeps nothing for in one statement a depth, and finds what a fresh walk finds', async () => {
-    const reader = new Ownership(hub.walks, hub.blueprints, createLogger('ownership'))
-    // Paths no keeper keeps: the read walks.
-    reader.setPaths(OWNS, OPENS.slice(0, 20), 'user')
-    const { value, waited } = await countingOwnershipWait(() => reader.of([DEE], entityId(DEE)))
-    expect(waited.walked).toBe(1)
-    // Three hops deep at most: a statement a depth, beside the tree, the person, and the result.
-    expect(waited.walk.statements).toBeLessThanOrEqual(6)
-    expect(waited.walk.runMs).toBeGreaterThan(0)
-    const want = await fresh()
-    expect(opened(value)).toEqual(Object.fromEntries(Object.entries(want).filter(([k]) => KINDS.indexOf(k) < 10)))
-  })
-
   it('keeps and moves what every path opens, as a fresh walk finds it', async () => {
     await keeper.settled()
     const first = await countingOwnershipWait(() => keeper.of([DEE], entityId(DEE)))
-    expect(first.waited.walked).toBe(0)
+    expect(first.waited.first).toBe(0)
     expect(opened(first.value)).toEqual(await fresh())
     try {
       // Things of every kind move between teams, and Dee moves team: every path moves.

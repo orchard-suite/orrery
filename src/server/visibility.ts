@@ -17,7 +17,7 @@ import type { Db } from './db.ts'
 import type { Events } from './events.ts'
 import type { Logger } from './log.ts'
 import { equal } from './values.ts'
-import { Ownership, askingNow, type OpensPath } from './ownership.ts'
+import { Ownership, askingNow, type KeeperCounts, type OpensPath } from './ownership.ts'
 import type { Reader } from './read.ts'
 import { parseWhere } from './rules.ts'
 
@@ -889,6 +889,16 @@ export class Visibility {
   /** Waits until what people own has read everything written before the call, and the keeper walked everyone. */
   ownershipSettled(): Promise<void> {
     return this.ownership.settled()
+  }
+
+  /** Told that a page asked the keeper for someone it keeps nothing for yet: a keeper keeps them first. */
+  ownershipAsked(): void {
+    this.ownership.asked()
+  }
+
+  /** What this hub's keeper of what people own has done since it started. */
+  get ownershipKeeper(): Readonly<KeeperCounts> {
+    return this.ownership.keeper
   }
 
   /** Reads again where the keeping of what people own stands: a pass moved it. */

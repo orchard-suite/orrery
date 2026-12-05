@@ -40,19 +40,16 @@ export interface Shape {
   holders: { node: number; blueprint: string }[]
   /** The blueprints an entity a node ends at may be of. */
   reach: { node: number; blueprint: string }[]
-  /** By the node a root starts at (`WHOLE` for a walk of everything from a person), the nodes it steps to. */
+  /** By the node a root starts at, the nodes it steps to. */
   span: { top: number; node: number }[]
   /** By the node a root starts at, the nodes whose ends are its own. */
   endsAt: { top: number; node: number }[]
 }
 
-/** The start of a walk of every path whole, from a person, for a read the keeper keeps nothing for. */
-export const WHOLE = -1
-
-/** One root a walk starts from: a person at node 0, a shared owner at its first-hop node, or a person walked whole. */
+/** One root a walk starts from: a person at node 0, or a shared owner at its first-hop node. */
 export interface Root {
   id: string
-  /** The node it starts at, or `WHOLE`. */
+  /** The node it starts at. */
   top: number
   blueprint: string
   key: string
@@ -183,7 +180,7 @@ export async function clear(c: pg.ClientBase): Promise<void> {
 
 /** The depth of the node a root starts at. */
 function depthOf(shape: Shape, top: number): number {
-  return top <= 0 ? 0 : shape.nodes.find((n) => n.node === top)!.depth
+  return top === 0 ? 0 : shape.nodes.find((n) => n.node === top)!.depth
 }
 
 /**
@@ -194,7 +191,7 @@ export async function walk(c: pg.ClientBase, shape: Shape, roots: readonly Root[
   await c.query('INSERT INTO own_who SELECT * FROM unnest($1::bigint[], $2::int[], $3::int[], $4::int[], $5::text[], $6::text[]) ON CONFLICT DO NOTHING', [
     roots.map((r) => r.id),
     roots.map((r) => r.top),
-    roots.map((r) => Math.max(r.top, 0)),
+    roots.map((r) => r.top),
     roots.map((r) => depthOf(shape, r.top)),
     roots.map((r) => r.blueprint),
     roots.map((r) => r.key),
@@ -467,14 +464,16 @@ export async function move(c: pg.ClientBase, shape: Shape, version: string, rows
   if (said.pairs) {
     if (said.pairs > MEASURE_ABOVE) await c.query('ANALYZE own_pairs')
     // Every end node each pair is reached at now within its root's span, read by the pair's own links and what the root
-    // reaches at their near end; and a shared owner's own node, where the pair is the owner itself.
+    // reaches at their near end; and a shared owner's own node, where the pair is the owner itself. It is led from the
+    // pairs: what the root reaches is only asked of, never read whole, for a root may reach thousands at a node.
     const at = WAYS.map(
       (way) => `SELECT p.root, p.blueprint, p.key, hp.node FROM own_pairs p
+        JOIN owned_roots o ON o.id = p.root
         JOIN relations r ON ${way.far.bp} = p.blueprint AND ${way.far.key} = p.key
-        JOIN owned_steps s ON s.root = p.root AND s.blueprint = ${way.near.bp} AND s.key = ${way.near.key}
-        JOIN own_hop hp ON hp.parent = s.node AND hp.relation = r.relation AND hp.incoming = ${way.incoming} AND hp.blueprint = r.blueprint AND hp.ends
-        JOIN owned_roots o ON o.id = p.root JOIN own_endat e ON e.top = o.node AND e.node = hp.node
-        WHERE ${live()}`,
+        JOIN own_hop hp ON hp.relation = r.relation AND hp.incoming = ${way.incoming} AND hp.blueprint = r.blueprint AND hp.ends
+        JOIN own_endat e ON e.top = o.node AND e.node = hp.node
+        WHERE EXISTS (SELECT 1 FROM owned_steps s WHERE s.root = p.root AND s.blueprint = ${way.near.bp} AND s.key = ${way.near.key} AND s.node = hp.parent)
+          AND ${live()}`,
     )
     at.push(`SELECT p.root, p.blueprint, p.key, o.node FROM own_pairs p JOIN owned_roots o ON o.id = p.root AND o.blueprint = p.blueprint AND o.key = p.key
       JOIN own_endat e ON e.top = o.node AND e.node = o.node`)

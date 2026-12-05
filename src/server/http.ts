@@ -446,14 +446,13 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
           route: `${c.req.method} ${routePath(c)}`,
           waitedMs: Math.round(waited.ms),
           ms: Math.round(ms),
-          // What it waited on: a pass after the caller's own write, a read of kept sets, or a walk of the caller, of someone else, or of many.
+          // What it waited on: a pass after the caller's own write, a read of kept sets, or the keeper keeping someone first.
           on: on[0]![1] > 0 ? on[0]![0] : null,
           waits: Object.fromEntries(on.filter(([, t]) => t > 0).map(([k, t]) => [k, Math.round(t)])),
           people: waited.people,
-          walked: waited.walked,
+          // People the keeper kept nothing for yet: asked for, and not known if it had not kept them in time.
+          first: waited.first,
           lookMs: Math.round(waited.lookMs),
-          // Of a walk for the read: how long it queued for a database connection, how long it ran, and how many statements it sent.
-          ...(waited.walked ? { walkQueuedMs: Math.round(waited.walk.queuedMs), walkRunMs: Math.round(waited.walk.runMs), walkStatements: waited.walk.statements } : {}),
         }
         if (waited.ms >= OWNERSHIP_WAIT_LOGGED_MS) log.info('a call waited for what people own', said)
         else log.debug('a call waited for what people own', said)

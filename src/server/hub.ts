@@ -348,7 +348,8 @@ export async function createHub(config: Config, version: string, opts: { reset?:
       timed('hub.reload', async () => {
         if (tables.has('findings_kept')) await findings.load()
         if (tables.has('owned_state')) await visibility.ownershipReload()
-        const rest = [...tables].filter((t) => t !== 'sources' && t !== 'scope_seen' && t !== 'source_writes' && t !== 'pictures' && t !== 'entity_holds' && t !== 'findings_kept' && t !== 'owned_state')
+        if (tables.has('owned_asks')) visibility.ownershipAsked()
+        const rest = [...tables].filter((t) => t !== 'sources' && t !== 'scope_seen' && t !== 'source_writes' && t !== 'pictures' && t !== 'entity_holds' && t !== 'findings_kept' && t !== 'owned_state' && t !== 'owned_asks')
         if (rest.length) return readAgain()
         if (tables.has('entity_holds')) await holds.load()
         if (tables.has('pictures')) await pictures.load()

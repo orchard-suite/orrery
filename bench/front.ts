@@ -19,10 +19,16 @@
 // and the event streams of many people reconnect at once, each asking what its
 // person sees.
 //
-// It reads three ways: cold, the first front page each reader opens on the
-// serving hub as it starts; steady, the readers' front pages over and over; and
-// first, the front page of a person the serving hub never read, now and then.
-// It runs two phases. The gate commits at least `FRONT_COMMITS_PER_MINUTE`
+// The restart begins with nothing kept of what people own, as a release that
+// adds the store leaves it, and with a journal of moved links some of whose
+// rows carry transaction ids the database has not reached yet, as one moved
+// from a server that had counted further carries them.
+//
+// It reads four ways: cold, the first front page each reader opens on the
+// serving hub as it starts; steady, the readers' front pages over and over;
+// first, the front page of a person the serving hub never read, now and then;
+// and arrival, the front page of a person the source adds once the keeper has
+// filled the store, read at once. It runs two phases. The gate commits at least `FRONT_COMMITS_PER_MINUTE`
 // (150) times a minute, ten times what an estate in use commits, and fails
 // when it ran with less; the stress phase after it
 // commits every quarter second. Every commit moves things, people, and two
@@ -33,6 +39,13 @@
 // over `FRONT_COLD_LIMIT_MS` (1000), the middle of a steady gate call over
 // `FRONT_MIDDLE_LIMIT_MS` (150), or any call waited on a walk. The stress
 // phase is measured, never failed.
+//
+// Then the readers stop and it measures what the database spends, as its own
+// count of time spent running statements (`active_time`), per minute: at the
+// churn of an estate in use (`FRONT_CHURN_PER_MINUTE`, 15 commits a minute)
+// and idle, nothing committed or read, each for `FRONT_MEASURE_SECONDS` (30).
+// It fails when the idle database spends over `FRONT_IDLE_LIMIT_MS` (3000) a
+// minute.
 //
 //   node bench/front.ts
 //
@@ -54,6 +67,8 @@ const LEVEL: Record<string, number> = { debug: 10, info: 20, warn: 30, error: 40
 const walks: { route: string; waitedMs: number; runMs: number; statements: number }[] = []
 /** Of each walk of what people own that took long: how many people, and what the owners among them own. */
 const slowWalks: { ms: number; people: number; owned: number[] }[] = []
+/** Of each call that waited for the keeper to keep a person first: the route and how long. */
+const keptFirst: { route: string; waitedMs: number }[] = []
 const write = process.stdout.write.bind(process.stdout)
 process.stdout.write = ((chunk: string | Uint8Array, ...rest: unknown[]) => {
   const text = typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString()
@@ -66,6 +81,7 @@ process.stdout.write = ((chunk: string | Uint8Array, ...rest: unknown[]) => {
       return true
     }
     if (said.msg === 'a call waited for what people own' && Number(said.walked) > 0) walks.push({ route: String(said.route), waitedMs: Number(said.waitedMs), runMs: Number(said.walkRunMs ?? 0), statements: Number(said.walkStatements ?? 0) })
+    if (said.msg === 'a call waited for what people own' && typeof said.waits === 'object' && said.waits && 'first' in said.waits) keptFirst.push({ route: String(said.route), waitedMs: Number((said.waits as Record<string, number>).first) })
     if (typeof said.msg === 'string' && said.msg.startsWith('a walk of what people own, for a read, took long')) slowWalks.push({ ms: Number(said.ms), people: Number(said.people), owned: Array.isArray(said.owned) ? (said.owned as number[]) : [] })
     return (LEVEL[said.level ?? 'info'] ?? 20) >= SHOWN
   })
@@ -87,6 +103,13 @@ const GATE_LEAST_PER_MINUTE = Number(process.env.FRONT_COMMITS_PER_MINUTE ?? 150
 const GATE_EVERY_MS = 60_000 / (GATE_LEAST_PER_MINUTE * 1.2)
 /** How often it commits in the stress phase. */
 const STRESS_EVERY_MS = 250
+/** The churn of an estate in use, at which the database's time is measured, and how long each measure runs. */
+const CHURN_PER_MINUTE = Number(process.env.FRONT_CHURN_PER_MINUTE ?? 15)
+const MEASURE_SECONDS = Number(process.env.FRONT_MEASURE_SECONDS ?? 30)
+/** The most database time an idle hub may spend a minute. */
+const IDLE_LIMIT_MS = Number(process.env.FRONT_IDLE_LIMIT_MS ?? 3000)
+/** Journal rows carried from a server that had counted further, as many as production carried. */
+const CARRIED = 4046
 const DIVISIONS = 10
 const PROGRAMS = 100
 const TEAMS = 400
@@ -283,6 +306,22 @@ async function main(): Promise<void> {
   restarting = true
   await committing
   await hub.close()
+  // Nothing is kept of what people own, as the release that adds the store leaves it; and the journal carries rows
+  // from a server that had counted further, stamped with transaction ids this database has not reached.
+  {
+    const client = new pg.Client({ connectionString: url })
+    await client.connect()
+    await client.query('TRUNCATE owned, owned_steps, owned_roots, owned_asks')
+    await client.query("UPDATE owned_state SET tree = NULL, seen = NULL, version = 0, covers = '0', looked_at = NULL, rebuild = 0")
+    await client.query(
+      `INSERT INTO link_journal (xid, blueprint, key, relation, target_blueprint, target_key, at)
+       SELECT (pg_current_xact_id()::text::bigint + 1000000)::text::xid8, blueprint, key, relation, target_blueprint, target_key, now() - interval '13 days'
+       FROM relations WHERE relation IN ('teams', 'lead', 'members') LIMIT $1`,
+      [CARRIED],
+    )
+    await client.end()
+  }
+  const restartedAt = performance.now()
   // The worker, a process of its own as in a cluster, takes the lead and does what a leader does first.
   const worker = spawn(process.execPath, [resolve(import.meta.dirname, '../src/server/main.ts')], {
     env: { ...process.env, DATABASE_URL: url, DATA_DIR: dataDir, AUTH_MODE: 'proxy', ROLE: 'worker', PORT: String(PORT), INGEST_PORT: String(PORT + 1), LOG_LEVEL: process.env.FRONT_LOG_LEVEL ?? 'error', GIT_POLL_MINUTES: '20000', DRAIN_SECONDS: '0', STOP_SECONDS: '2', OTEL_SDK_DISABLED: 'true', HOSTNAME: 'worker-0' },
@@ -301,9 +340,11 @@ async function main(): Promise<void> {
   })
   const times = new Map<string, number[]>()
   let phase = 'gate'
+  // Pages are read until the database's time is measured; then only the source commits, and then nothing.
+  let reads = true
   const timed = async (kind: string, path: string, reader: string) => {
     const at = performance.now()
-    const during = kind === 'cold' ? 'gate' : phase
+    const during = kind === 'cold' || kind === 'arrival' ? 'gate' : phase
     await call(path, {}, reader, 'User')
     const key = `${during} ${kind} ${path}`
     const list = times.get(key) ?? []
@@ -314,7 +355,7 @@ async function main(): Promise<void> {
   const holding = (async () => {
     const client = new pg.Client({ connectionString: url })
     await client.connect()
-    while (going) {
+    while (reads) {
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ')
       await client.query('SELECT count(*) FROM entities')
       await sleep(3_000)
@@ -328,7 +369,7 @@ async function main(): Promise<void> {
   // Access worked out for a crowd nobody walked yet, the way the posture works it out for everyone at once.
   let crowdFrom = 100
   const crowds = (async () => {
-    while (going && crowdFrom + CROWD <= FIRST) {
+    while (reads && crowdFrom + CROWD <= FIRST) {
       await hub.visibility.warm(Array.from({ length: CROWD }, (_, i) => person(crowdFrom + i)))
       crowdFrom += CROWD
       await sleep(1_000)
@@ -337,14 +378,14 @@ async function main(): Promise<void> {
   // Now and then someone opens their front page for the first time: nobody walked them yet.
   const firsts = (async () => {
     let next = FIRST
-    while (going && next < PEOPLE) {
+    while (reads && next < PEOPLE) {
       const reader = person(next++)
       await Promise.all(FRONT.map((path) => timed('first', path, reader)))
       await sleep(1_000)
     }
   })()
   const reading = READERS.map(async (reader) => {
-    while (going) {
+    while (reads) {
       await Promise.all(FRONT.map((path) => timed('steady', path, reader)))
       await sleep(400)
     }
@@ -356,8 +397,48 @@ async function main(): Promise<void> {
   every = STRESS_EVERY_MS
   await sleep(SECONDS * 1000)
   const stressCommits = commits - gateCommits
+  reads = false
+  every = GATE_EVERY_MS
+  await Promise.all([holding, crowds, firsts, ...streams, ...reading])
+  // The keeper fills what it keeps of everyone: how long from the restart until every person is kept.
+  const stats = new pg.Client({ connectionString: url })
+  await stats.connect()
+  const unkept = async () => Number((await stats.query<{ n: string }>('SELECT count(*)::text AS n FROM owned_roots WHERE built = 0')).rows[0]!.n)
+  const unkeptPeople = async () =>
+    Number((await stats.query<{ n: string }>(`SELECT count(*)::text AS n FROM entities e WHERE e.blueprint = 'person' AND e.state <> 'deleted' AND NOT EXISTS (SELECT 1 FROM owned_roots r WHERE r.node = 0 AND r.blueprint = 'person' AND r.key = e.key AND r.built > 0)`)).rows[0]!.n)
+  while ((await unkept()) + (await unkeptPeople()) > 0 && performance.now() - restartedAt < 300_000) await sleep(250)
+  const filledSeconds = (performance.now() - restartedAt) / 1000
+  const leftUnkept = (await unkept()) + (await unkeptPeople())
+  // A person who arrives once the store is full opens their front page at once.
+  const arrivals = Array.from({ length: 5 }, (_, i) => `arrival${i}@example.org`)
+  for (const [i, who] of arrivals.entries()) {
+    const r = await machine('/v1/ingest/runs', { mode: 'incremental', scope: 'bench' })
+    await machine(`/v1/ingest/runs/${r.id}/entities`, { entities: [{ blueprint: 'person', key: who, title: `Arrival ${i}`, relations: { teams: [team(i * 31), team(i * 7 + 1)], programs: [program(i * 3)] } }] }, 'PUT')
+    await machine(`/v1/ingest/runs/${r.id}/commit`, {})
+    await Promise.all(FRONT.map((path) => timed('arrival', path, who)))
+    await sleep(1_000)
+  }
+  // What the database spends a minute, by its own count of time spent running statements.
+  const activeMs = async () => {
+    await stats.query('SELECT pg_stat_clear_snapshot()')
+    return Number((await stats.query<{ ms: number }>('SELECT active_time AS ms FROM pg_stat_database WHERE datname = current_database()')).rows[0]!.ms)
+  }
+  const perMinute = async (): Promise<number> => {
+    const from = await activeMs()
+    await sleep(MEASURE_SECONDS * 1000)
+    return Math.round(((await activeMs()) - from) / (MEASURE_SECONDS / 60))
+  }
+  // A backend reports what it spent within a few seconds of going idle: each measure starts once the last has settled.
+  every = 60_000 / CHURN_PER_MINUTE
+  await sleep(15_000)
+  const churnCommitsFrom = commits
+  const churnMs = await perMinute()
+  const churnCommits = commits - churnCommitsFrom
   going = false
-  await Promise.all([pushing, holding, crowds, firsts, ...streams, ...reading])
+  await pushing
+  await sleep(15_000)
+  const idleMs = await perMinute()
+  await stats.end()
   // What is kept of what people own, where a release keeps it in the database.
   const kept = (
     await hub.db.query<{ rows: string; bytes: string }>(
@@ -393,6 +474,24 @@ async function main(): Promise<void> {
       }
     }
   }
+  for (const path of FRONT) {
+    const list = times.get(`gate arrival ${path}`) ?? []
+    const { max, mid } = spread(list)
+    metrics[`arrival ${path}`] = max
+    process.stdout.write(`arrival ${path}: slowest ${max} ms, middle ${mid} ms, ${list.length} calls\n`)
+    if (max > LIMIT_MS) failures.push(`an arrival's ${path} took ${max} ms, over ${LIMIT_MS}`)
+  }
+  metrics['store filled seconds'] = Math.round(filledSeconds)
+  process.stdout.write(`the empty store was filled ${filledSeconds.toFixed(1)} s after the restart${leftUnkept ? `, with ${leftUnkept} roots still not kept` : ''}\n`)
+  if (leftUnkept) failures.push(`${leftUnkept} roots were still not kept five minutes after the restart`)
+  const waitedFirst = spread(keptFirst.map((w) => w.waitedMs))
+  metrics['calls that waited for a person to be kept first'] = keptFirst.length
+  metrics['kept first waited ms'] = waitedFirst.max
+  process.stdout.write(`calls that waited for the keeper to keep a person first: ${keptFirst.length}; waited most ${waitedFirst.max} ms, middle ${waitedFirst.mid} ms\n`)
+  metrics['database ms a minute at churn'] = churnMs
+  metrics['database ms a minute idle'] = idleMs
+  process.stdout.write(`database time: ${churnMs} ms a minute at ${Math.round((churnCommits / MEASURE_SECONDS) * 60)} commits a minute, ${idleMs} ms a minute idle\n`)
+  if (idleMs > IDLE_LIMIT_MS) failures.push(`the idle database spent ${idleMs} ms a minute, over ${IDLE_LIMIT_MS}`)
   metrics['kept rows'] = Number(kept.rows)
   metrics['kept bytes'] = Number(kept.bytes)
   process.stdout.write(`kept of what people own: ${kept.rows} rows, ${(Number(kept.bytes) / 1048576).toFixed(1)} MB\n`)

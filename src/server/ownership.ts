@@ -9,15 +9,22 @@
 // A keeper runs on every hub that does background work: it walks each root
 // once, inside the database, and moves what it keeps as links come and go
 // (`owned-walk.ts`), reading what moved from `link_journal`. Passes are one at
-// a time across every hub, under a lock. A page reads the roots it needs with
-// a few indexed reads, each root once per hub, brought up to date with what
-// moved since by the version each row carries; it never walks for someone the
-// keeper has walked.
+// a time across every hub, under a lock. A pass that finds nothing moved and
+// nothing to walk writes nothing. A page reads the roots it needs with a few
+// indexed reads, each root once per hub, brought up to date with what moved
+// since by the version each row carries. A page never walks.
 //
-// The one read that waits is the caller's own after their own write: it waits
-// for a pass that read the write, `OWN_WRITE_MS` at most. A person the keeper
-// has not walked yet (new, or the paths just changed) is walked for the read
-// alone, in the database, and only what they own leaves it.
+// The keeper fills what it keeps a little at a time, and rests between as
+// long as each step took, so a fill never holds the database from pages. A
+// person is kept only once every shared owner they reach is. A page that
+// reads someone the keeper keeps nothing for yet (new, or the paths just
+// changed) asks for them (`owned_asks`, which no step of the keeper holds):
+// the keeper takes the ask and keeps the people asked for before everyone else, and the read waits `FIRST_MS` at most for
+// that, then answers that what they own is not known yet. A person who
+// arrives is asked for by the keeper itself, as it reads that they came.
+//
+// The other read that waits is the caller's own after their own write: it
+// waits for a pass that read the write, `OWN_WRITE_MS` at most.
 
 import { createHash } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
@@ -25,8 +32,8 @@ import type pg from 'pg'
 import { entityId, type EntityRef, type OwnsPath } from '../shared/model.ts'
 import { parsePath, type Hop } from '../shared/filter.ts'
 import type { Blueprints } from './blueprints.ts'
-import { LOCK_SPACE, spendingDb, type Db, type DbSpent } from './db.ts'
-import { JOURNAL_MS, STALE_MS, journalAfter, journalHorizon, journalSnapshot } from './journal.ts'
+import { LOCK_SPACE, type Db } from './db.ts'
+import { JOURNAL_MS, STALE_MS, dropCarried, journalAfter, journalHorizon, journalSnapshot } from './journal.ts'
 import type { Logger } from './log.ts'
 import { timed } from './metrics.ts'
 import * as owned from './owned-walk.ts'
@@ -37,31 +44,35 @@ export const OWN_WRITE_MS = 500
 export const LOOK_EVERY_MS = 100
 /** The connections the reads, passes, and walks of what people own have of their own: a page waits for them, so they never queue behind a slow read. */
 export const WALK_CONNECTIONS = 3
-/** A walk this slow is logged at info, with where its time went depth by depth. */
+/** How long a read waits for the keeper to keep someone it keeps nothing for yet, before it answers that what they own is not known. */
+export const FIRST_MS = 500
+/** How long after asking for someone a read asks again, when the keeper has not kept them yet. */
+const ASK_AGAIN_MS = 5000
+/** A step of the keeper's walking this slow is logged at info, with where its time went depth by depth. */
 const SLOW_WALK_MS = 250
 /** A pass this slow is logged at info, with where its time went. */
 const SLOW_LOOK_MS = 1000
 /** A person nobody asked about on this hub for this long is let go from its memory; their set stays kept in the database. */
 export const IDLE_MS = 10 * 60_000
-/** How often a keeper passes when nothing was heard to move: the backstop for a write no event told of, and the people still to walk. */
+/** How often a keeper passes when nothing was heard to move: the backstop for a write no event told of. */
 const KEEP_EVERY_MS = 1000
-/** How many roots one build walks together, in one transaction: a person's first hop is one statement, a shared owner's a few. */
-const BUILD_ROOTS = 200
-/** How long a pass walks people before it lets the journal be read again: the rest are walked by the next. */
-const BUILD_FOR_MS = 2000
+/** How often a keeper with nothing to do says it still keeps, and looks again for what it has to walk. */
+const LOOKED_EVERY_MS = 60_000
+/** How many people one step of the keeper's walking takes: a person's first hop is one statement. */
+const BUILD_PEOPLE = 200
+/** How long one step of the keeper's walking should take: how many shared owners a step takes follows it. */
+const BUILD_STEP_MS = 1000
 /** How often a reader reads where the keeping stands when nothing told it: the other hubs say so as it moves. */
 const STATE_EVERY_MS = 30_000
 /** How often a read that waits for a pass asks again whether one read what it waits for. */
 const POLL_MS = 20
-/** How long a walk made for a read stands for the next reads, while the keeper has not walked that person. */
-const FALLBACK_MS = 5000
 /** How often a keeper lets go of what nobody reads: rows a person no longer reaches, and people no longer in the estate. */
 const PRUNE_EVERY_MS = 10 * 60_000
 /** The advisory lock a keeper's pass holds: passes run one at a time across every hub. */
 const KEEP_LOCK = 3
 
-/** What a request waited on for what people own: a pass after its own write, a read of kept sets, or a walk of the caller, of someone else, or of many at once. */
-export type WaitedOn = 'look' | 'read' | 'self' | 'others' | 'batch'
+/** What a request waited on for what people own: a pass after its own write, a read of kept sets, or the keeper keeping someone first. */
+export type WaitedOn = 'look' | 'read' | 'first'
 
 /** What one request waited for what people own, summed over every read it made. */
 export interface OwnershipWait {
@@ -69,13 +80,11 @@ export interface OwnershipWait {
   ms: number
   /** By what it waited on, the time it waited. */
   on: Record<WaitedOn, number>
-  /** How many people its reads asked about, and how many of them were walked for it, the keeper not having walked them yet. */
+  /** How many people its reads asked about, and how many of them the keeper kept nothing for yet. */
   people: number
-  walked: number
+  first: number
   /** How long the longest pass it waited on took, or else the last pass the hub knows of. */
   lookMs: number
-  /** Of the walks it waited on, the time they waited for a database connection, the time they ran, and how many statements they sent. */
-  walk: DbSpent
 }
 
 interface Waiting extends OwnershipWait {
@@ -90,7 +99,7 @@ const waiting = new AsyncLocalStorage<Waiting>()
  * a write they make is read by their next read before it answers.
  */
 export async function countingOwnershipWait<T>(work: () => Promise<T>, asker: () => string | undefined = () => undefined): Promise<{ value: T; waited: OwnershipWait }> {
-  const tally: Waiting = { ms: 0, on: { look: 0, read: 0, self: 0, others: 0, batch: 0 }, people: 0, walked: 0, lookMs: 0, walk: { queuedMs: 0, runMs: 0, statements: 0 }, asker }
+  const tally: Waiting = { ms: 0, on: { look: 0, read: 0, first: 0 }, people: 0, first: 0, lookMs: 0, asker }
   const value = await waiting.run(tally, work)
   const { asker: _asker, ...waited } = tally
   return { value, waited }
@@ -182,9 +191,6 @@ function shapeOf(tree: Tree, person: string, blueprints: Blueprints): owned.Shap
     for (const h of holders) shape.holders.push({ node: n.at, blueprint: h })
     const reach = new Set(n.hop.incoming ? holders : holders.map((h) => list.find((bp) => bp.id === h)!.relations[n.hop!.relation]!.target))
     for (const r of reach) shape.reach.push({ node: n.at, blueprint: r })
-    // Walked whole, from a person, for a read the keeper keeps nothing for.
-    shape.span.push({ top: owned.WHOLE, node: n.at })
-    if (ending.has(n.at)) shape.endsAt.push({ top: owned.WHOLE, node: n.at })
     // A person's own root: the first hop, whose ends are theirs where nothing lies under them.
     if (n.depth === 1) {
       shape.span.push({ top: 0, node: n.at })
@@ -245,33 +251,29 @@ interface RootCopy {
   rows: Map<string, Sig>
 }
 
-/** One person's set as this hub keeps it: read from the keeper's roots, or walked for a read. */
-type Entry =
-  | {
-      kind: 'kept'
-      /** The paths' fingerprint it was read by. */
-      print: string
-      /** The state's version as it was last checked against the kept roots. */
-      checked: bigint
-      /** Their own root, its version as read, and the shared owners they reach. */
-      root: string
-      version: bigint
-      through: string[]
-      /** The versions of the roots `owning` was put together from. */
-      stamp: string
-      owning: Owning | null
-      /** When a read last asked for it. */
-      asked: number
-    }
-  | {
-      kind: 'walked'
-      print: string
-      checked: bigint
-      owning: Owning
-      asked: number
-      /** When it was walked. */
-      walkedAt: number
-    }
+/** One person's set as this hub keeps it, read from the keeper's roots. */
+interface Entry {
+  /** The paths' fingerprint it was read by. */
+  print: string
+  /** The state's version as it was last checked against the kept roots. */
+  checked: bigint
+  /** Their own root, its version as read, and the shared owners they reach. */
+  root: string
+  version: bigint
+  through: string[]
+  /** The versions of the roots `owning` was put together from. */
+  stamp: string
+  owning: Owning | null
+  /** When a read last asked for it. */
+  asked: number
+}
+
+/** What a keeper's passes have done since it started: how many, the journal rows they read, and how often they wrote where the keeping stands. */
+export interface KeeperCounts {
+  passes: number
+  read: number
+  wrote: number
+}
 
 interface StateRow {
   tree: string | null
@@ -324,8 +326,8 @@ export class Ownership {
   private readonly roots = new Map<string, RootCopy>()
   private readonly sigs = new Map<string, Sig>()
   private readonly merged = new Map<string, string[]>()
-  /** By person id, a walk made for a read under way, which another read of them shares. */
-  private readonly walking = new Map<string, Promise<{ owning: Owning; spent: DbSpent }>>()
+  /** By person id, when a read here asked the keeper for them: reads wait until `until`, and ask again after `again`. */
+  private readonly asking = new Map<string, { until: number; again: number }>()
   /** By lowercase address, the transaction id taken just after the person's own write, until a pass read past it. */
   private readonly writes = new Map<string, Promise<bigint | null>>()
   private sweptAt = Date.now()
@@ -333,13 +335,24 @@ export class Ownership {
   private lookMs = 0
   // The keeper's own.
   private running: Promise<void> | null = null
-  private queued: { done: Promise<void>; full: boolean } | null = null
+  private queued: { done: Promise<void>; full: boolean; heard: boolean } | null = null
   private lastPass = 0
+  /** Whether there may be roots to walk; and whether to look for people who arrived without the journal saying so. */
+  private due = true
+  private arrivals = true
+  /** Whether a page asked for someone the keeper has not kept yet: walked before the keeper rests. */
+  private asks = true
+  /** Whether there may be asks the keeper has not taken yet. */
+  private inbox = true
+  /** The keeper rests from walking until then, as long as its last step took. */
+  private restUntil = 0
+  private resting: ReturnType<typeof setTimeout> | null = null
+  /** How many shared owners one step walks: halved when a step takes long, doubled when it is quick. */
+  private sharedAtOnce = 20
+  private readonly counts: KeeperCounts = { passes: 0, read: 0, wrote: 0 }
   private prunedAt = Date.now()
   /** The version below which a pruning let go of what nobody reads: the state's version at the pruning before. */
   private pruneBound: bigint | null = null
-  /** People a read here walked for itself: the keeper walks them first. */
-  private readonly wanted = new Set<string>()
   private timer: ReturnType<typeof setInterval> | null = null
   private stopped = false
 
@@ -381,6 +394,9 @@ export class Ownership {
     this.entries.clear()
     this.roots.clear()
     this.merged.clear()
+    this.asking.clear()
+    this.due = true
+    this.arrivals = true
     if (this.keeps) void this.kick()
   }
 
@@ -396,7 +412,19 @@ export class Ownership {
       at.catch(() => {})
       this.writes.set(who, at)
     }
-    if (this.keeps) void this.kick()
+    if (this.keeps) void this.kick(false, true)
+  }
+
+  /** Told that a page asked for someone the keeper keeps nothing for yet: a keeper keeps them before anyone else. */
+  asked(): void {
+    if (!this.keeps) return
+    this.inbox = true
+    void this.kick()
+  }
+
+  /** What this hub's keeper has done since it started. */
+  get keeper(): Readonly<KeeperCounts> {
+    return this.counts
   }
 
   /** Forgets every set this hub read: the next read reads them again. */
@@ -414,7 +442,7 @@ export class Ownership {
   async settled(): Promise<void> {
     if (!this.shape) return
     const at = await this.xactNow()
-    if (this.keeps) await this.kick(true)
+    if (this.keeps) await this.kick(true, true)
     if (at !== null) await this.covered(at, Infinity)
   }
 
@@ -427,6 +455,7 @@ export class Ownership {
   async stop(): Promise<void> {
     this.stopped = true
     if (this.timer) clearInterval(this.timer)
+    if (this.resting) clearTimeout(this.resting)
     await this.queued?.done.catch(() => {})
     await this.running?.catch(() => {})
   }
@@ -434,11 +463,13 @@ export class Ownership {
   /**
    * What each person owns, by the person's id: every entity a path ends at,
    * with the roles of the paths that do, and what is opened to them. Read
-   * from the roots the keeper keeps, and walked for the read alone where it
-   * keeps nothing for them yet. The caller's own write is read first. `self`
-   * is the caller's own entity, when they are among `people`.
+   * from the roots the keeper keeps. A person it keeps nothing for yet is
+   * asked for, and waited for `FIRST_MS` at most; one still not kept then is
+   * left out of the answer: what they own is not known yet. The caller's own
+   * write is read first. `self` is the caller's own entity, when they are
+   * among `people`.
    */
-  async of(people: EntityRef[], self?: string): Promise<Map<string, Owning>> {
+  async of(people: EntityRef[], _self?: string): Promise<Map<string, Owning>> {
     const began = performance.now()
     const tally = waiting.getStore()
     try {
@@ -451,37 +482,79 @@ export class Ownership {
       const state = await this.stateNow()
       const now = Date.now()
       this.sweep(now)
-      const keeping = state.tree === print && now - state.lookedAt <= STALE_MS
       const unique = [...new Map(people.map((p) => [entityId(p), p])).values()]
-      const fallen = (e: Entry | undefined) => !e || e.print !== print || (e.kind === 'walked' && now - e.walkedAt > FALLBACK_MS) || (e.kind === 'kept' && !keeping)
-      const due = unique.filter((p) => {
+      const kept = (p: EntityRef) => {
         const e = this.entries.get(entityId(p))
-        return fallen(e) || (keeping && e!.checked < state.version)
-      })
-      if (keeping && due.length) await this.counted(timed('ownership.read', () => this.sync(due, state.version, print)), 'read')
-      const missing = due.filter((p) => fallen(this.entries.get(entityId(p))))
+        return e && e.print === print ? e : undefined
+      }
+      const due = unique.filter((p) => (kept(p)?.checked ?? -1n) < state.version)
+      if (state.tree === print && due.length) await this.counted(timed('ownership.read', () => this.sync(due, state.version, print)), 'read')
+      const missing = unique.filter((p) => !kept(p))
       if (missing.length) {
-        const spent = await this.counted(this.walkFor(missing, shape, print), missing.length > 1 ? 'batch' : entityId(missing[0]!) === self ? 'self' : 'others')
-        if (tally) {
-          tally.walk.queuedMs += spent.queuedMs
-          tally.walk.runMs += spent.runMs
-          tally.walk.statements += spent.statements
-        }
+        await this.counted(this.first(missing, shape, print), 'first')
+        if (tally) tally.first += missing.filter((p) => !kept(p)).length
       }
-      if (tally) {
-        tally.people += people.length
-        tally.walked += missing.length
-      }
-      return new Map(people.map((p) => {
-        const e = this.entries.get(entityId(p))
-        if (!e) return [entityId(p), this.empty()]
+      if (tally) tally.people += people.length
+      const out = new Map<string, Owning>()
+      for (const p of people) {
+        const e = kept(p)
+        if (!e) continue
         e.asked = now
-        return [entityId(p), e.kind === 'walked' ? e.owning : this.composed(e)]
-      }))
+        out.set(entityId(p), this.composed(e))
+      }
+      return out
     } finally {
       if (tally) {
         tally.ms += performance.now() - began
         tally.lookMs = Math.max(tally.lookMs, this.lookMs)
+      }
+    }
+  }
+
+  /**
+   * Asks the keeper for people it keeps nothing for yet, once in
+   * `ASK_AGAIN_MS`, and waits until it kept them or `FIRST_MS` passed since
+   * the ask, reading them as it keeps them. Never walks.
+   */
+  private async first(people: EntityRef[], shape: owned.Shape, print: string): Promise<void> {
+    const now = Date.now()
+    const ask: string[] = []
+    let until = 0
+    for (const p of people) {
+      if (p.blueprint !== shape.person) continue
+      let a = this.asking.get(entityId(p))
+      if (!a || now >= a.again) {
+        a = { until: now + FIRST_MS, again: now + ASK_AGAIN_MS }
+        this.asking.set(entityId(p), a)
+        ask.push(p.key)
+      }
+      until = Math.max(until, a.until)
+    }
+    if (ask.length) {
+      try {
+        await this.db.query(
+          `INSERT INTO owned_asks (blueprint, key) SELECT $1, k FROM unnest($2::text[]) AS k ORDER BY k ON CONFLICT (blueprint, key) DO UPDATE SET at = now()`,
+          [shape.person, ask],
+        )
+        this.log.info('asked the keeper for people it keeps nothing for yet: a read waits a moment for them, and never walks', { people: ask.length, waitMs: FIRST_MS })
+      } catch (error) {
+        this.log.warn('could not ask the keeper for people it keeps nothing for yet; what they own is not known until it keeps them', { error })
+      }
+      this.asked()
+    }
+    let version = this.state?.version ?? 0n
+    for (;;) {
+      const left = people.filter((p) => !this.entries.has(entityId(p)) || this.entries.get(entityId(p))!.print !== print)
+      if (!left.length || this.stopped || print !== this.print) return
+      if (Date.now() + POLL_MS > until) {
+        this.log.debug('what people own is not known yet: the keeper has not kept them', { people: left.length })
+        return
+      }
+      await sleep(POLL_MS)
+      const state = await this.readState(true)
+      if (state.tree === print && state.version > version) {
+        version = state.version
+        await this.sync(left, version, print)
       }
     }
   }
@@ -563,9 +636,10 @@ export class Ownership {
       this.entries.delete(id)
       idle++
     }
+    for (const [id, a] of this.asking) if (now >= a.again) this.asking.delete(id)
     if (!idle) return
     const used = new Set<string>()
-    for (const e of this.entries.values()) if (e.kind === 'kept') for (const r of [e.root, ...e.through]) used.add(r)
+    for (const e of this.entries.values()) for (const r of [e.root, ...e.through]) used.add(r)
     for (const id of this.roots.keys()) if (!used.has(id)) this.roots.delete(id)
     this.merged.clear()
     this.log.debug('let go of what people own that nobody asked about lately', { people: idle, kept: this.entries.size, roots: this.roots.size, idleMinutes: IDLE_MS / 60_000 })
@@ -616,7 +690,7 @@ export class Ownership {
     const cached = new Set<string>()
     for (const p of people) {
       const e = this.entries.get(entityId(p))
-      if (e?.kind === 'kept' && e.print === print) for (const r of e.through) cached.add(r)
+      if (e?.print === print) for (const r of e.through) cached.add(r)
     }
     type RootRow = { id: string; node: number; key: string; version: string; whole: string }
     const rootRows = async (ids: string[], keys: string[] = []) =>
@@ -639,10 +713,10 @@ export class Ownership {
       const row = own.get(p.key)
       const e = this.entries.get(entityId(p))
       if (!row) {
-        if (e?.kind === 'kept') this.entries.delete(entityId(p))
+        if (e) this.entries.delete(entityId(p))
         continue
       }
-      if (e?.kind === 'kept' && e.print === print && e.root === row.id && e.version === BigInt(row.version)) through.set(p.key, e.through)
+      if (e?.print === print && e.root === row.id && e.version === BigInt(row.version)) through.set(p.key, e.through)
       else moved.push(row.id)
     }
     if (moved.length) {
@@ -692,8 +766,8 @@ export class Ownership {
       if (!row || !list) continue
       const id = entityId(p)
       const e = this.entries.get(id)
-      const was = e?.kind === 'kept' && e.print === print ? e : null
-      this.entries.set(id, { kind: 'kept', print, checked: version, root: row.id, version: BigInt(row.version), through: list.filter((r) => versions.has(r)), stamp: was?.stamp ?? '', owning: was?.owning ?? null, asked: e?.asked ?? now })
+      const was = e?.print === print ? e : null
+      this.entries.set(id, { print, checked: version, root: row.id, version: BigInt(row.version), through: list.filter((r) => versions.has(r)), stamp: was?.stamp ?? '', owning: was?.owning ?? null, asked: e?.asked ?? now })
     }
   }
 
@@ -706,7 +780,7 @@ export class Ownership {
   }
 
   /** A person's set, put together from their own root and the shared owners they reach, again only when one of them moved. */
-  private composed(e: Extract<Entry, { kind: 'kept' }>): Owning {
+  private composed(e: Entry): Owning {
     const parts = [e.root, ...e.through]
     const stamp = parts.map((r) => `${r}@${this.roots.get(r)?.version ?? ''}`).join(',')
     if (e.owning && e.stamp === stamp) return e.owning
@@ -744,109 +818,21 @@ export class Ownership {
     return out
   }
 
-  /** A set from a walk's rows whole. */
-  private whole(rows: readonly owned.OwnedRow[]): Owning {
-    const owning = this.empty()
-    const ids = owning.ids as Map<string, string[]>
-    const opened = owning.opened as Map<string, Set<string>>
-    for (const r of rows) {
-      const id = `${r.blueprint}:${r.key}`
-      if (r.owns) ids.set(id, r.roles)
-      for (const bp of r.opens) {
-        let set = opened.get(bp)
-        if (!set) opened.set(bp, (set = new Set()))
-        set.add(id)
-      }
-    }
-    return owning
-  }
-
-  /**
-   * Walks people the keeper keeps nothing for yet, for this read alone, in
-   * the database: only what they own leaves it. A person whose walk is under
-   * way shares it. A keeper walks them first, so the next read reads them.
-   */
-  private async walkFor(people: EntityRef[], shape: owned.Shape, print: string): Promise<DbSpent> {
-    const waits = new Set<Promise<{ owning: Owning; spent: DbSpent }>>()
-    const fresh: EntityRef[] = []
-    for (const p of people) {
-      const under = this.walking.get(entityId(p))
-      if (under) waits.add(under)
-      else fresh.push(p)
-    }
-    if (fresh.length) {
-      if (this.keeps) {
-        for (const p of fresh) this.wanted.add(p.key)
-        void this.kick()
-      }
-      const all = waiting.exit(() => this.walkNow(fresh, shape, print))
-      const each = fresh.map((p) => all.then((r) => ({ owning: r.sets.get(p.key) ?? this.empty(), spent: r.spent })))
-      for (const [i, p] of fresh.entries()) {
-        const id = entityId(p)
-        this.walking.set(id, each[i]!)
-        void each[i]!.finally(() => {
-          if (this.walking.get(id) === each[i]) this.walking.delete(id)
-        }).catch(() => {})
-      }
-      waits.add(all.then((r) => ({ owning: this.empty(), spent: r.spent })))
-    }
-    const done = await Promise.all(waits)
-    const spent: DbSpent = { queuedMs: 0, runMs: 0, statements: 0 }
-    const seen = new Set<DbSpent>()
-    for (const d of done) if (!seen.has(d.spent)) {
-      seen.add(d.spent)
-      spent.queuedMs += d.spent.queuedMs
-      spent.runMs += d.spent.runMs
-      spent.statements += d.spent.statements
-    }
-    return spent
-  }
-
-  /** One walk of these people in the database, every path whole from each, giving what each owns. */
-  private async walkNow(people: EntityRef[], shape: owned.Shape, print: string): Promise<{ sets: Map<string, Owning>; spent: DbSpent }> {
-    const began = performance.now()
-    // A walk for a read keeps nothing: its roots are numbered for the walk alone.
-    const roots: owned.Root[] = people.map((p, i) => ({ id: String(-1 - i), top: owned.WHOLE, blueprint: p.blueprint, key: p.key }))
-    let statements = 0
-    const { value, spent } = await spendingDb(() =>
-      timed('ownership.walk', () =>
-        owned.inTx(this.db, async (c) => {
-          await owned.begin(c, shape)
-          const depths = await owned.walk(c, shape, roots)
-          await owned.result(c)
-          statements = depths.length + 3
-          return { depths, rows: await owned.results(c) }
-        }),
-      ),
-    )
-    const byRoot = new Map<string, owned.OwnedRow[]>()
-    for (const r of value.rows) {
-      const list = byRoot.get(r.root)
-      if (list) list.push(r)
-      else byRoot.set(r.root, [r])
-    }
-    const sets = new Map(people.map((p, i) => [p.key, this.whole(byRoot.get(roots[i]!.id) ?? [])]))
-    const now = Date.now()
-    if (print === this.print) for (const p of people) this.entries.set(entityId(p), { kind: 'walked', print, checked: this.state?.version ?? 0n, owning: sets.get(p.key)!, asked: now, walkedAt: now })
-    const ms = performance.now() - began
-    const said = { people: people.length, paths: this.tree.ends.length, nodes: shape.nodes.length, ms: Math.round(ms), depths: value.depths, owned: people.length > 20 ? undefined : people.map((p) => sets.get(p.key)!.ids.size) }
-    if (ms >= SLOW_WALK_MS) this.log.info('a walk of what people own, for a read, took long: the keeper keeps nothing for them yet', said)
-    else this.log.debug('what people own walked for a read: the keeper keeps nothing for them yet', said)
-    return { sets, spent: { queuedMs: spent.queuedMs, runMs: Math.max(0, ms - spent.queuedMs), statements } }
-  }
-
   /**
    * Asks for a pass: the one waiting to start, or a new one behind the one
    * under way, no sooner than `LOOK_EVERY_MS` after the last began. `full`
-   * walks everything not yet walked before it ends.
+   * walks everything not yet walked before it ends, without resting. `heard`
+   * says a write was told of: the pass says where the keeping stands even when
+   * it read nothing, so a read waiting on that write is answered.
    */
-  private kick(full = false): Promise<void> {
+  private kick(full = false, heard = false): Promise<void> {
     if (this.stopped || !this.shape || !this.keeps) return Promise.resolve()
     if (this.queued) {
       this.queued.full ||= full
+      this.queued.heard ||= heard
       return this.queued.done
     }
-    const q: { done: Promise<void>; full: boolean } = { done: Promise.resolve(), full }
+    const q: { done: Promise<void>; full: boolean; heard: boolean } = { done: Promise.resolve(), full, heard }
     q.done = (async () => {
       // Queued before it starts: a pass asked for meanwhile joins it.
       await null
@@ -855,7 +841,7 @@ export class Ownership {
       if (wait > 0 && !q.full) await sleep(wait)
       if (this.queued === q) this.queued = null
       if (this.stopped) return
-      const run = waiting.exit(() => this.pass(q.full))
+      const run = waiting.exit(() => this.pass(q.full, q.heard))
       this.running = run
       try {
         await run
@@ -869,21 +855,76 @@ export class Ownership {
     return q.done
   }
 
-  /** One pass: read what moved and move the kept roots, walk the roots not yet walked, and now and then let go of what nobody reads. */
-  private async pass(full: boolean): Promise<void> {
+  /**
+   * One pass: read what moved and move the kept roots; then, unless the
+   * keeper rests, one step of walking what is not kept yet, after which it
+   * rests as long as the step took, so a fill leaves the database to pages
+   * half the time. Someone a page asked for is walked without resting. Now
+   * and then it lets go of what nobody reads.
+   */
+  private async pass(full: boolean, heard: boolean): Promise<void> {
     const shape = this.shape
     if (!shape) return
     const print = this.print
     this.lastPass = Date.now()
+    this.counts.passes++
     const began = performance.now()
-    await timed('ownership.look', () => this.look(shape, print))
+    await timed('ownership.look', () => this.look(shape, print, heard))
     this.lookMs = performance.now() - began
-    const until = full ? Infinity : performance.now() + BUILD_FOR_MS
-    while (!this.stopped && print === this.print && performance.now() < until) if (!(await timed('ownership.build', () => this.build(shape, print)))) break
+    if (this.inbox) await this.take(shape, print)
+    while (this.due && !this.stopped && print === this.print && (full || this.asks || Date.now() >= this.restUntil)) {
+      const step = performance.now()
+      const more = await timed('ownership.build', () => this.build(shape, print))
+      if (!more) break
+      if (full) continue
+      const took = performance.now() - step
+      if (this.asks) this.rest(0)
+      else {
+        this.restUntil = Date.now() + took
+        this.rest(took)
+      }
+      break
+    }
     if (Date.now() - this.prunedAt >= PRUNE_EVERY_MS) {
       this.prunedAt = Date.now()
+      // The backstop for people who arrived without the journal saying so, and for another keeper's roots.
+      this.arrivals = true
+      this.due = true
       await this.prune(shape, print)
     }
+  }
+
+  /** Takes what pages asked for: each person asked for who is not kept is marked so, and kept before everyone else. */
+  private async take(shape: owned.Shape, print: string): Promise<void> {
+    this.inbox = false
+    const took = await this.keeping(async (c) => {
+      const state = (await c.query<StateRow>('SELECT tree, rebuild::text FROM owned_state')).rows[0]!
+      if (state.tree !== print) return 0
+      const marked = await c.query(
+        `WITH a AS (DELETE FROM owned_asks RETURNING blueprint, key, at)
+         INSERT INTO owned_roots (node, blueprint, key, asked)
+         SELECT 0, a.blueprint, a.key, a.at FROM a JOIN entities e ON e.blueprint = a.blueprint AND e.key = a.key AND e.state <> 'deleted'
+         WHERE a.blueprint = $1 ORDER BY a.key
+         ON CONFLICT (node, blueprint, key) DO UPDATE SET asked = EXCLUDED.asked WHERE owned_roots.built = 0 OR owned_roots.built < $2::bigint`,
+        [shape.person, state.rebuild],
+      )
+      return marked.rowCount ?? 0
+    })
+    if (took === null) this.inbox = true
+    else if (took) {
+      this.asks = true
+      this.due = true
+    }
+  }
+
+  /** Passes again in `ms`, to walk the next step. */
+  private rest(ms: number): void {
+    if (this.resting || this.stopped) return
+    this.resting = setTimeout(() => {
+      this.resting = null
+      void this.kick()
+    }, ms)
+    this.resting.unref?.()
   }
 
   /** Runs `work` in a transaction holding the keeper's lock, or not at all when another hub's pass holds it. */
@@ -894,8 +935,14 @@ export class Ownership {
     })
   }
 
-  /** Reads what moved since the last pass and moves the kept roots to match, or starts afresh when the paths moved or the journal no longer holds what moved. */
-  private async look(shape: owned.Shape, print: string): Promise<void> {
+  /**
+   * Reads what moved since the last pass and moves the kept roots to match,
+   * or starts afresh when the paths moved or the journal no longer holds what
+   * moved. A pass that read nothing writes nothing, unless a write was heard
+   * or the keeping has not said for `LOOKED_EVERY_MS` that it still keeps. A
+   * person who arrived is asked for, so the keeper keeps them first.
+   */
+  private async look(shape: owned.Shape, print: string, heard: boolean): Promise<void> {
     const began = performance.now()
     const done = await this.keeping(async (c) => {
       const state = (await c.query<StateRow & { age: number | null }>('SELECT tree, seen, version::text, covers, looked_at, rebuild::text, extract(epoch FROM now() - looked_at) * 1000 AS age FROM owned_state')).rows[0]!
@@ -904,6 +951,9 @@ export class Ownership {
         const snapshot = await journalSnapshot(c)
         await c.query('TRUNCATE owned, owned_steps, owned_roots')
         await c.query('UPDATE owned_state SET tree = $1, seen = $2, covers = $3, looked_at = now()', [print, snapshot, String(xmaxOf(snapshot))])
+        this.counts.wrote++
+        this.due = true
+        this.arrivals = true
         this.log.info('what people own is walked afresh: the paths moved', { paths: this.tree.ends.length, nodes: shape.nodes.length })
         return null
       }
@@ -911,10 +961,27 @@ export class Ownership {
         const snapshot = await journalSnapshot(c)
         const version = (await c.query<{ v: string }>("SELECT nextval('owned_version')::text AS v")).rows[0]!.v
         await c.query('UPDATE owned_state SET seen = $1, covers = $2, looked_at = now(), rebuild = $3', [snapshot, String(xmaxOf(snapshot)), version])
+        this.counts.wrote++
+        this.due = true
         this.log.info('what people own is walked afresh, while the sets kept are still read: the last pass is older than the journal keeps', { lookedAt: state.looked_at })
         return null
       }
       const { snapshot, moved } = await journalAfter(c, [state.seen])
+      this.counts.read += moved.length
+      if (!moved.length && !heard && Number(state.age) < LOOKED_EVERY_MS) return { rows: 0, result: null }
+      // Who arrived: kept before everyone else, as a page would ask for them.
+      const came = [...new Set(moved.filter((m) => m.relation === null && m.blueprint === shape.person).map((m) => m.key))]
+      if (came.length) {
+        const asked = await c.query(
+          `INSERT INTO owned_roots (node, blueprint, key, asked) SELECT 0, $1, e.key, now() FROM entities e
+           WHERE e.blueprint = $1 AND e.key = ANY($2::text[]) AND e.state <> 'deleted' ON CONFLICT DO NOTHING`,
+          [shape.person, came],
+        )
+        if (asked.rowCount) {
+          this.asks = true
+          this.due = true
+        }
+      }
       let result: { kinds: Set<string>; said: owned.MoveSaid; roots: number } | null = null
       let version: string | null = null
       if (moved.length) {
@@ -926,6 +993,8 @@ export class Ownership {
           // Too much moved to follow: nothing of the move stays, and everything is walked afresh while the sets are still read.
           await c.query('ROLLBACK TO SAVEPOINT own_move')
           await c.query('UPDATE owned_state SET seen = $1, covers = $2, looked_at = now(), rebuild = $3', [snapshot, String(xmaxOf(snapshot)), version])
+          this.counts.wrote++
+          this.due = true
           this.log.info('what people own is walked afresh, while the sets kept are still read: too much moved to follow', { rows: moved.length, links: said.links, candidates: said.candidates })
           return { rows: moved.length, result: null }
         }
@@ -933,6 +1002,9 @@ export class Ownership {
         if (!m.roots.size) version = null
       }
       await c.query(`UPDATE owned_state SET seen = $1, covers = $2, looked_at = now()${version ? ', version = $3' : ''}`, [snapshot, String(xmaxOf(snapshot)), ...(version ? [version] : [])])
+      this.counts.wrote++
+      // Now and then, when nothing else says so, the keeper looks for what it has to walk.
+      if (!moved.length && !heard) this.due = true
       return { rows: moved.length, result }
     })
     if (!done) return
@@ -944,47 +1016,104 @@ export class Ownership {
   }
 
   /**
-   * Walks, whole, a batch of the roots the keeper keeps nothing for by these
-   * paths, or must walk afresh: people first, those a read here walked for
-   * itself first of all, and with each the shared owners they reach that are
-   * not kept yet. How many it walked.
+   * One step of walking what the keeper keeps nothing for by these paths, or
+   * must walk afresh: the people asked for first, then the shared owners
+   * found and not kept, then everyone else. A person is kept only once every
+   * shared owner they reach is: a step that finds some not kept yet walks
+   * those instead (all of them for people asked for, a few otherwise), and
+   * the people come again in the next. Whether there may be more to walk.
    */
-  private async build(shape: owned.Shape, print: string): Promise<number> {
+  private async build(shape: owned.Shape, print: string): Promise<boolean> {
     const began = performance.now()
     const done = await this.keeping(async (c) => {
       const state = (await c.query<StateRow>('SELECT tree, rebuild::text FROM owned_state')).rows[0]!
       if (state.tree !== print) return null
-      // A person who arrived has a root to walk.
-      await c.query(
-        `INSERT INTO owned_roots (node, blueprint, key) SELECT 0, $1, e.key FROM entities e
-         WHERE e.blueprint = $1 AND e.state <> 'deleted' AND NOT EXISTS (SELECT 1 FROM owned_roots r WHERE r.node = 0 AND r.blueprint = $1 AND r.key = e.key)
-         ON CONFLICT DO NOTHING`,
-        [shape.person],
-      )
-      const due = await c.query<{ id: string; node: number; blueprint: string; key: string }>(
-        `SELECT id::text AS id, node, blueprint, key FROM owned_roots WHERE built = 0 OR built < $1::bigint
-         ORDER BY (node = 0 AND key = ANY($2::text[])) DESC, node <> 0, id LIMIT $3`,
-        [state.rebuild, [...this.wanted], BUILD_ROOTS],
-      )
-      if (!due.rows.length) return null
+      if (this.arrivals) {
+        // A person who arrived has a root to walk.
+        await c.query(
+          `INSERT INTO owned_roots (node, blueprint, key) SELECT 0, $1, e.key FROM entities e
+           WHERE e.blueprint = $1 AND e.state <> 'deleted' AND NOT EXISTS (SELECT 1 FROM owned_roots r WHERE r.node = 0 AND r.blueprint = $1 AND r.key = e.key)
+           ON CONFLICT DO NOTHING`,
+          [shape.person],
+        )
+      }
+      const due = '(built = 0 OR built < $1::bigint)'
+      type Row = { id: string; node: number; blueprint: string; key: string }
+      // Shared owners found already and not kept: walked before any person who is not asked for, so a step never walks
+      // people again only to find them.
+      const sharedDue = () =>
+        c.query<Row>(`SELECT id::text AS id, node, blueprint, key FROM owned_roots WHERE node <> 0 AND ${due} ORDER BY id LIMIT $2`, [state.rebuild, this.sharedAtOnce])
+      const pick = (asked: boolean) =>
+        c.query<{ id: string; key: string; asked: boolean }>(
+          `SELECT id::text AS id, key, asked IS NOT NULL AS asked FROM owned_roots WHERE node = 0 AND ${due} AND (asked IS NOT NULL) = $3 ORDER BY asked, id LIMIT $2`,
+          [state.rebuild, BUILD_PEOPLE, asked],
+        )
+      let people = (await pick(true)).rows
+      let shared: Row[] = []
+      if (!people.length) {
+        shared = (await sharedDue()).rows
+        if (!shared.length) people = (await pick(false)).rows
+      }
       await owned.begin(c, shape)
-      const roots = due.rows.map((r) => ({ id: r.id, top: r.node, blueprint: r.blueprint, key: r.key }))
-      const depths = await owned.walk(c, shape, roots)
+      if (people.length) {
+        await owned.walk(c, shape, people.map((r) => ({ id: r.id, top: 0, blueprint: shape.person, key: r.key })))
+        // The shared owners they reach that nothing keeps yet: walked first, and the people are kept once they are.
+        const reach = `FROM own_walk w JOIN own_nodes n ON n.node = w.node AND n.branches AND n.depth = 1`
+        await c.query(`INSERT INTO owned_roots (node, blueprint, key) SELECT DISTINCT w.node, w.blueprint, w.key ${reach} ON CONFLICT DO NOTHING`)
+        shared = (await c.query<Row>(
+          `SELECT DISTINCT r.id::text AS id, r.node, r.blueprint, r.key ${reach} JOIN owned_roots r ON r.node = w.node AND r.blueprint = w.blueprint AND r.key = w.key
+           WHERE r.built = 0 ORDER BY 1 LIMIT $1`,
+          // People asked for are waited on: every shared owner they reach is walked in this step, theirs alone.
+          [people.some((r) => r.asked) ? owned.SHARED_AT_ONCE : this.sharedAtOnce],
+        )).rows
+        if (shared.length) await owned.clear(c)
+      }
+      const roots = shared.length ? shared.map((r) => ({ id: r.id, top: r.node, blueprint: r.blueprint, key: r.key })) : people.map((r) => ({ id: r.id, top: 0, blueprint: shape.person, key: r.key }))
+      const asking = people.some((r) => r.asked)
+      if (!roots.length) return { roots: 0, asking, people: [] as typeof people, depths: [] as owned.DepthSaid[], kinds: new Set<string>() }
+      const depths = shared.length ? await owned.walk(c, shape, roots) : []
       await owned.result(c)
       const version = (await c.query<{ v: string }>("SELECT nextval('owned_version')::text AS v")).rows[0]!.v
       const moved = await owned.store(c, shape, version)
-      // A reader brings what it holds of a root that moved up to it, and one that walked a person for itself reads them kept.
+      const kept = shared.length ? [] : people
+      const asked = kept.filter((r) => r.asked).map((r) => r.id)
+      if (asked.length) {
+        await c.query('UPDATE owned_roots SET asked = NULL WHERE id = ANY($1::bigint[])', [asked])
+        // What a page that asked for them was answered without: the kinds of all they own, by their own root and the shared owners they reach.
+        const kinds = await c.query<{ blueprint: string }>(
+          `SELECT DISTINCT o.blueprint FROM owned o WHERE (o.owns OR cardinality(o.opens) > 0) AND (o.root = ANY($1::bigint[]) OR o.root IN (
+             SELECT r.id FROM owned_steps s JOIN owned_roots r ON r.node = s.node AND r.blueprint = s.blueprint AND r.key = s.key WHERE s.root = ANY($1::bigint[]) AND s.node <> 0))`,
+          [asked],
+        )
+        for (const k of kinds.rows) moved.kinds.add(k.blueprint)
+        moved.kinds.add(shape.person)
+      }
+      // A reader brings what it holds of a root that moved up to it, and one that asked for a person reads them kept.
       await c.query('UPDATE owned_state SET version = $1', [version])
-      return { keys: due.rows.filter((r) => r.node === 0).map((r) => r.key), roots: roots.length, depths, kinds: moved.kinds }
+      this.counts.wrote++
+      return { roots: roots.length, asking, people: kept, depths, kinds: moved.kinds }
     })
-    if (!done) return 0
-    for (const k of done.keys) this.wanted.delete(k)
+    if (done && this.arrivals) this.arrivals = false
+    if (!done || !done.roots) {
+      if (done) {
+        this.due = false
+        this.asks = false
+      }
+      return false
+    }
     const ms = performance.now() - began
-    const said = { roots: done.roots, people: done.keys.length, paths: this.tree.ends.length, nodes: shape.nodes.length, ms: Math.round(ms), depths: done.depths }
+    // How many shared owners a step takes follows how long a step takes.
+    if (!done.asking && done.people.length === 0) {
+      if (ms < BUILD_STEP_MS / 2) this.sharedAtOnce = Math.min(owned.SHARED_AT_ONCE, this.sharedAtOnce * 2)
+      else if (ms > BUILD_STEP_MS * 2) this.sharedAtOnce = Math.max(1, Math.floor(this.sharedAtOnce / 2))
+    }
+    // Nobody asked for waits: the steps after rest between them.
+    if (!done.asking) this.asks = false
+    const said = { roots: done.roots, people: done.people.length, asked: done.people.filter((r) => r.asked).length, paths: this.tree.ends.length, nodes: shape.nodes.length, ms: Math.round(ms), depths: done.depths }
     if (ms >= SLOW_WALK_MS) this.log.info('the keeper walked what people own, and keeps it', said)
     else this.log.debug('the keeper walked what people own, and keeps it', said)
     if (done.kinds.size) this.onMoved([...done.kinds].sort())
-    return done.roots
+    return true
   }
 
   /** Lets go of the rows a root no longer reaches that every reader has read past, of people no longer in the estate, and of shared owners nobody has reached since the last pruning. */
@@ -1028,7 +1157,8 @@ export class Ownership {
 }
 
 /**
- * Lets go of what the journal no longer owes anyone: the rows of every
+ * Lets go of what the journal no longer owes anyone: what another server
+ * wrote, at once, and the rows of every
  * transaction older than the oldest one that could still have been open an
  * hour ago. A keeper that passed within half an hour reads only from a later
  * one, and one that has not passed for longer walks everyone afresh, so
@@ -1046,6 +1176,8 @@ export class JournalPruner {
   }
 
   async pass(): Promise<void> {
+    const carried = await dropCarried(this.db)
+    if (carried) this.log.warn('link journal let go of rows another server wrote: they carry transaction ids this database has not reached', { rows: carried })
     const now = Date.now()
     this.seen.push({ at: now, xmin: await journalHorizon(this.db) })
     let bound: string | null = null

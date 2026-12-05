@@ -660,8 +660,21 @@ never restate it.
     and a late commit is never passed over. Each row moved carries the
     pass's `version`, and so does its root; a row a root no longer reaches
     stays, empty, until every reader has read past it (`prune`, which then
-    sets `whole`). The rest of a pass walks, a batch at a time, the roots
-    not yet walked by these paths, the people a read waits for first. A
+    sets `whole`). A pass that finds nothing in the journal and heard of
+    no write reads nothing more and writes nothing, but once in
+    `LOOKED_EVERY_MS`: a keeper with nothing to do costs a statement a
+    second. A journal row stamped past what this database has counted was
+    carried from another server (a database restored from a copy): no
+    snapshot here ever shows it as done, so every journal read leaves it
+    out (`CARRIED` in `journal.ts`) and the pruner lets it go. The rest of a
+    pass keeps, `BUILD_PEOPLE` at a time, the roots not yet kept by these
+    paths: the people asked for first (`asked` on `owned_roots`, taken
+    from `owned_asks`), then the shared owners found and not kept, then
+    everyone, each person's shared owners before them, as many shared
+    owners a step as fit in `BUILD_STEP_MS`. A step for nobody asked rests
+    as long as it took before the next, so a fill never holds the database
+    from pages. A person whose entity arrives is asked for as the pass
+    reads it. A
     pass that moves what someone owns or is opened to emits an `estate`
     event naming those kinds, so the pages showing them read again, and
     moving `owned_state` tells every hub through the bridge. Every hub
@@ -674,20 +687,21 @@ never restate it.
     their own write, told in their own request (`asker` on
     `countingOwnershipWait`), waits `OWN_WRITE_MS` at most for a pass whose
     journal read began after a transaction id taken just after the write
-    (`covers`). A person the keeper keeps nothing for by the reader's paths
-    (new, or the paths just moved) is walked for that read alone, in the
-    database, and kept on the hub `FALLBACK_MS`; a keeper walks them first.
-    A walk that takes over `SLOW_WALK_MS` logs each depth it read: the
-    hops, the relations, how many it stepped from, the links, and the
-    time; a pass over `SLOW_LOOK_MS` logs what it read and changed, depth
-    by depth. A person nobody asked about on a hub for `IDLE_MS` is let go
+    (`covers`). A read never walks. A person the keeper keeps nothing for
+    by the reader's paths (new, or the paths just moved) is asked for
+    (`first`: a row of `owned_asks`, which no step of the keeper holds and
+    the bridge tells the keeper),
+    and the read waits `FIRST_MS` at most for the keeper to keep them;
+    until it does, what they own is unknown, so nothing opens to them by
+    owning, and the same hub asks again no sooner than `ASK_AGAIN_MS`. A
+    step that takes over `SLOW_WALK_MS` logs what it kept; a pass over
+    `SLOW_LOOK_MS` logs what it read and changed, depth by depth. A person nobody asked about on a hub for `IDLE_MS` is let go
     from its memory, and a root nobody it keeps reaches with them. Every
     call says what it waited on for what people own (a pass after its own
-    write, a read of kept sets, or a walk of the caller, of someone else,
-    or of many), how many people it asked about and walked, and, of a
-    walk, how long it queued for a connection and ran and how many
-    statements it sent (`countingOwnershipWait`, logged by the counting
-    middleware in `http.ts` at info from 100 ms). Reads, passes, and walks
+    write, a read of kept sets, or the keeper keeping someone asked for
+    first), how many people it asked about, and how many were still not
+    kept when it answered (`countingOwnershipWait`, logged by the counting
+    middleware in `http.ts` at info from 100 ms). Reads and passes
     have their own pool of `WALK_CONNECTIONS` connections, so the rest of
     the hub's work never holds the ones a page waits for. An event stream
     asks what its person sees at most once in `STREAM_VIEW_MS`, and at once
@@ -2236,10 +2250,15 @@ serving hub never read, in two phases. The gate commits at least
 use, and fails when it ran with less, when any call, cold or not, takes
 over a second, when the middle of a steady call is over 150 ms (a fixed
 wait on every call fails it though no call is slow), or when any call
-waits on a walk of what people own. The stress phase after it commits
-every quarter second, each commit moving two teams, and is reported,
-never failed. It prints what is kept of what people own, in rows and
-bytes. Run it when you change what a read waits for: what a person owns,
+waits on a walk of what people own. The restart starts from an empty
+store of what people own and a journal carrying rows another server
+wrote. The stress phase after it commits every quarter second, each
+commit moving two teams, and is reported, never failed. Then it waits
+for the store to fill, pushes people who arrive after it and fails when
+their first page takes over a second, and measures the database's time a
+minute at an estate's churn and idle, failing when idle is over
+`FRONT_IDLE_LIMIT_MS`. It prints what is kept of what people own, in rows
+and bytes. Run it when you change what a read waits for: what a person owns,
 the view, a kept answer. It uses `orrery_bench_front`.
 
 `bench/past.ts` reads the catalog as of a moment over a history of about a
