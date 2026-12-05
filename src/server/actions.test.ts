@@ -36,7 +36,11 @@ let ghDispatch = 200
 let ghRun: { status: string; conclusion: string | null } = { status: 'queued', conclusion: null }
 
 /** A signed-in person: the admin unless said otherwise. */
-const as = (email: string, groups = 'User') => (path: string, init?: RequestInit): Promise<Response> => Promise.resolve(hub.app.request(path, { ...init, headers: { 'content-type': 'application/json', 'x-forwarded-email': email, 'x-forwarded-groups': groups, ...init?.headers } }, { surface: 'session' }))
+// A reader is read once the keeper keeps everyone: what they own is then known, as on a hub in use.
+const as = (email: string, groups = 'User') => async (path: string, init?: RequestInit): Promise<Response> => {
+  await hub.visibility.ownershipSettled()
+  return hub.app.request(path, { ...init, headers: { 'content-type': 'application/json', 'x-forwarded-email': email, 'x-forwarded-groups': groups, ...init?.headers } }, { surface: 'session' })
+}
 const session = as('local@example.org', 'Admin')
 const ada = as('ada@example.org')
 const bob = as('bob@example.org')

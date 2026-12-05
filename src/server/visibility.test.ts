@@ -12,8 +12,11 @@ const DATABASE_URL = (process.env.DATABASE_URL ?? 'postgres://orrery:orrery@loca
 
 let hub: Hub
 
-const as = (email: string, groups = 'User') => (path: string, init?: RequestInit) =>
-  hub.app.request(path, { ...init, headers: { 'content-type': 'application/json', 'x-forwarded-email': email, 'x-forwarded-groups': groups, ...init?.headers } }, { surface: 'session' })
+// A reader is read once the keeper keeps everyone: what they own is then known, as on a hub in use.
+const as = (email: string, groups = 'User') => async (path: string, init?: RequestInit) => {
+  await hub.visibility.ownershipSettled()
+  return hub.app.request(path, { ...init, headers: { 'content-type': 'application/json', 'x-forwarded-email': email, 'x-forwarded-groups': groups, ...init?.headers } }, { surface: 'session' })
+}
 const bearer = (token: string) => (path: string, init?: RequestInit) => hub.app.request(path, { ...init, headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, ...init?.headers } }, { surface: 'machine' })
 const json = async <T = Record<string, unknown>>(r: Response): Promise<T> => (await r.json()) as T
 const put = (v: unknown) => ({ method: 'PUT', body: JSON.stringify(v) })

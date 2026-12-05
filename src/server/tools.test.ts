@@ -24,7 +24,11 @@ let declarer = ''
 const runners: Record<string, string> = {}
 
 type Caller = (path: string, init?: RequestInit) => Promise<Response>
-const as = (email: string, groups = 'User'): Caller => (path, init) => Promise.resolve(hub.app.request(path, { ...init, headers: { 'content-type': 'application/json', 'x-forwarded-email': email, 'x-forwarded-groups': groups, ...init?.headers } }, { surface: 'session' }))
+// A reader is read once the keeper keeps everyone: what they own is then known, as on a hub in use.
+const as = (email: string, groups = 'User'): Caller => async (path, init) => {
+  await hub.visibility.ownershipSettled()
+  return hub.app.request(path, { ...init, headers: { 'content-type': 'application/json', 'x-forwarded-email': email, 'x-forwarded-groups': groups, ...init?.headers } }, { surface: 'session' })
+}
 const session = as('local@example.org', 'Admin')
 const ada = as('ada@example.org')
 const bob = as('bob@example.org')

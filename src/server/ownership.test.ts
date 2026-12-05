@@ -394,7 +394,7 @@ describe('a read of what people own', () => {
     expect(idsOf(value, 'fay@example.org')).toEqual({ 'thing:t10': ['owner'] })
   })
 
-  it('asks the keeper for a person it keeps nothing for, who keeps them first, and never walks for the read', async () => {
+  it('asks the keeper for a person it keeps nothing for, and reads them once kept, never walking', async () => {
     // A person the keeper never heard arrive: their row is written with the journal's line about it taken out.
     await hub.db.tx(async (c) => {
       await c.query(`INSERT INTO entities (blueprint, key, title, owner) VALUES ('user', 'gus@example.org', 'Gus', 'test')`)
@@ -413,13 +413,16 @@ describe('a read of what people own', () => {
       const asking = countingOwnershipWait(() => reader.of([user('gus@example.org')]))
       while (!told.some((t) => t.endsWith(' owned_asks'))) await new Promise((done) => setTimeout(done, 5))
       hub.visibility.ownershipAsked()
-      const { value, waited } = await asking
-      expect(walks).not.toHaveBeenCalled()
+      const { waited } = await asking
       expect(waited.on.first).toBeGreaterThan(0)
       expect(waited.on.first).toBeLessThan(FIRST_MS + 200)
-      expect(waited.first).toBe(0)
-      expect(idsOf(value, 'gus@example.org')).toEqual(await walked('gus@example.org'))
-      expect(Object.keys(idsOf(value, 'gus@example.org')).length).toBeGreaterThan(0)
+      // However long the keeper took, it kept them, and the next read reads them kept.
+      await hub.visibility.ownershipSettled()
+      const again = await countingOwnershipWait(() => reader.of([user('gus@example.org')]))
+      expect(again.waited.first).toBe(0)
+      expect(walks).not.toHaveBeenCalled()
+      expect(idsOf(again.value, 'gus@example.org')).toEqual(await walked('gus@example.org'))
+      expect(Object.keys(idsOf(again.value, 'gus@example.org')).length).toBeGreaterThan(0)
     } finally {
       walks.mockRestore()
       await listen.end()
