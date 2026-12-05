@@ -220,6 +220,23 @@ describe('running an action', () => {
     const done = await json<ActionRun>(await report({ state: 'failed', summary: 'the deploy of forms 0.1.8 failed' }))
     expect(done.log.map((l) => l.message).slice(-3)).toEqual(['deploying forms 0.1.8', 'uploading the package', 'failed: the deploy of forms 0.1.8 failed'])
   })
+  it('says a report moved only the run\'s own page when it only adds lines, so open pages read nothing else again', async () => {
+    const r = await json<ActionRun>(await session('/v1/actions/upgrade_app/run', { method: 'POST', ...body({ entity: { blueprint: 'argocd_app', key: 'home/argocd/orrery' }, inputs: { workload: 'k8s_workload:home/orrery/orrery', image: 'registry.example.org/orrery:0.9.12', tag: '0.9.16' } }) }))
+    const report = (b: Record<string, unknown>) => machine(`/v1/action-runs/${r.id}/report`, { method: 'POST', ...body(b) }, reporter)
+    const heard: { id: string; log?: true }[] = []
+    const stop = hub.events.subscribe((event) => void (event.type === 'action_run' && event.id === r.id && heard.push({ id: event.id, ...(event.log ? { log: event.log } : {}) })))
+    try {
+      await report({ state: 'running', summary: 'deploying' })
+      await report({ log: ['a line'] })
+      await report({ step: 'Push', log: ['another', '::output:: commit=abc'] })
+      await report({ summary: 'deploying' })
+      await report({ summary: 'pushing' })
+      await report({ state: 'succeeded' })
+    } finally {
+      stop()
+    }
+    expect(heard).toEqual([{ id: r.id }, { id: r.id, log: true }, { id: r.id, log: true }, { id: r.id, log: true }, { id: r.id }, { id: r.id }])
+  })
   it('keeps the steps a backend names and the outputs it ends with', async () => {
     const start = (tag: string) => session('/v1/actions/upgrade_app/run', { method: 'POST', ...body({ entity: { blueprint: 'argocd_app', key: 'home/argocd/orrery' }, inputs: { workload: 'k8s_workload:home/orrery/orrery', image: 'registry.example.org/orrery:0.9.12', tag } }) })
     const r = await json<ActionRun>(await start('0.9.15'))

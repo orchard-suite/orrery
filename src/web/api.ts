@@ -1,5 +1,5 @@
-import { focusManager, keepPreviousData, useMutation, useMutationState, useQueries, useQuery, useQueryClient, type InvalidateQueryFilters, type QueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo } from 'react'
+import { focusManager, keepPreviousData, useMutation, useMutationState, useQueries, useQuery, useQueryClient, type InvalidateQueryFilters, type QueryClient, type UseMutationResult } from '@tanstack/react-query'
+import { useEffect, useMemo, useRef } from 'react'
 import type { ColumnStandard } from '../shared/columns.ts'
 import type { ChangeSetApproval, ChangeSetResponse, ChangeSetSummary, ChangeSetsResponse, ActionInsights, DatasetsResponse, ReportsResponse, ActionSchedule, MyApprovals, ScheduleHistory, ScheduleRequest, SchedulesResponse, QueryAudiencesResponse, QueryResult, QuerySpec, SaveQueryRequest, SavedQueriesResponse, SavedQuery, ActionBatchResponse, ActionBatchSummary, ActionBatchesResponse, BatchAgainRequest, BatchApproval, BatchPreview, BatchRefusal, BatchRequest, Budgets, AccessSettingsResponse, ActionReport, ActionRunsResponse, ActionTargetsResponse, ActionsLayout, ActionsResponse, Alert, AlertRule, AssignedCheckView, BlueprintsResponse, BulkEditResponse, ChangesResponse, EntitiesResponse, LoadResponse, EntityPageResponse, EntityPatch, MineResponse, PinsOrderRequest, PinsResponse, StarResponse, StarsResponse, EntityQuery, IconsResponse, CatalogLayout, CatalogLayoutPatch, GridLayout, GridLayoutPatch, ImportReport, ModelLayout, ModelPlaceRequest, ModelPlacement, ModelTemplate, RolesResponse, RulesResponse, Scorecard, ScorecardResults, ScorecardTrend, ServerEvent, SourceDetailResponse, StreamHello, SourcesResponse, AgentsResponse, TokenIssued, TokenSummary, UsersResponse, WallResponse, WhoAmIResponse, SummaryResponse, GroundIndexResponse, GroundItemResponse, GroundResponse, MapIndexResponse, MapResponse, PreviewName, Previews, PreviewsResponse, HoldsResponse, HeldBlueprintsRequest, WalkResponse, WalkStep, WalkStepRequest, MyPerson } from '../shared/api.ts'
 import { TARGET_PAGE_MAX } from '../shared/api.ts'
@@ -61,9 +61,16 @@ export function call<T>(path: string, init?: RequestInit): Promise<T> {
   return timeWait(callNow<T>(path, init))
 }
 
+/** What a call that got no answer at all says: the browser's own words ("Load failed", "Failed to fetch") tell a person nothing. */
+export const UNANSWERED = 'Orrery did not answer. The connection may have dropped: try again.'
+
 async function callNow<T>(path: string, init?: RequestInit): Promise<T> {
   const as = viewingAs()
-  const response = await fetch(path, { ...init, redirect: 'manual', headers: { 'content-type': 'application/json', [SESSION_HEADER]: session, ...(as && path !== '/v1/view-as' ? { [VIEW_AS_HEADER]: as } : {}), ...init?.headers } })
+  const response = await fetch(path, { ...init, redirect: 'manual', headers: { 'content-type': 'application/json', [SESSION_HEADER]: session, ...(as && path !== '/v1/view-as' ? { [VIEW_AS_HEADER]: as } : {}), ...init?.headers } }).catch((error: unknown) => {
+    // A call its asker stopped is no failure to tell; any other that never got an answer is said in words a person reads.
+    if (error instanceof DOMException && error.name === 'AbortError') throw error
+    throw new CallError(UNANSWERED, 0)
+  })
   if (signedOut(response)) {
     // A sign-in that lapsed for what the person did names where a fresh one starts; one that ended names nothing.
     const said = response.status === 401 ? ((await response.json().catch(() => null)) as { error?: string; signIn?: string } | null) : null
@@ -720,7 +727,61 @@ const REOPEN_MS = 5_000
  * left open in the background asks the hub nothing.
  */
 export function markStale(client: QueryClient, filters: InvalidateQueryFilters = {}): Promise<void> {
-  return client.invalidateQueries({ ...filters, refetchType: focusManager.isFocused() ? 'active' : 'none' })
+  // A read under way is let land, never thrown away for a newer one: on a slow network marks come faster than answers, and
+  // each new read would replace the last before it arrived, so nothing would ever land. What moved meanwhile reads again once it does.
+  const busy = client.getQueryCache().findAll(filters).filter((q) => q.state.fetchStatus === 'fetching')
+  if (busy.length) {
+    const later = againOf(client)
+    for (const q of busy) later.add(q.queryHash)
+  }
+  return client.invalidateQueries({ ...filters, refetchType: focusManager.isFocused() ? 'active' : 'none' }, { cancelRefetch: false })
+}
+
+/** Per client, the queries marked stale while a read of them was under way: each is marked again once that read lands. */
+const marksAgain = new WeakMap<QueryClient, Set<string>>()
+function againOf(client: QueryClient): Set<string> {
+  let later = marksAgain.get(client)
+  if (later) return later
+  const held = new Set<string>()
+  later = held
+  marksAgain.set(client, held)
+  client.getQueryCache().subscribe((event) => {
+    if (event.type !== 'updated' || (event.action.type !== 'success' && event.action.type !== 'error') || !held.delete(event.query.queryHash)) return
+    void markStale(client, { queryKey: event.query.queryKey, exact: true })
+  })
+  return held
+}
+
+/** How often at most the lists of runs, and the actions with their newest runs, are read again while runs keep moving. */
+export const RUN_LISTS_MS = 3_000
+
+/**
+ * What a run that moved marks stale: its own page at once, and, unless only
+ * its page moved (`log`), every list of runs, change sets, and batches, and
+ * the actions with their newest runs, at most once each `RUN_LISTS_MS`. A
+ * run under way may report a line a second; a page must not read everything
+ * it shows each time.
+ */
+export function runMoves(client: QueryClient): { moved: (event: { id: string; log?: true }) => void; stop: () => void } {
+  const lists = throttle(() => {
+    // A batch says its own id when it moves as a whole; a run of one moves the batches it is in.
+    void markStale(client, { queryKey: ['action-batch'] })
+    // So does a change set, and a run of one moves its set.
+    void markStale(client, { queryKey: ['change-set'] })
+    void markStale(client, { queryKey: ['change-sets'] })
+    void markStale(client, { queryKey: ['action-runs'] })
+    // A scheduled run that moves moves its schedule's firing.
+    void markStale(client, { queryKey: ['schedules', 'history'] })
+    // Each action carries its newest run.
+    void markStale(client, { queryKey: keys.actions, exact: true })
+  }, RUN_LISTS_MS)
+  return {
+    moved: (event) => {
+      void markStale(client, { queryKey: keys.actionRun(event.id) })
+      if (!event.log) lists.call()
+    },
+    stop: lists.stop,
+  }
 }
 
 /** Keeps queries fresh from the server's event stream. */
@@ -768,6 +829,7 @@ export function useLiveUpdates(client: QueryClient): void {
       void markStale(client, { queryKey: ['changes'] })
       void markStale(client, { queryKey: keys.sources })
     }, 800)
+    const runs = runMoves(client)
     // The actions follow the estate where `actionsMoved` says so, and a person's pins are the actions they are offered.
     const reread = debounce(() => {
       void markStale(client, { queryKey: keys.actions, exact: true })
@@ -798,20 +860,7 @@ export function useLiveUpdates(client: QueryClient): void {
       // An icon that comes or goes changes which entities show it, so the grids are read again too.
       if (parsed.type === 'icons') void markStale(client, { queryKey: keys.icons })
       if (parsed.type === 'schedules') void markStale(client, { queryKey: ['schedules'] })
-      if (parsed.type === 'action_run') {
-        void markStale(client, { queryKey: keys.actionRun(parsed.id) })
-        // A batch says its own id when it moves as a whole; a run of one moves the batches it is in.
-        void markStale(client, { queryKey: ['action-batch'] })
-        // So does a change set, and a run of one moves its set.
-        void markStale(client, { queryKey: ['change-set'] })
-        void markStale(client, { queryKey: ['change-sets'] })
-        void markStale(client, { queryKey: ['action-runs'] })
-        // A scheduled run that moves moves its schedule's firing.
-        void markStale(client, { queryKey: ['schedules', 'history'] })
-        // Each action carries its newest run.
-        void markStale(client, { queryKey: keys.actions, exact: true })
-        return
-      }
+      if (parsed.type === 'action_run') return runs.moved(parsed)
       if (parsed.type === 'access') {
         // A role given or changed may be this person's own.
         for (const queryKey of [keys.whoami, keys.roles, keys.users, keys.previews, keys.holds, ['changes']]) void markStale(client, { queryKey })
@@ -857,9 +906,37 @@ export function useLiveUpdates(client: QueryClient): void {
     open()
     return () => {
       if (reopen) clearTimeout(reopen)
+      runs.stop()
       source?.close()
     }
   }, [client])
+}
+
+/** Calls `fn` at once, then at most once each `ms` while calls keep coming: a call in between is kept for the end of the wait. */
+function throttle(fn: () => void, ms: number): { call: () => void; stop: () => void } {
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let owed = false
+  const rest = () => {
+    timer = setTimeout(() => {
+      timer = null
+      if (!owed) return
+      owed = false
+      fn()
+      rest()
+    }, ms)
+  }
+  return {
+    call: () => {
+      if (timer) return void (owed = true)
+      fn()
+      rest()
+    },
+    stop: () => {
+      if (timer) clearTimeout(timer)
+      timer = null
+      owed = false
+    },
+  }
 }
 
 function debounce(fn: () => void, ms: number): () => void {
@@ -1101,6 +1178,9 @@ export function usePinsError(): unknown {
   return last?.status === 'error' ? last.error : null
 }
 
+/** A run still waiting for the reader's word, decided alone: a run of a change set is decided with its set. */
+export const decidable = (r: ActionRun): boolean => r.state === 'awaiting' && !!r.canDecide && !r.changeSet
+
 /** How many runs a list of them reads at first. */
 export const RUNS_PAGE = 50
 export const useActionRuns = (params: URLSearchParams, enabled = true) => useQuery({ queryKey: keys.actionRuns(params.toString()), queryFn: () => call<ActionRunsResponse>(`/v1/action-runs?${params.toString()}`), enabled, staleTime: 5_000, placeholderData: (prev) => prev })
@@ -1115,7 +1195,7 @@ export function useApprovals(): { runs: ActionRun[]; settled: boolean } {
   // A run of a change set is decided with its set: it is never one of these.
   const runs = useActionRuns(new URLSearchParams({ state: 'awaiting', limit: '100', sets: 'apart' }), !!me && !viewing)
   if (viewing) return { runs: [], settled: true }
-  return { runs: (runs.data?.runs ?? []).filter((r) => r.canDecide && !r.changeSet), settled: !runs.isPending }
+  return { runs: (runs.data?.runs ?? []).filter(decidable), settled: !runs.isPending }
 }
 /** The change sets that wait for this person's decision, each one approval. None while viewing as someone. */
 export function useSetApprovals(): ChangeSetSummary[] {
@@ -1255,24 +1335,55 @@ export function useChangeSetControl(id: string) {
     void client.invalidateQueries({ queryKey: ['action-runs'] })
   }
   return {
-    approve: useMutation({ mutationFn: (note?: string) => call<ChangeSetApproval>(`/v1/change-sets/${enc(id)}/approve`, { method: 'POST', body: JSON.stringify(note ? { note } : {}) }), onSettled: settle }),
-    reject: useMutation({ mutationFn: (reason?: string) => call<ChangeSetSummary>(`/v1/change-sets/${enc(id)}/reject`, { method: 'POST', body: JSON.stringify(reason ? { reason } : {}) }), onSettled: settle }),
+    approve: useSingle(useMutation({ mutationFn: (note?: string) => call<ChangeSetApproval>(`/v1/change-sets/${enc(id)}/approve`, { method: 'POST', body: JSON.stringify(note ? { note } : {}) }), onSettled: settle })),
+    reject: useSingle(useMutation({ mutationFn: (reason?: string) => call<ChangeSetSummary>(`/v1/change-sets/${enc(id)}/reject`, { method: 'POST', body: JSON.stringify(reason ? { reason } : {}) }), onSettled: settle })),
     withdraw: useMutation({ mutationFn: () => call<ChangeSetSummary>(`/v1/change-sets/${enc(id)}/withdraw`, { method: 'POST', body: '{}' }), onSettled: settle }),
     retry: useMutation({ mutationFn: () => call<ChangeSetSummary>(`/v1/change-sets/${enc(id)}/retry`, { method: 'POST', body: '{}' }), onSettled: settle }),
   }
 }
+/**
+ * A mutation that drops a call while one is under way. The page redraws its
+ * button as busy only after the tap, so a quick second tap would otherwise
+ * ask twice, and the second is refused because the first was taken.
+ */
+export function useSingle<TData, TVariables>(mutation: UseMutationResult<TData, Error, TVariables>): UseMutationResult<TData, Error, TVariables> {
+  const held = useRef(false)
+  // Let go once the call has settled: each call moves `submittedAt`, so one that settles before a redraw is let go too.
+  useEffect(() => {
+    if (!mutation.isPending) held.current = false
+  }, [mutation.isPending, mutation.submittedAt])
+  return { ...mutation, mutate: single(held, mutation.mutate) }
+}
+
+/** `fn`, called only while `held` is let go; a call holds it until whoever holds `held` lets it go. */
+export function single<A extends unknown[]>(held: { current: boolean }, fn: (...args: A) => void): (...args: A) => void {
+  return (...args) => {
+    if (held.current) return
+    held.current = true
+    fn(...args)
+  }
+}
+
+/** Puts the hub's answer for one run in every list of runs held, so a run decided leaves what waits at once, before the lists are read again. */
+export function keepRun(client: QueryClient, run: ActionRun): void {
+  client.setQueriesData<ActionRunsResponse>({ queryKey: ['action-runs'] }, (list) => (list && list.runs.some((r) => r.id === run.id) ? { ...list, runs: list.runs.map((r) => (r.id === run.id ? { ...r, ...run } : r)) } : list))
+  client.setQueryData(keys.actionRun(run.id), run)
+}
+
 /** Decides one run. `digest` is the statement's digest the reader was shown, for a run that states a change: an approval binds to it. */
 export function useDecideRun(id: string, digest?: string) {
   const client = useQueryClient()
+  // A decision that landed is shown at once; however it went, the run and the lists are read again, so one whose answer never came still settles.
+  const decided = (run: ActionRun) => keepRun(client, run)
   const settle = () => {
-    void client.invalidateQueries({ queryKey: keys.actionRun(id) })
-    void client.invalidateQueries({ queryKey: ['action-runs'] })
+    void client.invalidateQueries({ queryKey: keys.actionRun(id) }, { cancelRefetch: false })
+    void client.invalidateQueries({ queryKey: ['action-runs'] }, { cancelRefetch: false })
   }
   return {
-    approve: useMutation({ mutationFn: (note?: string) => call<ActionRun>(`/v1/action-runs/${enc(id)}/approve`, { method: 'POST', body: JSON.stringify({ ...(note ? { note } : {}), ...(digest ? { digest } : {}) }) }), onSettled: settle }),
-    decline: useMutation({ mutationFn: (reason: string) => call<ActionRun>(`/v1/action-runs/${enc(id)}/decline`, { method: 'POST', body: JSON.stringify({ reason }) }), onSettled: settle }),
-    sendBack: useMutation({ mutationFn: (note: string) => call<ActionRun>(`/v1/action-runs/${enc(id)}/return`, { method: 'POST', body: JSON.stringify({ note }) }), onSettled: settle }),
-    withdraw: useMutation({ mutationFn: () => call<ActionRun>(`/v1/action-runs/${enc(id)}/withdraw`, { method: 'POST', body: '{}' }), onSettled: settle }),
+    approve: useSingle(useMutation({ mutationFn: (note?: string) => call<ActionRun>(`/v1/action-runs/${enc(id)}/approve`, { method: 'POST', body: JSON.stringify({ ...(note ? { note } : {}), ...(digest ? { digest } : {}) }) }), onSuccess: decided, onSettled: settle })),
+    decline: useSingle(useMutation({ mutationFn: (reason: string) => call<ActionRun>(`/v1/action-runs/${enc(id)}/decline`, { method: 'POST', body: JSON.stringify({ reason }) }), onSuccess: decided, onSettled: settle })),
+    sendBack: useSingle(useMutation({ mutationFn: (note: string) => call<ActionRun>(`/v1/action-runs/${enc(id)}/return`, { method: 'POST', body: JSON.stringify({ note }) }), onSuccess: decided, onSettled: settle })),
+    withdraw: useSingle(useMutation({ mutationFn: () => call<ActionRun>(`/v1/action-runs/${enc(id)}/withdraw`, { method: 'POST', body: '{}' }), onSuccess: decided, onSettled: settle })),
   }
 }
 export type { ActionReport }
@@ -1396,8 +1507,8 @@ export function useScheduleControl(id: string) {
   const done = () => void client.invalidateQueries({ queryKey: ['schedules'] })
   const post = (what: string, body?: unknown) => call<ActionSchedule>(`/v1/schedules/${enc(id)}/${what}`, { method: 'POST', body: JSON.stringify(body ?? {}) })
   return {
-    approve: useMutation({ mutationFn: () => post('approve'), onSuccess: done }),
-    decline: useMutation({ mutationFn: (reason?: string) => post('decline', { reason }), onSuccess: done }),
+    approve: useSingle(useMutation({ mutationFn: () => post('approve'), onSuccess: done })),
+    decline: useSingle(useMutation({ mutationFn: (reason?: string) => post('decline', { reason }), onSuccess: done })),
     pause: useMutation({ mutationFn: () => post('pause'), onSuccess: done }),
     resume: useMutation({ mutationFn: () => post('resume'), onSuccess: done }),
     run: useMutation({ mutationFn: () => post('run'), onSuccess: done }),

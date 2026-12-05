@@ -2322,7 +2322,7 @@ export class Actions {
    * after the caller stopped waiting is one nobody reads.
    */
   async settled(id: string, ms: number, signal?: AbortSignal): Promise<ActionRun> {
-    let run = await this.watched(ms, (event) => event.type === 'action_run' && event.id === id, () => this.requireRun(id), (r) => isFinished(r.state) || r.state === 'awaiting', signal)
+    let run = await this.watched(ms, (event) => event.type === 'action_run' && !event.log && event.id === id, () => this.requireRun(id), (r) => isFinished(r.state) || r.state === 'awaiting', signal)
     if (run.state === 'queued' && this.get(run.action)?.tool) {
       this.deps.log.warn('tool run given up: no runner took it while its caller waited', { run: id, action: run.action, waitedMs: ms })
       await this.cancel(run, 'no runner took it while its caller waited; given up', null)
@@ -2420,7 +2420,7 @@ export class Actions {
       if ('waits' in started) throw new ActionError(`Run "${id}" waits its turn: ${started.waits}`, 409)
       if ('state' in started) throw new ActionError(`Run "${id}" is ${started.state}`, 409)
     }
-    const { run, again } = await this.deps.db.tx(async (client) => {
+    const { run, again, listed } = await this.deps.db.tx(async (client) => {
       const held = (await client.query<RunRow>('SELECT * FROM action_runs WHERE id = $1 FOR UPDATE', [id])).rows[0]
       if (!held) throw new ActionError(`Unknown run "${id}"`, 404)
       const run = toRun(held)
@@ -2477,9 +2477,10 @@ export class Actions {
       await this.write(client, id, patch, { log, steps: [...steps, ...read.steps], outputs: { ...outputs, ...read.outputs }, dropped: dropped.filter((name) => !(name in read.outputs)) })
       if (again) await this.requeue(client, id, again.at)
       else if (read.final) await client.query('UPDATE action_runs SET final = true WHERE id = $1', [id])
-      return { run, again }
+      return { run, again, listed: !!(again || (report.state && report.state !== run.state) || (report.label !== undefined && report.label !== run.label) || (report.link !== undefined && report.link !== run.link) || (report.summary !== undefined && report.summary !== run.summary)) }
     })
-    this.deps.events.emit({ type: 'action_run', id })
+    // A report that only adds lines, steps, or outputs moves the run's own page and nothing a list of runs shows.
+    this.deps.events.emit(listed ? { type: 'action_run', id } : { type: 'action_run', id, log: true })
     if (again) {
       await this.retried(run, again, report.summary ?? null, by.kind === 'runner' ? by.source : null)
       return this.requireRun(id)
@@ -2507,7 +2508,7 @@ export class Actions {
 
   /** Claims as `claimJobs` does, and with nothing to hand over waits up to `ms`, as `claimWithin` does for a runner. */
   async claimJobsWithin(starter: string, ms: number, signal?: AbortSignal, max = CLAIM_MAX): Promise<StarterJob[]> {
-    return this.watched(ms, (event) => event.type === 'action_run' || event.type === 'actions', async () => (signal?.aborted ? [] : this.claimJobs(starter, max)), (jobs) => jobs.length > 0, signal)
+    return this.watched(ms, (event) => (event.type === 'action_run' && !event.log) || event.type === 'actions', async () => (signal?.aborted ? [] : this.claimJobs(starter, max)), (jobs) => jobs.length > 0, signal)
   }
 
   /**
@@ -2578,7 +2579,7 @@ export class Actions {
    * run nowhere.
    */
   async claimWithin(runner: string, ms: number, signal?: AbortSignal, max = CLAIM_MAX): Promise<RunnerJob[]> {
-    return this.watched(ms, (event) => event.type === 'action_run' || event.type === 'actions', async () => (signal?.aborted ? [] : this.claim(runner, max)), (jobs) => jobs.length > 0, signal)
+    return this.watched(ms, (event) => (event.type === 'action_run' && !event.log) || event.type === 'actions', async () => (signal?.aborted ? [] : this.claim(runner, max)), (jobs) => jobs.length > 0, signal)
   }
 
   /**
@@ -3143,11 +3144,11 @@ export class Actions {
       step: async (name) => {
         under = name
         await this.write(this.deps.db, run.id, {}, { log: [], steps: [{ name, at: new Date().toISOString() }] })
-        this.deps.events.emit({ type: 'action_run', id: run.id })
+        this.deps.events.emit({ type: 'action_run', id: run.id, log: true })
       },
       line: async (message) => {
         await this.write(this.deps.db, run.id, {}, { log: [{ at: new Date().toISOString(), message, ...(under ? { step: under } : {}) }] })
-        this.deps.events.emit({ type: 'action_run', id: run.id })
+        this.deps.events.emit({ type: 'action_run', id: run.id, log: true })
       },
     }
     // Behind the answer: whoever asked watches the run, and it ends however the publish ends.

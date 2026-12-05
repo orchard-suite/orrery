@@ -777,7 +777,9 @@ export type ServerEvent = { at?: number } & (
   | { type: 'derived'; blueprints: string[]; titled: string[] }
   // `offered`: the blueprints a source's offer created or extended, when that is all that changed. An offer carries no access
   // rule and changes nothing that exists, so what anyone was shown stands.
-  | { type: 'blueprints'; offered?: string[] } | { type: 'icons' } | { type: 'sources' } | { type: 'access' } | { type: 'actions' } | { type: 'action_run'; id: string } | { type: 'schedules' }
+  | { type: 'blueprints'; offered?: string[] } | { type: 'icons' } | { type: 'sources' } | { type: 'access' } | { type: 'actions' } | { type: 'schedules' }
+  /** A run moved. `log` says only what its own page shows moved (its log, steps, or outputs), never its state or what a list of runs shows. */
+  | { type: 'action_run'; id: string; log?: true }
   /** A hub started listening: what it missed before then is older than this, so no tag named before it holds. */
   | { type: 'started' }
 )

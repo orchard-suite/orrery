@@ -1562,7 +1562,13 @@ never restate it.
   `NewRelease` offers a reload, and a stream that dropped reads everything
   on screen again. What the stream says moved goes through `markStale`: a
   tab in view reads it again at once, and a hidden tab only when it comes
-  back into view. A built file that fails to load reloads the page once
+  back into view. A read under way is never thrown away for a newer mark:
+  it lands, and is read once more after it (on a slow network marks come
+  faster than answers, and nothing would ever land). A run that moves marks
+  its own page at once and the lists of runs and the actions at most once
+  each `RUN_LISTS_MS` (`runMoves`); an `action_run` event with `log` (a
+  report that only added lines, steps, or outputs) moves its own page alone,
+  so a hub that emits one says so. A built file that fails to load reloads the page once
   (`index.html`). The API stays backward compatible for one release, for the
   pages still open on the one before. On a phone, below the `md`
   breakpoint that `useNarrow` in `components/ui.tsx` reports, the pages sit

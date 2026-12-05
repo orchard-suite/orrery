@@ -12,7 +12,7 @@ import { ChangeStatementView, RouteView } from './ChangeStatement.tsx'
 import { runChanges } from '../../shared/list-change.ts'
 import { entityId, isFinished, owedOf, owedWords, type Action, type ActionInputDef, type ActionRun, type ActionRunState } from '../../shared/model.ts'
 import { happened, iconOf, pickedUp, inputShown, named, outputsOf, ranInputs, targetOf, trackOf, waits, wroteBackOf } from '../actions.ts'
-import { RUNS_PAGE, runImageUrl, useActionRun, useActionRuns, useActions, useApprovals, useCan, useDecideRun, useScheduleApprovals, useSetApprovals, useViewingAs, useWhoAmI } from '../api.ts'
+import { decidable, RUNS_PAGE, runImageUrl, useActionRun, useActionRuns, useActions, useApprovals, useCan, useDecideRun, useScheduleApprovals, useSetApprovals, useViewingAs, useWhoAmI } from '../api.ts'
 import { ago, day, duration, when } from '../format.ts'
 import { Icon } from '../icons.tsx'
 import { RUN_STATE, RunDrawer } from './ActionForm.tsx'
@@ -784,7 +784,7 @@ export function RunsPanel({ action, start }: { action?: string; start?: RunsTab 
   }
   // No rows are asked for until the tab is known, so the person's own runs never flash before the approvals.
   const runs = useActionRuns(params, !!me && opened !== null)
-  const rows = (runs.data?.runs ?? []).filter((r) => tab !== 'approvals' || (r.canDecide && !r.changeSet))
+  const rows = (runs.data?.runs ?? []).filter((r) => tab !== 'approvals' || decidable(r))
   const tabs: { id: RunsTab; label: ReactNode }[] = [
     { id: 'mine', label: 'Mine' },
     ...(canApprove ? [{ id: 'approvals' as const, label: <span className="flex items-center gap-1.5">Needs my approval{waiting > 0 && <span className="rounded-full bg-amber px-1.5 text-[10px] leading-4 text-ink-950">{waiting}</span>}</span> }] : []),

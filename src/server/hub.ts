@@ -278,7 +278,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
   // A run, schedule, or change set that starts or stops waiting, or a change to who may decide one, shows in the approvals blueprint at once too.
   events.subscribe((event) => {
     if (event.type === 'schedules' || event.type === 'actions') scheduleRecords.soon()
-    if (event.type === 'action_run' || event.type === 'schedules' || event.type === 'actions' || event.type === 'access') approvals.soon()
+    if ((event.type === 'action_run' && !event.log) || event.type === 'schedules' || event.type === 'actions' || event.type === 'access') approvals.soon()
   })
   await approvals.load()
   entities.inbox(() => approvals.setting()?.blueprint ?? null)
