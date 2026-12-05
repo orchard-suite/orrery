@@ -708,3 +708,28 @@ func TestARunsPeakOnlyRises(t *testing.T) {
 		t.Fatalf("nothing measured: %v", got)
 	}
 }
+
+func TestASandboxStoppedAfterItsTemplateStoppedSuspendingStillLosesItsSnapshots(t *testing.T) {
+	ctx := context.Background()
+	p, dyn, _ := sandboxes(t, map[string]Template{"desk": suspendTemplate, "pool": poolTemplate})
+	if _, err := p.Start(ctx, p.Config.Templates["desk"], session("desk")); err != nil {
+		t.Fatal(err)
+	}
+	stands(t, dyn, sandboxesGVR, "orrery-5db7e019c2fa-1", ready(nil))
+	if err := p.Suspend(ctx, only(t, p)); err != nil {
+		t.Fatal(err)
+	}
+	stands(t, dyn, triggersGVR, "orrery-5db7e019c2fa-1-s1", map[string]any{"snapshotCreated": map[string]any{"name": "snap"}})
+	made := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "podsnapshot.aks.azure.com/v1alpha1", "kind": "PodSnapshot", "metadata": map[string]any{"name": "snap", "namespace": "agents"}}}
+	if _, err := dyn.Resource(snapshotsGVR).Namespace("agents").Create(ctx, made, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	// The estate stops suspending this template while the run waits.
+	p.Config.Templates["desk"] = madeTemplate
+	if err := p.Stop(ctx, only(t, p)); err != nil {
+		t.Fatal(err)
+	}
+	if count(t, dyn, triggersGVR) != 0 || count(t, dyn, snapshotsGVR) != 0 {
+		t.Fatalf("left behind: triggers %d, snapshots %d", count(t, dyn, triggersGVR), count(t, dyn, snapshotsGVR))
+	}
+}

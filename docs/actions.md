@@ -3676,7 +3676,10 @@ rules:
 It holds no `restore` verb: the agent-sandbox controller restores the pod.
 A namespace where no template names a snapshot policy needs neither
 snapshot rule, and a cluster without the Pod snapshot extension needs no
-rights to its kinds.
+rights to its kinds. The starter reads a run's snapshots by its namespace, not
+its template: a run that suspended under a template that has since dropped
+its policy still has its snapshots deleted when it ends, while another
+template in the namespace still suspends.
 
 ### Ended, suspended, and resumed by whoever asked
 
