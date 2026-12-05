@@ -119,14 +119,31 @@ interface Row {
 /** The most bytes of a page the desk takes with an event. */
 const PAGE_MAX = 256 * 1024
 
-/** The longest name and value the desk takes of a fact. */
+/** The longest name and value the desk takes of a fact, in UTF-8 bytes: the desk counts bytes, not letters. */
 const FACT_NAME_MAX = 80
 const FACT_VALUE_MAX = 500
 
+/** What ends a cut text. */
+const ELLIPSIS = '…'
+
+/** `text` in at most `max` UTF-8 bytes: whole as it is, or cut between two letters and ended with an ellipsis that counts too. */
+function cutBytes(text: string, max: number): string {
+  if (Buffer.byteLength(text) <= max) return text
+  const room = max - Buffer.byteLength(ELLIPSIS)
+  let kept = ''
+  let size = 0
+  for (const letter of text) {
+    const bytes = Buffer.byteLength(letter)
+    if (size + bytes > room) break
+    kept += letter
+    size += bytes
+  }
+  return kept + ELLIPSIS
+}
+
 /** Facts as the desk takes them: each name and value cut to its limit, so one long input never has the desk refuse the whole event. */
 export function fitFacts(facts: NoticeEvent['facts']): NoticeEvent['facts'] {
-  const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
-  return facts.filter((f) => f.name).map((f) => ({ name: cut(f.name, FACT_NAME_MAX), value: cut(f.value, FACT_VALUE_MAX) }))
+  return facts.filter((f) => f.name).map((f) => ({ name: cutBytes(f.name, FACT_NAME_MAX), value: cutBytes(f.value, FACT_VALUE_MAX) }))
 }
 
 export interface NoticeEvent {
