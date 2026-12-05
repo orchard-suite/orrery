@@ -55,8 +55,8 @@ const KINDS = ['action.set_requested', 'action.set_approved', 'action.set_reject
  */
 const MOVES_DECIDERS = ['action.changed', 'role.changed', 'user.enrolled', 'user.changed', 'user.removed', 'access.changed']
 const BATCH = 200
-/** How many times a pass tries again when another hub wrote one of its new records first. */
-const CLASH_TRIES = 5
+/** How many times a record is written again when another hub wrote it new first. */
+const CLASH_TRIES = 3
 /** The source every record of the hub's own approvals is written as. */
 export const APPROVALS_SOURCE = 'hub'
 
@@ -193,8 +193,7 @@ export class Approvals {
    * that never waited for anyone are passed over. How many it wrote. One pass
    * runs at a time on a hub: a pass asked while one runs runs once after it,
    * however many were asked. Another hub writing the same new record at once
-   * is met by trying again: each clash is a record the other hub committed,
-   * so each try gets further, and a few are enough.
+   * is met by writing that record again (`write`).
    */
   pass(): Promise<number> {
     if (this.running) {
@@ -204,19 +203,10 @@ export class Approvals {
       })
       return this.next
     }
-    this.running = this.tried(CLASH_TRIES).finally(() => {
+    this.running = this.since().finally(() => {
       this.running = null
     })
     return this.running
-  }
-
-  private async tried(left: number): Promise<number> {
-    try {
-      return await this.since()
-    } catch (error) {
-      if (left > 0 && isDuplicate(error)) return this.tried(left - 1)
-      throw error
-    }
   }
 
   private async since(): Promise<number> {
@@ -475,12 +465,27 @@ export class Approvals {
     if (on && reaching.length === 1) relations[reaching[0]![0]] = bp.relations[reaching[0]![0]]!.many ? [on.key] : on.key
     const source = this.deps.sources.get(APPROVALS_SOURCE)
     if (!source) return false
-    const result = await this.deps.entities.write({ blueprint: bp.id, key: rec.key, title: rec.title, fields, relations }, { source, layer: 'pushed', mode: 'upsert', replace: false })
+    const result = await this.written(() => this.deps.entities.write({ blueprint: bp.id, key: rec.key, title: rec.title, fields, relations }, { source, layer: 'pushed', mode: 'upsert', replace: false }), CLASH_TRIES)
     if (result.outcome === 'rejected') {
       this.deps.log.warn('approval record refused', { key: rec.key, errors: result.errors })
       return false
     }
     return true
+  }
+
+  /**
+   * A record written again when another hub wrote it new at the same moment:
+   * a clash means the other hub's row is committed, so the next try finds it
+   * and changes it. Two hubs walking the same records clash on each new one,
+   * so the tries are counted by record, never by pass.
+   */
+  private async written<T>(write: () => Promise<T>, left: number): Promise<T> {
+    try {
+      return await write()
+    } catch (error) {
+      if (left > 0 && isDuplicate(error)) return this.written(write, left - 1)
+      throw error
+    }
   }
 
   /** The key of a person's record, by their sign-in address: the key itself, or the record whose address field holds it. */
