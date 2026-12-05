@@ -163,6 +163,15 @@ const schema = z.object({
    * asker, and someone else decides. The agent never decides either way.
    */
   AGENT_PERSON_DECIDES: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+  /**
+   * The products to tell when what waits on a person in the approvals blueprint changed, as JSON:
+   * `[{ "url": "<event door>", "scope": "<the product's API>/.default", "source": "app:<this hub's client id>" }]`.
+   * Each gets a CloudEvent `orrery.approvals.changed` naming those people by address, sent with an app token the
+   * pod's workload identity gets for its scope. `source` defaults to `app:` and that identity's client id.
+   */
+  APPROVALS_EVENTS: z.string().optional(),
+  /** Seconds between passes that tell those products. */
+  APPROVALS_EVENTS_EVERY_SECONDS: z.coerce.number().positive().default(5),
   /** The dispatch desk's address for people. Set, the web app's profile menu links to the page where a person says how they are told. */
   DISPATCH_PUBLIC_URL: z.string().url().optional(),
   /**
@@ -186,8 +195,32 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (parsed.data.AUTH_DELEGATES?.trim() && !parsed.data.AUTH_API_SCOPE) throw new Error('Invalid configuration: AUTH_DELEGATES needs AUTH_API_SCOPE')
   try {
     parseDelegates(parsed.data.AUTH_DELEGATES)
+    parseWaitsTargets(parsed.data.APPROVALS_EVENTS)
   } catch (error) {
     throw new Error(`Invalid configuration: ${error instanceof Error ? error.message : String(error)}`)
   }
+  return parsed.data
+}
+
+/** One product the hub tells of approvals that moved, as `APPROVALS_EVENTS` names it. */
+export interface WaitsTargetSetting {
+  url: string
+  scope: string
+  source?: string
+}
+
+const waitsTargetsSchema = z.array(z.object({ url: z.string().url(), scope: z.string().min(1), source: z.string().min(1).optional() }).strict())
+
+/** Reads `APPROVALS_EVENTS`: the products to tell, or none. */
+export function parseWaitsTargets(text: string | undefined): WaitsTargetSetting[] {
+  if (!text?.trim()) return []
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    throw new Error('APPROVALS_EVENTS is not JSON')
+  }
+  const parsed = waitsTargetsSchema.safeParse(raw)
+  if (!parsed.success) throw new Error(`APPROVALS_EVENTS: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`)
   return parsed.data
 }

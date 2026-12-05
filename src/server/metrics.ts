@@ -25,7 +25,7 @@ export const REFUSALS = ['permission', 'view_as', 'action_rule', 'hidden_field',
 export type Refusal = (typeof REFUSALS)[number]
 
 /** Who the hub calls out to, as the label an outbound call is timed under: never a host, which a webhook or a check could make anything. */
-export type Peer = 'github' | 'webhook' | 'check' | 'issuer' | 'dispatch' | 'annals' | 'faro'
+export type Peer = 'github' | 'webhook' | 'check' | 'issuer' | 'dispatch' | 'annals' | 'faro' | 'products'
 
 /** What a browser batch came to: relayed to the collector, dropped for want of a key, or failed on the way. */
 export type BatchOutcome = 'relayed' | 'dropped' | 'failed'
@@ -45,6 +45,7 @@ export type Task =
   | 'annals.forward'
   | 'notices.forward'
   | 'dispatch.change_events'
+  | 'approvals.events'
   | 'posture'
   | 'posture.people'
   | 'posture.handmade'

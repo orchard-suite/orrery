@@ -2,7 +2,7 @@ import { serve } from '@hono/node-server'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { loadConfig } from './config.ts'
+import { loadConfig, parseWaitsTargets } from './config.ts'
 import { createHub } from './hub.ts'
 import { Jobs } from './jobs.ts'
 import { JournalPruner } from './ownership.ts'
@@ -10,6 +10,8 @@ import { Leadership } from './leader.ts'
 import { AnnalsForwarder } from './annals.ts'
 import { NoticeForwarder } from './notices.ts'
 import { DispatchChanges } from './dispatch-changes.ts'
+import { WaitsEvents } from './waits-events.ts'
+import { identityFromEnv, tokenSource } from './workload.ts'
 import { createLogger } from './log.ts'
 import { observeFields, observeProcess, startMetrics, timed } from './metrics.ts'
 import { startTelemetry } from './telemetry.ts'
@@ -75,6 +77,13 @@ else log.info('run notices off', { reason: 'DISPATCH_URL or DISPATCH_TOKEN unset
 const changeEvents = config.DISPATCH_URL && config.DISPATCH_TOKEN ? new DispatchChanges(hub.db, { url: config.DISPATCH_URL, token: config.DISPATCH_TOKEN }, createLogger('dispatch-changes')) : null
 if (changeEvents) jobs.add('change events', config.DISPATCH_EVERY_SECONDS * 1000, () => timed('dispatch.change_events', () => changeEvents.pass()).catch((error) => log.warn('change events not sent to dispatch; they wait for the next pass', { error })))
 else log.info('change events to dispatch off', { reason: 'DISPATCH_URL or DISPATCH_TOKEN unset' })
+// The products that show a person's approvals hear when what waits on someone changed, and read it again then.
+const waitsTargets = parseWaitsTargets(config.APPROVALS_EVENTS)
+if (waitsTargets.length) {
+  const identity = identityFromEnv(process.env)
+  const waits = new WaitsEvents({ db: hub.db, reader: hub.reader, approvals: async () => (await hub.approvals.load(), hub.approvals.setting()?.blueprint ?? null), person: () => hub.visibility.personSetting(), log: createLogger('approvals-events') }, waitsTargets.map((t) => ({ url: t.url, token: tokenSource(identity, t.scope), source: t.source ?? `app:${identity.clientId}` })))
+  jobs.add('approvals events', config.APPROVALS_EVENTS_EVERY_SECONDS * 1000, () => timed('approvals.events', () => waits.pass()).catch((error) => log.warn('approvals events not sent; they go on the next pass', { error })))
+} else log.info('approvals events off', { reason: 'APPROVALS_EVENTS unset' })
 
 const stopWork = async () => {
   await jobs.stop()
