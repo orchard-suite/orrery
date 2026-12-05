@@ -389,16 +389,23 @@ func restoredFrom(box *unstructured.Unstructured) string {
 	return from
 }
 
+// spaces is each namespace the templates name, and whether it suspends: a
+// namespace suspends when one of its templates does. A run's snapshots are
+// read by its namespace, not its template, so a run that suspended under a
+// template that no longer does still has them found and deleted.
+func (p Sandboxes) spaces() map[string]bool {
+	out := map[string]bool{}
+	for _, t := range p.Config.Templates {
+		out[t.Namespace] = out[t.Namespace] || p.Suspends(t)
+	}
+	return out
+}
+
 // Seen lists every sandbox, claim, and suspend this starter made in every
 // namespace its templates name, one for each try of a run.
 func (p Sandboxes) Seen(ctx context.Context) ([]Seen, error) {
-	// A namespace suspends when one of its templates does.
-	spaces := map[string]bool{}
-	for _, t := range p.Config.Templates {
-		spaces[t.Namespace] = spaces[t.Namespace] || p.Suspends(t)
-	}
 	var out []Seen
-	for ns, suspends := range spaces {
+	for ns, suspends := range p.spaces() {
 		all, err := p.look(ctx, ns, LabelStarter+"="+labelValue(p.Starter), suspends)
 		if err != nil {
 			return nil, err
@@ -608,7 +615,7 @@ func (p Sandboxes) one(ctx context.Context, s Seen) (*held, Template, error) {
 	if !ok {
 		return nil, Template{}, fmt.Errorf("sandbox %s: the starter has no template %q", s.Ref, s.Template)
 	}
-	all, err := p.look(ctx, ns, fmt.Sprintf("%s=%s,%s=%s,%s=%d", LabelStarter, labelValue(p.Starter), LabelRun, labelValue(s.Run), LabelTry, s.Try), p.Suspends(t))
+	all, err := p.look(ctx, ns, fmt.Sprintf("%s=%s,%s=%s,%s=%d", LabelStarter, labelValue(p.Starter), LabelRun, labelValue(s.Run), LabelTry, s.Try), p.spaces()[ns])
 	if err != nil {
 		return nil, t, err
 	}
