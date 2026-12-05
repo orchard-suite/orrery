@@ -6,6 +6,9 @@
 
 import type { Db } from './db.ts'
 
+/** What a journal read runs on: the pool, or a transaction's own connection. */
+export type Queryable = Pick<Db, 'query'>
+
 /** A reader that has not looked for this long works everything out afresh: the journal keeps an hour. */
 export const STALE_MS = 30 * 60_000
 /** How long the journal keeps what moved. */
@@ -28,7 +31,7 @@ export async function journalHorizon(db: Db): Promise<string> {
 }
 
 /** What the database shows now, as a snapshot's text: a reader that keeps it reads only what it did not show. */
-export async function journalSnapshot(db: Db): Promise<string> {
+export async function journalSnapshot(db: Queryable): Promise<string> {
   const at = await db.query<{ snapshot: string }>('SELECT pg_current_snapshot()::text AS snapshot')
   return at.rows[0]!.snapshot
 }
@@ -40,7 +43,7 @@ export async function journalSnapshot(db: Db): Promise<string> {
  * long an old transaction stays open. With `seen` empty, every row. The
  * snapshot to keep is the one this read was taken in.
  */
-export async function journalAfter(db: Db, seen: readonly string[]): Promise<{ snapshot: string; moved: Moved[] }> {
+export async function journalAfter(db: Queryable, seen: readonly string[]): Promise<{ snapshot: string; moved: Moved[] }> {
   const from = seen.reduce<bigint | null>((least, s) => {
     const xmin = BigInt(s.slice(0, s.indexOf(':')))
     return least === null || xmin < least ? xmin : least

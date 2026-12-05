@@ -1,7 +1,7 @@
 // The links a relation path steps along, read from the relations table alone:
 // only the link that wins its relation counts, and only between entities that
-// are not deleted. What a walk needs that reads no value, such as what a
-// person owns or where an inherited relation ends, reads through it.
+// are not deleted. What a walk needs that reads no value, such as where an
+// inherited relation ends, reads through it.
 
 import { parseEntityId, type EntityRef } from '../shared/model.ts'
 import type { Hop } from '../shared/filter.ts'

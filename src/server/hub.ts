@@ -146,7 +146,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
   // The ledger is made from the database, so the statements are counted through a holder it fills once it is there.
   const spent: { note: Load['note'] } = { note: () => undefined }
   timeQueries(db.pool, dbLog, (work, ms, rows) => spent.note('db', work, { calls: 1, ms, rows }))
-  // What a person owns is read before a page answers: its walks and looks have connections of their own, so a slow read
+  // What a person owns is read before a page answers: its reads and the keeper's passes have connections of their own, so a slow read
   // never holds the ones they wait for, and they never hold a page's.
   const walking = new Db(connectionOf(config), dbLog, { max: WALK_CONNECTIONS, statementSeconds: config.DATABASE_STATEMENT_SECONDS })
   timeQueries(walking.pool, dbLog, (work, ms, rows) => spent.note('db', work, { calls: 1, ms, rows }))
@@ -211,7 +211,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
   const walks = new Walks(db, createLogger('walks'))
   const preferences = new Preferences(db, createLogger('preferences'))
   observeHub({ queued: async () => Number((await db.query<{ n: string }>('SELECT count(*)::text AS n FROM derive_queue')).rows[0]?.n ?? 0), present: () => presence.count() }, version, log)
-  const visibility = new Visibility(db, walking, blueprints, reader, events, createLogger('visibility'))
+  const visibility = new Visibility(db, walking, blueprints, reader, events, createLogger('visibility'), config.ROLE !== 'api')
   await visibility.load()
   // Held entities (ORY-2005): the view leaves out what waits to be vetted, and a write holds what arrives on a held blueprint.
   const holds = new Holds(db, createLogger('holds'))
@@ -330,6 +330,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
     await visibility.load()
     await holds.load()
     await actions.load()
+    await visibility.ownershipReload()
   }
   const catchUp = () => timed('hub.catch_up', async () => {
     await readAgain()
@@ -346,7 +347,8 @@ export async function createHub(config: Config, version: string, opts: { reset?:
     reload: (tables) =>
       timed('hub.reload', async () => {
         if (tables.has('findings_kept')) await findings.load()
-        const rest = [...tables].filter((t) => t !== 'sources' && t !== 'scope_seen' && t !== 'source_writes' && t !== 'pictures' && t !== 'entity_holds' && t !== 'findings_kept')
+        if (tables.has('owned_state')) await visibility.ownershipReload()
+        const rest = [...tables].filter((t) => t !== 'sources' && t !== 'scope_seen' && t !== 'source_writes' && t !== 'pictures' && t !== 'entity_holds' && t !== 'findings_kept' && t !== 'owned_state')
         if (rest.length) return readAgain()
         if (tables.has('entity_holds')) await holds.load()
         if (tables.has('pictures')) await pictures.load()
@@ -367,6 +369,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
       await writes.flush()
       await load.flush()
       await lists.store()
+      await visibility.stopOwnership()
       await walking.close()
       await db.close()
     },

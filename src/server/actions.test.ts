@@ -993,6 +993,8 @@ describe('who may run an action on which entity', () => {
     await machine('/v1/ingest/entities/svc_vm/ember-jump', { method: 'PUT', ...body({ title: 'ember-jump', relations: { program: 'ember', env: 'prod' } }) })
     await machine('/v1/ingest/entities/svc_vm/dc01', { method: 'PUT', ...body({ title: 'dc01', relations: { env: 'prod' } }) })
     expect((await session('/v1/actions/restart', { method: 'PUT', ...body({ ...restart, backend: { type: 'webhook', url: `${hookUrl}/restart` } }) })).status).toBe(200)
+    // What people own is kept behind the writes: the pushes above are in it once a pass read them.
+    await hub.visibility.ownershipSettled()
   })
 
   it('offers each person only what they are to it, and holds production for approval', async () => {

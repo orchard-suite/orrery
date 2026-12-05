@@ -599,6 +599,7 @@ function wordsOf(calculation: string): string[] {
 
 
 function sameOpened(a: Opened, b: Opened): boolean {
+  if (a === b) return true
   if (a.size !== b.size) return false
   for (const [bp, ids] of a) {
     const other = b.get(bp)
@@ -607,7 +608,50 @@ function sameOpened(a: Opened, b: Opened): boolean {
   return true
 }
 
+/** What a reader owns, kind by kind, worked out once for each kept set and shared by every view of it. */
+const ownsByKind = new WeakMap<Owns, Map<string, [string, string[]][]>>()
+
+function ofKind(owns: Owns, blueprint: string): readonly [string, string[]][] {
+  let split = ownsByKind.get(owns)
+  if (!split) {
+    split = new Map()
+    for (const entry of owns) {
+      const bp = entry[0].slice(0, entry[0].indexOf(':'))
+      let list = split.get(bp)
+      if (!list) split.set(bp, (list = []))
+      list.push(entry)
+    }
+    ownsByKind.set(owns, split)
+  }
+  return split.get(blueprint) ?? []
+}
+
+/**
+ * Of each blueprint opened to owners, the ids a reader's kept set opens, by
+ * the roles that open it: the same for every view of the same set and what it
+ * opens, so worked out once for them. Held entities are taken off per view.
+ */
+const ownedOpens = new WeakMap<Owns, WeakMap<Opened, Map<string, ReadonlySet<string>>>>()
+
+function opensOf(owns: Owns, opened: Opened, blueprint: string, roles: readonly string[]): ReadonlySet<string> {
+  let byOpened = ownedOpens.get(owns)
+  if (!byOpened) ownedOpens.set(owns, (byOpened = new WeakMap()))
+  let kept = byOpened.get(opened)
+  if (!kept) byOpened.set(opened, (kept = new Map()))
+  const key = `${blueprint}\0${roles.join('\0')}`
+  let ids = kept.get(key)
+  if (!ids) {
+    const out = new Set<string>()
+    for (const [id, theirs] of ofKind(owns, blueprint)) if (theirs.some((r) => roles.includes(r))) out.add(id)
+    // What they own at the end of a `through` path opens the entity too.
+    for (const id of opened.get(blueprint) ?? []) out.add(id)
+    kept.set(key, (ids = out))
+  }
+  return ids
+}
+
 function sameOwns(a: Owns, b: Owns): boolean {
+  if (a === b) return true
   if (a.size !== b.size) return false
   for (const [id, roles] of a) {
     const other = b.get(id)
@@ -681,6 +725,8 @@ export class Visibility {
   private readonly ownership: Ownership
   /** The person entity each sign-in address is, null for none: read again when an entity of the person blueprint moves. */
   private readonly people = new Map<string, Promise<EntityRef | null>>()
+  /** The person entities asked for in this turn, read together. */
+  private peopleBatch: { addresses: Set<string>; read: Promise<Map<string, EntityRef>> } | null = null
   /** What each reader owns by the roles a class asks for, kept beside the whole answer it was cut from. */
   private readonly ownsCut = new WeakMap<ReadonlyMap<string, string[]>, Map<string, Map<string, string[]>>>()
   /** The blueprints the ownership paths a class asks for walk through. */
@@ -723,21 +769,27 @@ export class Visibility {
   private readonly reader: Reader
   private readonly log: Logger
 
-  /** `walks` is the database as the walks of what people own reach it: connections of their own. */
-  constructor(db: Db, walks: Db, blueprints: Blueprints, reader: Reader, events: Events, log: Logger) {
+  /**
+   * `walks` is the database as the reads and walks of what people own reach
+   * it: connections of their own. `keeps` says this hub keeps what people
+   * own (`ownership.ts`): one that does background work.
+   */
+  constructor(db: Db, walks: Db, blueprints: Blueprints, reader: Reader, events: Events, log: Logger, keeps = false) {
     this.db = db
     this.blueprints = blueprints
     this.reader = reader
     this.log = log
-    // A look that moves what someone owns names the kinds it moved, so the pages showing them read again.
-    this.ownership = new Ownership(walks, blueprints, log, (moved) => events.emit({ type: 'estate', blueprints: moved }))
+    // A pass that moves what someone owns names the kinds it moved, so the pages showing them read again.
+    this.ownership = new Ownership(walks, blueprints, log, (moved) => events.emit({ type: 'estate', blueprints: moved }), keeps)
     events.subscribe((event) => {
-      // What a reader owns moves in place with the links its paths walk through (`ownership.ts`); a model change that moves
+      // What a reader owns is kept moving with the links its paths walk through (`ownership.ts`); a model change that moves
       // what the paths read walks it afresh, through `refresh` below. A write of values alone, and a derived row landing,
       // move no link and no entity's state.
       if ((event.type === 'entity' && !event.values) || event.type === 'estate') this.ownership.moved()
-      // Who a sign-in address is moves with the person blueprint's entities, values and all.
-      if ((event.type === 'entity' && event.blueprint === this.person?.blueprint) || (event.type === 'estate' && (!event.blueprints || (!!this.person && event.blueprints.includes(this.person.blueprint)))) || event.type === 'blueprints') this.people.clear()
+      // Who a sign-in address is moves with the person blueprint's entities, values and all. Where the address is the
+      // key, one entity's write moves only its own address.
+      if (event.type === 'entity' && event.blueprint === this.person?.blueprint && !this.person.field) this.people.delete(event.key.toLowerCase())
+      else if ((event.type === 'entity' && event.blueprint === this.person?.blueprint) || (event.type === 'estate' && (!event.blueprints || (!!this.person && event.blueprints.includes(this.person.blueprint)))) || event.type === 'blueprints') this.people.clear()
       if ((event.type === 'entity' && this.ownsReads.has(event.blueprint)) || (event.type === 'estate' && (!event.blueprints || event.blueprints.some((b) => this.ownsReads.has(b)))) || event.type === 'blueprints' || event.type === 'access') this.aboutsCache.clear()
       // What is about what a reader sees moves with the entities that name subjects.
       if ((event.type === 'entity' && this.aboutReads.has(event.blueprint)) || (event.type === 'estate' && (!event.blueprints || event.blueprints.some((b) => this.aboutReads.has(b))))) this.aboutsCache.clear()
@@ -819,7 +871,7 @@ export class Visibility {
     this.openableBy = new Map()
     this.cache.clear()
     this.people.clear()
-    this.ownership.setPaths(ownsPaths(this.person?.owns), opensPaths(this.blueprints.list(), this.person))
+    this.ownership.setPaths(ownsPaths(this.person?.owns), opensPaths(this.blueprints.list(), this.person), this.person?.blueprint ?? null)
   }
 
   /** The relation rules fill relations as people do; what they match on decides access when the relation does. Read from here on. */
@@ -834,9 +886,19 @@ export class Visibility {
     this.refresh()
   }
 
-  /** Waits until what people own has read everything heard to move before the call. */
+  /** Waits until what people own has read everything written before the call, and the keeper walked everyone. */
   ownershipSettled(): Promise<void> {
     return this.ownership.settled()
+  }
+
+  /** Reads again where the keeping of what people own stands: a pass moved it. */
+  ownershipReload(): Promise<void> {
+    return this.ownership.reload()
+  }
+
+  /** Stops keeping what people own, once the pass under way ends. */
+  stopOwnership(): Promise<void> {
+    return this.ownership.stop()
   }
 
   /** What a person owns, by every path of the setting's `owns`, as it is kept (`ownership.ts`). */
@@ -1478,8 +1540,19 @@ export class Visibility {
   private async peopleKept(addresses: string[]): Promise<Map<string, EntityRef>> {
     const missing = addresses.filter((a) => !this.people.has(a))
     if (missing.length) {
-      const read = this.personRefs(missing)
+      // Many views ask at once after the people move: the asks of one turn are read in one statement.
+      let batch = this.peopleBatch
+      if (!batch) {
+        const made = { addresses: new Set<string>(), read: Promise.resolve(new Map<string, EntityRef>()) }
+        made.read = new Promise<void>((done) => setImmediate(done)).then(() => {
+          this.peopleBatch = null
+          return this.personRefs([...made.addresses])
+        })
+        this.peopleBatch = batch = made
+      }
+      const { read } = batch
       for (const a of missing) {
+        batch.addresses.add(a)
         const one = read.then((refs) => refs.get(a) ?? null)
         // A failed read is read again by the next ask.
         one.catch(() => this.people.get(a) === one && this.people.delete(a))
@@ -1920,13 +1993,11 @@ class Restricted implements View {
   ownedOnly(blueprint: string): ReadonlySet<string> | null {
     if (this.theirs.has(blueprint)) return this.theirs.get(blueprint)!
     const owners = this.seesBlueprint(blueprint) ? undefined : this.bp(blueprint)?.access?.owners
-    let ids: Set<string> | null = null
+    let ids: ReadonlySet<string> | null = null
     if (owners) {
-      const prefix = `${blueprint}:`
       const held = this.withheld(blueprint)
-      ids = new Set([...this.owns].filter(([id, roles]) => id.startsWith(prefix) && roles.some((r) => owners.roles.includes(r)) && !held?.has(id)).map(([id]) => id))
-      // What they own at the end of a `through` path opens the entity too.
-      for (const id of this.openedThrough.get(blueprint) ?? []) if (!held?.has(id)) ids.add(id)
+      const opens = opensOf(this.owns, this.openedThrough, blueprint, owners.roles)
+      ids = held?.size ? new Set([...opens].filter((id) => !held.has(id))) : opens
     }
     this.theirs.set(blueprint, ids)
     return ids

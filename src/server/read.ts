@@ -520,21 +520,6 @@ export class Reader {
   }
 
   /**
-   * The level each of these entities stands at, from its stored row, in one
-   * narrow statement: null where the stored row is not current, for the
-   * caller to read whole. Hidden and deleted ones are left out.
-   */
-  async levelsOf(refs: EntityRef[]): Promise<{ ref: EntityRef; state: 'active' | 'missing'; level: StatusLevel | null }[]> {
-    if (!refs.length) return []
-    const rows = await this.db.query<{ blueprint: string; key: string; state: 'active' | 'missing'; updated_at: Date; level: StatusLevel | null; derived: Pick<DerivedRow, 'derived_at'> | null }>(
-      `SELECT e.blueprint, e.key, e.state, e.updated_at, d.level, CASE WHEN d.blueprint IS NULL THEN NULL ELSE jsonb_build_object('derived_at', d.derived_at) END AS derived ${JOIN} WHERE (e.blueprint, e.key) IN (SELECT * FROM unnest($1::text[], $2::text[])) AND e.state <> 'deleted' AND NOT e.hidden`,
-      [refs.map((r) => r.blueprint), refs.map((r) => r.key)],
-    )
-    const stale = this.staleness()
-    return rows.rows.map((r) => ({ ref: { blueprint: r.blueprint, key: r.key }, state: r.state, level: stale(r) ? null : r.level }))
-  }
-
-  /**
    * Rows with their derived rows, not deleted, by reference, with the layers
    * only of those whose derived row is not current: a current one is
    * hydrated from that row alone. The statement asks a little more than

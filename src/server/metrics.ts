@@ -60,6 +60,8 @@ export type Task =
   | 'columns.measure'
   | 'ownership.walk'
   | 'ownership.look'
+  | 'ownership.build'
+  | 'ownership.read'
   | 'visibility.about'
   | 'stars.read'
   | 'history.seed'

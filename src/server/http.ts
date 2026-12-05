@@ -446,13 +446,13 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
           route: `${c.req.method} ${routePath(c)}`,
           waitedMs: Math.round(waited.ms),
           ms: Math.round(ms),
-          // What it waited on: a look after the caller's own write, a first walk of the caller, of someone else, or of many.
+          // What it waited on: a pass after the caller's own write, a read of kept sets, or a walk of the caller, of someone else, or of many.
           on: on[0]![1] > 0 ? on[0]![0] : null,
           waits: Object.fromEntries(on.filter(([, t]) => t > 0).map(([k, t]) => [k, Math.round(t)])),
           people: waited.people,
           walked: waited.walked,
           lookMs: Math.round(waited.lookMs),
-          // Of a first walk: how long its reads queued for a database connection, how long its own statements ran, and how many.
+          // Of a walk for the read: how long it queued for a database connection, how long it ran, and how many statements it sent.
           ...(waited.walked ? { walkQueuedMs: Math.round(waited.walk.queuedMs), walkRunMs: Math.round(waited.walk.runMs), walkStatements: waited.walk.statements } : {}),
         }
         if (waited.ms >= OWNERSHIP_WAIT_LOGGED_MS) log.info('a call waited for what people own', said)
@@ -868,7 +868,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   // The wall and the summary read the whole estate: each is built once per reader and kept until the hub changes.
   // What every reader's wall and summary are cut from, built once for them all.
   const wallRows = () => lists.recent('wall', EVERYONE, WHOLE, () => wallOfEstate(reader, blueprints), { ages: false, reads: (rows) => rows.keys() })
-  const counts = () => lists.recent('counts', EVERYONE, WHOLE, () => estateCounts(db))
+  const counts = () => lists.recent('counts', EVERYONE, WHOLE, () => estateCounts(db, reader, blueprints))
   app.get('/v1/wall', async (c) => {
     const view = await viewOf(c)
     const answer = await lists.recent('wall', listedFor(c, view), view.basis, async () => wall(await wallRows(), blueprints, sources, view))
@@ -876,7 +876,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   })
   app.get('/v1/summary', async (c) => {
     const view = await viewOf(c)
-    const answer = await lists.recent('summary', listedFor(c, view), view.basis, async () => summary(reader, blueprints, sources, findings, alerts, view, await counts()))
+    const answer = await lists.recent('summary', listedFor(c, view), view.basis, async () => summary(reader, blueprints, sources, findings, alerts, view, counts))
     return unchanged(c, lists.tagOf(`summary\0${listedFor(c, view)}`, answer)) ? c.body(null, 304) : c.json(answer)
   })
   app.get('/v1/mine', async (c) => {
@@ -889,7 +889,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     // One kind of theirs, green ones too, read when a person opens it: the front page never reads every green thing.
     const kind = c.req.query('blueprint')
     const what = kind ? `mine.kind\0${kind}` : green ? 'mine' : 'mine.unwell'
-    const mine = await lists.recent(what, who, view.basis, async () => yours(reader, view, await ownedBy(who), { green, ...(kind ? { kind } : {}) }), { ages: false, reads: (m) => [...visibility.ownedReads(), ...Object.keys(m.blueprints)] })
+    const mine = await lists.recent(what, who, view.basis, async () => yours(reader, view, ...(await Promise.all([ownedBy(who), counts().then((e) => e.odd)])), { green, ...(kind ? { kind } : {}) }), { ages: false, reads: (m) => [...visibility.ownedReads(), ...Object.keys(m.blueprints)] })
     if (unchanged(c, lists.tagOf(`${what}\0${who}\0${green}`, mine))) return c.body(null, 304)
     return c.json(mine)
   })
@@ -2848,7 +2848,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
 
   // MCP ----------------------------------------------------------------------------
 
-  const mcp = createMcpHandler({ model: modelEdits, queries, datasets, blueprints, reader, findings, sources, db, scorecards, actions, changeSets, visibility, reports, version: deps.version, summary: async (view) => summary(reader, blueprints, sources, findings, alerts, view, await counts()), load: loadOver, budgets: { get: () => deps.budgets.get(), set: setBudgets }, publicUrl: config.PUBLIC_URL, grounds, maps, previews: deps.previews, preferences: deps.preferences })
+  const mcp = createMcpHandler({ model: modelEdits, queries, datasets, blueprints, reader, findings, sources, db, scorecards, actions, changeSets, visibility, reports, version: deps.version, summary: async (view) => summary(reader, blueprints, sources, findings, alerts, view, counts), load: loadOver, budgets: { get: () => deps.budgets.get(), set: setBudgets }, publicUrl: config.PUBLIC_URL, grounds, maps, previews: deps.previews, preferences: deps.preferences })
   app.all('/mcp', (c) => mcp(c))
 
   // The machine surface has no web app: a token cannot sign a person in. A
@@ -2941,10 +2941,10 @@ function wall(estate: Map<string, Entity[]>, blueprints: Blueprints, sources: So
   return { groups, sources: view.seesBlueprint(SOURCE_BLUEPRINT) ? sources.list() : [] }
 }
 
-export async function summary(reader: Reader, blueprints: Blueprints, sources: Sources, findings: Findings, alerts: Alerts, view: View, estate: EstateCounts): Promise<SummaryResponse> {
+export async function summary(reader: Reader, blueprints: Blueprints, sources: Sources, findings: Findings, alerts: Alerts, view: View, estate: () => Promise<EstateCounts>): Promise<SummaryResponse> {
   // The findings and the alerts are each an answer of their own that waits on nothing here, so both are asked for
-  // beside the reader's cut of the estate rather than after it.
-  const [cut, found, firing] = await Promise.all([summaryOfEstate(reader, blueprints, view, estate), findings.list(), alerts.list()])
+  // beside the estate's counts and the reader's cut of them rather than after.
+  const [cut, found, firing] = await Promise.all([estate().then((counts) => summaryOfEstate(reader, blueprints, view, counts)), findings.list(), alerts.list()])
   return {
     generatedAt: new Date().toISOString(),
     ...cut,
@@ -2964,24 +2964,57 @@ export interface EstateCounts {
   /** Each blueprint's hundred worst, with `place` their order among every blueprint's, worst first. */
   worst: { blueprint: string; key: string; place: number }[]
   lastChangeAt: string | null
+  /**
+   * By id, every entity that is not plainly active, green, and current: its
+   * state, or null where it is deleted or hidden, and its level, or null where
+   * its stored row is not current. Every other entity that is there is active
+   * and green, so a reader's own things are counted from this alone.
+   */
+  odd: Map<string, OddLevel>
+}
+
+/** What `odd` holds of one entity. */
+export interface OddLevel {
+  state: 'active' | 'missing' | null
+  level: StatusLevel | null
+}
+
+/**
+ * The level each of these entities stands at, from what `odd` says: null
+ * where its stored row is not current, for the caller to read whole. Deleted
+ * and hidden ones are left out. A walk of what people own never steps onto a
+ * deleted entity, so one of theirs is gone only until the keeper's next pass,
+ * and `odd` names it until then.
+ */
+export function levelsAmong(refs: EntityRef[], odd: ReadonlyMap<string, OddLevel>): { ref: EntityRef; state: 'active' | 'missing'; level: StatusLevel | null }[] {
+  const out: { ref: EntityRef; state: 'active' | 'missing'; level: StatusLevel | null }[] = []
+  for (const ref of refs) {
+    const r = odd.get(entityId(ref))
+    if (!r) out.push({ ref, state: 'active', level: 'green' })
+    else if (r.state) out.push({ ref, state: r.state, level: r.level })
+  }
+  return out
 }
 
 /**
  * Counted in Postgres from the stored rows, so the summary costs what is not
  * green, never the estate. A level is the same whoever reads it, so every
  * reader's summary is cut from this: the hundred worst any reader is shown
- * are among the hundred worst of each blueprint they see.
+ * are among the hundred worst of each blueprint they see. A person may own
+ * most of the estate, so what each of theirs stands at is read here too, once
+ * for every reader: only what is not plainly active, green, and current.
  */
-export async function estateCounts(db: Db): Promise<EstateCounts> {
+export async function estateCounts(db: Db, reader: Reader, blueprints: Blueprints): Promise<EstateCounts> {
   const notGreenWhere = `FROM derived d JOIN entities e ON e.blueprint = d.blueprint AND e.key = d.key WHERE d.level <> 'green' AND e.state IN ('active','missing') AND NOT e.hidden`
   const severity = `CASE d.level WHEN 'red' THEN 0 WHEN 'amber' THEN 1 ELSE 2 END`
-  const [counts, tally, worst, last] = await Promise.all([
+  const [counts, tally, worst, last, odd] = await Promise.all([
     db.query<{ blueprint: string; state: string; n: string }>(`SELECT blueprint, state, count(*)::text AS n FROM entities WHERE state IN ('active','missing') AND hidden = false GROUP BY blueprint, state`),
     db.query<{ blueprint: string; level: 'red' | 'amber' | 'grey'; n: string }>(`SELECT e.blueprint, d.level, count(*)::text AS n ${notGreenWhere} GROUP BY 1, 2`),
     db.query<{ blueprint: string; key: string; place: string }>(
       `SELECT blueprint, key, place::text FROM (SELECT e.blueprint, e.key, row_number() OVER (PARTITION BY e.blueprint ORDER BY ${severity}, e.title, e.key) AS within, row_number() OVER (ORDER BY ${severity}, e.blueprint, e.title, e.key) AS place ${notGreenWhere}) w WHERE within <= 100`,
     ),
     db.query<{ at: Date }>('SELECT at FROM changes ORDER BY at DESC LIMIT 1'),
+    oddLevels(db, reader, blueprints),
   ])
   const byBlueprint = new Map<string, { active: number; missing: number }>()
   for (const r of counts.rows) {
@@ -2996,7 +3029,21 @@ export async function estateCounts(db: Db): Promise<EstateCounts> {
     n[r.level] = Number(r.n)
     notGreen.set(r.blueprint, n)
   }
-  return { byBlueprint, notGreen, worst: worst.rows.map((r) => ({ blueprint: r.blueprint, key: r.key, place: Number(r.place) })), lastChangeAt: last.rows[0]?.at.toISOString() ?? null }
+  return { byBlueprint, notGreen, worst: worst.rows.map((r) => ({ blueprint: r.blueprint, key: r.key, place: Number(r.place) })), lastChangeAt: last.rows[0]?.at.toISOString() ?? null, odd }
+}
+
+/** Every entity not plainly active, green, and current, by id: a stored row is current as `staleness` in `read.ts` says. */
+async function oddLevels(db: Db, reader: Reader, blueprints: Blueprints): Promise<Map<string, OddLevel>> {
+  const kinds = blueprints.list().map((b) => b.id)
+  const rows = await db.query<{ blueprint: string; key: string; state: 'active' | 'missing' | null; level: StatusLevel | null }>(
+    `SELECT e.blueprint, e.key, CASE WHEN e.state = 'deleted' OR e.hidden THEN NULL ELSE e.state END AS state,
+            CASE WHEN d.blueprint IS NULL OR d.derived_at < e.updated_at OR d.derived_at < s.before THEN NULL ELSE d.level END AS level
+     FROM entities e LEFT JOIN derived d ON d.blueprint = e.blueprint AND d.key = e.key
+     LEFT JOIN unnest($1::text[], $2::timestamptz[]) AS s(blueprint, before) ON s.blueprint = e.blueprint
+     WHERE e.state <> 'active' OR e.hidden OR d.blueprint IS NULL OR d.derived_at < e.updated_at OR d.derived_at < s.before OR d.level <> 'green'`,
+    [kinds, kinds.map((b) => reader.staleBefore(b)?.toISOString() ?? null)],
+  )
+  return new Map(rows.rows.map((r) => [`${r.blueprint}:${r.key}`, { state: r.state, level: r.level }]))
 }
 
 /**
@@ -3015,7 +3062,7 @@ async function summaryOfEstate(reader: Reader, blueprints: Blueprints, view: Vie
   const picked = estate.worst.filter((w) => sees.has(w.blueprint)).sort((a, b) => a.place - b.place).slice(0, 100)
   const place = new Map(picked.map((w) => [`${w.blueprint}:${w.key}`, w.place]))
   const severity = { red: 0, amber: 1, grey: 2, green: 3 }
-  const levels = await reader.levelsOf(ownRefs)
+  const levels = levelsAmong(ownRefs, estate.odd)
   const [named100, ownRead] = await Promise.all([reader.hydrated(picked), reader.hydrated(levels.filter((l) => l.level !== 'green').map((l) => l.ref))])
   const ownLevel = new Map(levels.map((l) => [entityId(l.ref), l.level]))
   for (const e of ownRead) ownLevel.set(e.id, e.status.level)
@@ -3029,7 +3076,7 @@ async function summaryOfEstate(reader: Reader, blueprints: Blueprints, view: Vie
   }
   // What is held from the reader is taken off the counts of the blueprints they see (ORY-2005), by the same reading of each one's level.
   const keptRefs = seen.flatMap((bp) => [...(view.withheld(bp.id) ?? [])].map(parseEntityId).filter((r): r is EntityRef => !!r))
-  const keptLevels = keptRefs.length ? await reader.levelsOf(keptRefs) : []
+  const keptLevels = levelsAmong(keptRefs, estate.odd)
   const keptRead = keptLevels.length ? await reader.hydrated(keptLevels.filter((l) => l.level !== 'green').map((l) => l.ref)) : []
   const keptLevel = new Map(keptLevels.map((l) => [entityId(l.ref), l.level]))
   for (const e of keptRead) keptLevel.set(e.id, e.status.level)
@@ -3073,15 +3120,19 @@ export const MINE_KIND_MAX = 200
  * `green: false` leaves the green ones out of `things`; `kind` reads only that
  * blueprint's, green ones too, at most `MINE_KIND_MAX` of them whole.
  */
-export async function yours(reader: Reader, view: View, owned: Awaited<ReturnType<Visibility['owned']>>, opts: { green?: boolean; kind?: string } = {}): Promise<MineResponse> {
+export async function yours(reader: Reader, view: View, owned: Awaited<ReturnType<Visibility['owned']>>, odd: ReadonlyMap<string, OddLevel>, opts: { green?: boolean; kind?: string } = {}): Promise<MineResponse> {
   const green = opts.green ?? true
   if (owned.state !== 'known') return { seesAll: view.all, state: owned.state, person: null, things: [], count: 0, blueprints: {} }
   // Only the rows that are theirs are read, never the rest of the lists they sit in; each goes through the reader's
   // view, which drops a blueprint they may not see and withholds what they may not read of the rest.
+  // Only the person's title is shown: their own stored row alone, not with its relations and history. Read beside the rest.
+  const selfRead = view.seesBlueprint(owned.person.blueprint) ? reader.hydrated([owned.person]) : Promise.resolve([])
+  // Awaited below; a failure before then is answered by the one that came first.
+  selfRead.catch(() => undefined)
   const refs = [...owned.ids.keys()].map(parseEntityId).filter((r): r is EntityRef => !!r && (!opts.kind || r.blueprint === opts.kind) && view.seesEntity(r))
   const severity = { red: 0, amber: 1, grey: 2, green: 3 }
   // Every one is counted by the level its stored row holds; only what is shown is read whole, and one whose stored row is not current is read to learn its level.
-  const levels = await reader.levelsOf(refs)
+  const levels = levelsAmong(refs, odd)
   const wanted = levels.filter((l) => l.level === null || green || l.level !== 'green')
   // One kind may hold thousands of a person's things: the worst are read whole, the rest only counted.
   const toRead = opts.kind ? wanted.sort((a, b) => (a.level === null ? -1 : severity[a.level]) - (b.level === null ? -1 : severity[b.level])).slice(0, MINE_KIND_MAX) : wanted
@@ -3100,8 +3151,7 @@ export async function yours(reader: Reader, view: View, owned: Awaited<ReturnTyp
   const readIds = new Set(read.map((e) => e.id))
   for (const l of levels) if (l.level !== null && !readIds.has(entityId(l.ref))) tally(l.ref, l.level)
   const shown = green ? theirs : theirs.filter((e) => e.status.level !== 'green')
-  // Only the person's title is shown: their own stored row alone, not with its relations and history.
-  const [self] = view.seesBlueprint(owned.person.blueprint) ? await reader.hydrated([owned.person]) : []
+  const [self] = await selfRead
   const me = self && view.entity(self)
   return {
     seesAll: view.all,

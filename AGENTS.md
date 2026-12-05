@@ -268,8 +268,9 @@ never restate it.
     last looked (`journal.ts`, the reader `ownership.ts` shares) and walks
     each path back from the link or entity that moved (`movedUnder`), over
     the links as they stand; it may name an entity nothing changed for,
-    never miss one. It reads keys and links alone (`links.ts`, the one read
-    of the links a path steps along, which `ownership.ts` shares), and an
+    never miss one. It reads keys and links alone (`links.ts`, the hub's one read
+    of the links a path steps along; `owned-walk.ts` reads the same links
+    inside Postgres), and an
     entity's values only where a case reads them (`when`). One with such a
     case is not told by the journal, and is filled whole when a blueprint it
     reads moved. So whatever an inherited relation reads beyond links and
@@ -616,64 +617,95 @@ never restate it.
     whole action only where its `access.home` asks for it and the person
     owns the action's home (`homeLetsIn`); nobody is let in that way while
     what a person owns is unset or unknown. What a person owns is
-    `ownership.ts`: every `owns` path, and every path that opens a
-    blueprint, is one tree from the person (`treeOf`), so a hop several
-    paths reach the same way is walked and moved once. Each person is
-    walked once along it, node by node, with the link from the node before
-    that reaches each entity and how many routes do, then moved in place.
-    A walk reads a depth at a time, every node of the depth in one
-    statement (`stepsAlongMany` in `links.ts`: each relation and side is a
-    part of the same statement, whose shape is the same however many it
-    holds), never one a path or a relation. Walks read on their own pool of
-    `WALK_CONNECTIONS` connections, so the rest of the hub's work never
-    holds the connections a first walk needs. `Kept` holds everyone walked
-    with, by node, who reaches each entity: a look works out only the
-    people a move reaches, and their opened sets only for the kinds whose
-    ends moved, so it costs what moved, never everyone kept. The database writes every link
-    that moves, and every entity that comes, goes, or crosses into or out
-    of deleted, to `link_journal` (the triggers in
-    `0041-link-journal.sql`), whoever wrote it; a look, started as soon as
-    the hub hears that something moved, takes the rows no snapshot it or a
-    walk since was taken in shows (`journalAfter` in `journal.ts`), so each
-    row is read once however long an old transaction stays open, and works
-    out again only the entities they name, against the database as it
-    stands, a depth at a time for every person at once: one read a depth
-    for what the rows name and one for what arrived there, never one a
-    person or a path. Reading a move twice is harmless and a late commit is never
-    passed over. One look runs at a time, no sooner than `LOOK_EVERY_MS`
-    after the last, and a look that moves what someone owns or is opened to
-    emits an `estate` event naming those kinds, so the pages showing them
-    read again. A read never waits for a look: people already walked are
-    given what is known. The one wait is a person's read after their own
-    write, told in their own request (`asker` on `countingOwnershipWait`),
-    which waits `OWN_WRITE_MS` at most for a look that read it. A person
-    never walked is walked at once, beside any look; people asked about
-    at once are walked together, in one walk of the tree for all of them,
-    a few walks at a time (`walkFirst`), and only that waits. A first walk
-    that takes over `SLOW_WALK_MS` logs each depth it read: the hops, the
-    relations, how many it stepped from, the links, and the time. A person nobody asked about
-    for `IDLE_MS` is let go, so a look moves only what someone reads. Every
-    call says what it waited on for what people own (a look after its own
-    write, a first walk of the caller, of someone else, or of many), how
-    many people it asked about and walked, how long the last look took,
-    and, of a first walk, how long its reads queued for a connection and
-    how long and how many its own statements ran (`walk`, counted by
-    `spendingDb` in `db.ts`) (`countingOwnershipWait`, logged by the
-    counting middleware in `http.ts` at info from 100 ms). A look that
-    takes a second or more logs the same of itself. An event stream asks what its person
-    sees at most once in `STREAM_VIEW_MS`, and at once when the rules move:
-    never once an event, or a burst of writes works out access for every
-    open tab. A hop going in works out the entity holding the moved
-    link, never the one it points at, which thousands may point at. The
-    leader lets go of journal rows no hub still reads (`JournalPruner`); a
-    hub that has not read it for half an hour walks afresh, and a model
-    change walks everything afresh only when it moves what the paths read:
-    the paths, or which blueprints hold a hop's relation and what it points
-    at (`readsOf`). Taking the lead says the model moved, and keeps every
-    walk. The gate, the homes of a listing, the
+    `ownership.ts`, kept in the database and read from it: every `owns`
+    path, and every path that opens a blueprint, is one tree from the
+    person (`treeOf`), so a hop several paths reach the same way is walked
+    and moved once. It is cut at the first hop: each entity a person
+    reaches at a first-hop node with nodes under it is a shared owner (a
+    team, a program), a root of its own in `owned_roots` that keeps
+    everything below that node once, however many people reach it; each
+    person is a root too (node 0) that keeps only their first hop: what
+    they own there, and, as its steps, the shared owners they reach. A
+    person's set is the union of their root and those, put together in the
+    hub (`composed`), so a move rewrites the one root it moved, never every
+    member's copy. `shapeOf` says which nodes each root walks (`span`) and
+    where its ends count (`endsAt`). A keeper runs on every hub that does
+    background work (`keeps`, `ROLE` not `api`), one pass at a time across
+    every hub under an advisory lock: it walks each root once and keeps
+    what it found in `owned` (each entity a root owns, with its roles, or
+    is opened to, with the blueprints) and the frontier in `owned_steps`
+    (what each root reaches at its own node and at each node of its span
+    with nodes under it), and moves both as links come and go. A shared
+    owner is walked as soon as a person's steps first name it
+    (`reached`), and let go two prunes after nobody reaches it (`idle`).
+    Walking and moving run inside Postgres (`owned-walk.ts`, over scratch
+    tables a connection keeps for itself, a statement a depth for every
+    root at once): no link leaves the database, only what a reader asks
+    for. The database writes every link that moves, and every entity that
+    comes, goes, or crosses into or out of deleted, to `link_journal` (the
+    triggers in `0041-link-journal.sql`), whoever wrote it; a pass, started
+    as soon as the keeper hears that something moved and every
+    `KEEP_EVERY_MS` besides, takes the rows the snapshot of the last pass
+    does not show (`journalAfter` in `journal.ts`, the snapshot kept in
+    `owned_state`), and works out again, depth by depth, only which roots
+    reach through what they name: the far end of every link of the same
+    relation on the same holder, for whoever reaches its near end, and
+    below whatever a root gained or lost, through its links as they stand
+    and as the journal says they stood. A step at a node with nodes under
+    it is checked at its node; what an end node reaches is checked once a
+    root and entity, across every end node, by the entity's own links. A
+    pass that would follow more than `MOVE_MOST_LINKS` links or check more
+    than `MOVE_MOST_CANDIDATES` moves nothing and walks every root afresh
+    while the sets kept are still read. Reading a move twice is harmless
+    and a late commit is never passed over. Each row moved carries the
+    pass's `version`, and so does its root; a row a root no longer reaches
+    stays, empty, until every reader has read past it (`prune`, which then
+    sets `whole`). The rest of a pass walks, a batch at a time, the roots
+    not yet walked by these paths, the people a read waits for first. A
+    pass that moves what someone owns or is opened to emits an `estate`
+    event naming those kinds, so the pages showing them read again, and
+    moving `owned_state` tells every hub through the bridge. Every hub
+    reads the roots the same way, each root once however many people it
+    is read for: one read of the people's roots for who is asked about,
+    their shared owners from `owned_steps` when their own root moved, then
+    every root's rows that moved since the version it holds, in one
+    statement, and nothing at all while `owned_state`'s version has not
+    moved. A read never waits for a pass, but one: a person's read after
+    their own write, told in their own request (`asker` on
+    `countingOwnershipWait`), waits `OWN_WRITE_MS` at most for a pass whose
+    journal read began after a transaction id taken just after the write
+    (`covers`). A person the keeper keeps nothing for by the reader's paths
+    (new, or the paths just moved) is walked for that read alone, in the
+    database, and kept on the hub `FALLBACK_MS`; a keeper walks them first.
+    A walk that takes over `SLOW_WALK_MS` logs each depth it read: the
+    hops, the relations, how many it stepped from, the links, and the
+    time; a pass over `SLOW_LOOK_MS` logs what it read and changed, depth
+    by depth. A person nobody asked about on a hub for `IDLE_MS` is let go
+    from its memory, and a root nobody it keeps reaches with them. Every
+    call says what it waited on for what people own (a pass after its own
+    write, a read of kept sets, or a walk of the caller, of someone else,
+    or of many), how many people it asked about and walked, and, of a
+    walk, how long it queued for a connection and ran and how many
+    statements it sent (`countingOwnershipWait`, logged by the counting
+    middleware in `http.ts` at info from 100 ms). Reads, passes, and walks
+    have their own pool of `WALK_CONNECTIONS` connections, so the rest of
+    the hub's work never holds the ones a page waits for. An event stream
+    asks what its person sees at most once in `STREAM_VIEW_MS`, and at once
+    when the rules move: never once an event, or a burst of writes works
+    out access for every open tab. The leader lets go of journal rows no
+    keeper still reads (`JournalPruner`); a keeper whose last pass is older
+    than half an hour walks every root afresh while the sets kept are still
+    read (`rebuild`). A root walked afresh whose rows came out the same
+    keeps its version, so no reader reads it again. The paths' fingerprint
+    (the paths, the person blueprint, and which blueprints hold each hop's
+    relation and what it points at, `readsOf`) names what is kept: a change
+    of it lets every root go and walks them afresh (`tree` on
+    `owned_state`), and any other change of the model keeps every set. The gate, the homes of a listing, the
     view, and the routes in `http.ts` read it with `ownedKept` or
-    `ownedMany`, which find each person's entity once (`peopleKept`, read
-    again when an entity of the person blueprint moves), and `warm` asks
+    `ownedMany`, which find each person's entity once (`peopleKept`: the
+    asks of one turn read together, and read again when an entity of the
+    person blueprint moves, only that one where the address is its key),
+    and `warm` asks
     for everyone before a page judges them. A blueprint whose rule's
     `owners.through` opens it through a relation path is walked the same
     way: each owns path of the rule's roles that can end where the path
@@ -709,9 +741,14 @@ never restate it.
     one a source marks `vet`, in the writer's transaction through
     `holding`, which the hub wires to `holds.ts`. `/v1/mine`
     reads what is theirs through the same `View`: each thing is counted by
-    the level its stored row holds (`levelsOf` in `read.ts`), and only what
-    the answer shows is read whole, so a person who owns thousands of green
-    things costs what is not green.
+    the level its stored row holds, and only what the answer shows is read
+    whole, so a person who owns thousands of green things costs what is not
+    green. The level is read once for every reader, with the estate's
+    counts (`estateCounts` in `http.ts`): `odd` holds only what is not
+    plainly active, green, and current, and `levelsAmong` counts a reader's
+    things from it, the summary's too. What a kept set opens of each
+    blueprint is worked out once for every view of it (`opensOf` in
+    `visibility.ts`), and only what is held is taken off per view.
     The web app speaks to a person from there (`perspectiveOf` in
     `src/web/now.ts`): their own first, "what you can see" for the rest, and
     "the estate" only to a reader who sees everything. The scorecards page
@@ -2181,25 +2218,29 @@ fails when a warm read takes over half a second. Run it when you change what
 `owners.through` or `ownership.ts` reads. It uses `orrery_bench_through`.
 
 `bench/front.ts` reads the calls a person's front page makes, as people
-who are not admins, while a source commits moves every quarter second, a
-long read holds a transaction open, and the hub works out access for a
-crowd of six hundred at once, as the posture does. Its actions are open to
-the people who own their homes, and two dozen kinds are opened through a
-program by three roles, so the paths share their first hops. It restarts
-the hub under load, as one starts in use: the source keeps committing, a
-backlog waits to be derived, the new hub takes the lead (catches up,
-backfills, derives, re-links, and works out findings on its cadence), and
-sixty event streams reconnect. It reads each reader's first page on that
-hub, their pages over and over, and now and then the first page of
-someone never walked, and fails when any call, cold or not, takes over
-a second, or the middle of a steady call over 150 ms: a fixed wait on
-every call fails it though no call is slow. The restart runs as a
+who are not admins, while a source commits moves, a long read holds a
+transaction open, and the hub works out access for a crowd of six hundred
+at once, as the posture does. Its model is shaped like a busy estate's:
+402 paths four hops deep (42 owns paths, and forty kinds opened through a
+team to nine roles), and readers who each own some thirty-two thousand
+things. Its actions are open to the people who own their homes. It
+restarts the hub under load, as one starts in use: the source keeps
+committing, a backlog waits to be derived, the new hub takes the lead
+(catches up, backfills, derives, re-links, and works out findings on its
+cadence), and sixty event streams reconnect. The restart runs as a
 cluster does: the worker is a process of its own and the serving hub
-does no background work. It also fails when a first walk sends more
-statements than its deepest paths have depths, or waits over 50 ms for a
-connection. Run it when you change what
-a read waits for: what a person owns, the view, a kept answer. It uses
-`orrery_bench_front`.
+does no background work. It reads each reader's first page on that hub,
+their pages over and over, and now and then the first page of someone the
+serving hub never read, in two phases. The gate commits at least
+`FRONT_COMMITS_PER_MINUTE` (150) times a minute, ten times an estate in
+use, and fails when it ran with less, when any call, cold or not, takes
+over a second, when the middle of a steady call is over 150 ms (a fixed
+wait on every call fails it though no call is slow), or when any call
+waits on a walk of what people own. The stress phase after it commits
+every quarter second, each commit moving two teams, and is reported,
+never failed. It prints what is kept of what people own, in rows and
+bytes. Run it when you change what a read waits for: what a person owns,
+the view, a kept answer. It uses `orrery_bench_front`.
 
 `bench/past.ts` reads the catalog as of a moment over a history of about a
 million points (`BENCH_SCALE` multiplies it), and the same reads now, and
