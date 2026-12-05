@@ -1464,6 +1464,8 @@ issue it a token from the Sources page, then point a pusher at
 | `ANNALS_URL`, `ANNALS_TOKEN` | (none) | [Annals](https://github.com/orchard-suite/annals)' API port and a token it issued for the source `orrery`. With both, the activity log is forwarded to it (see Access) |
 | `ANNALS_EVERY_SECONDS` | `30` | How often the activity log is forwarded to Annals |
 | `DISPATCH_URL`, `DISPATCH_TOKEN` | (none) | A dispatch desk's API port and a token it issued. With both, every self-service run is told to it as events (docs/actions.md, Telling people about runs), and every change event of a run is sent to it (docs/actions.md, A change statement) |
+| `APPROVALS_EVENTS` | (none) | The products to tell when what waits on a person in the approvals blueprint changed, as JSON: `[{ "url", "scope", "source" }]`, each an event door, the scope its app token is asked for, and the event's source (default `app:` and the workload identity's client id). Needs the pod's workload identity (docs/actions.md, Approvals as records) |
+| `APPROVALS_EVENTS_EVERY_SECONDS` | `5` | How often those products are told |
 | `DISPATCH_EVERY_SECONDS` | `5` | How often runs are told to dispatch, and change events sent to it |
 | `DISPATCH_APPROVERS_GROUP` | (none) | A group on the desk that hears of a run waiting for approval when no rule names who decides it, or more than twenty people are named. Unset, such a run is for nobody by name |
 | `DISPATCH_REMIND_HOURS` | `24` | How long a run waits for approval before its deciders are told once more. `0` never reminds |

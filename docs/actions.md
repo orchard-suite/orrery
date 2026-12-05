@@ -2461,6 +2461,16 @@ its action with `for` and a token that holds `actions.ask`. A decision the
 hub takes only from the person's own sign-in is refused that way, and says
 where to make it.
 
+A portal keeps what it read and asks again when the hub says it changed
+(Orchard decision 1013). With `APPROVALS_EVENTS` set, each write to a record
+of the approvals blueprint is told, a few seconds later, to each product
+the setting names: a CloudEvent `orrery.approvals.changed` with data
+`{ "people": [<address>, ...] }`, the people the records name as
+`approvers`, POSTed to the product's event door with an app token the
+pod's workload identity gets for the product's scope. The event says
+whose list to read again, never what is on it, so the portal still reads
+`GET /v1/mine/approvals?for=` for each person it names.
+
 An action with the `decide` backend decides the run or schedule a record
 stands for:
 
