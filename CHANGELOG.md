@@ -202,6 +202,14 @@ All notable changes to this project will be documented in this file. See [standa
 * hide a column on a grid with no saved layout ([bf0b005](https://github.com/orchard-suite/orrery/commit/bf0b005b3df3da0a23aeab19002eefe03cf68a9c))
 * keep blueprint fields in the order written ([4606692](https://github.com/orchard-suite/orrery/commit/460669295d0c49554ce15b4d3a42a6f1b8c648f0))
 
+## [3.32.2](https://github.com/orchard-suite/orrery/compare/v3.32.1...v3.32.2) (2026-12-05)
+
+### Bug Fixes
+
+* **orrery:** fit notice facts to the desk's bytes ([613074c](https://github.com/orchard-suite/orrery/commit/613074ce2d431bc1aa3443f3ef789f33d41ecaae))
+* **orrery:** retry a clashing approval record ([8549d7f](https://github.com/orchard-suite/orrery/commit/8549d7fd3a37c714765a58e7e13cd400fbd5ca33))
+* **orrery:** stop self-service rereading per log line ([f3bf9c6](https://github.com/orchard-suite/orrery/commit/f3bf9c6f1eeaeaa3cc5827a32918a21d110a5d8f))
+
 ## [3.32.1](https://github.com/orchard-suite/orrery/compare/v3.32.0...v3.32.1) (2026-12-05)
 
 ### Bug Fixes
