@@ -582,7 +582,7 @@ never restate it.
     blueprints that wait to be vetted or were released to some audiences
     only, as one snapshot in memory, read again when another hub says
     `entity_holds` moved; the release, which only a person makes (never an
-    agent); and the list of what waits, for the Access page and Now.
+    agent); and the list of what waits, for the Access page and the desk.
   - `access.ts` keeps the people the login proxy has let in and the roles
     given to them. `auth.ts` turns a request into an identity with
     permissions, and `allow` in it guards a route. The permissions are the
@@ -1489,7 +1489,7 @@ never restate it.
   and glides, a drag on the empty canvas pans, Shift and a drag picks, and
   `wheelZoom` is the one reading of a wheel event. React Flow's own wheel
   handling stays off.
-  The front page's answers (`summary`, `mine`, `alerts`, `blueprints`) are
+  The answers Now and the desk read (`summary`, `mine`, `alerts`, `blueprints`) are
   kept in the browser by `kept.ts`, keyed to the signed-in person, and put
   back into the query cache as stale once `/v1/whoami` has said who they
   are, so the page paints while the hub builds the fresh ones. A kept answer
@@ -1589,20 +1589,28 @@ never restate it.
   blueprint. A sideways swipe is `useSwipe` in `components/swipe.ts`, and
   every swipe has a button that does the same.
   The catalog grid and the query page fill the window and scroll inside
-  themselves (on a phone the query page scrolls as a page). The front page fills the window where `useDesk` in `components/ui.tsx`
-  says the window is big enough (the `desk` variant in `styles.css`, which
-  must match): the sky takes the height left between the headline and the
-  chosen area's list, and every list scrolls inside itself. Elsewhere it
-  scrolls as a page. The Self-service start page does the same: its actions
-  and its runs side bar (`RunsPanel` in `components/ActionRun.tsx`) each
-  scroll under a header that stays put. That header holds what waits for the
-  reader and the search; under it come what they pinned, their recent runs,
-  and the sections of tiles (`ApprovalsBand`, `Pinned`, `Recent`, and `Tile`
-  in `components/ActionStart.tsx`, laid out by `Catalog` and `Sections` in
-  `components/Actions.tsx`). `PinStar` in `components/Star.tsx` is the one control that pins or
-  lets go, on a tile, on an action's own page, and beside a blueprint's
+  themselves (on a phone the query page scrolls as a page). Home is the desk
+  (`components/Desk.tsx`, ORY-5015): what waits on the reader, decided in
+  place (runs, change sets, and schedules that wait for their word, the
+  entries they vet, and their own things failing or firing, the worst few,
+  the rest on Now); what is under way; and what finished, on a timeline by
+  day and hour (`timeline` in `src/web/desk.ts`), everyone's, Mine, or
+  Failed. It is the one list of runs beside the actions: an action's own
+  page keeps its own (`RunsPanel` in `components/ActionRun.tsx`), and every
+  list of runs draws its lines with `LineRow` there. The actions sit in a
+  side bar (`ActionsBar` in `components/ActionsBar.tsx`): the search, what
+  the reader pinned, and the sections, a line an action (`ActionLine` in
+  `components/ActionStart.tsx`). Narrower than `xl`, a switch at the top
+  turns between the activity and the actions. Now (`/now`) is the estate as
+  it stands. The desk and Now fill the window where `useDesk` in
+  `components/ui.tsx` says the window is big enough (the `desk` variant in
+  `styles.css`, which must match): on Now the sky takes the height left
+  between the headline and the chosen area's list, and on the desk the
+  activity and the actions each scroll inside themselves. Elsewhere each
+  scrolls as a page. `PinStar` in `components/Star.tsx` is the one control that pins or
+  lets go, on a line, on an action's own page, and beside a blueprint's
   name on its grid; `PinMoves` there, over `usePinMoves`, is the one that
-  moves a pin a place earlier or later, on a pinned tile and on a starred
+  moves a pin a place earlier or later, on a pinned line and on a starred
   kind on a phone. On a desk's rail a row moves by `Grip` in
   `components/Grip.tsx`, over `useDrag`: one handle a row, dragged within
   its own list (`scope`) or moved a place by the arrow keys, for a starred
@@ -1617,8 +1625,9 @@ never restate it.
   `components/Favorites.tsx`, drawn by `QueryGrid`; `usePins` in `api.ts` reads
   a hub that keeps no pins as null, and then there is no star and no Pinned. `actions.ts` is what those pages say of an
   action and of a run: the icon to draw, whether it is failing, how long it
-  usually takes, what a run was on, and the sections of tiles. `sectionOf`
-  says which section a tile sits in: its home as the reader sees it, else
+  usually takes, what a run was on, and the sections of the side bar
+  (`listedActions` is which actions it offers). `sectionOf`
+  says which section an action sits in: its home as the reader sees it, else
   its group. `sectionsOf` is the one order: the reader's own homes, then the
   shared order, the other homes, the other groups, and what has neither
   last. `movedSection` is the one move Organize saves, and it never saves
@@ -1744,7 +1753,7 @@ never restate it.
   `ground.ts` holds the words: the atlas has one reading, a garden's names
   (`WORDS`, `MAP_WORDS`), and a garden's word never reaches an address or
   the API.
-  The sky on the front page draws an arc round a kind that has a ground and
+  The sky on Now draws an arc round a kind that has a ground and
   lands on it. All of it is shown only where `usePreview('garden')` in
   `api.ts` says so.
   The welcome tour is `components/Tour.tsx`: an overlay that opens each

@@ -783,7 +783,7 @@ overwrote which, so the field can be given to one of them.
   archipelago, one cell an entity, read through one budget at a time.
   Ticking is apart from the click: a tick box stands only on a thing the
   reader may run an action on, and the tray that runs one action on
-  everything ticked shows only then. On the front page a kind that has a
+  everything ticked shows only then. On Now's sky a kind that has a
   ground carries an arc as long as its share inside every budget, and
   choosing it lands there. `GET /v1/ground`, `/v1/ground/<blueprint>`,
   `/v1/ground/<blueprint>/<key>`, `/v1/map`, and
@@ -796,22 +796,23 @@ overwrote which, so the field can be given to one of them.
   by name, key, or value. On a desk it is **Find anything** at the right
   end of the strip above every page, or ⌘K.
 - **The side bar.** The fire mode switch and the light theme sit at its top, beside
-  the button that folds it. Now, Favorites (once you star something), Self-service,
-  and Reports are its rows. Ground, Scorecards, and Model are one row of
-  tiles under them. The catalog's kinds fill the rest. At its foot, your
+  the button that folds it. Desk, Favorites (once you star something), and
+  Reports are its rows. Now, Ground, Scorecards, and Model are tiles under
+  them. The catalog's kinds fill the rest. At its foot, your
   name opens your menu, and **Hub** opens every page that runs the hub: Query, Status, Activity,
   Load, Sources, Access, and Security, each shown to whoever may open it.
 - **Your trail.** Every page shows Back and Forward and the places that
   led to it, each one click back, so the installed app, which has no
   browser bar, still says where you are and how you got there. The places
   start where you last picked a page from the menu or jumped with the
-  command bar: Self-service › Schedules › a schedule › its batch. Back
+  command bar: Desk › Schedules › a schedule › its batch. Back
   goes up that path one place and stops where it starts; the browser's own
   Back, a mouse's back button, and a swipe still go to the page you were
   just on. Recent lists every page you opened in the tab. Going back finds a page as it was left: its
   filter, search, tab, and scroll. A reload or a new visit starts clean.
-- **On a phone.** The pages sit in a tab bar at the bottom: Now, Catalog,
-  Search, Self-service, and More. The catalog starts at the list of blueprints; a
+- **On a phone.** The pages sit in a tab bar at the bottom: Desk, Catalog,
+  Search, Now, and More. On the desk a switch at the top turns between what
+  happens and the actions. The catalog starts at the list of blueprints; a
   blueprint's rows are cards that show the first values of the shared column
   order, or a table whose titles stay put while a flick scrolls through its
   columns, where a tap on a value changes it. A record opened from the list swipes to the next
@@ -1689,7 +1690,7 @@ Sign-in decides who gets in. The hub decides what they may do.
     reader while anything there is held from them, and a filter on a
     relation into it is refused. An admin, or someone in the vetting
     audience who holds `access.values`, releases an entry from the Access
-    page, or from Now, where it waits for the vetting audience: to everyone
+    page, or from the desk, where it waits for the vetting audience: to everyone
     its blueprint lets in, or to the audiences named. An agent never
     releases one. Each release is one `access.released` row in the activity
     log, with who, when, and to whom, and goes to Annals. A release never
@@ -2303,7 +2304,7 @@ keeps the run as a row with a log the backend reports into. The hub itself
 runs no command.
 
 An action is defined like a scorecard, in a catalog file or on the
-Self-service page, and runs on one entity of a blueprint, of one of several
+desk, and runs on one entity of a blueprint, of one of several
 blueprints, or anywhere. Its
 inputs are typed: text, a number, a yes or no, a date, a date and time, an
 email address, a URL, a pick from a list, an entity of a blueprint, or a
@@ -2379,20 +2380,23 @@ nobody what exists. An input marked `narrows: env` is asked before the
 entity, offers only entities in what was picked, and is filled from the
 entity when the action is run on one. An action is a column of buttons in
 its blueprints' grids, hidden until someone shows it. An action a person may
-not run is not there for them, on the Self-service page, on an entity, or in
+not run is not there for them, on the desk, on an entity, or in
 an agent's answers; a holder of `actions.manage` sees it to edit it.
 
 An action may have a `home`: one entity of any blueprint that it belongs
 to, such as the program or the team it serves. The action is listed under
-its home on the Self-service page and on the home's own page, and
+its home in the desk's side bar and on the home's own page, and
 `home: true` under `access` opens it to the people who own that entity, by
 the person setting's ownership paths. Only an admin sets a home. An action
 without one carries a `group`, so the shared ones each sit under their own
 heading.
-The Self-service page is a start page: the runs that wait for the reader's
-approval, the actions they pinned, their recent runs to run again, and each
-action as a small tile with its icon, in sections: the homes the reader
-owns first, then the other homes and the groups. A person
+The desk is home. It shows first what waits on the reader, decided where it
+stands: runs, change sets, and schedules that wait for their approval, new
+entries they vet, and their own things that are failing or firing. Under it
+come the runs under way, then what finished, by day and hour: everyone's,
+their own, or what failed. Beside it, the actions: a search, the ones they
+pinned, and a line for each action in sections, the homes the reader owns
+first, then the other homes and the groups. A person
 pins an action with its star, 50 at most; the pins are theirs alone, in the
 order they keep them, and the same in every browser.
 An app can put its own actions with its source token when an admin gives its

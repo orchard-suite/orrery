@@ -34,6 +34,7 @@ import { Icon } from './icons.tsx'
 import { isPhoto } from '../shared/icons.ts'
 import { Inventory } from './components/Inventory.tsx'
 import { Now } from './components/Now.tsx'
+import { Desk } from './components/Desk.tsx'
 import { SearchPage } from './components/Search.tsx'
 import { Sources } from './components/Sources.tsx'
 import { ErrorNote, Lamp, Link, useNarrow, WaitingBadge } from './components/ui.tsx'
@@ -78,8 +79,8 @@ export function App() {
   // The catalog, the query page, and the model fill the window and scroll inside themselves; every other page scrolls as a page.
   // On a phone the query page and the model are pages that scroll, and what fills the window stops above the tab bar.
   const fills = route.page === 'inventory' || ((route.page === 'model' || route.page === 'query' || route.page === 'favorites') && !narrow)
-  // The front page, the scorecards, the self-service catalog, and every layer of the atlas (all but one entity's bed) fill the window only where it is big enough to show their parts at once.
-  const desk = (route.page === 'now' || route.page === 'scorecards' || (route.page === 'actions' && !route.id) || route.page === 'map' || (route.page === 'ground' && !route.key)) && !narrow
+  // The desk, Now, the scorecards, and every layer of the atlas (all but one entity's bed) fill the window only where it is big enough to show their parts at once.
+  const desk = (route.page === 'desk' || route.page === 'now' || route.page === 'scorecards' || route.page === 'map' || (route.page === 'ground' && !route.key)) && !narrow
   const fill = fills ? (narrow ? 'h-[calc(100dvh-var(--tab-bar))]' : 'h-dvh') : desk ? 'min-h-dvh pb-16 desk:h-dvh desk:pb-0' : ''
   return (
     <CommandProvider pages={shown.map((p) => ({ page: p.page, to: p.to, icon: PAGE_ICON[p.page] }))}>
@@ -107,6 +108,7 @@ export function App() {
               </div>
             ) : (
               <main id="main" tabIndex={-1} className={`outline-none ${fills ? 'min-h-0 flex-1' : desk ? 'flex-1 desk:min-h-0' : 'flex-1'}`}>
+                {route.page === 'desk' && <Desk />}
                 {route.page === 'now' && <Now />}
                 {route.page === 'wall' && <Wall />}
                 {route.page === 'inventory' && <Inventory blueprint={route.blueprint} />}
@@ -173,10 +175,10 @@ function usePages(route: Route) {
   // Favorites is listed once the person has starred something, and while they are on it, so it never vanishes from under them.
   const starred = useHasStars().data !== false || route.page === 'favorites'
   const pages: { page: Route['page']; to: Route; shown: boolean }[] = [
-    { page: 'now', to: { page: 'now' }, shown: true },
+    { page: 'desk', to: { page: 'desk' }, shown: true },
     { page: 'favorites', to: { page: 'favorites' }, shown: starred },
-    { page: 'actions', to: { page: 'actions', id: null }, shown: true },
     { page: 'reports', to: { page: 'reports' }, shown: true },
+    { page: 'now', to: { page: 'now' }, shown: true },
     // A preview: listed only for the people an admin named.
     { page: 'ground', to: { page: 'ground', blueprint: null }, shown: ground },
     { page: 'scorecards', to: { page: 'scorecards', id: null }, shown: true },
@@ -190,17 +192,17 @@ function usePages(route: Route) {
     { page: 'access', to: { page: 'access' }, shown: can(id, 'users.manage') || !!id?.admin },
     { page: 'security', to: { page: 'security' }, shown: !!id?.admin },
   ]
-  const here: Route['page'] = route.page === 'entity' ? 'inventory' : route.page === 'action-run' || route.page === 'action-batch' || route.page === 'action-set' || route.page === 'action-schedules' || route.page === 'action-insights' ? 'actions' : route.page === 'map' ? 'ground' : route.page === 'report' ? 'reports' : route.page
+  const here: Route['page'] = route.page === 'entity' ? 'inventory' : route.page === 'actions' || route.page === 'action-run' || route.page === 'action-batch' || route.page === 'action-set' || route.page === 'action-schedules' || route.page === 'action-insights' ? 'desk' : route.page === 'map' ? 'ground' : route.page === 'report' ? 'reports' : route.page
   return { shown: pages.filter((p) => p.shown), here }
 }
 
 /** What a person comes to every day, at the top of the rail; the rest is how the hub is run, at its foot. */
 /** The pages people use every day, a row each at the top of the rail. */
-const DAILY: Route['page'][] = ['now', 'favorites', 'actions', 'reports']
+const DAILY: Route['page'][] = ['desk', 'favorites', 'reports']
 /** The pages that look at the estate whole, a row of tiles under the daily ones. Every other page but the catalog runs the hub, behind Hub at the foot. */
-const ESTATE: Route['page'][] = ['ground', 'scorecards', 'model']
-/** Whole class names for a row of one to three tiles, so the stylesheet keeps each one. */
-const TILE_COLUMNS = ['', 'grid-cols-1', 'grid-cols-2', 'grid-cols-3'] as const
+const ESTATE: Route['page'][] = ['now', 'ground', 'scorecards', 'model']
+/** Whole class names for a row of one to four tiles, so the stylesheet keeps each one. Four sit two by two, so no name is cut. */
+const TILE_COLUMNS = ['', 'grid-cols-1', 'grid-cols-2', 'grid-cols-3', 'grid-cols-2'] as const
 
 const mark = (
     <svg viewBox="0 0 32 32" className="size-6" aria-hidden>
@@ -213,7 +215,7 @@ const mark = (
 )
 
 const logo = (
-  <Link start to={{ page: 'now' }} className="flex items-center gap-2.5">
+  <Link start to={{ page: 'desk' }} className="flex items-center gap-2.5">
     {mark}
     <span className="text-lg font-semibold tracking-tight">orrery</span>
   </Link>
@@ -325,7 +327,7 @@ function Rail({ route, folded, fold }: { route: Route; folded: boolean; fold: (f
         <Link key={p.page} start to={p.to} current={on} title={PAGE_TITLE[p.page]} label={PAGE_TITLE[p.page]} className={`relative grid size-10 place-items-center rounded-lg transition-colors ${look}`}>
           <Glyph className={`size-4 ${on ? 'text-orbit' : 'text-ink-400'}`} aria-hidden />
           {p.page === 'now' && estate !== 'green' && <Lamp level={estate} size="sm" calm className="absolute top-1.5 right-1.5" />}
-          {p.page === 'actions' && (
+          {p.page === 'desk' && (
             <span className="absolute -top-0.5 -right-1 flex">
               <Waiting />
             </span>
@@ -337,7 +339,7 @@ function Rail({ route, folded, fold }: { route: Route; folded: boolean; fold: (f
         <Glyph className={`size-4 shrink-0 ${on ? 'text-orbit' : 'text-ink-400'}`} aria-hidden />
         <span className="flex-1">{PAGE_TITLE[p.page]}</span>
         {p.page === 'now' && estate !== 'green' && <Lamp level={estate} calm />}
-        {p.page === 'actions' && <Waiting />}
+        {p.page === 'desk' && <Waiting />}
       </Link>
     )
   }
@@ -346,7 +348,10 @@ function Rail({ route, folded, fold }: { route: Route; folded: boolean; fold: (f
     const on = p.page === here
     return (
       <Link key={p.page} start to={p.to} current={on} className={`flex min-w-0 flex-col items-center gap-1 rounded-lg border px-1 pt-2 pb-1.5 text-[12px] font-medium transition-colors ${on ? 'border-ink-700 bg-ink-800 text-ink-50' : 'border-ink-800 bg-ink-850 text-ink-300 hover:border-ink-700 hover:text-ink-100'}`}>
-        <Glyph className={`size-4 shrink-0 ${on ? 'text-orbit' : 'text-ink-400'}`} aria-hidden />
+        <span className="relative flex">
+          <Glyph className={`size-4 shrink-0 ${on ? 'text-orbit' : 'text-ink-400'}`} aria-hidden />
+          {p.page === 'now' && estate !== 'green' && <Lamp level={estate} size="sm" calm className="absolute -top-1 -right-2" />}
+        </span>
         <span className="max-w-full truncate">{PAGE_TITLE[p.page]}</span>
       </Link>
     )
@@ -364,7 +369,7 @@ function Rail({ route, folded, fold }: { route: Route; folded: boolean; fold: (f
   if (folded)
     return (
       <aside aria-label="Navigation" {...spot('nav')} className="fixed inset-y-0 left-0 z-30 flex w-14 flex-col items-center overflow-y-auto border-r border-ink-800 bg-ink-900 py-3">
-        <Link start to={{ page: 'now' }} label="orrery" className="grid size-10 place-items-center rounded-lg">
+        <Link start to={{ page: 'desk' }} label="orrery" className="grid size-10 place-items-center rounded-lg">
           {mark}
         </Link>
         <div className="mt-1 flex flex-col items-center gap-1 text-ink-400">
@@ -463,10 +468,10 @@ function PhoneTop() {
 
 /** The pages a phone reaches with its thumb: the four most used, and the rest under More. */
 const TABS: { page: Route['page']; to: Route }[] = [
-  { page: 'now', to: { page: 'now' } },
+  { page: 'desk', to: { page: 'desk' } },
   { page: 'inventory', to: { page: 'inventory', blueprint: null } },
   { page: 'search', to: { page: 'search' } },
-  { page: 'actions', to: { page: 'actions', id: null } },
+  { page: 'now', to: { page: 'now' } },
 ]
 
 /** The bar along the bottom of a phone. A tab on the page it names goes to that page's start, as a tab bar does. */
@@ -490,7 +495,7 @@ export function TabBar({ route }: { route: Route }) {
         <Link key={page} start to={to} current={page === here} className={tab(page === here)}>
           <span className="relative flex">
             <Glyph className="size-5" aria-hidden />
-            {page === 'actions' && (
+            {page === 'desk' && (
               <span className="absolute -top-1 -right-3 flex">
                 <Waiting />
               </span>
@@ -537,7 +542,7 @@ export function TabBar({ route }: { route: Route }) {
   )
 }
 
-/** How many runs, change sets, and schedules wait for this person's approval, beside the Self-service link. Nothing when none do. */
+/** How many runs, change sets, and schedules wait for this person's approval, beside the desk's link. Nothing when none do. */
 function Waiting() {
   const waiting = useWaiting()
   return <WaitingBadge n={waiting.runs + waiting.sets + waiting.schedules} title={waitingWords(waiting, 'for your approval')} />

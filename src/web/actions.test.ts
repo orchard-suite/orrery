@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Action, Home, ActionInputDef, ActionRun, Blueprint, Entity, Pin } from '../shared/model.ts'
 import type { ServerEvent } from '../shared/api.ts'
-import { actionsMoved, optionLine, ranInputs, walkSteps, failing, happened, trackOf, homeOf, iconOf, movedPin, movedSection, reordered, outputsOf, pinnedOf, recent, sectionOf, sectionsOf, targetOf, usual, waitingWords, waits, type Shown } from './actions.ts'
+import { actionsMoved, optionLine, ranInputs, walkSteps, failing, happened, trackOf, homeOf, iconOf, movedPin, movedSection, reordered, outputsOf, pinnedOf, sectionOf, sectionsOf, targetOf, usual, waitingWords, waits, type Shown } from './actions.ts'
 
 const action = (extra: Partial<Shown> = {}): Shown => ({ id: 'restart', title: 'Restart', inputs: {}, backend: { type: 'webhook', url: 'https://hooks.example.com/restart' }, origin: { kind: 'ui' }, updatedAt: '2026-01-05T15:00:00Z', ...extra })
 
@@ -63,20 +63,6 @@ describe('what waits for the reader', () => {
     expect(waitingWords({ runs: 2, sets: 0, schedules: 1 })).toBe('2 runs and 1 schedule wait for you')
     expect(waitingWords({ runs: 0, sets: 1, schedules: 0 })).toBe('1 change set waits for you')
     expect(waitingWords({ runs: 2, sets: 1, schedules: 1 }, 'for your approval')).toBe('2 runs, 1 change set and 1 schedule wait for your approval')
-  })
-})
-
-describe('the recent runs', () => {
-  const on = (key: string) => ({ blueprint: 'service', key })
-
-  it('keeps the newest of each action and target', () => {
-    const runs = [run({ id: 'a', entity: on('one') }), run({ id: 'b', entity: on('one') }), run({ id: 'c', entity: on('two') }), run({ id: 'd', action: 'deploy', entity: on('one') }), run({ id: 'e' }), run({ id: 'f' })]
-    expect(recent(runs).map((r) => r.id)).toEqual(['a', 'c', 'd', 'e'])
-  })
-
-  it('keeps five at most', () => {
-    const runs = Array.from({ length: 9 }, (_, i) => run({ entity: on(`k${i}`) }))
-    expect(recent(runs)).toHaveLength(5)
   })
 })
 

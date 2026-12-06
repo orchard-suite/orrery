@@ -1204,7 +1204,7 @@ export function useSetApprovals(): ChangeSetSummary[] {
   const sets = useChangeSets(new URLSearchParams({ waiting: 'true' }), !!me && !viewing)
   return viewing ? [] : (sets.data?.sets ?? [])
 }
-/** How many runs, change sets, and schedules wait for this person's decision: the count beside the Self-service link. None while viewing as someone. */
+/** How many runs, change sets, and schedules wait for this person's decision: the count beside the desk's link. None while viewing as someone. */
 export function useWaiting(): { runs: number; sets: number; schedules: number } {
   return { runs: useApprovals().runs.length, sets: useSetApprovals().length, schedules: useScheduleApprovals().length }
 }
@@ -1221,12 +1221,6 @@ export function useMyApprovals(): MyApprovals | null {
   const me = useWhoAmI().data?.identity
   const asked = useQuery({ queryKey: [...keys.mine, 'approvals'], queryFn: () => call<MyApprovals>('/v1/mine/approvals').catch(() => null), staleTime: 10_000, enabled: me?.kind === 'user' && !viewing })
   return viewing ? null : (asked.data ?? null)
-}
-/** The person's own newest runs, the ones they asked for by hand. */
-export function useOwnRuns() {
-  const me = useWhoAmI().data?.identity.name
-  // What a person ran by hand: a schedule of theirs fires as them, but they did not run it.
-  return useActionRuns(new URLSearchParams({ limit: String(RUNS_PAGE), by: me ?? '', scheduled: 'false' }), !!me)
 }
 export const useActionRun = (id: string) => useQuery({ queryKey: keys.actionRun(id), queryFn: () => call<ActionRun>(`/v1/action-runs/${enc(id)}`), staleTime: 2_000 })
 /** Entities an action input may pick from: the active ones of the blueprint the rendered filter takes, which is what the hub accepts. */

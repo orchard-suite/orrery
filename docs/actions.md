@@ -41,7 +41,7 @@ actions:
 ```
 
 An action is defined in a catalog file under `actions:`, where git owns it,
-or on the Self-service page by whoever holds `actions.manage`. A product can
+or on the desk by whoever holds `actions.manage`. A product can
 declare its own actions with `PUT /v1/actions/{id}` each time it starts, so
 the button is part of the product that does the work. It puts them with its
 own source token once an admin gives its source the `actions` grant
@@ -1651,7 +1651,7 @@ ownership paths (README, What is yours) say who owns each one.
 
 A home does two things.
 
-- **It is where the action is listed.** On the Self-service page the action
+- **It is where the action is listed.** On the desk the action
   sits in its home's section, headed by the home's icon and title, in place
   of its `group`. The home's own page lists its actions as tiles, under
   Actions. An action with no `icon` is drawn with its home's icon.
@@ -1702,25 +1702,27 @@ home nobody owns, one whose home is no longer in the catalog, and one nobody
 has run in the last 90 days whose definition has not changed in that time.
 An action with no form counts by its runs like any other.
 
-The Self-service page is a start page. At the top, only while something
-waits, are the runs that need the reader's approval: how many, and the first
-three, each with Approve and Decline. Under it is one search box, which the
-`/` key reaches, and a filter by blueprint. Then come the reader's recent
-runs, the newest of each action and target and five at most, each with an
-Again that opens the form filled in as that run was. Nothing is stored for
-that list: it is read from the runs they asked by hand
-(`GET /v1/action-runs?by=<them>&scheduled=false`). What their schedules fire
-runs as them too, but is not listed there; it is on the Schedules page.
+The desk is the hub's home, at `/`, and the old address of the start page,
+`/actions`, leads there. First comes what waits on the reader: the runs,
+change sets, and schedules that need their approval, each with Approve and
+Decline where it stands, the new entries they vet, and their own things that
+are failing or firing. Under it are the runs under way, then what finished,
+on a timeline by day and hour: everyone's, the reader's own, or what failed
+or ended unknown. A batch, a change set, and a schedule's day are one line
+each there. What finished is read a page at a time
+(`GET /v1/action-runs?state=<the ended states>&group=origin`).
 
-Beside the recent runs is Pinned: the actions the reader starred, as tiles
-in the order they keep them. The star on a tile, and on an action's own
-page, pins it or lets it go, and each pinned tile has Move earlier and Move
-later. Pins are a person's own and the hub keeps them, so they are the same
-in every browser: 50 at most, changed by nobody else, and written to no
-activity log. A pin to an action the person may no longer run or change is
-kept and not shown, and shows again when the action opens to them again. A
-machine's token keeps none. An admin viewing the hub as someone sees that
-person's pins and changes none.
+Beside it sit the actions: one search box, which the `/` key reaches, then
+Pinned: the actions the reader starred, a line each in the order they keep
+them. The star on a line, and on an action's own page, pins it or lets it
+go, and each pinned line has Move earlier and Move later. Pins are a
+person's own and the hub keeps them, so they are the same in every browser:
+50 at most, changed by nobody else, and written to no activity log. A pin to
+an action the person may no longer run or change is kept and not shown, and
+shows again when the action opens to them again. A machine's token keeps
+none. An admin viewing the hub as someone sees that person's pins and
+changes none. On a phone a switch at the top of the desk turns between what
+happens and the actions.
 
 | Call | What it does |
 | --- | --- |
@@ -1732,23 +1734,23 @@ person's pins and changes none.
 Each answers the pins as they now stand. An action in `GET /v1/actions`
 says `pinned` for a person, and `list_actions` says the same to an agent.
 
-Below, the actions are small tiles in sections. An action with a home sits
+Below Pinned, the actions are lines in sections, each folded or open. An action with a home sits
 in its home's section, headed by the home's icon and title, which open the
 home's page. The homes the reader owns come first, headed "Your" and the
 blueprint's title, such as "Your program: Orrery". Then come the other homes
-and the groups, then "Everything else": the actions with neither. A tile is
-the action's icon and its title. The tile opens the form in a panel at the side of the
+and the groups, then "Everything else": the actions with neither. A line is
+the action's icon and its title. The line opens the form in a panel at the side of the
 page, and a small control on it opens the action's own page. The description
-is the tile's hover text, and is read in full at the top of the form. An
+is the line's hover text, and is read in full at the top of the form. An
 action with no `icon` is drawn with the icon of its home, else with the icon
 of the blueprint it runs on when it runs on exactly one, and with a rocket
-otherwise. A tile carries a
+otherwise. A line carries a
 mark when the action needs approval, and another when its last three runs or
 more all failed. The form says the same of a failing action, and how long
 the action usually takes: the median of its last twenty runs that succeeded,
 once three have.
 
-Beside the tiles the runs are a list, in three tabs: the person's own, those
+On an action's own page its runs are a list, in three tabs: the person's own, those
 waiting for their approval, and everyone's. A run is named by what it ran
 on, by title. A run's page shows what happened to it as a timeline (how long
 it waited for approval, how long it sat queued and which runner took it, how
@@ -1766,7 +1768,7 @@ the reader may not see is left out of the order they read, and kept where
 it was when they save.
 
 An action a person may not run is not there for them: not on the
-Self-service page, not on an entity, not in an agent's answers. A holder of
+desk, not on an entity, not in an agent's answers. A holder of
 `actions.manage` sees every action they may see the blueprints of, marked
 with whether they may run it, so they can edit what they cannot run. Only an
 admin sets or changes an action's `access` or its `home`, the way only an admin sets who
@@ -1951,7 +1953,7 @@ POST /v1/actions/change_stakeholder/run
 
 `form: false` is for an action whose work only a tool can do, such as a CLI
 that applies the plan it saved on its own machine. Nobody gets a form for it:
-it is not on the Self-service page, not on an entity, and not among the
+it is not on the desk, not on an entity, and not among the
 actions an agent is offered, and a browser or an agent that asks to run it
 is refused with 403, recorded as a refusal. A tool asks for its runs on the
 machine port, under the action's own `access`. Its runs, the approvals they
@@ -1960,7 +1962,7 @@ a holder of `actions.manage` still opens the action from its runs to edit it.
 
 ### An action run only from its rows
 
-`listed: false` keeps an action off the Self-service page: no tile, no pin,
+`listed: false` keeps an action off the desk: no line, no pin,
 and nothing on its home's page. People run it where it belongs, from a row of
 its blueprint, an entity's page, or a tick of several, such as approving a
 record in an approvals inbox. It needs a `blueprint`, and runs, approvals,
@@ -1970,7 +1972,7 @@ Every action is one of two kinds, and its definition says which:
 
 - **A form action** is something a person sets out to do: send a command,
   deploy, request access, reserve an address. They start from the
-  Self-service page, and the form asks what it runs on when it runs on
+  desk, and the form asks what it runs on when it runs on
   something. It is listed.
 - **A row action** answers a record that asks something of a person, such as
   an approval to decide or an alert to acknowledge. Nobody sets out to do it
@@ -2201,9 +2203,9 @@ or the agent's `propose_changes` tool, and decided on its page.
   decided by the rules that decide a run alone (`selfApproval`, a quorum, a
   rule that trusts someone there). Someone must be able to decide every run
   of it, and see what each runs on, or it is refused as it is asked.
-- The approver sees one thing: one line in their approvals on the
-  Self-service page, one record in the estate's approvals blueprint
-  (`orrery/set/<id>`, kind `change set`), and one notice from the desk
+- The approver sees one thing: one line in what waits on them on the
+  hub's desk, one record in the estate's approvals blueprint
+  (`orrery/set/<id>`, kind `change set`), and one notice from the notification desk
   (`action.set_awaiting_approval`), with Approve all and Reject. The runs of a
   set never show as approvals of their own, and none is decided or withdrawn
   alone: their own approve, decline, and withdraw answer 409 with the set's
@@ -2380,7 +2382,7 @@ schedule a record stands for, so a grid's batch drawer changes many at once:
 ```yaml
 id: pause_schedule
 blueprint: orrery_schedule
-listed: false                                  # run from the record or the grid, never from the Self-service page
+listed: false                                  # run from the record or the grid, never from the desk
 batch: { max: 100 }
 backend: { type: schedule, verb: pause }       # or resume, or run
 ```
@@ -2392,7 +2394,7 @@ was.
 
 ### What self-service is used for
 
-**Insights**, from the Self-service page for whoever holds `audit.view`,
+**Insights**, from the desk for whoever holds `audit.view`,
 reads it all from the runs the hub keeps, over the last 7, 30, or 90 days:
 every action with its runs, the people who ran it, how many failed, were
 tried again, ran in batches or on schedules, how long they took, and when it
@@ -2478,7 +2480,7 @@ stands for:
 id: approve_in_inbox
 blueprint: it_approval
 where: { field: source, op: eq, value: orrery }
-listed: false                                   # run from the record, never from the Self-service page
+listed: false                                   # run from the record, never from the desk
 backend: { type: decide, verdict: approve }    # or decline, with note: "{{ inputs.why }}"
 ```
 
@@ -2504,7 +2506,7 @@ member:
   also holds `actions`. The hub opens each to the people its record names in
   `approvers` (a rule `{ where: { relation: approvers, target: "@me" } }`,
   unless an admin set other access), marks it `people: true`, and keeps it
-  off the Self-service page. The member's own offer never says who runs it.
+  off the desk. The member's own offer never says who runs it.
 
 The member's action calls its decide endpoint with `onBehalf`, so pressing
 Approve or Decline on a record calls the member as the person who pressed,

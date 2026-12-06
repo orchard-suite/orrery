@@ -20,7 +20,8 @@ const HARMLESS = [/^ResizeObserver loop/]
 
 /** The name a page is reported under, by route. */
 export const PAGES: Record<Route['page'], string> = {
-  now: 'Home',
+  desk: 'Desk',
+  now: 'Now',
   wall: 'Wall',
   favorites: 'Favorites',
   query: 'Query',
@@ -37,7 +38,7 @@ export const PAGES: Record<Route['page'], string> = {
   sources: 'Sources',
   model: 'Model',
   scorecards: 'Scorecards',
-  actions: 'Self-service',
+  actions: 'Action',
   'action-run': 'Action Run',
   'action-batch': 'Action Batch',
   'action-set': 'Change Set',

@@ -91,10 +91,18 @@ describe('the search route', () => {
 })
 
 describe('the front page', () => {
-  it('is Now, at the root and at any path the app does not know', () => {
-    expect(at('/')).toEqual({ page: 'now' })
-    expect(at('/nowhere')).toEqual({ page: 'now' })
-    expect(href({ page: 'now' })).toBe('/')
+  it('is the desk, at the root, at any path the app does not know, and at the old self-service start page', () => {
+    expect(at('/')).toEqual({ page: 'desk' })
+    expect(at('/nowhere')).toEqual({ page: 'desk' })
+    expect(at('/actions')).toEqual({ page: 'desk' })
+    expect(href({ page: 'desk' })).toBe('/')
+  })
+
+  it('keeps Now at an address of its own, and an action at its own', () => {
+    expect(at('/now')).toEqual({ page: 'now' })
+    expect(href({ page: 'now' })).toBe('/now')
+    expect(at('/actions/restart')).toEqual({ page: 'actions', id: 'restart' })
+    expect(href({ page: 'actions', id: 'restart' })).toBe('/actions/restart')
   })
 })
 

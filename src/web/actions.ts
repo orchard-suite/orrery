@@ -5,7 +5,7 @@
 import type { ActionsResponse, ServerEvent } from '../shared/api.ts'
 import { askedInputs, formSections } from '../shared/asked.ts'
 import { inputText, kindOf } from '../shared/input-kinds.ts'
-import { ACTION_ICON, entityId, isFinished, owedOf, owedWords, type Action, type Home, type ActionInputDef, type ActionRun, type ActionStats, type Blueprint, type Entity, type Pin } from '../shared/model.ts'
+import { ACTION_ICON, isFinished, owedOf, owedWords, type Action, type Home, type ActionInputDef, type ActionRun, type ActionStats, type Blueprint, type Entity, type Pin } from '../shared/model.ts'
 import { duration, exact, short, when } from './format.ts'
 import { stepTimes } from './runlog.ts'
 
@@ -64,22 +64,8 @@ export function waitingWords(w: { runs: number; sets: number; schedules: number 
   return `${said} ${w.runs + w.sets + w.schedules === 1 ? 'waits' : 'wait'} ${end}`
 }
 
-/** How many recent runs the start page offers again. */
-const RECENT = 5
-
-/** The newest run of each action and target, from runs given newest first. */
-export function recent(runs: ActionRun[], most = RECENT): ActionRun[] {
-  const seen = new Set<string>()
-  const out: ActionRun[] = []
-  for (const r of runs) {
-    const what = `${r.action}\u0000${r.entity ? entityId(r.entity) : ''}`
-    if (seen.has(what)) continue
-    seen.add(what)
-    out.push(r)
-    if (out.length === most) break
-  }
-  return out
-}
+/** The actions the desk's side bar offers: each with a form, listed, and not one of the hub's own. */
+export const listedActions = <A extends Pick<Action, 'form' | 'listed' | 'origin'>>(all: A[]): A[] => all.filter((a) => a.form !== false && a.listed !== false && a.origin.kind !== 'hub')
 
 /** On whom a run that has not started waits, or null for one that has. `action` is the run's, when the reader has it. */
 export function waits(r: Pick<ActionRun, 'state' | 'by' | 'approvalsNeeded' | 'approvedBy'> & Partial<Pick<ActionRun, 'routeAsks' | 'retryAt' | 'attempt'>>, action: Pick<Action, 'backend'> | undefined, me: string): string | null {
@@ -196,7 +182,7 @@ export function homeOf(a: Pick<Shown, 'homeShown'>): Home | null {
 }
 
 /**
- * The section of the start page an action's tile sits in: its home's, named
+ * The section of the actions side bar an action sits in: its home's, named
  * by the home's entity id, else its group's, named by the group. The empty
  * name is the last section, for what belongs to none.
  */
@@ -204,7 +190,7 @@ export function sectionOf(a: Pick<Shown, 'group' | 'homeShown'>): string {
   return a.homeShown?.id ?? a.group ?? ''
 }
 
-/** A section of the start page: the name the shared layout knows it by, and the home it is the section of, if it is one. */
+/** A section of the actions side bar: the name the shared layout knows it by, and the home it is the section of, if it is one. */
 export interface Section {
   key: string
   home: Home | null
@@ -221,7 +207,7 @@ function shared(sections: Section[], order: string[]): Section[] {
 }
 
 /**
- * The sections of the start page, in the order a reader gets them: the homes
+ * The sections of the actions side bar, in the order a reader gets them: the homes
  * they own first, then the rest in the shared order, then what belongs to no
  * section.
  */

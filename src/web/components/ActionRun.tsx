@@ -10,7 +10,7 @@ import { PlannedChips, PlannedView } from './Planned.tsx'
 import type { ChangeStatement } from '../../shared/change.ts'
 import { ChangeStatementView, RouteView } from './ChangeStatement.tsx'
 import { runChanges } from '../../shared/list-change.ts'
-import { entityId, isFinished, owedOf, owedWords, type Action, type ActionInputDef, type ActionRun, type ActionRunState } from '../../shared/model.ts'
+import { entityId, isFinished, owedOf, owedWords, type Action, type ActionView, type ActionInputDef, type ActionRun, type ActionRunState } from '../../shared/model.ts'
 import { happened, iconOf, pickedUp, inputShown, named, outputsOf, ranInputs, targetOf, trackOf, waits, wroteBackOf } from '../actions.ts'
 import { decidable, RUNS_PAGE, runImageUrl, useActionRun, useActionRuns, useActions, useApprovals, useCan, useDecideRun, useScheduleApprovals, useSetApprovals, useViewingAs, useWhoAmI } from '../api.ts'
 import { ago, day, duration, when } from '../format.ts'
@@ -183,8 +183,8 @@ export function ActionRunPage({ id }: { id: string }) {
     <div className="space-y-6 py-6">
       <nav aria-label="Breadcrumb">
         <Kicker>
-          <Link to={{ page: 'actions', id: null }} className="hover:text-ink-200">
-            Self-service
+          <Link to={{ page: 'desk' }} className="hover:text-ink-200">
+            Desk
           </Link>{' '}
           /{' '}
           <Link to={{ page: 'actions', id: r.action }} className="hover:text-ink-200">
@@ -794,12 +794,7 @@ export function RunsPanel({ action, start }: { action?: string; start?: RunsTab 
   const none = filtered ? 'No runs match.' : tab === 'mine' ? 'You have not run anything here yet.' : tab === 'approvals' ? 'Nothing waits for your approval.' : 'No runs yet.'
   const panelId = action ? `runs-${action}` : 'runs'
   const grouped = tab !== 'approvals'
-  const days = byDay([
-    ...rows.map((run): Line => ({ kind: 'run', run, at: run.createdAt })),
-    ...(grouped ? (runs.data?.batches ?? []) : []).map((batch): Line => ({ kind: 'batch', batch, at: batch.createdAt })),
-    ...(grouped ? (runs.data?.sets ?? []) : []).map((set): Line => ({ kind: 'set', set, at: set.createdAt })),
-    ...(grouped ? (runs.data?.schedules ?? []) : []).map((line): Line => ({ kind: 'schedule', line, at: line.lastAt })),
-  ])
+  const days = byDay(linesOf(rows, grouped ? runs.data : undefined))
   return (
     <section aria-labelledby={`${panelId}-h`} className="flex min-h-0 min-w-0 flex-col">
       <h2 id={`${panelId}-h`} className="text-lg font-semibold tracking-tight text-ink-50">
@@ -858,17 +853,9 @@ export function RunsPanel({ action, start }: { action?: string; start?: RunsTab 
             <div key={d}>
               <h3 id={`${panelId}-day-${i}`} className="mt-4 mb-1 text-[12px] font-medium text-ink-400">{d}</h3>
               <ul aria-labelledby={`${panelId}-day-${i}`} className="divide-y divide-ink-800/70 border-y border-ink-800/70">
-                {list.map((l) =>
-                  l.kind === 'run' ? (
-                    <RunRow key={l.run.id} run={l.run} action={actions.find((a) => a.id === l.run.action)} me={me} scoped={!!action} who={tab !== 'mine'} decide={tab === 'approvals'} />
-                  ) : l.kind === 'batch' ? (
-                    <BatchRunRow key={l.batch.id} batch={l.batch} action={actions.find((a) => a.id === l.batch.action)} who={tab !== 'mine'} />
-                  ) : l.kind === 'set' ? (
-                    <SetRunRow key={l.set.id} set={l.set} who={tab !== 'mine'} />
-                  ) : (
-                    <ScheduleDayRow key={`${l.line.schedule}|${l.line.day}`} line={l.line} action={actions.find((a) => a.id === l.line.action)} me={me} who={tab !== 'mine'} />
-                  ),
-                )}
+                {list.map((l) => (
+                  <LineRow key={lineKey(l)} line={l} actions={actions} me={me} scoped={!!action} who={tab !== 'mine'} decide={tab === 'approvals'} />
+                ))}
               </ul>
             </div>
           ))
@@ -883,11 +870,32 @@ export function RunsPanel({ action, start }: { action?: string; start?: RunsTab 
   )
 }
 
-/** One line of the runs list: a run asked alone, a batch or a change set standing for all of its runs, or a schedule's day standing for everything it fired then. */
-type Line = { kind: 'run'; run: ActionRun; at: string } | { kind: 'batch'; batch: ActionBatchSummary; at: string } | { kind: 'set'; set: ChangeSetSummary; at: string } | { kind: 'schedule'; line: ScheduleDay; at: string }
+/** One line of a list of runs: a run asked alone, a batch or a change set standing for all of its runs, or a schedule's day standing for everything it fired then. */
+export type Line = { kind: 'run'; run: ActionRun; at: string } | { kind: 'batch'; batch: ActionBatchSummary; at: string } | { kind: 'set'; set: ChangeSetSummary; at: string } | { kind: 'schedule'; line: ScheduleDay; at: string }
+
+/** The lines of a list of runs: each run, and, where the hub grouped them by origin, each batch, change set, and schedule's day. */
+export function linesOf(runs: ActionRun[], grouped?: { batches?: ActionBatchSummary[]; sets?: ChangeSetSummary[]; schedules?: ScheduleDay[] }): Line[] {
+  return [
+    ...runs.map((run): Line => ({ kind: 'run', run, at: run.createdAt })),
+    ...(grouped?.batches ?? []).map((batch): Line => ({ kind: 'batch', batch, at: batch.createdAt })),
+    ...(grouped?.sets ?? []).map((set): Line => ({ kind: 'set', set, at: set.createdAt })),
+    ...(grouped?.schedules ?? []).map((line): Line => ({ kind: 'schedule', line, at: line.lastAt })),
+  ]
+}
+
+export const lineKey = (l: Line) => (l.kind === 'run' ? l.run.id : l.kind === 'batch' ? `b:${l.batch.id}` : l.kind === 'set' ? `s:${l.set.id}` : `d:${l.line.schedule}|${l.line.day}`)
+
+/** One line of a list of runs as its row. `who` says who asked where the runs are not all the reader's own; `decide` puts the decision on a run's row. */
+export function LineRow({ line: l, actions, me, scoped = false, who, decide = false }: { line: Line; actions: ActionView[]; me: string; scoped?: boolean; who: boolean; decide?: boolean }) {
+  const of = (id: string) => actions.find((a) => a.id === id)
+  if (l.kind === 'run') return <RunRow run={l.run} action={of(l.run.action)} me={me} scoped={scoped} who={who} decide={decide} />
+  if (l.kind === 'batch') return <BatchRunRow batch={l.batch} action={of(l.batch.action)} who={who} />
+  if (l.kind === 'set') return <SetRunRow set={l.set} who={who} />
+  return <ScheduleDayRow line={l.line} action={of(l.line.action)} me={me} who={who} />
+}
 
 /** Lines under the local day each was asked, newest first. */
-function byDay(lines: Line[]): [string, Line[]][] {
+export function byDay(lines: Line[]): [string, Line[]][] {
   const days = new Map<string, Line[]>()
   for (const l of [...lines].sort((a, b) => b.at.localeCompare(a.at))) {
     const d = day(l.at)

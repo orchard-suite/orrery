@@ -1,4 +1,4 @@
-// The front page, spoken to the reader: how their own things are, in one
+// The estate as it stands, spoken to the reader: how their own things are, in one
 // sentence; what of theirs needs them, worst first; the rest of what they may
 // see as a sky of areas and kinds; and, quietly, what needs someone elsewhere.
 // A reader who owns nothing, or whom the hub cannot place, is told so plainly,
@@ -20,7 +20,6 @@ import { navigate } from '../router.ts'
 import type { Route } from '../../shared/routes.ts'
 import { useCommand } from './Command.tsx'
 import { Sky } from './Sky.tsx'
-import { Waiting } from './Held.tsx'
 import { ErrorNote, Lamp, LEVEL_NAME, LEVEL_TEXT, Link, useDesk, useNarrow } from './ui.tsx'
 import { spot } from '../spots.ts'
 import { useZen } from '../zen.ts'
@@ -145,8 +144,6 @@ export function Now() {
         ) : (
           <NeedsList title={own ? 'Needs you' : 'Needs attention'} quiet={own ? 'Nothing of yours is failing or firing.' : 'Nothing is failing and nothing is firing.'} needs={needs} tally={tallyOf(subject, theirAlerts)} name={label} onLight={setLit} />
         )}
-        {/* What waits to be vetted, for a member of a vetting audience: nothing at all for anyone else, or while nothing waits. */}
-        {!zen && <Waiting />}
         {own && <Yours mine={mine.data} byId={byId} name={label} onLight={setLit} />}
         {own && <ToFill name={label} />}
         {elsewhere && !zen && <Elsewhere at={othersAt} shown={others} onShown={setOthers} seesAll={view.seesAll} needs={elsewhere.needs} tally={elsewhere.tally} name={label} onLight={setLit} />}
@@ -527,7 +524,8 @@ function Stack({ title, count, items, name, onLight }: { title: string; count: n
   )
 }
 
-function NeedRow({ need, name }: { need: Need; name: (blueprint: string) => string }) {
+/** One thing that needs a person: its lamp, what it is and why, and how long; it opens the thing, or its kind. */
+export function NeedRow({ need, name }: { need: Need; name: (blueprint: string) => string }) {
   const to: Route | null = need.entity ? { page: 'entity', ...need.entity } : need.blueprint ? { page: 'inventory', blueprint: need.blueprint } : null
   const title = need.kind === 'kind' ? name(need.title) : need.title
   const on = need.kind === 'alert' && need.entity ? need.entity.key.split('/').pop() : null

@@ -748,6 +748,8 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
   /** What a link to a page of the hub is read with, where another tool reads that page: the tool and its arguments. */
   const readWith = (route: Route): { tool: AgentTool; args: Record<string, unknown> } | null => {
     switch (route.page) {
+      case 'desk':
+        return { tool: 'get_action_run', args: {} }
       case 'now':
         return { tool: 'estate_summary', args: {} }
       case 'wall':
@@ -761,7 +763,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
       case 'load':
         return { tool: 'get_load', args: {} }
       case 'actions':
-        return { tool: 'list_actions', args: route.id ? { action: route.id } : {} }
+        return { tool: 'list_actions', args: { action: route.id } }
       case 'reports':
         return { tool: 'search_entities', args: { blueprint: REPORT_BLUEPRINT } }
       case 'favorites':

@@ -29,8 +29,8 @@ export function InsightsPage() {
     <div className="space-y-5 py-6">
       <div className="flex flex-wrap items-baseline gap-3">
         <Kicker>
-          <Link to={{ page: 'actions', id: null }} className="hover:underline">
-            Self-service
+          <Link to={{ page: 'desk' }} className="hover:underline">
+            Desk
           </Link>
         </Kicker>
         <h1 className="page-title basis-full md:basis-auto">Insights</h1>

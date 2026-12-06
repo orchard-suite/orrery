@@ -10,11 +10,11 @@
  * `src/web/spots.ts`; a test holds every name here to a mark in the web app.
  * A place a screen does not draw (the rail on a phone) skips its step there.
  */
-export const SPOTS = ['nav', 'now.verdict', 'now.sky', 'now.needs', 'find', 'catalog.kinds', 'catalog.grid', 'entity.page', 'actions.catalog', 'action.page', 'account'] as const
+export const SPOTS = ['nav', 'desk.waiting', 'now.verdict', 'now.sky', 'now.needs', 'find', 'catalog.kinds', 'catalog.grid', 'entity.page', 'actions.catalog', 'action.page', 'account'] as const
 export type SpotName = (typeof SPOTS)[number]
 
 /** The pages a step opens. Each is a route of the web app, as `router.ts` names it. */
-export type TourPage = { page: 'now' } | { page: 'inventory'; blueprint: string } | { page: 'entity'; blueprint: string; key: string } | { page: 'actions'; id: string | null }
+export type TourPage = { page: 'desk' } | { page: 'now' } | { page: 'inventory'; blueprint: string } | { page: 'entity'; blueprint: string; key: string } | { page: 'actions'; id: string }
 
 /** What a step needs of the estate before it can be shown. */
 type Needs = 'blueprint' | 'example' | 'action'
@@ -36,17 +36,18 @@ interface StepDef {
 export const TOUR_STEPS = {
   hello: { spot: null, title: 'Welcome to Orrery', text: 'Orrery is one map of everything the platform runs: what exists, how it connects, who owns it, and whether it is healthy. This short tour shows you around. You can leave it at any time and take it again from your account menu.' },
   nav: { spot: 'nav', title: 'Your pages', text: 'Every page is here. The ones you use every day come first, then the pages that look at the estate whole. The pages that run the hub itself are behind Hub, at the foot.' },
-  verdict: { spot: 'now.verdict', title: 'Now', text: 'Now is where you start. It says in one line whether anything needs you, and links straight to the worst of it.' },
+  desk: { spot: 'desk.waiting', title: 'Your desk', text: 'The desk is where you start. What waits on you comes first: runs to approve, entries to vet, and your things that need you. Under it, what is running now and what finished.' },
+  selfservice: { spot: 'actions.catalog', title: 'Self-service', text: 'Self-service is where you ask the platform to do things for you. Pick an action, fill in its form, and follow the run on your desk. Star the ones you use most to keep them at the top.', empty: 'Self-service is where you ask the platform to do things for you. You have no actions yet: when someone opens one to you, it shows up here.' },
+  action: { spot: 'action.page', title: 'Run an action', text: '{{ action }} is one of them. Its page says what it does, who may run it, and how its last runs went.', needs: 'action' },
+  verdict: { spot: 'now.verdict', title: 'Now', text: 'Now looks at the estate as it stands. It says in one line whether anything needs you, and links straight to the worst of it.' },
   sky: { spot: 'now.sky', title: 'The sky', text: 'The sky draws every kind of thing in the estate, grouped into areas. Red and amber mark what is failing. Pick an area to see its kinds.' },
   needs: { spot: 'now.needs', title: 'What needs you', text: 'This list holds what is failing or firing, yours first. Each line opens the thing itself.' },
   find: { spot: 'find', title: 'Find anything', text: 'Search every kind of thing at once, from the top of any page. Or press ⌘K (Ctrl+K).' },
   grid: { spot: 'catalog.grid', title: 'The catalog', text: 'The catalog lists every {{ blueprint }} as a table. Sort it, filter it, and open any row. Where you may change a value, you change it right here in the table.', needs: 'blueprint' },
   kinds: { spot: 'catalog.kinds', title: 'Every kind', text: 'Every kind of thing in the catalog is listed here, with how many there are and how healthy they are.', needs: 'blueprint' },
   entity: { spot: 'entity.page', title: 'One thing', text: 'Each thing has its own page: its fields, what it is connected to, its checks and alerts, and the actions you may run on it. This is {{ entity }}.', needs: 'example' },
-  selfservice: { spot: 'actions.catalog', title: 'Self-service', text: 'Self-service is where you ask the platform to do things for you. Pick an action, fill in its form, and follow the run as it happens. Star the ones you use most to keep them at the top.', empty: 'Self-service is where you ask the platform to do things for you. You have no actions yet: when someone opens one to you, it shows up here.' },
-  action: { spot: 'action.page', title: 'Run an action', text: '{{ action }} is one of them. Its page says what it does, who may run it, and how its last runs went.', needs: 'action' },
   account: { spot: 'account', title: 'Your account', text: 'Your API keys, this tour, and the notes on each new release live in this menu.' },
-  done: { spot: null, title: 'That is the tour', text: 'Start from Now whenever you come back. Take this tour again any time from your account menu.' },
+  done: { spot: null, title: 'That is the tour', text: 'Start from your desk whenever you come back. Take this tour again any time from your account menu.' },
 } as const satisfies Record<string, StepDef>
 
 export type TourStepId = keyof typeof TOUR_STEPS
@@ -132,7 +133,7 @@ function pageOf(step: StepDef, found: WelcomeFound): TourPage | null {
   if (step.needs === 'action' && !found.action) return null
   if (step.spot === 'catalog.grid' || step.spot === 'catalog.kinds') return { page: 'inventory', blueprint: found.blueprint!.id }
   if (step.spot === 'entity.page') return { page: 'entity', blueprint: found.blueprint!.id, key: found.example!.key }
-  if (step.spot === 'actions.catalog') return { page: 'actions', id: null }
   if (step.spot === 'action.page') return { page: 'actions', id: found.action!.id }
-  return { page: 'now' }
+  if (step.spot?.startsWith('now.')) return { page: 'now' }
+  return { page: 'desk' }
 }

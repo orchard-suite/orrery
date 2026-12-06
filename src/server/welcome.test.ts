@@ -100,8 +100,8 @@ describe('the welcome tour', () => {
   it('on a hub with nothing modelled leaves out every step that shows the catalog or an action', async () => {
     const t = await tour()
     expect(t.version).toBe(1)
-    expect(ids(t)).toEqual(['hello', 'nav', 'verdict', 'sky', 'needs', 'find', 'selfservice', 'account', 'done'])
-    expect(t.steps[0]).toMatchObject({ to: { page: 'now' }, spot: null, title: 'Welcome to Orrery' })
+    expect(ids(t)).toEqual(['hello', 'nav', 'desk', 'selfservice', 'verdict', 'sky', 'needs', 'find', 'account', 'done'])
+    expect(t.steps[0]).toMatchObject({ to: { page: 'desk' }, spot: null, title: 'Welcome to Orrery' })
   })
 
   it('opens the first catalog the reader sees, and the first action they may run, when the estate picks none', async () => {
@@ -112,7 +112,7 @@ describe('the welcome tour', () => {
     expect((await admin('/v1/entities', post({ blueprint: 'vault', key: 'keys', title: 'Keys' }))).status).toBe(201)
     expect((await admin('/v1/actions/restart', put({ title: 'Restart a service', inputs: {}, backend: { type: 'caller' }, access: { everyone: true } }))).status).toBe(200)
     const t = await tour()
-    expect(ids(t)).toEqual(['hello', 'nav', 'verdict', 'sky', 'needs', 'find', 'grid', 'kinds', 'selfservice', 'action', 'account', 'done'])
+    expect(ids(t)).toEqual(['hello', 'nav', 'desk', 'selfservice', 'action', 'verdict', 'sky', 'needs', 'find', 'grid', 'kinds', 'account', 'done'])
     expect(t.steps.find((s) => s.id === 'grid')).toMatchObject({ to: { page: 'inventory', blueprint: 'service' }, spot: 'catalog.grid' })
     expect(t.steps.find((s) => s.id === 'grid')?.text).toContain('every Service')
     expect(t.steps.find((s) => s.id === 'action')).toMatchObject({ to: { page: 'actions', id: 'restart' } })

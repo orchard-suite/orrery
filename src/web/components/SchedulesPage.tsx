@@ -67,8 +67,8 @@ export function SchedulesPage({ id }: { id: string | null }) {
     <div className="space-y-5 py-6">
       <div className="space-y-1">
         <Kicker>
-          <Link to={{ page: 'actions', id: null }} className="hover:underline">
-            Self-service
+          <Link to={{ page: 'desk' }} className="hover:underline">
+            Desk
           </Link>
         </Kicker>
         <h1 className="page-title">Schedules</h1>

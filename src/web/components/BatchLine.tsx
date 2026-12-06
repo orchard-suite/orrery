@@ -45,13 +45,13 @@ export function BatchCounts({ batch }: { batch: Pick<ActionBatchSummary, 'counts
   const total = Math.max(batchSize(batch), 1)
   const shown = ORDER.filter((s) => batch.counts[s])
   return (
-    <span className="flex min-w-0 items-center gap-2">
+    <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
       <span aria-hidden className="flex h-1.5 w-20 shrink-0 overflow-hidden rounded-full bg-ink-800">
         {shown.map((s) => (
           <span key={s} className={BAR[s]} style={{ width: `${((batch.counts[s] ?? 0) / total) * 100}%` }} />
         ))}
       </span>
-      <span className="truncate text-[12px] text-ink-300">{shown.map((s) => `${(batch.counts[s] ?? 0).toLocaleString('en-US')} ${STATE_WORD[s]}`).join(' · ')}</span>
+      <span className="min-w-0 text-[12px] text-ink-300">{shown.map((s) => `${(batch.counts[s] ?? 0).toLocaleString('en-US')} ${STATE_WORD[s]}`).join(' · ')}</span>
     </span>
   )
 }
@@ -81,17 +81,14 @@ export function BatchRunRow({ batch, action, who }: { batch: ActionBatchSummary;
   return (
     <li className="px-1 py-2" title={who ? `Asked by ${batch.by}` : undefined}>
       <div className="flex items-center gap-2.5">
-        <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-label={open ? 'Hide its runs' : 'Show its runs'} className="text-ink-400 hover:text-ink-100">
+        <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-label={open ? 'Hide its runs' : 'Show its runs'} className="-m-[5px] flex size-6 shrink-0 items-center justify-center rounded-sm text-ink-400 hover:bg-ink-800 hover:text-ink-100">
           {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
         </button>
         <RunMark state={batchState(batch)} />
-        <Link to={{ page: 'action-batch', id: batch.id }} className="min-w-0 truncate text-sm font-medium text-ink-50 hover:underline">
+        <Link to={{ page: 'action-batch', id: batch.id }} className="min-w-0 truncate py-0.5 text-sm font-medium text-ink-50 hover:underline">
           {action?.title ?? batch.action}
           {asked ? ` · ${asked}` : ''}
         </Link>
-        <span className="shrink-0 rounded-sm border border-ink-700 px-1 text-[11px] text-ink-300">
-          batch of {size.toLocaleString('en-US')} {size === 1 ? name(batch.blueprint) : `${name(batch.blueprint)}s`}
-        </span>
         <time dateTime={batch.createdAt} title={when(batch.createdAt)} className="ml-auto shrink-0 pl-1 text-[12px] text-ink-400">
           {ago(batch.createdAt)}
         </time>
@@ -106,6 +103,7 @@ export function BatchRunRow({ batch, action, who }: { batch: ActionBatchSummary;
             </Link>
           )}
           <p className="text-[12px] text-ink-400">
+            {`A batch of ${size.toLocaleString('en-US')} ${size === 1 ? name(batch.blueprint) : `${name(batch.blueprint)}s`} · `}
             {who ? `${batch.by} · ` : ''}
             {took ? `took ${took}` : batch.done ? 'stopped' : 'running'}
           </p>

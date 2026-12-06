@@ -5,8 +5,11 @@ import { describe, expect, it } from 'vitest'
 import type { ActionRunsResponse, ActionsLayout, ActionsResponse, BlueprintsResponse, WhoAmIResponse } from '../../shared/api.ts'
 import type { Home, ActionRun, ActionView, Blueprint, Entity, Permission, Pin } from '../../shared/model.ts'
 import { keys } from '../api.ts'
+import { listedActions } from '../actions.ts'
 import { Actions } from './Actions.tsx'
+import { ActionsBar } from './ActionsBar.tsx'
 import { HomeActions } from './ActionStart.tsx'
+import { Desk } from './Desk.tsx'
 
 const ME = 'approver@example.com'
 
@@ -20,24 +23,25 @@ interface Seed {
   /** The actions as the hub sent them. A hub one release back sends less than an `ActionView`. */
   actions: object[]
   waiting?: ActionRun[]
-  mine?: ActionRun[]
   layout?: ActionsLayout
   permissions?: Permission[]
   /** The person's pins as the hub answered them: null from a hub that keeps none, and left out while it has not answered. */
   pins?: Pin[] | null
   /** An admin is viewing the hub as this person. */
   viewing?: boolean
-  /** The action whose own page is open, in place of the start page. */
+  /** The action whose own page is open, in place of the side bar. */
   id?: string
-  /** The entity whose page is open, in place of the Self-service pages: what it is home to is drawn. */
+  /** The whole desk, in place of its side bar alone. */
+  desk?: boolean
+  /** The entity whose page is open, in place of the side bar: what it is home to is drawn. */
   on?: Pick<Entity, 'blueprint' | 'key' | 'id' | 'title' | 'actions'>
 }
 
 const squad: Blueprint = { id: 'squad', title: 'Squad', fields: {}, relations: {}, origin: { kind: 'ui' }, updatedAt: '' }
 const home = (key: string, title: string, yours = false): Home => ({ id: `squad:${key}`, entity: { blueprint: 'squad', key }, title, icon: 'team', yours })
 
-/** The start page as a signed-in person first sees it. */
-function page({ actions, waiting: awaits = [], mine = [], layout = { order: [], closed: [] }, permissions = [], pins, viewing = false, id, on }: Seed): string {
+/** The desk's side bar of actions as a signed-in person first sees it, or the page `id`, `desk`, or `on` names. */
+function page({ actions, waiting: awaits = [], layout = { order: [], closed: [] }, permissions = [], pins, viewing = false, id, desk = false, on }: Seed): string {
   const client = new QueryClient()
   client.setQueryData(keys.whoami, { identity: { kind: 'user', name: ME, admin: false, roles: [], permissions, ...(viewing ? { viewAs: { by: 'admin@example.com' } } : {}) }, version: '0.0.0', telemetry: false } satisfies WhoAmIResponse)
   if (pins !== undefined) client.setQueryData(keys.pins, pins)
@@ -45,29 +49,33 @@ function page({ actions, waiting: awaits = [], mine = [], layout = { order: [], 
   client.setQueryData(keys.blueprints, { blueprints: [squad], counts: {}, held: {}, layout: { order: [], closed: [], blueprints: {}, hidden: [] }, adminOnly: [] } satisfies BlueprintsResponse)
   client.setQueryData([...keys.actions, 'layout'], layout)
   client.setQueryData(keys.actionRuns(new URLSearchParams({ state: 'awaiting', limit: '100', sets: 'apart' }).toString()), { runs: awaits, more: false } satisfies ActionRunsResponse)
-  client.setQueryData(keys.actionRuns(new URLSearchParams({ limit: '50', by: ME, scheduled: 'false' }).toString()), { runs: mine, more: false } satisfies ActionRunsResponse)
-  return renderToStaticMarkup(createElement(QueryClientProvider, { client }, on ? createElement(HomeActions, { entity: on as Entity }) : createElement(Actions, { id: id ?? null })))
+  const shown = on ? createElement(HomeActions, { entity: on as Entity }) : id ? createElement(Actions, { id }) : desk ? createElement(Desk) : createElement(ActionsBar, { actions: listedActions(actions as ActionView[]), loading: false, onRun: () => {}, onCreate: () => {} })
+  return renderToStaticMarkup(createElement(QueryClientProvider, { client }, shown))
 }
 
 /** What a piece of the page says, without its markup. */
 const words = (html: string): string => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
-/** What each section of the page is headed, in the order they are drawn. */
-const headings = (html: string): string[] => (html.match(/<section\b.*?<\/section>/gs) ?? []).map((s) => words(/<h2[^>]*>.*?<\/h2>/s.exec(s)?.[0] ?? '')).filter((h) => h !== 'Recent' && h !== 'Runs')
+/** The sections of the page that hold no section of their own. */
+const sections = (html: string): string[] => html.match(/<section\b(?:(?!<section\b).)*?<\/section>/gs) ?? []
+/** What a section is headed. */
+const head = (section: string): string => words(/<h[23][^>]*>.*?<\/h[23]>/s.exec(section)?.[0] ?? '')
+/** What each section of the actions is headed, in the order they are drawn. */
+const headings = (html: string): string[] => sections(html).map(head).filter((h) => h !== 'Pinned')
 /** The section of the page whose heading says `heading`. */
-const under = (html: string, heading: string): string => (html.match(/<section\b.*?<\/section>/gs) ?? []).find((s) => words(/<h2[^>]*>.*?<\/h2>/s.exec(s)?.[0] ?? '').startsWith(heading)) ?? ''
+const under = (html: string, heading: string): string => sections(html).find((s) => head(s).startsWith(heading)) ?? ''
 
 /** The section of the page under a heading that holds `heading`, or nothing when there is none. */
-const part = (html: string, heading: string): string => (html.match(/<section\b.*?<\/section>/gs) ?? []).find((s) => new RegExp(`<h2[^>]*>(?:(?!</h2>).)*${heading}`, 's').test(s)) ?? ''
+const part = (html: string, heading: string): string => sections(html).find((s) => new RegExp(`<h[23][^>]*>(?:(?!</h[23]>).)*${heading}`, 's').test(s)) ?? ''
 /** Each row of a part. */
 const rows = (html: string): string[] => html.match(/<li\b.*?<\/li>/gs) ?? []
-/** The tile of the action with this title. */
+/** The line of the action with this title. */
 const tile = (html: string, title: string): string => rows(html).find((r) => r.includes(`>${title}<`)) ?? ''
 
 describe('an action run only from its rows', () => {
   const approve = view('approve', { title: 'Approve', blueprint: 'approval', listed: false })
   const restart = view('restart', { title: 'Restart app' })
 
-  it('has no tile on the start page, even pinned, and no pin on its own page', () => {
+  it('has no line in the side bar, even pinned, and no pin on its own page', () => {
     const html = page({ actions: [approve, restart], pins: [{ kind: 'action', id: 'approve' }] })
     expect(tile(html, 'Restart app')).not.toBe('')
     expect(tile(html, 'Approve')).toBe('')
@@ -83,7 +91,7 @@ describe('an action run only from its rows', () => {
   })
 })
 
-describe('a tile on the start page', () => {
+describe('a line in the side bar', () => {
   const restart = view('restart', { title: 'Restart app', description: 'Restarts the app and waits for it to answer.', iconShown: 'argocd' })
 
   it('runs the action, and keeps its description for a hover and a screen reader', () => {
@@ -126,10 +134,10 @@ describe('a tile on the start page', () => {
   })
 })
 
-describe('the sections of the start page', () => {
+describe('the sections of the side bar', () => {
   it('follow the shared order, with what has no group last', () => {
     const html = page({ actions: [view('a', { group: 'Apps' }), view('b', { group: 'Deploys' }), view('c')], layout: { order: ['Deploys'], closed: [] } })
-    const at = ['Deploys', 'Apps', 'Everything else'].map((g) => html.indexOf(`${g}<span`))
+    const at = ['Deploys', 'Apps', 'Everything else'].map((g) => html.indexOf(`>${g}</span>`))
     expect(at.every((i) => i > 0)).toBe(true)
     expect([...at].sort((x, y) => x - y)).toEqual(at)
   })
@@ -161,7 +169,7 @@ describe('an action with a home', () => {
 
   it("heads its section with the home's icon and title, as a link to the home's page", () => {
     const section = under(page({ actions, pins: null }), 'Your squad: Core')
-    const heading = /<h2[^>]*>.*?<\/h2>/s.exec(section)?.[0] ?? ''
+    const heading = /<h3[^>]*>.*?<\/h3>/s.exec(section)?.[0] ?? ''
     expect(heading).toMatch(/<a href="\/entities\/squad\/core"[^>]*>(?:(?!<\/a>).)*Core/s)
     expect(heading).toContain('lucide-users')
     // The fold is a button of its own, named for the section it folds.
@@ -217,62 +225,36 @@ describe("the actions on their home's page", () => {
   })
 })
 
-describe('the approvals band', () => {
+describe('what waits on the reader, on the desk', () => {
   const actions = [view('deploy', { title: 'Deploy' })]
   const on = (key: string, title: string | null): Partial<ActionRun> => ({ entity: { blueprint: 'service', key }, entityTitle: title })
 
-  it('is not drawn when nothing waits', () => {
-    expect(page({ actions })).not.toContain('for you</h2>')
+  it('says nothing waits when nothing does', () => {
+    expect(words(part(page({ actions, desk: true }), 'Waiting on you'))).toContain('Nothing waits on you.')
   })
 
-  it('counts what waits and shows the first three, each to approve or decline', () => {
-    const band = part(page({ actions, waiting: [waiting('deploy', on('svc-1', 'Billing')), waiting('deploy', on('svc-2', 'Ledger')), waiting('deploy', on('svc-3', 'Mail')), waiting('deploy', on('svc-4', 'Search'))] }), '4 runs wait for you')
-    expect(rows(band)).toHaveLength(3)
-    expect(rows(band)[0]).toContain('Deploy')
-    expect(rows(band)[0]).toContain('Billing')
-    expect(rows(band)[0]).toContain('user@example.com')
-    expect(rows(band)[0]).toContain('Approve<span class="sr-only"> Deploy on Billing, asked by user@example.com</span>')
-    expect(rows(band)[0]).toContain('Decline<span class="sr-only"> Deploy on Billing, asked by user@example.com</span>')
-    expect(band).not.toContain('Search')
-    expect(band).toMatch(/<button[^>]*>See all/)
+  it('counts every run that waits, each to approve or decline where it stands', () => {
+    const waits = part(page({ actions, desk: true, waiting: [waiting('deploy', on('svc-1', 'Billing')), waiting('deploy', on('svc-2', 'Ledger')), waiting('deploy', on('svc-3', 'Mail')), waiting('deploy', on('svc-4', 'Search'))] }), 'Waiting on you')
+    expect(words(waits)).toContain('4 runs wait for your approval')
+    expect(rows(waits)).toHaveLength(4)
+    expect(rows(waits)[0]).toContain('Deploy')
+    expect(rows(waits)[0]).toContain('Billing')
+    expect(rows(waits)[0]).toContain('user@example.com')
+    expect(rows(waits)[0]).toContain('Approve<span class="sr-only"> Deploy on Billing, asked by user@example.com</span>')
+    expect(rows(waits)[0]).toContain('Decline<span class="sr-only"> Deploy on Billing, asked by user@example.com</span>')
+    expect(rows(waits)[3]).toContain('Search')
   })
 
-  it('says one run waits, and names a target by its key when the hub sends no title', () => {
-    const band = part(page({ actions, waiting: [waiting('deploy', { entity: { blueprint: 'service', key: 'svc-1' } })] }), '1 run waits for you')
-    expect(rows(band)).toHaveLength(1)
-    expect(rows(band)[0]).toContain('svc-1')
-  })
-})
-
-describe('the recent runs on the start page', () => {
-  const actions = [view('deploy', { title: 'Deploy' }), view('restart', { title: 'Restart app' }), view('locked', { title: 'Rotate keys', canRun: false })]
-  const on = (key: string, title: string): Partial<ActionRun> => ({ entity: { blueprint: 'service', key }, entityTitle: title, by: ME })
-
-  it('are one of each action and target, each to run again', () => {
-    const recent = part(page({ actions, mine: [run('deploy', on('svc-1', 'Billing')), run('deploy', on('svc-1', 'Billing')), run('restart', { by: ME, state: 'failed' }), run('gone', { by: ME })] }), 'Recent')
-    expect(rows(recent)).toHaveLength(2)
-    expect(rows(recent)[0]).toContain('Deploy')
-    expect(rows(recent)[0]).toContain('Billing')
-    expect(rows(recent)[0]).not.toContain('svc-1')
-    expect(rows(recent)[0]).toContain('<span class="sr-only">succeeded</span>')
-    expect(rows(recent)[0]).toContain('Again<span class="sr-only">: Deploy on Billing</span>')
-    expect(rows(recent)[1]).toContain('<span class="sr-only">failed</span>')
-    expect(rows(recent)[1]).toContain('Again<span class="sr-only">: Restart app</span>')
+  it('names a target by its key when the hub sends no title', () => {
+    const waits = part(page({ actions, desk: true, waiting: [waiting('deploy', { entity: { blueprint: 'service', key: 'svc-1' } })] }), 'Waiting on you')
+    expect(words(waits)).toContain('1 run waits for your approval')
+    expect(rows(waits)).toHaveLength(1)
+    expect(rows(waits)[0]).toContain('svc-1')
   })
 
-  it('are five at most', () => {
-    const mine = Array.from({ length: 8 }, (_, i) => run('deploy', on(`svc-${i}`, `Service ${i}`)))
-    expect(rows(part(page({ actions, mine }), 'Recent'))).toHaveLength(5)
-  })
-
-  it('offer no second run of what the person may not run', () => {
-    const recent = part(page({ actions, mine: [run('locked', { by: ME })], permissions: ['actions.manage'] }), 'Recent')
-    expect(rows(recent)).toHaveLength(1)
-    expect(recent).not.toContain('Again')
-  })
-
-  it('say where they will show while there are none', () => {
-    expect(part(page({ actions }), 'Recent')).toContain('What you run shows here.')
+  it('sits above what is under way and what finished, beside the actions', () => {
+    const html = page({ actions, desk: true })
+    expect((html.match(/<h2\b.*?<\/h2>/gs) ?? []).map(words)).toEqual(['Waiting on you', 'Under way', 'Finished', 'Actions'])
   })
 })
 
@@ -283,7 +265,7 @@ describe('a pin', () => {
   const star = (html: string, title: string): string => (html.match(/<button\b[^>]*>/g) ?? []).find((b) => b.includes(`aria-label="Pin ${title}"`) || b.includes(`aria-label="Unpin ${title}"`)) ?? ''
   const stars = (html: string): string[] => (html.match(/<button\b[^>]*>/g) ?? []).filter((b) => /aria-label="(Pin|Unpin) /.test(b))
 
-  it('is a star on every tile, pressed on what is pinned', () => {
+  it('is a star on every line, pressed on what is pinned', () => {
     const all = part(page({ actions, pins: [pin('restart')], permissions: ['actions.manage'] }), 'Everything else')
     expect(star(tile(all, 'Deploy'), 'Deploy')).toContain('aria-pressed="false"')
     expect(star(tile(all, 'Deploy'), 'Deploy')).toContain('aria-label="Pin Deploy"')
@@ -321,10 +303,8 @@ describe('a pin', () => {
     expect(pinned).not.toContain('earlier')
   })
 
-  it('says how to pin while there are none', () => {
-    const pinned = part(page({ actions, pins: [] }), 'Pinned')
-    expect(pinned).toContain('Star an action to keep it here.')
-    expect(rows(pinned)).toHaveLength(0)
+  it('draws no Pinned while there are none', () => {
+    expect(part(page({ actions, pins: [] }), 'Pinned')).toBe('')
   })
 
   it('is read and not changed while viewing as someone', () => {
@@ -341,7 +321,6 @@ describe('a pin', () => {
     const html = page({ actions, pins: null })
     expect(stars(html)).toHaveLength(0)
     expect(part(html, 'Pinned')).toBe('')
-    expect(part(html, 'Recent')).toContain('What you run shows here.')
     expect(html).not.toContain('role="alert"')
     expect(stars(page({ actions, pins: null, id: 'rotate' }))).toHaveLength(0)
   })

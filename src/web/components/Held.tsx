@@ -1,6 +1,6 @@
 // Held entries (ORY-2005): what waits to be vetted on the held blueprints the
 // reader vets, each with a release, and, for an admin, which blueprints are
-// held and who vets each. The Access page shows both; Now shows what waits to
+// held and who vets each. The Access page shows both; the desk shows what waits to
 // a member of a vetting audience. What the hub answers decides who sees what:
 // nothing here tests a role.
 
@@ -29,7 +29,7 @@ export function Waiting({ heading = 'Waiting to be vetted', quiet = true }: { he
       <ul className="divide-y divide-ink-800/70 border-b border-ink-800/70">
         {data.waiting.map((e) => (
           <li key={`${e.blueprint}:${e.key}`}>
-            <Row entry={e} data={data} kind={name(e.blueprint)} />
+            <HeldRow entry={e} data={data} kind={name(e.blueprint)} />
           </li>
         ))}
       </ul>
@@ -38,7 +38,7 @@ export function Waiting({ heading = 'Waiting to be vetted', quiet = true }: { he
 }
 
 /** One entry that waits: what it is, where it came from, when, and its release where the reader may give one. */
-function Row({ entry, data, kind }: { entry: HeldEntity; data: HoldsResponse; kind: string }) {
+export function HeldRow({ entry, data, kind }: { entry: HeldEntity; data: HoldsResponse; kind: string }) {
   const release = useRelease()
   const viewing = useViewingAs()
   const [to, setTo] = useState<string>('')

@@ -7,6 +7,9 @@ import { periodKindOf } from './period.ts'
  * reads it through them (`open_link`), so a link means one page on both sides.
  */
 export type Route =
+  /** Home: what waits on the reader, what is under way, what finished, and the actions beside them (ORY-5015). */
+  | { page: 'desk' }
+  /** The estate as it stands now: the verdict and the sky. */
   | { page: 'now' }
   | { page: 'wall' }
   | { page: 'inventory'; blueprint: string | null }
@@ -21,7 +24,8 @@ export type Route =
   | { page: 'model'; id: string | null; focus?: string }
   /** `fix` opens a scorecard on one rule of one kind: the entities that fail it, at the level it holds them back from. `lens` asks for the reader's own or everything they may see, over the page's own choice. */
   | { page: 'scorecards'; id: string | null; fix?: { kind: string; rule: string }; lens?: 'yours' | 'wide' }
-  | { page: 'actions'; id: string | null }
+  /** One action's own page. */
+  | { page: 'actions'; id: string }
   | { page: 'action-run'; id: string }
   /** One batch: every entity it ran on, how each stands, and what each showed. */
   | { page: 'action-batch'; id: string }
@@ -89,7 +93,10 @@ export function parseRoute({ pathname, search }: { pathname: string; search: str
       if (parts[1] === 'sets' && parts[2]) return { page: 'action-set', id: parts[2] }
       if (parts[1] === 'schedules') return { page: 'action-schedules', id: parts[2] ?? null }
       if (parts[1] === 'insights') return { page: 'action-insights' }
-      return { page: 'actions', id: parts[1] ?? null }
+      // The self-service start page was folded into the desk: its address leads there.
+      return parts[1] ? { page: 'actions', id: parts[1] } : { page: 'desk' }
+    case 'now':
+      return { page: 'now' }
     case 'wall':
       return { page: 'wall' }
     case 'search':
@@ -117,14 +124,16 @@ export function parseRoute({ pathname, search }: { pathname: string; search: str
       return { ...route, at, ...(plot ? { plot } : kind ? { kind } : {}) }
     }
     default:
-      return { page: 'now' }
+      return { page: 'desk' }
   }
 }
 
 export function href(route: Route): string {
   switch (route.page) {
-    case 'now':
+    case 'desk':
       return '/'
+    case 'now':
+      return '/now'
     case 'wall':
       return '/wall'
     case 'inventory':
@@ -154,7 +163,7 @@ export function href(route: Route): string {
       return q.size ? `${path}?${q}` : path
     }
     case 'actions':
-      return route.id ? `/actions/${encodeURIComponent(route.id)}` : '/actions'
+      return `/actions/${encodeURIComponent(route.id)}`
     case 'action-run':
       return `/actions/runs/${encodeURIComponent(route.id)}`
     case 'action-batch':
