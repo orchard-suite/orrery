@@ -37,8 +37,9 @@ describe('findings on a hub that only serves', () => {
     expect(lonely(await working.findings.list())).toEqual(['g1'])
     const statements = vi.spyOn(serving.db, 'query')
     try {
-      expect(lonely(await serving.findings.list())).toEqual(['g1'])
-      // One read of what was kept; nothing that reads the estate.
+      // The serving hub hears through the bridge that new ones were kept, on its own time.
+      await vi.waitFor(async () => expect(lonely(await serving.findings.list())).toEqual(['g1']))
+      // Reads of what was kept; nothing that reads the estate.
       expect(statements.mock.calls.map(([sql]) => String(sql)).filter((sql) => !sql.includes('findings_kept'))).toEqual([])
     } finally {
       statements.mockRestore()
