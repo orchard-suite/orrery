@@ -202,6 +202,16 @@ All notable changes to this project will be documented in this file. See [standa
 * hide a column on a grid with no saved layout ([bf0b005](https://github.com/orchard-suite/orrery/commit/bf0b005b3df3da0a23aeab19002eefe03cf68a9c))
 * keep blueprint fields in the order written ([4606692](https://github.com/orchard-suite/orrery/commit/460669295d0c49554ce15b4d3a42a6f1b8c648f0))
 
+## [3.34.0](https://github.com/orchard-suite/orrery/compare/v3.33.0...v3.34.0) (2026-12-06)
+
+### Features
+
+* **orrery:** add daily reports and fill day names ([f5fcd5e](https://github.com/orchard-suite/orrery/commit/f5fcd5ef03f96464ace6e309e138564f0229ef57))
+
+### Bug Fixes
+
+* **orrery:** wait for the bridge in the findings test ([5127a1d](https://github.com/orchard-suite/orrery/commit/5127a1dfdbee4556ea07e1a680a5af70b2ad92b6))
+
 ## [3.33.0](https://github.com/orchard-suite/orrery/compare/v3.32.2...v3.33.0) (2026-12-06)
 
 ### Features
