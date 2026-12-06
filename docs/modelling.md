@@ -373,12 +373,37 @@ of cents is exact. A value with a fraction is refused on a `minor` field. A
 Every blueprint is one of four kinds. Decide which before adding one, and say
 which in its description.
 
+If an item carries its own data and identity, it is an entity, not a data
+point (ORY-3009). A data point cannot hold its own fields and links, and
+fields and links are what let a thing relate to the rest of the catalog.
+Ask four questions. A thing is an entity when the answers are yes, yes,
+business, yes:
+
+1. **Identity.** Does it have its own name or id a person would use: the
+   call from that customer at 2:10, invoice 4471, Tuesday's deploy? Nobody
+   names one CPU sample.
+2. **Relations.** Does it link to other entities people traverse? A call
+   links to its queue, the agent who answered, the customer, maybe a
+   ticket. A log line links to nothing.
+3. **What makes more of them.** Does the business make more (a customer
+   calls, a vendor bills, an engineer ships), or a clock or a loop (a
+   scrape, a retry, a heartbeat)? The business means an entity; a clock or
+   a loop means noise.
+4. **One at a time.** Does anyone ask about a single one? If only the
+   aggregate matters, it is noise.
+
+Then pick its kind:
+
 | Kind | What it is | How long it stays |
 | --- | --- | --- |
-| Inventory | A thing that exists: a service, a repository, a pipeline, a machine, a subscription. It carries its current status, and each push overwrites it | While a source still sees it |
-| Record | Something a person acts on and answers for: an invoice, an incident, a help desk ticket, a risk | Its retention, said in its description |
-| History | Something that happened and is worth counting: a release, a deployment | Its retention, set as `lifecycle.expire` |
-| Noise | Anything else | Never kept |
+| Inventory | A thing that exists now and whose state changes: a service, a repository, a pipeline, a machine, a subscription, a call queue. It carries its current status, and each push overwrites it | While a source still sees it |
+| Record | Something a person acts on and answers for, then closes: an invoice, an incident, a help desk ticket, a risk | Its retention, said in its description |
+| History | Something that happened and is finished, worth counting or asking about one at a time: a release, a deployment, a phone call | Its retention, set as `lifecycle.expire` |
+| Noise | Anything that fails the four questions | Never kept |
+
+The parts inside an entity are fields on it, not entities: a call's legs
+and transfers, a pipeline's job steps. Samples about it, such as audio
+quality per stream, stay noise.
 
 A record earns a blueprint when a person acts on it, it links to inventory,
 losing one is a real gap, and its number grows with the business rather than
@@ -394,8 +419,11 @@ lifecycle:
 
 Noise is never a blueprint: a run, a build, a job execution, an intermediate
 build output such as a package handed to a deploy, a commit, a log line, a
-metric point, or an alert below incident level. The inventory entity carries
-the latest result, and a link goes to the system that keeps the rest.
+metric sample a scrape takes, or an alert below incident level. The
+inventory entity carries the latest result, and a link goes to the system
+that keeps the rest. A fact the business makes one at a time, with its own
+fields and links, is no metric point, however many there are: run the four
+questions.
 
 What a model costs the hub shows on its Load page, and a hub may hold it to
 budgets set there. Five habits keep a model inside them:
@@ -427,6 +455,31 @@ draws it. `metric: true` exports the field as a gauge for dashboards and
 alerts on recent windows. Mark only the few measures someone watches: each
 marked field is a point per entity on every move and, with `metric`, a series
 per entity.
+
+### An example: a support phone queue
+
+A support team takes calls into a phone queue.
+
+- **The queue** is Inventory: it exists now, and its state (open, agents
+  signed in, calls waiting) changes.
+- **Each call** is History. It has its own identity (the call from that
+  customer at 2:10), the business makes more (a customer calls), and
+  people ask about one (did anyone call that customer back?). Its fields:
+  how long the caller waited, who answered or that it was missed, how long
+  they talked, the caller's number, whether a callback was done. Its
+  relations: the queue, the agent's person, the customer. It expires after
+  about 730 days, so a year can be compared with the one before.
+- **A call's legs and transfers** are fields on the call.
+- **Audio quality samples** per stream are noise.
+
+Check the volume before you add it: tens of calls a day is about the scale
+of deployments, well inside the budgets the Load page shows. A source that
+makes thousands an hour needs its budget checked first.
+
+The phone system keeps its call records for 30 days. So the rule under
+Datasets, that a table kept and queried well elsewhere is a dataset, does
+not apply: nothing outside keeps the calls long enough to answer a year
+later.
 
 ## Reports
 
@@ -861,9 +914,12 @@ backend:
 - **Only an admin, git, or a source its runner names defines one**, as for
   any tool: its command runs with the runner's key.
 
-Keep to this: an entity is something the estate has or did, with an owner
-and a page. A table of measurements about it, kept and queried well
-elsewhere, is a dataset.
+Keep to this: an entity is something the estate has or did, with its own
+identity and data, an owner, and a page; the four questions under "What
+belongs in the catalog" decide it. A table of measurements about it, kept
+and queried well elsewhere, is a dataset. A store that keeps its facts only
+briefly is no such place: the facts in it that pass the four questions are
+entities.
 
 ## Delivery
 
