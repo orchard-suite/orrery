@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { inflateRawSync } from 'node:zlib'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { QueryAnswer, QueryAudiencesResponse, QueryResult, QuerySpec, SavedQueriesResponse, SavedQuery } from '../shared/api.ts'
+import { dayOf } from '../shared/day.ts'
 import { loadConfig } from './config.ts'
 import { loadFixtureCatalog } from './fixtures/load.ts'
 import { createHub, type Hub } from './hub.ts'
@@ -410,5 +411,40 @@ describe('a query’s view', () => {
     expect(sheet).toContain('>n3<')
     expect(sheet).not.toContain('>n2<')
     expect((await admin(`/v1/queries/${saved.id}`, { method: 'DELETE' })).status).toBe(204)
+  })
+})
+
+describe('a query that names who asks', () => {
+  const ZONE = 'Pacific/Kiritimati'
+  const DAY = 86_400_000
+  // On the reader's own clock, far from UTC: pods started the day before yesterday, yesterday, and today.
+  const today = dayOf(new Date(), ZONE).startedAt.getTime()
+  const yesterday = dayOf(new Date(today - 1), ZONE).startedAt.getTime()
+  const days = { before: yesterday - DAY / 2, yesterday: yesterday + 60_000, late: today - 60_000, today: today + 60_000 }
+  const day = [{ field: 'started_at', op: 'gte' as const, value: '@yesterday' }, { field: 'started_at', op: 'lt' as const, value: '@today' }]
+
+  beforeAll(async () => {
+    await hub.preferences.set('ops@example.org', 'timeZone', ZONE)
+    for (const [key, at] of Object.entries(days)) expect((await machine(`/v1/ingest/entities/k8s_pod/asked%2F${key}`, { method: 'PUT', ...body({ title: `asked-${key}`, fields: { started_at: new Date(at).toISOString() } }) })).status).toBeLessThan(300)
+    await hub.deriver.backfill()
+  })
+
+  const keys = (rows: { key: string }[]) => rows.map((r) => r.key).filter((k) => k.startsWith('asked/')).sort()
+
+  it('fills the day names into a saved query’s conditions on the reader’s own clock, as an agent’s filter is', async () => {
+    const saved = await json<SavedQuery>(await admin('/v1/queries', { method: 'POST', ...body({ title: 'Yesterday', spec: { sources: [{ blueprint: 'k8s_pod', clauses: day }], columns: ['title', 'started_at'] } }) }))
+    const out = await json<QueryResult>(await admin(`/v1/queries/${saved.id}/run`))
+    expect(keys(out.rows)).toEqual(['asked/late', 'asked/yesterday'])
+    expect(out.asked).toMatchObject({ address: 'ops@example.org', times: { '@today': new Date(today).toISOString(), '@yesterday': new Date(yesterday).toISOString() } })
+    const listed = await json<{ entities: { key: string }[] }>(await admin(`/v1/entities?blueprint=k8s_pod&filter=${encodeURIComponent(JSON.stringify({ and: day }))}`))
+    expect(keys(listed.entities)).toEqual(['asked/late', 'asked/yesterday'])
+    expect((await admin(`/v1/queries/${saved.id}`, { method: 'DELETE' })).status).toBe(204)
+  })
+
+  it('fills them into a query sent to the API, and into its view', async () => {
+    const sent = await json<QueryResult>(await admin('/v1/query', { method: 'POST', ...body({ sources: [{ blueprint: 'k8s_pod', clauses: day }], columns: ['title', 'started_at'] }) }))
+    expect(keys(sent.rows)).toEqual(['asked/late', 'asked/yesterday'])
+    const viewed = await json<QueryAnswer>(await admin('/v1/query?shaped=true', { method: 'POST', ...body({ sources: [{ blueprint: 'k8s_pod', clauses: [] }], columns: ['title', 'started_at'], view: { where: day } }) }))
+    expect(keys(viewed.rows)).toEqual(['asked/late', 'asked/yesterday'])
   })
 })

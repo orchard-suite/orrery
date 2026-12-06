@@ -549,7 +549,7 @@ in one style, for its page and for mail.
 ````markdown
 ---
 writer: write_prose            # a runner tool on orrery_report; needed only for narrative blocks
-covers: 7                      # the days each edition covers, its publish day the last; or week, month, or quarter (Periods, below)
+covers: 7                      # the days each edition covers, its publish day the last; or day, week, month, or quarter (Periods, below)
 data:
   suites: { query: q_8f2c }    # a saved query, read as the report's owner
   flaky: { tool: flaky_tests, entity: repo:api, inputs: { days: 7 } }   # a runner tool, called as the owner
@@ -681,6 +681,15 @@ runner tool that prints a table as JSON: a list of objects, or
 `{ columns, rows }`. It runs on `entity`, or on the report when it is a
 tool on `orrery_report` and names none. A data set keeps at most 5,000 rows.
 
+A saved query's conditions, and its view's, may say `@me` and the day names
+(`@today`, `@yesterday`, `@tomorrow`, `@now`), as an agent's filter does: the
+hub fills them in each time the query is read. For a person they read on
+their own clock; for a report, as its owner, on the report's clock (the
+schedule's zone, else its owner's). Yesterday is `gte "@yesterday"` with
+`lt "@today"`, midnight to midnight, where `within: 1d` is the last 24
+hours. A report that covers a period says `@periodStart` and `@periodEnd`
+instead, so an edition published again reads the same days.
+
 The **writer** is a runner tool on `orrery_report` with two inputs,
 `instruction` and `data`. Its command calls whatever model the estate uses
 and prints the prose. The hub never calls a model.
@@ -733,15 +742,17 @@ and call every tool its layout names.
 
 ### Periods
 
-A layout whose `covers` is `week`, `month`, or `quarter` publishes one
-edition a period (ORY-5012). A period is named by its key: `2026-03` for a
-month, `2026-Q1` for a quarter, `2026-W10` for an ISO week, Monday first. It
-runs from midnight on its first day to midnight on the next period's, on
-the clock of the schedule that fired the publish, else of its owner.
+A layout whose `covers` is `day`, `week`, `month`, or `quarter` publishes
+one edition a period (ORY-5012). A period is named by its key: `2026-03-05`
+for a day, `2026-W10` for an ISO week, Monday first, `2026-03` for a month,
+and `2026-Q1` for a quarter. It runs from midnight on its first day to
+midnight on the next period's, on the clock of the schedule that fired the
+publish, else of its owner.
 
 - **Which period.** The publish and preview actions take `period`. Left
   empty, they cover the period that last closed: a monthly report published
-  on April 3rd covers March.
+  on April 3rd covers March, and a daily report published on a morning
+  covers the day before, midnight to midnight.
 - **What it reads.** Every saved query is read as the catalog stood at the
   period's end, from the history the hub keeps (History, below): values,
   links, what existed, and every mirror, aggregation, and calculation worked
@@ -769,6 +780,11 @@ the clock of the schedule that fired the publish, else of its owner.
   sources settle: the publish action with a cadence of
   `{ every: month, day: 3, at: "07:00", tz: <zone> }`, its period left
   empty. The day is 1 to 28, so every month has it.
+  A daily report is the publish action with a cadence of
+  `{ every: week, days: [mon, tue, wed, thu, fri], at: "07:00", tz: <zone> }`
+  and `covers: day`: each morning's edition covers the day before. Its
+  queries say `@periodStart` and `@periodEnd` for that day, never `@today`,
+  so publishing a day again reads the same day.
 
 The report's page names each edition by its period, marks one a later
 revision replaced, and lays two periods side by side. Its address takes

@@ -12,8 +12,7 @@ import { Schedules } from './schedules.ts'
 import { Reports } from './reports.ts'
 import { Approvals } from './approvals.ts'
 import { ScheduleRecords } from './schedule-records.ts'
-import { askerTimes } from '../shared/filter.ts'
-import { entityId, type Identity } from '../shared/model.ts'
+import type { Identity } from '../shared/model.ts'
 import { pruneActivity } from './activity.ts'
 import { accessTokenIdentity, identityOf, LOCAL, type AppEnv } from './auth.ts'
 import { Alerts } from './alerts.ts'
@@ -48,6 +47,7 @@ import { Pins } from './pins.ts'
 import { Stars } from './stars.ts'
 import { Walks } from './walks.ts'
 import { Preferences } from './preferences.ts'
+import { Askers } from './askers.ts'
 import { Welcome } from './welcome.ts'
 import { Reader } from './read.ts'
 import { Rules } from './rules.ts'
@@ -211,6 +211,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
   const walks = new Walks(db, createLogger('walks'))
   const preferences = new Preferences(db, createLogger('preferences'))
   observeHub({ queued: async () => Number((await db.query<{ n: string }>('SELECT count(*)::text AS n FROM derive_queue')).rows[0]?.n ?? 0), present: () => presence.count() }, version, log)
+  const askers = new Askers({ personOf: (address) => visibility.personOf(address), zoneOf: async (address) => (await preferences.of(address)).timeZone })
   const visibility = new Visibility(db, walking, blueprints, reader, events, createLogger('visibility'), config.ROLE !== 'api')
   await visibility.load()
   // Held entities (ORY-2005): the view leaves out what waits to be vetted, and a write holds what arrives on a held blueprint.
@@ -255,7 +256,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
   const behalf = new Behalf(delegates, behalfIdentity, secrets)
   // Everyone who signs in, as the hub judges each now. With no sign-in, every request is the local admin, so a run asked as them acts as them.
   const people = (): Identity[] => [...(config.AUTH_MODE === 'none' ? [LOCAL] : []), ...access.listUsers().map((u) => identityOf(u, access))]
-  const actions = new Actions({ identityFor: (email) => people().find((p) => p.name === email) ?? null, db, blueprints, reader, sources, checks, events, viewOf, person: () => visibility.personSetting()?.blueprint ?? null, mayRun: (identity, action) => visibility.mayRun(identity, action), grantsLetIn: (address, grants) => visibility.grantsLetIn(address, grants), gate: (identity, action) => visibility.gate(identity, action), owned: (who) => visibility.ownedKept(who), asker: async (who) => { const ref = who.kind === 'user' ? await visibility.personOf(who.name) : null; const zone = (who.kind === 'user' ? (await preferences.of(who.name)).timeZone : null) ?? 'UTC'; return { address: who.name, person: ref ? entityId(ref) : null, times: askerTimes(new Date(), zone) } }, entities, decides: (blueprint, names) => visibility.refusesRecordWrite(blueprint, names), pinned: async (identity) => (identity.kind === 'user' ? new Set((await pins.of(identity.name)).flatMap((p) => (p.kind === 'action' ? [p.id] : []))) : null), people: () => access.listUsers().map((u) => { const judged = identityOf({ ...u, admin: false }, access); return { ...judged, permissions: judged.permissions.filter((p) => p !== 'actions.approve') } }), deciding: async () => [...people(), ...(await sources.listTokens()).filter((t) => t.kind === 'access').map((t) => accessTokenIdentity(t, access))], seenBy: (identity) => visibility.view(identity), log: createLogger('actions'), publicUrl: config.PUBLIC_URL, githubApi: config.GITHUB_API_URL, behalf, timeoutMinutes: config.ACTION_TIMEOUT_MINUTES, judge: changeJudge(config.JUDGE_URL, config.JUDGE_TOKEN, createLogger('judge'), opts.judgeFetch), agentPersonDecides: config.AGENT_PERSON_DECIDES, version })
+  const actions = new Actions({ identityFor: (email) => people().find((p) => p.name === email) ?? null, db, blueprints, reader, sources, checks, events, viewOf, person: () => visibility.personSetting()?.blueprint ?? null, mayRun: (identity, action) => visibility.mayRun(identity, action), grantsLetIn: (address, grants) => visibility.grantsLetIn(address, grants), gate: (identity, action) => visibility.gate(identity, action), owned: (who) => visibility.ownedKept(who), asker: (who) => askers.of(who), entities, decides: (blueprint, names) => visibility.refusesRecordWrite(blueprint, names), pinned: async (identity) => (identity.kind === 'user' ? new Set((await pins.of(identity.name)).flatMap((p) => (p.kind === 'action' ? [p.id] : []))) : null), people: () => access.listUsers().map((u) => { const judged = identityOf({ ...u, admin: false }, access); return { ...judged, permissions: judged.permissions.filter((p) => p !== 'actions.approve') } }), deciding: async () => [...people(), ...(await sources.listTokens()).filter((t) => t.kind === 'access').map((t) => accessTokenIdentity(t, access))], seenBy: (identity) => visibility.view(identity), log: createLogger('actions'), publicUrl: config.PUBLIC_URL, githubApi: config.GITHUB_API_URL, behalf, timeoutMinutes: config.ACTION_TIMEOUT_MINUTES, judge: changeJudge(config.JUDGE_URL, config.JUDGE_TOKEN, createLogger('judge'), opts.judgeFetch), agentPersonDecides: config.AGENT_PERSON_DECIDES, version })
   await actions.load()
   await actions.ensureBuiltins(HUB_ACTIONS)
   visibility.attach(actions)
@@ -267,7 +268,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
   // When the history began is said as the hub first starts on its database, before anything is written (ORY-3004).
   await values.since()
   const past = new Past({ db, blueprints, sources, icons, history: values, model: reader, most: config.PAST_ENTITIES_MAX, atOnce: config.PAST_READS_AT_ONCE, waiting: config.PAST_READS_WAITING, log: createLogger('past') })
-  const queries = new Queries({ db, actions, reader, blueprints, datasets, visibility, past, log: createLogger('queries') })
+  const queries = new Queries({ db, actions, reader, blueprints, datasets, visibility, askers, past, log: createLogger('queries') })
   const schedules = new Schedules({ db, actions, batches, queries, reader, blueprints, identityFor: (email) => people().find((p) => p.name === email) ?? null, viewOf: (identity) => visibility.view(identity), events, log: createLogger('schedules') })
   const approvals = new Approvals({ db, blueprints, entities, reader, sources, actions, schedules, sets: changeSets, people, viewOf: (identity) => visibility.view(identity), person: () => visibility.personSetting(), personOf: (address) => visibility.personOf(address), publicUrl: config.PUBLIC_URL, log: createLogger('approvals') })
   actions.controlsSchedulesWith(schedules)
@@ -290,7 +291,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
   const oauth = new OAuth(db, createLogger('oauth'))
   const idTokens = opts.idTokens ?? (config.AUTH_MODE === 'proxy' && config.AUTH_ISSUER ? idTokenVerifier(config.AUTH_ISSUER, config.AUTH_AUDIENCE ?? '', undefined, config.AUTH_API_SCOPE) : undefined)
   let draining = false
-  const app = createApp({ draining: () => draining, idTokens, oauth, config, db, values, blueprints, standards, conventions, welcome, entities, reader, runs, rules, sources, writes, load, cardinality, budgets, previews, holds, access, findings, git, scorecards, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, verdicts, logWrites, events, visibility, lists, icons, pictures, presence, pins, stars, walks, preferences, log: createLogger('http'), version, webDir: existsSync(webDir) ? webDir : null })
+  const app = createApp({ draining: () => draining, idTokens, oauth, config, db, values, blueprints, standards, conventions, welcome, entities, reader, runs, rules, sources, writes, load, cardinality, budgets, previews, holds, access, findings, git, scorecards, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, verdicts, logWrites, events, visibility, lists, icons, pictures, presence, pins, stars, walks, preferences, askers, log: createLogger('http'), version, webDir: existsSync(webDir) ? webDir : null })
   const tick = () => timed('lifecycle.tick', async () => {
     await runs.tick(config.TOMBSTONE_DAYS, config.RUN_DAYS, config.RELINK_MINUTES)
     await scorecards.recordHistory()

@@ -338,7 +338,7 @@ export async function retireBuiltinCatalog(db: Db, log: Logger): Promise<void> {
  * page and a report's own page offer them. An estate that wants one behind an approval defines its own beside it.
  */
 /** The period a report's publish or preview covers (ORY-5012): its key, or empty for the one that last closed. */
-const PERIOD_INPUT = { type: 'string', title: 'Period', description: 'The period to cover, such as 2026-03 for a month, 2026-Q1 for a quarter, or 2026-W10 for a week. Leave it empty for the period that last closed, where the layout covers a kind of period; a layout that covers days reads today.', pattern: PERIOD_KEY.source }
+const PERIOD_INPUT = { type: 'string', title: 'Period', description: 'The period to cover, such as 2026-03-05 for a day, 2026-W10 for a week, 2026-03 for a month, or 2026-Q1 for a quarter. Leave it empty for the period that last closed, where the layout covers a kind of period; a layout that covers days reads today.', pattern: PERIOD_KEY.source }
 
 export const HUB_ACTIONS: Record<string, unknown>[] = [
   {

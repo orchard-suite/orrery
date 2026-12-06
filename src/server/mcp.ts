@@ -36,9 +36,10 @@ import { seenPartly, type View, type Visibility } from './visibility.ts'
 import { sendUsage } from './telemetry.ts'
 import { AGENT_TOOL_CALLED } from '../shared/usage.ts'
 import { outputText } from '../shared/run-marks.ts'
-import { askerTimes, askerValue, FilterError, forAsker, namesAsker, readFilter, typedFilter, type Asker } from '../shared/filter.ts'
+import { FilterError, readFilter, typedFilter } from '../shared/filter.ts'
 import { dayOf } from '../shared/day.ts'
 import type { Preferences } from './preferences.ts'
+import type { Askers } from './askers.ts'
 import { ReportError, type Reports } from './reports.ts'
 import { headlineOf } from '../shared/report.ts'
 import { PERIOD_KEY } from '../shared/period.ts'
@@ -83,6 +84,8 @@ interface McpDeps {
   queries: Queries
   reports: Reports
   preferences: Preferences
+  /** What `@me` and the day names stand for, for whoever asks. */
+  askers: Askers
   /** Every change to the model: the same checks and side effects as the model page's own saves. */
   model: ModelEdits
 }
@@ -217,20 +220,12 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
     await record(db, 'access.refused', null, null, null, { permission, method: 'POST', path: '/mcp', tool }, new Date(), 'refused')
     return text({ error: `This needs the "${permission}" permission` })
   }
-  /** Who asks, worked out once a call and only for a filter that names them: their address, their own entity, and their days. */
-  let asker: Promise<Asker> | null = null
-  const whoAsks = (): Promise<Asker> =>
-    (asker ??= (async () => {
-      const ref = identity.kind === 'user' ? await deps.visibility.personOf(identity.name) : null
-      const zone = (identity.kind === 'user' ? (await deps.preferences.of(identity.name)).timeZone : null) ?? 'UTC'
-      return { address: identity.name, person: ref && view.seesEntity(ref) ? entityId(ref) : null, times: askerTimes(new Date(), zone) }
-    })())
   /** A filter as a caller sent it, checked, each value read as its field's type on `blueprint`, with the asker filled in where it names them. */
   const filterOf = async (given: unknown, blueprint?: string): Promise<Filter | undefined> => {
     const read = readFilter(given)
     const fields = blueprint ? (datasetOf(blueprint) === null ? blueprints.get(blueprint) : deps.queries.kind(blueprint))?.fields : undefined
     const filter = read && fields ? typedFilter(read, (name) => fields[name]?.type) : read
-    return filter && namesAsker(filter) ? forAsker(filter, await whoAsks()) : filter
+    return deps.askers.fill(filter, identity, { sees: (r) => view.seesEntity(r) })
   }
 
   /**
@@ -434,9 +429,6 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
           return text({ error: `the filter reads "${refused}", which you cannot see` })
         }
       }
-      // A condition of the view says @me and @today as a filter does, and the hub fills them in the same.
-      const who = shown?.where?.some((c) => namesAsker({ field: c.field, op: c.op, value: c.value })) ? await whoAsks() : null
-      const shaped = who && shown ? { ...shown, where: shown.where!.map((c) => ({ ...c, value: String(askerValue(c.value, who)) })) } : shown
       let result
       try {
         result = await deps.queries.run(sources, columns, view, identity, asOf ? { asOf, carry, signal: extra.signal } : {})
@@ -444,9 +436,9 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
         if (error instanceof QueryError || error instanceof PastBusy) return text({ error: error.message })
         throw error
       }
-      const problem = deps.queries.problem(result, shaped)
+      const problem = deps.queries.problem(result, shown)
       if (problem) return text({ error: problem })
-      const answer = deps.queries.shown(result, shaped, limit)
+      const answer = deps.queries.shown(result, shown, limit)
       // A source that matched nothing says why, so the agent mends its question.
       const empty = sources.filter((s) => s.filter && !answer.counts[blueprints.resolve(s.blueprint)])
       const why = await Promise.all(empty.slice(0, 2).map(async (s) => ({ blueprint: s.blueprint, ...(await whyNone(s.blueprint, s.filter, s.states))! })))
@@ -739,8 +731,8 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
   server.registerTool(
     'get_report',
     {
-      description: 'One report: what it is (owner, home, layout version, data sets, recipients, readers), its editions newest first with what each said in a line and its headline numbers, and one edition read whole: its blocks, with each table cut to its first rows and a link to its data. Each table also names its download: an Excel workbook of every row the edition kept of it, as it was published and never read again, which a person opens signed in; give them that link when they want the rows in a spreadsheet. Give edition for an older one, or period (such as 2026-03, 2026-Q1, or 2026-W10) for the newest revision of the edition that covers it; an edition list line names its period and revision, and says replaced where a newer revision of its period stands. Give compare (a number) or comparePeriod (a period) for a second edition to read beside it: their headline numbers side by side, and how many rows each data set held. Give layout: true for the current layout and its versions. A person the report names as a reader is answered its editions alone: no home, layout, data sets, or versions.',
-      inputSchema: { report: z.string().optional().describe('The report key, or orrery_report:key'), edition: z.number().int().min(1).optional(), compare: z.number().int().min(1).optional(), period: z.string().regex(PERIOD_KEY).optional().describe('A period an edition covers: 2026-03, 2026-Q1, or 2026-W10'), comparePeriod: z.string().regex(PERIOD_KEY).optional().describe('A second period to read beside the first'), layout: z.boolean().optional() },
+      description: 'One report: what it is (owner, home, layout version, data sets, recipients, readers), its editions newest first with what each said in a line and its headline numbers, and one edition read whole: its blocks, with each table cut to its first rows and a link to its data. Each table also names its download: an Excel workbook of every row the edition kept of it, as it was published and never read again, which a person opens signed in; give them that link when they want the rows in a spreadsheet. Give edition for an older one, or period (such as 2026-03-05, 2026-W10, 2026-03, or 2026-Q1) for the newest revision of the edition that covers it; an edition list line names its period and revision, and says replaced where a newer revision of its period stands. Give compare (a number) or comparePeriod (a period) for a second edition to read beside it: their headline numbers side by side, and how many rows each data set held. Give layout: true for the current layout and its versions. A person the report names as a reader is answered its editions alone: no home, layout, data sets, or versions.',
+      inputSchema: { report: z.string().optional().describe('The report key, or orrery_report:key'), edition: z.number().int().min(1).optional(), compare: z.number().int().min(1).optional(), period: z.string().regex(PERIOD_KEY).optional().describe('A period an edition covers: 2026-03-05, 2026-W10, 2026-03, or 2026-Q1'), comparePeriod: z.string().regex(PERIOD_KEY).optional().describe('A second period to read beside the first'), layout: z.boolean().optional() },
     },
     (args) => getReport(args),
   )

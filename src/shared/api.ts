@@ -6,6 +6,7 @@ import type { BatchEstimate } from './estimate.ts'
 import type { Cadence } from './cadence.ts'
 import type { DataSet, EditionContent, EditionStat } from './report.ts'
 import type { ScheduleTell } from './schedule.ts'
+import type { Asked } from './filter.ts'
 import type { MapHolder, MapView } from './map.ts'
 import type { Ground, GroundCover, GroundField, GroundFoundation, GroundGuard, GroundBehind, GroundItem, GroundPeer, GroundPoint } from './ground.ts'
 
@@ -1736,6 +1737,8 @@ export interface QueryResult {
   ms?: number
   /** Read as of a moment, not as the catalog is now. */
   asOf?: QueryAsOf
+  /** Who it was read for, as its conditions name them: `@me` is the address, and `@today` and the other day names the moments in `times`. A view shapes the answer with the same (`askedView`). */
+  asked?: Asked
 }
 
 /** A group of a shown answer: what it holds and adds up to, and the groups inside it, without its rows. */

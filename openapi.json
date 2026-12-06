@@ -4326,7 +4326,7 @@
     },
     "/v1/reports/{key}/periods/{period}": {
       "get": {
-        "summary": "The newest revision of the edition that covers a period (ORY-5012), whole, as an edition is, with its number: {content, data, number}. A period is 2026-03 for a month, 2026-Q1 for a quarter, or 2026-W10 for a week",
+        "summary": "The newest revision of the edition that covers a period (ORY-5012), whole, as an edition is, with its number: {content, data, number}. A period is 2026-03-05 for a day, 2026-W10 for a week, 2026-03 for a month, or 2026-Q1 for a quarter",
         "security": [
           {
             "bearerAuth": []
@@ -4347,7 +4347,7 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^\\d{4}-(\\d{2}|Q[1-4]|W\\d{2})$"
+              "pattern": "^\\d{4}-(\\d{2}-\\d{2}|\\d{2}|Q[1-4]|W\\d{2})$"
             }
           }
         ],

@@ -29,7 +29,7 @@ import { type ReportVerb, buildContent, capped, columnIndex, DATA_ROWS_MAX, amou
 import { sheetMoney } from '../shared/currency.ts'
 import { drawEdition, type ExportOf } from '../shared/report-draw.ts'
 import { cadenceWords, type Cadence } from '../shared/cadence.ts'
-import { closed, lastClosed, namesPeriod, parsePeriod, periodWords, previousPeriod, withPeriod, type Period } from '../shared/period.ts'
+import { closed, lastClosed, PERIOD_EXAMPLES, namesPeriod, parsePeriod, periodWords, previousPeriod, withPeriod, type Period } from '../shared/period.ts'
 import { EDITION_BLUEPRINT, entityId, isFinished, parseEntityId, REPORT_BLUEPRINT, type ActionRun, type Entity, type EntityRef, type Identity } from '../shared/model.ts'
 import type { OutputValue } from '../shared/run-marks.ts'
 import type { QueryAnswer, QueryAnswerGroup, QuerySpec, QueryView, ReportLine, ReportSchedule, ReportsResponse, ReportPage, ReportEditionRead, ReportPreviewRead, ReportVersion, ReportEditionLine } from '../shared/api.ts'
@@ -180,7 +180,7 @@ export class Reports {
     }
     if ((verb === 'publish' || verb === 'preview') && typeof inputs.period === 'string' && inputs.period.trim()) {
       const period = parsePeriod(inputs.period.trim(), 'UTC')
-      if (!period) return { input: 'period', message: `"${inputs.period}" names no period: write a month as 2026-03, a quarter as 2026-Q1, or a week as 2026-W10` }
+      if (!period) return { input: 'period', message: `"${inputs.period}" names no period: write ${PERIOD_EXAMPLES}` }
       if (period.start.getTime() > Date.now()) return { input: 'period', message: `${periodWords(period.key)} has not begun` }
     }
     if (verb === 'readers') {
@@ -496,10 +496,10 @@ export class Reports {
     const keptOf = preview && run.inputs.fresh !== true && last && (last.period ?? null) === (period?.key ?? null) ? await this.keptTools(key, last.number, layout) : new Set<string>()
     const data: Record<string, DataSet> = {}
     const carry = layout.carry !== false
-    if (period) Object.assign(data, await this.readPast(key, layout, keptOf, report, owner, ownerView, period, carry))
+    if (period) Object.assign(data, await this.readPast(key, layout, keptOf, report, owner, ownerView, period, carry, zone ?? undefined))
     for (const [name, def] of Object.entries(layout.data)) {
       const kept = keptOf.has(name) ? last?.data[name] : undefined
-      data[name] = kept && !kept.error ? kept : (data[name] ?? (await this.read(name, def, report, owner, ownerView, period, carry)))
+      data[name] = kept && !kept.error ? kept : (data[name] ?? (await this.read(name, def, report, owner, ownerView, period, carry, zone ?? undefined)))
       const said = data[name].error ? `${name}: ${data[name].error}` : `${name}: ${data[name].total.toLocaleString('en-US')} rows${data[name].truncated ? `, the first ${data[name].rows.length.toLocaleString('en-US')} kept` : ''}`
       await pen.line(kept && !kept.error ? `${said}, as edition ${last!.number} read them` : said)
       if (data[name].estimated) await pen.line(`${name}: estimated, ${data[name].estimated!.why}`)
@@ -557,7 +557,7 @@ export class Reports {
    * build. A data set this leaves out is read alone, as is every one when the
    * moment cannot be built, so what fails is a gap of its own, as ever.
    */
-  private async readPast(key: string, layout: ReportLayout, keptOf: ReadonlySet<string>, report: Entity, owner: Identity, view: View, period: Period, carry: boolean): Promise<Record<string, DataSet>> {
+  private async readPast(key: string, layout: ReportLayout, keptOf: ReadonlySet<string>, report: Entity, owner: Identity, view: View, period: Period, carry: boolean, zone: string | undefined): Promise<Record<string, DataSet>> {
     const out: Record<string, DataSet> = {}
     if (!closed(period, new Date())) return out
     const asked: { name: string; def: ReportLayout['data'][string] }[] = []
@@ -569,7 +569,7 @@ export class Reports {
     if (asked.length < 2) return out
     try {
       await this.deps.queries.at(new Date(period.end.getTime() - 1), carry, period, async (at) => {
-        for (const a of asked) out[a.name] = await this.read(a.name, a.def, report, owner, view, period, carry, at)
+        for (const a of asked) out[a.name] = await this.read(a.name, a.def, report, owner, view, period, carry, zone, at)
       })
     } catch (error) {
       this.deps.log.warn('report data sets read one by one: their moment was not built', { report: key, period: period.key, reason: error instanceof Error ? error.message : String(error) })
@@ -578,8 +578,12 @@ export class Reports {
     return out
   }
 
-  /** Reads one data set as the report's owner, at `moment` where one is built already. What cannot be read is a gap that says why, never a failed publish. */
-  private async read(name: string, def: ReportLayout['data'][string], report: Entity, owner: Identity, view: View, period: Period | null, carry: boolean, moment?: QueryMoment): Promise<DataSet> {
+  /**
+   * Reads one data set as the report's owner, at `moment` where one is built
+   * already, its day names on the report's clock (`zone`). What cannot be
+   * read is a gap that says why, never a failed publish.
+   */
+  private async read(name: string, def: ReportLayout['data'][string], report: Entity, owner: Identity, view: View, period: Period | null, carry: boolean, zone: string | undefined, moment?: QueryMoment): Promise<DataSet> {
     try {
       if ('query' in def) {
         const saved = await this.deps.queries.get(def.query, owner)
@@ -587,7 +591,7 @@ export class Reports {
         // carrying each entity's earliest known state back where the history began later, unless the layout says `carry: false` (ORY-3005).
         const spec = period ? withPeriod(saved.spec, period) : saved.spec
         const live = !period || namesPeriod(saved.spec) || !closed(period, new Date())
-        const at = moment ?? (period ? { period, ...(live ? {} : { asOf: new Date(period.end.getTime() - 1), carry }) } : {})
+        const at = { ...(moment ?? (period ? { period, ...(live ? {} : { asOf: new Date(period.end.getTime() - 1), carry }) } : {})), ...(zone ? { zone } : {}) }
         const result = await this.deps.queries.run(this.deps.queries.sources(spec, view), spec.columns, view, owner, at)
         return dataOfAnswer(this.deps.queries.shown(result, spec.view, DATA_ROWS_MAX), spec.view)
       }
@@ -822,7 +826,7 @@ export class Reports {
     const asked = typeof run.inputs.period === 'string' ? run.inputs.period.trim() : ''
     if (asked) {
       const period = parsePeriod(asked, zone)
-      if (!period) throw new ReportError(`"${asked}" names no period: write a month as 2026-03, a quarter as 2026-Q1, or a week as 2026-W10`, 400, 'period')
+      if (!period) throw new ReportError(`"${asked}" names no period: write ${PERIOD_EXAMPLES}`, 400, 'period')
       return period
     }
     return typeof layout.covers === 'string' ? lastClosed(layout.covers, new Date(), zone) : null

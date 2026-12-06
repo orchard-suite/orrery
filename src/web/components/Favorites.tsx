@@ -8,7 +8,7 @@
 import { Star } from 'lucide-react'
 import { useMemo } from 'react'
 import type { QueryView } from '../../shared/api.ts'
-import { columnFormat, columnKind, shape, type ColumnKind } from '../../shared/answer.ts'
+import { askedView, columnFormat, columnKind, shape, type ColumnKind } from '../../shared/answer.ts'
 import { useBlueprintName, useQueryKinds, useStarsTable } from '../api.ts'
 import { hueOf } from '../query.ts'
 import { useVisit } from '../trail.ts'
@@ -25,7 +25,7 @@ export function FavoritesPage() {
   const hues = useMemo(() => new Map(kindsRead.map((bp, i) => [bp, swatch(hueOf(i))])), [kindsRead])
   const kinds = useMemo<ColumnKind[]>(() => (result ? result.columns.map((c) => columnKind(c, all ?? [])) : []), [result, all])
   const formats = useMemo(() => (result ? result.columns.map((c) => columnFormat(c, all ?? [])) : []), [result, all])
-  const shaped = useMemo(() => (result ? shape(result.rows, view, result.columns, kinds) : null), [result, view, kinds])
+  const shaped = useMemo(() => (result ? shape(result.rows, askedView(view, result.asked), result.columns, kinds) : null), [result, view, kinds])
   const titleOf = (bp: string) => {
     const found = all?.find((b) => b.id === bp)
     return found ? name(found) : bp

@@ -11,13 +11,14 @@
 
 import { randomBytes } from 'node:crypto'
 import { RUN_COLUMNS, RUNS_SOURCE, type GridClause, type QueryAnswer, type QueryAnswerGroup, type QueryAudiencesResponse, type QueryColumn, type QueryColumnSpec, type QueryResult, type QueryRow, type QuerySpec, type QueryView, type SaveQueryRequest, type SavedQuery } from '../shared/api.ts'
-import { columnFormat, columnKind, columnLink, keptRows, labelOf, META_COLUMNS, metaIn, pathColumn, shape, viewProblem, type AnswerGroup } from '../shared/answer.ts'
+import { askedView, columnFormat, columnKind, columnLink, keptRows, labelOf, META_COLUMNS, metaIn, pathColumn, shape, viewProblem, type AnswerGroup } from '../shared/answer.ts'
 import { sheetMoney } from '../shared/currency.ts'
-import { matches, parsePath } from '../shared/filter.ts'
+import { askerValue, FilterError, forAsker, matches, namesAsker, parsePath, type Asker } from '../shared/filter.ts'
 import { datasetOf, entityId, isDerived, parseEntityId, type ActionRun, type Blueprint, type Entity, type EntityRef, type EntityState, type Filter, type Identity } from '../shared/model.ts'
 import { audienceGrants } from '../shared/policy.ts'
 import { PERIOD_COLUMNS, periodColumnValue, withPeriod, type Period } from '../shared/period.ts'
 import type { Actions } from './actions.ts'
+import type { Askers } from './askers.ts'
 import type { Blueprints } from './blueprints.ts'
 import { DatasetError, type DatasetRead, type Datasets } from './datasets.ts'
 import type { Db } from './db.ts'
@@ -118,6 +119,8 @@ export interface QueriesDeps {
   blueprints: Blueprints
   datasets: Datasets
   visibility: Pick<Visibility, 'accessPolicy' | 'grantsLetIn' | 'homeLetsIn' | 'view'>
+  /** What `@me` and the day names stand for, for whoever a query is read for. */
+  askers: Pick<Askers, 'of'>
   /** The reader of the past; a hub without it reads only the catalog as it is. */
   past?: Past
   log: Logger
@@ -137,6 +140,8 @@ export interface QueryMoment {
   past?: PastMoment
   /** Says the caller has gone, so a read of the past stops. */
   signal?: AbortSignal
+  /** The clock the day names are read on, in place of the reader's own: a report's (ORY-5012). */
+  zone?: string
 }
 
 /** The columns that name what a row is, never what it held: known whenever the row is. */
@@ -232,9 +237,12 @@ export class Queries {
    * unless `at.carry` is false, and what rests on it is marked (ORY-3005).
    */
   async run(sources: readonly ReadSource[], columns: QuerySpec['columns'], view: View, identity?: Identity, at: QueryMoment = {}): Promise<QueryResult> {
-    const filled = this.filled(sources, at)
+    // Who it is read for, now: what `@me` and the day names in its conditions stand for, and in its view's, which the answer carries.
+    const who = identity ? await this.deps.askers.of(identity, { ...(at.zone ? { zone: at.zone } : {}), sees: (r) => view.seesEntity(r) }) : null
+    const asked = who ? { asked: { address: who.address, times: who.times } } : {}
+    const filled = this.filled(sources, at, who)
     const catalog = this.catalogOf(filled)
-    if (!at.asOf || !catalog.length || !this.deps.past) return this.read(this.deps.reader, filled, columns, view, identity, at)
+    if (!at.asOf || !catalog.length || !this.deps.past) return { ...(await this.read(this.deps.reader, filled, columns, view, identity, at)), ...asked }
     const past = this.deps.past
     const asOf = at.asOf
     const derived = (blueprint: string, field: string) => {
@@ -250,7 +258,7 @@ export class Queries {
       throw error
     })
     const flagged = read.partial ? noHistory(result) : result
-    return { ...flagged, asOf: { at: asOf.toISOString(), wholeFrom: read.wholeFrom.toISOString(), partial: read.partial, carried: read.carried } }
+    return { ...flagged, asOf: { at: asOf.toISOString(), wholeFrom: read.wholeFrom.toISOString(), partial: read.partial, carried: read.carried }, ...asked }
   }
 
   /**
@@ -269,9 +277,28 @@ export class Queries {
     })
   }
 
-  /** The sources with a period's names filled in. */
-  private filled(sources: readonly ReadSource[], at: QueryMoment): readonly ReadSource[] {
-    return at.period ? sources.map((s) => (s.filter ? { ...s, filter: withPeriod(s.filter, at.period!) } : s)) : sources
+  /**
+   * The sources with a period's names filled in, and who asks where they
+   * name them: a filter's `@me` and day names, and a run condition's. A
+   * filter that names the reader's own entity, when the catalog holds none
+   * they see, is refused.
+   */
+  private filled(sources: readonly ReadSource[], at: QueryMoment, who: Asker | null): readonly ReadSource[] {
+    const filter = (f: Filter): Filter => {
+      const dated = at.period ? withPeriod(f, at.period) : f
+      if (!who || !namesAsker(dated)) return dated
+      try {
+        return forAsker(dated, who)
+      } catch (error) {
+        if (error instanceof FilterError) throw new QueryError(error.message, 400)
+        throw error
+      }
+    }
+    return sources.map((s) => ({
+      ...s,
+      ...(s.filter ? { filter: filter(s.filter) } : {}),
+      ...(s.runClauses && who ? { runClauses: s.runClauses.map((c) => ({ ...c, value: String(askerValue(c.value, who)) })) } : {}),
+    }))
   }
 
   /** The sources that read the catalog: neither the runs nor a dataset. */
@@ -393,7 +420,7 @@ export class Queries {
    */
   shown(result: QueryResult, view: QueryView | undefined, limit: number): QueryAnswer {
     const bps = this.kinds()
-    const shaped = shape(result.rows, view, result.columns, result.columns.map((c) => columnKind(c, bps)))
+    const shaped = shape(result.rows, askedView(view, result.asked), result.columns, result.columns.map((c) => columnKind(c, bps)))
     // A column shown as money says so, so its stored minor units are read as the amounts they are.
     const columns = result.columns.map((c) => {
       const format = columnFormat(c, bps)
@@ -406,14 +433,14 @@ export class Queries {
   /** What in a view a caller just sent cannot be judged against the answer, said so they mend it, or null (`viewProblem`). */
   problem(result: QueryResult, view: QueryView | undefined): string | null {
     const bps = this.kinds()
-    return viewProblem(view, result.columns, result.columns.map((c) => columnKind(c, bps)))
+    return viewProblem(askedView(view, result.asked), result.columns, result.columns.map((c) => columnKind(c, bps)))
   }
 
   /** The rows of an answer a query's view keeps, in its order: what an export, a batch, or a schedule takes. */
   kept(result: QueryResult, view: QueryView | undefined): QueryRow[] {
     if (!view?.where?.length && !view?.sort?.length) return result.rows
     const bps = this.kinds()
-    return keptRows(result.rows, view, result.columns, result.columns.map((c) => columnKind(c, bps)))
+    return keptRows(result.rows, askedView(view, result.asked), result.columns, result.columns.map((c) => columnKind(c, bps)))
   }
 
   /** The entities a saved or sent query's answer keeps through its view, of the blueprints asked: what a schedule on it runs on. */

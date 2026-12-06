@@ -499,6 +499,9 @@ export interface Asker {
 }
 
 export const ASKER_TIMES = ['@now', '@today', '@yesterday', '@tomorrow'] as const
+
+/** What a value names of who asks: their address and their days. Their own entity is a relation's alone. */
+export type Asked = Pick<Asker, 'address' | 'times'>
 const ME = '@me'
 
 /** The moments the day names stand for at `now`, each day's start on the clock of `zone`. */
@@ -515,7 +518,7 @@ export function namesAsker(f: Filter): boolean {
 }
 
 /** A value with the asker filled in: `@me` is their address, and `@today` and the other day names the moment that day began for them. Any other value is itself. */
-export function askerValue(v: unknown, who: Asker): unknown {
+export function askerValue(v: unknown, who: Asked): unknown {
   if (v === ME) return who.address
   if (typeof v === 'string' && (ASKER_TIMES as readonly string[]).includes(v)) return who.times[v as (typeof ASKER_TIMES)[number]]
   return Array.isArray(v) ? v.map((x) => askerValue(x, who)) : v

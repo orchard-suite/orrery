@@ -1192,8 +1192,14 @@ never restate it.
     when its stem is in the thing's text or names its kind (`wordsFilter` in
     `cards.ts`), since people say "approvals" for the kind. The hub knows who asks from their sign-in, so an agent is never
     told and never passes it: a filter says `@me` and `@today` and the hub
-    fills them in (`forAsker` in `src/shared/filter.ts`, `whoAsks` in
-    `mcp.ts`), in a filter and in `run_query`'s view alike (`askerValue`). A view a
+    fills them in (`forAsker` in `src/shared/filter.ts`). `askers.ts` is the
+    one place the hub works out who asks (their address, their own entity,
+    and their days, on their own clock or a report's), as each door reads:
+    the agent's filters, the grid's, an action's (`filtersFor`), and every
+    query (`run` in `queries.ts`: a source's filter and a run condition). A
+    query's answer carries who it was read for (`asked`), and its view is
+    shaped with the same (`askedView` in `src/shared/answer.ts`), by the hub
+    and by the page alike. A view a
     caller sends is judged before it is answered: a condition, a sort, a group,
     or a total on a column the answer lacks, or a time or a number ordered
     against what is neither, is refused with how to mend it (`viewProblem` in

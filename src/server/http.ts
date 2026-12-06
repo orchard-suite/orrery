@@ -52,6 +52,7 @@ import { partFilters, partsOf } from '../shared/scorecard.ts'
 import { tiersSchema } from '../shared/action-spec.ts'
 import type { Logger } from './log.ts'
 import { createMcpHandler } from './mcp.ts'
+import type { Askers } from './askers.ts'
 import { AdminOnly, Hidden, ModelEdits, accessRuleSchema, grantSchema, handOverSchema, modelRefusal, shown, stableJson, type Caller } from './model-edit.ts'
 import { Posture } from './posture.ts'
 import type { EditsResponse, PolicyPreview, PostureChange, PosturePreview, PostureReach, PostureResponse, PostureTarget, PostureWho } from '../shared/posture.ts'
@@ -142,6 +143,8 @@ export interface HttpDeps {
   stars: Stars
   walks: Walks
   preferences: Preferences
+  /** What `@me` and the day names stand for, for whoever asks. */
+  askers: Askers
   log: Logger
   version: string
   webDir: string | null
@@ -627,6 +630,15 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
       throw error
     }
   }
+  /** A filter a caller sent with who asks filled in where it names them (`@me`, `@today`), as the reader sees their own entity. */
+  const askedFilter = async (c: Context<AppEnv>, view: View, filter: Filter | undefined): Promise<Filter | undefined> => {
+    try {
+      return await deps.askers.fill(filter, c.get('identity'), { sees: (r) => view.seesEntity(r) })
+    } catch (error) {
+      if (error instanceof FilterError) throw new WriteError(error.message)
+      throw error
+    }
+  }
   /**
    * Names an answer by its tag, and says whether the caller already holds
    * it: then it is answered with nothing. The browser keeps the answer and
@@ -725,7 +737,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const states = q.state ? q.state.split(',').filter((s): s is Entity['state'] => (ENTITY_STATES as readonly string[]).includes(s)) : undefined
     const view = await viewOf(c)
     if (q.blueprint) seenSome(view, q.blueprint)
-    const filter = parseFilter(q.filter)
+    const filter = await askedFilter(c, view, parseFilter(q.filter))
     refuseFilter(view, q.blueprint, filter, q.sort)
     if (q.group && q.blueprint) refuseFilter(view, q.blueprint, q.group.startsWith('r:') ? { relation: q.group.slice(2) } : undefined, q.group.startsWith('r:') ? undefined : q.group)
     if (filter) {
@@ -2847,7 +2859,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
 
   // MCP ----------------------------------------------------------------------------
 
-  const mcp = createMcpHandler({ model: modelEdits, queries, datasets, blueprints, reader, findings, sources, db, scorecards, actions, changeSets, visibility, reports, version: deps.version, summary: async (view) => summary(reader, blueprints, sources, findings, alerts, view, counts), load: loadOver, budgets: { get: () => deps.budgets.get(), set: setBudgets }, publicUrl: config.PUBLIC_URL, grounds, maps, previews: deps.previews, preferences: deps.preferences })
+  const mcp = createMcpHandler({ model: modelEdits, queries, datasets, blueprints, reader, findings, sources, db, scorecards, actions, changeSets, visibility, reports, version: deps.version, summary: async (view) => summary(reader, blueprints, sources, findings, alerts, view, counts), load: loadOver, budgets: { get: () => deps.budgets.get(), set: setBudgets }, publicUrl: config.PUBLIC_URL, grounds, maps, previews: deps.previews, preferences: deps.preferences, askers: deps.askers })
   app.all('/mcp', (c) => mcp(c))
 
   // The machine surface has no web app: a token cannot sign a person in. A

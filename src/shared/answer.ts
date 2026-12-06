@@ -6,7 +6,7 @@
 
 import { RUN_COLUMNS, RUNS_SOURCE, type GridClause, type QueryColumn, type QueryRow, type QuerySort, type QueryTotal, type QueryView } from './api.ts'
 import { clauseValue } from './clauses.ts'
-import { compare, holds, parsePath, stable } from './filter.ts'
+import { askerValue, compare, holds, parsePath, stable, type Asked } from './filter.ts'
 import type { Blueprint, FieldDef, FieldFormat, FieldType } from './model.ts'
 
 /** What a query reads of a blueprint to know its columns. */
@@ -358,6 +358,12 @@ export function keptRows(rows: readonly QueryRow[], view: QueryView | undefined,
   const where = view?.where ?? []
   const kept = where.length ? rows.filter((r) => rowMeets(r, where, columns, kinds, now)) : rows
   return sortRows(kept, view?.sort ?? [], columns)
+}
+
+/** A view with who asks filled into its conditions, as the answer it shapes was read for them (`asked` on the answer): `@me` and the day names (`askerValue`). */
+export function askedView(view: QueryView | undefined, asked: Asked | undefined): QueryView | undefined {
+  if (!view?.where?.length || !asked) return view
+  return { ...view, where: view.where.map((c) => ({ ...c, value: String(askerValue(c.value, asked)) })) }
 }
 
 /** An answer shaped by a view: narrowed, ordered, grouped, and added up. */

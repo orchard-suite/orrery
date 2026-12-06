@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { ReportEditionRead, ReportPage, SavedQuery } from '../shared/api.ts'
 import { REPORT_BLUEPRINT, isFinished, type ActionRun } from '../shared/model.ts'
+import { dayOf } from '../shared/day.ts'
 import { lastClosed } from '../shared/period.ts'
 import { draftOf, parseLayout, printLayout, type EditionBlock } from '../shared/report.ts'
 import { loadConfig } from './config.ts'
@@ -23,8 +24,8 @@ const post = (v: unknown) => ({ method: 'POST', body: JSON.stringify(v) })
 const json = async <T>(r: Response): Promise<T> => (await r.json()) as T
 
 /** Asks for a report run as the owner and waits for it to end. */
-async function run(action: string, inputs: Record<string, unknown> = {}): Promise<ActionRun> {
-  const res = await ops(`/v1/actions/${action}/run`, post({ entity: { blueprint: REPORT_BLUEPRINT, key: reportKey }, inputs }))
+async function run(action: string, inputs: Record<string, unknown> = {}, key = reportKey): Promise<ActionRun> {
+  const res = await ops(`/v1/actions/${action}/run`, post({ entity: { blueprint: REPORT_BLUEPRINT, key }, inputs }))
   expect(res.status, await res.clone().text()).toBeLessThan(300)
   const asked = await json<ActionRun>(res)
   for (let i = 0; i < 200; i++) {
@@ -104,11 +105,12 @@ afterAll(async () => {
 })
 
 describe('a layout that covers a period', () => {
-  it('takes a week, a month, or a quarter, or a number of days, and nothing else', () => {
+  it('takes a day, a week, a month, or a quarter, or a number of days, and nothing else', () => {
     const front = (covers: string) => parseLayout(`---\ncovers: ${covers}\ndata:\n  d: { query: q1 }\n---\n# Title\n\n\`\`\`table\ndata: d\n\`\`\`\n`)
     expect(front('quarter').layout?.covers).toBe('quarter')
+    expect(front('day').layout?.covers).toBe('day')
     expect(front('30').layout?.covers).toBe(30)
-    expect(front('year').issues[0]?.message).toContain('week, month, quarter')
+    expect(front('year').issues[0]?.message).toContain('day, week, month, quarter')
   })
 
   it('carries the earliest known state back unless it says carry: false', () => {
@@ -191,5 +193,52 @@ describe('publishing a period', () => {
     expect(tableOf(read.content.blocks).rows.map((r) => r[0])).toEqual(['ada', 'eve'])
     expect(tableOf(read.content.blocks).marked).toEqual([1])
     expect(tableOf(read.content.blocks).estimated).not.toContain('carried back')
+  })
+})
+
+describe('a daily report', () => {
+  const ZONE = 'America/Chicago'
+  let daily = ''
+  const DAY = 86_400_000
+  // On the report's clock: one visit the day before, one today, and one the day before that.
+  const today = dayOf(new Date(), ZONE).startedAt.getTime()
+  const yesterday = dayOf(new Date(today - 1), ZONE).startedAt.getTime()
+  const before = dayOf(new Date(yesterday - 1), ZONE).startedAt.getTime()
+
+  beforeAll(async () => {
+    await hub.preferences.set('ops@example.org', 'timeZone', ZONE)
+    expect((await ops('/v1/blueprints/visit', put({ title: 'Visit', fields: { at: { type: 'datetime' } }, relations: {} }))).status).toBe(200)
+    for (const [key, at] of [['before', before + DAY / 2], ['yesterday', yesterday + DAY / 2], ['today', today + 60_000]] as const) await machine(`/v1/ingest/entities/visit/${key}`, put({ title: key, fields: { at: new Date(at).toISOString() } }))
+    await hub.deriver.backfill()
+    const period = await json<SavedQuery>(await ops('/v1/queries', post({ title: 'The day', spec: { sources: [{ blueprint: 'visit', clauses: [{ field: 'at', op: 'gte', value: '@periodStart' }, { field: 'at', op: 'lt', value: '@periodEnd' }] }], columns: ['title', 'at'] } })))
+    const named = await json<SavedQuery>(await ops('/v1/queries', post({ title: 'Yesterday', spec: { sources: [{ blueprint: 'visit', clauses: [{ field: 'at', op: 'gte', value: '@yesterday' }, { field: 'at', op: 'lt', value: '@today' }] }], columns: ['title', 'at'] } })))
+    const layout = `---\ncovers: day\ndata:\n  day: { query: ${period.id} }\n  named: { query: ${named.id} }\n---\n\n# Daily visits\n\n\`\`\`table\ndata: day\nlimit: 10\n\`\`\`\n\n\`\`\`table\ndata: named\nlimit: 10\n\`\`\`\n`
+    const made = await ops('/v1/actions/orrery_report_new/run', post({ inputs: { title: 'Daily visits', home: 'crew:builders', layout, recipients: [] } }))
+    expect(made.status, await made.clone().text()).toBeLessThan(300)
+    for (let i = 0; i < 100 && !daily; i++) {
+      const listed = (await hub.reader.list({ blueprint: REPORT_BLUEPRINT })).entities.filter((e) => e.title === 'Daily visits')
+      daily = listed[0]?.key ?? ''
+      if (!daily) await new Promise((done) => setTimeout(done, 20))
+    }
+    expect(daily).not.toBe('')
+  })
+
+  const tables = (blocks: EditionBlock[]) => blocks.filter((b): b is Extract<EditionBlock, { kind: 'table' }> => b.kind === 'table').map((t) => t.rows.map((r) => r[0]))
+
+  it('previews and publishes the day before, named by its date, with its day and the day names filled in on its clock', async () => {
+    const key = dayOf(new Date(yesterday + DAY / 2), ZONE).date
+    expect((await run('orrery_report_preview', {}, daily)).state).toBe('succeeded')
+    const done = await run('orrery_report_publish', {}, daily)
+    expect(done.state, done.log.join('\n')).toBe('succeeded')
+    const read = await json<ReportEditionRead>(await ops(`/v1/reports/${daily}/periods/${key}`))
+    expect(read.content).toMatchObject({ period: key, covers: 'day', zone: ZONE })
+    expect(tables(read.content.blocks)).toEqual([['yesterday'], ['yesterday']])
+  })
+
+  it('publishes a day named for it, midnight to midnight', async () => {
+    const key = dayOf(new Date(before + DAY / 2), ZONE).date
+    expect((await run('orrery_report_publish', { period: key }, daily)).state).toBe('succeeded')
+    const read = await json<ReportEditionRead>(await ops(`/v1/reports/${daily}/periods/${key}`))
+    expect(tables(read.content.blocks)[0]).toEqual(['before'])
   })
 })

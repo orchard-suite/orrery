@@ -27,6 +27,21 @@ describe('a period', () => {
     expect(q4.end.toISOString()).toBe('2026-12-31T15:00:00.000Z')
   })
 
+  it('reads a day by its date, midnight to midnight on its zone clock, the day a clock changes included', () => {
+    expect(periodKindOf('2026-12-05')).toBe('day')
+    expect(parsePeriod('2026-02-30', 'UTC')).toBeNull()
+    const day = parsePeriod('2026-12-05', CHI)!
+    expect([day.start.toISOString(), day.end.toISOString()]).toEqual(['2026-12-05T06:00:00.000Z', '2026-12-06T06:00:00.000Z'])
+    // Daylight saving began on March 8th: that day is 23 hours long.
+    const short = parsePeriod('2026-03-08', CHI)!
+    expect(short.end.getTime() - short.start.getTime()).toBe(23 * 3_600_000)
+    // Just after midnight UTC on December 6th is still December 5th in Chicago: the day before it is the 4th.
+    expect(periodOf('day', new Date('2026-12-06T02:00:00Z'), CHI).key).toBe('2026-12-05')
+    expect(lastClosed('day', new Date('2026-12-06T13:00:00Z'), CHI).key).toBe('2026-12-05')
+    expect(previousPeriod(parsePeriod('2026-01-01', CHI)!, CHI).key).toBe('2025-12-31')
+    expect(periodWords('2026-12-05')).toBe('December 5, 2026')
+  })
+
   it('reads ISO weeks Monday first, a week of the year before included', () => {
     const w1 = parsePeriod('2026-W01', 'UTC')!
     expect(w1.start.toISOString()).toBe('2025-12-29T00:00:00.000Z')

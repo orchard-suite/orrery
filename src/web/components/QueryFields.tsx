@@ -8,7 +8,8 @@
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { GridClause, QueryColumn, QueryRow, QueryView } from '../../shared/api.ts'
-import { spread, type ColumnKind, type Spread } from '../../shared/answer.ts'
+import { askedView, spread, type ColumnKind, type Spread } from '../../shared/answer.ts'
+import type { Asked } from '../../shared/filter.ts'
 import { STATUS_LEVELS, type FieldFormat, type StatusLevel } from '../../shared/model.ts'
 import { currencyText, numberText, storedText } from '../../shared/currency.ts'
 import { when } from '../format.ts'
@@ -20,9 +21,11 @@ const LEVELS: ReadonlySet<string> = new Set(STATUS_LEVELS)
 /** How many values a column lists before it says how many more there are. */
 const LISTED = 6
 
-export function QueryFields({ rows, columns, kinds, formats, view, onView, focus }: { rows: readonly QueryRow[]; columns: readonly QueryColumn[]; kinds: readonly ColumnKind[]; /** How each column's numbers are shown, such as money. */ formats: readonly (FieldFormat | undefined)[]; view: QueryView | undefined; onView: (v: QueryView | undefined) => void; /** A column to open and bring into sight. */ focus: string | null }) {
+export function QueryFields({ rows, columns, kinds, formats, view, onView, focus, asked }: { rows: readonly QueryRow[]; columns: readonly QueryColumn[]; kinds: readonly ColumnKind[]; /** How each column's numbers are shown, such as money. */ formats: readonly (FieldFormat | undefined)[]; view: QueryView | undefined; onView: (v: QueryView | undefined) => void; /** A column to open and bring into sight. */ focus: string | null; /** Who the answer was read for: what `@me` and the day names in a condition stand for. */ asked: Asked | undefined }) {
   const [find, setFind] = useState('')
   const where = view?.where ?? []
+  // The rows are counted under the conditions as they read for who asks; the conditions are changed as they are written.
+  const judged = askedView(view, asked)?.where ?? []
   const setWhere = (next: GridClause[]) => {
     const { where: _w, ...rest } = view ?? {}
     onView(next.length ? { ...rest, where: next } : rest)
@@ -32,14 +35,14 @@ export function QueryFields({ rows, columns, kinds, formats, view, onView, focus
     <div className="space-y-1">
       <input className={`${input} w-full`} aria-label="Find a column" placeholder="Find a column" value={find} onChange={(e) => setFind(e.target.value)} />
       {shown.map(({ c, i }) => (
-        <Field key={c.id} column={c} index={i} kind={kinds[i]} format={formats[i]} rows={rows} columns={columns} kinds={kinds} where={where} onWhere={setWhere} focused={focus === c.id} />
+        <Field key={c.id} column={c} index={i} kind={kinds[i]} format={formats[i]} rows={rows} columns={columns} kinds={kinds} where={where} judged={judged} onWhere={setWhere} focused={focus === c.id} />
       ))}
       {!shown.length && <p className="px-1 py-2 text-[13px] text-ink-400">No column is called that.</p>}
     </div>
   )
 }
 
-function Field({ column, index, kind, format, rows, columns, kinds, where, onWhere, focused }: { column: QueryColumn; index: number; kind: ColumnKind; format: FieldFormat | undefined; rows: readonly QueryRow[]; columns: readonly QueryColumn[]; kinds: readonly ColumnKind[]; where: readonly GridClause[]; onWhere: (w: GridClause[]) => void; focused: boolean }) {
+function Field({ column, index, kind, format, rows, columns, kinds, where, judged, onWhere, focused }: { column: QueryColumn; index: number; kind: ColumnKind; format: FieldFormat | undefined; rows: readonly QueryRow[]; columns: readonly QueryColumn[]; kinds: readonly ColumnKind[]; where: readonly GridClause[]; judged: readonly GridClause[]; onWhere: (w: GridClause[]) => void; focused: boolean }) {
   const narrowed = where.some((c) => c.field === column.id)
   // The title is every row's own: listing it says nothing, so it starts folded, as do the columns past the first few.
   const [open, setOpen] = useState(column.id !== 'title' && index < 8)
@@ -51,7 +54,7 @@ function Field({ column, index, kind, format, rows, columns, kinds, where, onWhe
     ref.current?.querySelector<HTMLElement>('button')?.focus()
   }, [focused])
   const [all, setAll] = useState(false)
-  const s: Spread | null = useMemo(() => (open ? spread(rowsBeside(rows, where, column.id, columns, kinds), index, kind, all ? 60 : LISTED) : null), [open, rows, where, column.id, columns, kinds, index, kind, all])
+  const s: Spread | null = useMemo(() => (open ? spread(rowsBeside(rows, judged, column.id, columns, kinds), index, kind, all ? 60 : LISTED) : null), [open, rows, judged, column.id, columns, kinds, index, kind, all])
   const id = `field-${index}`
   return (
     <section ref={ref} aria-labelledby={id} className={`rounded-md ${narrowed ? 'bg-ink-900' : ''}`}>

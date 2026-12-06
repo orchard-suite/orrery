@@ -1,17 +1,17 @@
-// A named calendar period a report edition covers (ORY-5012): a week
-// (`2026-W10`, ISO weeks, Monday first), a month (`2026-03`), or a quarter
-// (`2026-Q1`), on the clock of one time zone. This is the one reading of a
+// A named calendar period a report edition covers (ORY-5012): a day
+// (`2026-12-05`), a week (`2026-W10`, ISO weeks, Monday first), a month
+// (`2026-03`), or a quarter (`2026-Q1`), on the clock of one time zone. This is the one reading of a
 // period: its key, where it starts and ends, the one before it, the one that
 // last closed, and its words. Both sides use it.
 
 import { dayOf } from './day.ts'
 
-export const PERIOD_KINDS = ['week', 'month', 'quarter'] as const
+export const PERIOD_KINDS = ['day', 'week', 'month', 'quarter'] as const
 export type PeriodKind = (typeof PERIOD_KINDS)[number]
 
 export interface Period {
   kind: PeriodKind
-  /** `2026-W10`, `2026-03`, or `2026-Q1`. */
+  /** `2026-12-05`, `2026-W10`, `2026-03`, or `2026-Q1`. */
   key: string
   /** The moment it began, at midnight on its first day in its zone. */
   start: Date
@@ -19,8 +19,11 @@ export interface Period {
   end: Date
 }
 
-/** What a period's key looks like: a month, a quarter, or an ISO week. */
-export const PERIOD_KEY = /^\d{4}-(\d{2}|Q[1-4]|W\d{2})$/
+/** What a period's key looks like: a day, a month, a quarter, or an ISO week. */
+export const PERIOD_KEY = /^\d{4}-(\d{2}-\d{2}|\d{2}|Q[1-4]|W\d{2})$/
+
+/** How a person writes each kind of period's key, for the words that ask for one. */
+export const PERIOD_EXAMPLES = 'a day as 2026-03-05, a week as 2026-W10, a month as 2026-03, or a quarter as 2026-Q1'
 
 /** The names a query uses for the period a report is published for, in a condition's value. */
 export const PERIOD_NAMES = ['@period', '@periodStart', '@periodEnd'] as const
@@ -66,17 +69,26 @@ function isoWeek(y: number, m: number, d: number): { year: number; week: number;
 
 /** The kind of period a key names, or null when it names none. */
 export function periodKindOf(key: string): PeriodKind | null {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(key)) return 'day'
   if (/^\d{4}-W\d{2}$/.test(key)) return 'week'
   if (/^\d{4}-\d{2}$/.test(key)) return 'month'
   if (/^\d{4}-Q[1-4]$/.test(key)) return 'quarter'
   return null
 }
 
-/** The period a key names, in `zone`; null when it names none, such as `2026-13` or `2026-W54`. */
+/** The period a key names, in `zone`; null when it names none, such as `2026-13`, `2026-02-30`, or `2026-W54`. */
 export function parsePeriod(key: string, zone: string): Period | null {
   const kind = periodKindOf(key)
   if (!kind) return null
   const y = Number(key.slice(0, 4))
+  if (kind === 'day') {
+    const m = Number(key.slice(5, 7))
+    const d = Number(key.slice(8))
+    const at = new Date(Date.UTC(y, m - 1, d))
+    if (at.getUTCFullYear() !== y || at.getUTCMonth() !== m - 1 || at.getUTCDate() !== d) return null
+    const next = new Date(at.getTime() + 86_400_000)
+    return { kind, key, start: midnight(y, m, d, zone), end: midnight(next.getUTCFullYear(), next.getUTCMonth() + 1, next.getUTCDate(), zone) }
+  }
   if (kind === 'month') {
     const m = Number(key.slice(5))
     if (m < 1 || m > 12) return null
@@ -98,6 +110,7 @@ export function parsePeriod(key: string, zone: string): Period | null {
 /** The period of a kind that `at` falls in, in `zone`. */
 export function periodOf(kind: PeriodKind, at: Date, zone: string): Period {
   const { y, m, d } = dateIn(at, zone)
+  if (kind === 'day') return parsePeriod(`${y}-${pad(m)}-${pad(d)}`, zone)!
   if (kind === 'month') return parsePeriod(`${y}-${pad(m)}`, zone)!
   if (kind === 'quarter') return parsePeriod(`${y}-Q${Math.floor((m - 1) / 3) + 1}`, zone)!
   const w = isoWeek(y, m, d)
@@ -119,9 +132,10 @@ export function closed(p: Period, now: Date): boolean {
   return p.end.getTime() <= now.getTime()
 }
 
-/** A period in words: "March 2026", "Q1 2026", "Week 10 of 2026". */
+/** A period in words: "March 5, 2026", "March 2026", "Q1 2026", "Week 10 of 2026". */
 export function periodWords(key: string): string {
   const kind = periodKindOf(key)
+  if (kind === 'day') return `${MONTHS[Number(key.slice(5, 7)) - 1] ?? key.slice(5, 7)} ${Number(key.slice(8))}, ${key.slice(0, 4)}`
   if (kind === 'month') return `${MONTHS[Number(key.slice(5)) - 1] ?? key.slice(5)} ${key.slice(0, 4)}`
   if (kind === 'quarter') return `${key.slice(5)} ${key.slice(0, 4)}`
   if (kind === 'week') return `Week ${Number(key.slice(6))} of ${key.slice(0, 4)}`

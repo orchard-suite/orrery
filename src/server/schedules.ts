@@ -480,7 +480,7 @@ export class Schedules {
    * its owner can no longer open.
    */
   private async manyOf(target: ScheduleTarget, action: Action, owner: Identity, view: View): Promise<{ query?: EntityQuery; refs: EntityRef[] }[] | null | 'gone'> {
-    const keys = async (q: EntityQuery) => (await this.deps.queries.run([{ blueprint: q.blueprint, ...(q.filter ? { filter: q.filter } : {}), ...(q.states ? { states: q.states } : {}), ...(q.hidden ? { hidden: true } : {}) }], ['key'], view)).rows.map((r) => ({ blueprint: r.blueprint, key: r.key }))
+    const keys = async (q: EntityQuery) => (await this.deps.queries.run([{ blueprint: q.blueprint, ...(q.filter ? { filter: q.filter } : {}), ...(q.states ? { states: q.states } : {}), ...(q.hidden ? { hidden: true } : {}) }], ['key'], view, owner)).rows.map((r) => ({ blueprint: r.blueprint, key: r.key }))
     if (target.entities) return [{ refs: target.entities }]
     if (target.matching) {
       const except = new Set((target.matching.except ?? []).map(entityId))

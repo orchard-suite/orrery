@@ -15,7 +15,7 @@ import { BarChart3, BookMarked, Columns3, Copy, Download, FileChartColumn, Filte
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ChartTotal, GridClause, QueryChart, QueryColumn, QueryResult, QuerySource, QuerySpec, QueryView, SavedQuery } from '../../shared/api.ts'
 import { RUN_COLUMNS, RUNS_SOURCE } from '../../shared/api.ts'
-import { columnFormat, columnKind, keptRows, shape, spread, type ColumnKind } from '../../shared/answer.ts'
+import { askedView, columnFormat, columnKind, keptRows, shape, spread, type ColumnKind } from '../../shared/answer.ts'
 import { conditionsFilter, typesIn } from '../../shared/clauses.ts'
 import { parseQuery, printQuery } from '../../shared/query-text.ts'
 import { numberText } from '../../shared/currency.ts'
@@ -162,7 +162,7 @@ function Workbench({ tab }: { tab: Tab }) {
   const result = answer.data ?? null
   const kinds = useMemo<ColumnKind[]>(() => (result ? result.columns.map((c) => columnKind(c, all ?? [])) : []), [result, all])
   const formats = useMemo(() => (result ? result.columns.map((c) => columnFormat(c, all ?? [])) : []), [result, all])
-  const shaped = useMemo(() => (result ? shape(result.rows, draft.view, result.columns, kinds) : null), [result, draft.view, kinds])
+  const shaped = useMemo(() => (result ? shape(result.rows, askedView(draft.view, result.asked), result.columns, kinds) : null), [result, draft.view, kinds])
   const sourceTitle = (bp: string) => {
     const found = read.find((b) => b.id === bp)
     return found ? (found.id === RUNS_SOURCE ? found.title : name(found)) : bp
@@ -225,7 +225,7 @@ function Workbench({ tab }: { tab: Tab }) {
   const wide = !narrow && width >= 1180
   const wider = !narrow && width >= 1560
 
-  const fields = result && shaped ? <QueryFields rows={result.rows} columns={result.columns} kinds={kinds} formats={formats} view={draft.view} onView={setView} focus={focus?.where === 'fields' ? focus.column : null} key={focus?.where === 'fields' ? focus.n : 0} /> : <p className="px-1 text-[13px] text-ink-400">Run the query to count its values here.</p>
+  const fields = result && shaped ? <QueryFields rows={result.rows} columns={result.columns} kinds={kinds} formats={formats} view={draft.view} asked={result?.asked} onView={setView} focus={focus?.where === 'fields' ? focus.column : null} key={focus?.where === 'fields' ? focus.n : 0} /> : <p className="px-1 text-[13px] text-ink-400">Run the query to count its values here.</p>
   const columnsRail = <QueryColumns columns={draft.columns} read={read} all={all ?? []} hues={hues} onChange={setColumns} focus={focus?.where === 'columns' ? focus.column : null} key={focus?.where === 'columns' ? focus.n : 0} />
   // A removal asks first, saying everyone else it goes from, and closes every tab that held it.
   const removeSaved = (q: SavedQuery) => {
@@ -826,7 +826,7 @@ function SourceActions({ source, title, result, draft, kinds, saved }: { source:
   const bp = blueprints?.find((b) => b.id === source.blueprint)
   const [running, setRunning] = useState<ActionView | null>(null)
   // Conditions on the answer's columns narrow it past what the blueprint's own filter says: then the rows are named one by one.
-  const where = draft.view?.where ?? []
+  const where = askedView(draft.view, result.asked)?.where ?? []
   const named = useMemo(() => (where.length ? keptRows(result.rows, { where }, result.columns, kinds).filter((r) => r.blueprint === source.blueprint) : null), [where, result, kinds, source.blueprint])
   const count = named ? named.length : (result.counts[source.blueprint] ?? 0)
   if (viewing || !actions.length || !count) return null

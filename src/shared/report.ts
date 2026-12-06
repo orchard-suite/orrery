@@ -117,7 +117,7 @@ export interface ReportLayout {
   writer?: string
   /**
    * What each edition covers: a number of days, its publish day the last, or
-   * a kind of period (week, month, quarter), which an edition is published for
+   * a kind of period (day, week, month, quarter), which an edition is published for
    * by name, the one that last closed unless it names another (ORY-5012).
    */
   covers?: number | PeriodKind
