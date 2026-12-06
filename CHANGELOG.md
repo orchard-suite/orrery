@@ -202,6 +202,12 @@ All notable changes to this project will be documented in this file. See [standa
 * hide a column on a grid with no saved layout ([bf0b005](https://github.com/orchard-suite/orrery/commit/bf0b005b3df3da0a23aeab19002eefe03cf68a9c))
 * keep blueprint fields in the order written ([4606692](https://github.com/orchard-suite/orrery/commit/460669295d0c49554ce15b4d3a42a6f1b8c648f0))
 
+## [3.33.0](https://github.com/orchard-suite/orrery/compare/v3.32.2...v3.33.0) (2026-12-06)
+
+### Features
+
+* **orrery:** make the desk the hub's home ([3c36ac4](https://github.com/orchard-suite/orrery/commit/3c36ac4e4ef689b2ac4b38225c0e154a9e9085de))
+
 ## [3.32.2](https://github.com/orchard-suite/orrery/compare/v3.32.1...v3.32.2) (2026-12-05)
 
 ### Bug Fixes
