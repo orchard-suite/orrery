@@ -2490,6 +2490,28 @@ says why, and the run or schedule is left as it was. A record of another
 system's is decided by an action of that system's, which is a row action
 too: `listed: false`.
 
+#### When a run ends
+
+A product that tracks work waiting on a run, such as an item in a hub that
+waits on an approval or an apply here, hears when the run ended and reads
+it then (Orchard decision 1019). With `RUN_EVENTS` set, each run that ends
+is told, a few seconds later, to each product the setting names: a
+CloudEvent `orrery.runs.ended` with data `{ "runs": [<run id>, ...] }`,
+POSTed to the product's event door with the same kind of app token
+`APPROVALS_EVENTS` uses, a thousand runs to an event at most. A run ends
+when it succeeds, fails, ends unknown, is declined, is cancelled or
+withdrawn, or is sent back. The event names every run that ended, and
+says nothing of how. A product that does not take it keeps the hub's mark
+where it is, and the next pass sends again.
+
+The product reads each run it waits on with its own token, as the person
+it reads for: `GET /v1/action-runs/{id}?for=<address>`, with a token that
+holds `actions.list`. The answer is the run as that person may see it:
+`state`, `summary`, `note` (why it was declined or sent back), and `link`;
+its page is `<hub>/actions/runs/{id}`. A run that person may not see
+answers `404`, as an unknown one does. The event is only a hint: a product
+keeps a timed read of the runs it still waits on, for an event it missed.
+
 #### A member's approvals
 
 A member of the suite that holds approvals of its own, such as Vantage's

@@ -2078,7 +2078,21 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const days = await schedules.days(c.get('identity'), view, { ...narrowed, tz: q.tz ?? 'UTC', ...(since ? { since } : {}) })
     return c.json({ runs: shown, more, batches: listed, sets, schedules: days } satisfies ActionRunsResponse)
   })
-  app.get('/v1/action-runs/:id', async (c) => c.json(await seenRun(c, c.req.param('id'))))
+  app.get('/v1/action-runs/:id', async (c) => {
+    const person = c.req.query('for')?.trim()
+    if (!person) return c.json(await seenRun(c, c.req.param('id')))
+    // A product that tracks work waiting on a run reads it as the person it reads for (Orchard decision 1019), and changes nothing.
+    await machineHolds(c, 'actions.list')
+    const them = await standIn(person, false)
+    const run = await actions.getRun(c.req.param('id'))
+    const [shown] = run ? await actions.runsFor(them.person, them.view, [run]) : []
+    if (!shown) {
+      log.info('run read for a person: not theirs to see', { actor: actor(c), run: c.req.param('id') })
+      throw new Hidden(`Unknown run "${c.req.param('id')}"`)
+    }
+    log.debug('run read for a person', { actor: actor(c), run: shown.id, state: shown.state })
+    return c.json(shown)
+  })
   // Who decides a run is the run's to say (`mayDecide` in actions.ts): a holder of actions.approve, or someone a rule trusts there without approval.
   app.post('/v1/action-runs/:id/approve', allow(null, 'action.approved', { deep: true }), async (c) => {
     await seenRun(c, c.req.param('id'))
