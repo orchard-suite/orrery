@@ -46,6 +46,7 @@ export type Task =
   | 'notices.forward'
   | 'dispatch.change_events'
   | 'approvals.events'
+  | 'runs.events'
   | 'posture'
   | 'posture.people'
   | 'posture.handmade'

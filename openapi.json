@@ -5346,10 +5346,28 @@
     },
     "/v1/action-runs/{id}": {
       "get": {
-        "summary": "One run with its state, its log (each line {at, message, step?}), the steps its backend named ({name, at, icon?}), the outputs it ended with, its link, heardAt (when the hub last heard from it while it ran), canStop (on a job's run under way, whether the caller may stop it), suspends (on a job's run, whether its starter can suspend its job) and suspend (whether whoever asked wants it suspended), wroteBack: [{field, was, now}], what it wrote back on its entity once it succeeded, only fields the caller may see, statementDigest, the digest of the change statement a run of an action with a change input carries, routed, its route as its change.routed event says it ({judge?, route: {to, grants?, quorum?, by?, start?}, reasons?: [{effect?, part?, fence?, rule?, proof?}], drafts?: [{pack, route, reasons?}]}: the judge is absent when it gave no answer, a draft is what a pack not counting yet would have answered and never changes who is asked), and routeAsks, what the route asks beside the action's own approval ({grants, need}), or null. approvedBy lists each yes with the digest it was given for and what it counts for (action, route). A run is read at any time, by whoever may see it: nothing has to stay connected for it to go on. A job's own container reads its run here with the credential made for that run (orr_run_), which opens no other read",
+        "summary": "One run with its state, its log (each line {at, message, step?}), the steps its backend named ({name, at, icon?}), the outputs it ended with, its link, heardAt (when the hub last heard from it while it ran), canStop (on a job's run under way, whether the caller may stop it), suspends (on a job's run, whether its starter can suspend its job) and suspend (whether whoever asked wants it suspended), wroteBack: [{field, was, now}], what it wrote back on its entity once it succeeded, only fields the caller may see, statementDigest, the digest of the change statement a run of an action with a change input carries, routed, its route as its change.routed event says it ({judge?, route: {to, grants?, quorum?, by?, start?}, reasons?: [{effect?, part?, fence?, rule?, proof?}], drafts?: [{pack, route, reasons?}]}: the judge is absent when it gave no answer, a draft is what a pack not counting yet would have answered and never changes who is asked), and routeAsks, what the route asks beside the action's own approval ({grants, need}), or null. approvedBy lists each yes with the digest it was given for and what it counts for (action, route). A run is read at any time, by whoever may see it: nothing has to stay connected for it to go on. A job's own container reads its run here with the credential made for that run (orr_run_), which opens no other read. ?for=<address>, from a machine access token that holds actions.list, reads it as that person instead, judged by the rules alone: a product that waits on the run reads how it ended",
         "security": [
           {
             "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "for",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "operationId": "getActionRunsById",

@@ -20,7 +20,7 @@ import type { Logger } from './log.ts'
 import type { Reader } from './read.ts'
 import type { PersonSetting } from '../shared/model.ts'
 import { markOf, moveMark, settledCeiling } from './log-mark.ts'
-import { fetchTimed } from './metrics.ts'
+import { productPost, tellProduct, type ProductTarget } from './product-events.ts'
 
 /** The type of event a target is sent. */
 export const WAITS_EVENT = 'orrery.approvals.changed'
@@ -29,14 +29,6 @@ const MARK_KEY = 'approvals.waits.forwarded'
 const BATCH = 500
 /** People named in one event. */
 const PEOPLE_PER_EVENT = 1000
-
-/** One product to tell: its event door, the app token's source, and the event's source. */
-export interface WaitsTarget {
-  url: string
-  token: () => Promise<string>
-  /** The event's source: the app whose token sends it. */
-  source: string
-}
 
 export interface WaitsEventsDeps {
   db: Db
@@ -55,15 +47,15 @@ interface Row {
 
 export class WaitsEvents {
   private readonly deps: WaitsEventsDeps
-  private readonly targets: WaitsTarget[]
+  private readonly targets: ProductTarget[]
   private readonly post: typeof fetch
   /** Rows above the mark this hub already told of: the mark waits for rows to settle, so they come up again until it passes them. */
   private readonly sent = new Set<string>()
 
-  constructor(deps: WaitsEventsDeps, targets: WaitsTarget[]) {
+  constructor(deps: WaitsEventsDeps, targets: ProductTarget[]) {
     this.deps = deps
     this.targets = targets
-    this.post = deps.post ?? ((input, init) => fetchTimed('products', input as string | URL, init))
+    this.post = deps.post ?? productPost
   }
 
   /** Tells every target of the people whose approvals moved since the mark, then moves the mark to the newest settled row. How many people it named. */
@@ -110,19 +102,12 @@ export class WaitsEvents {
   }
 
   /** Sends one target the event, a thousand people at a time. A target that does not take it throws, and the mark stays. */
-  private async tell(target: WaitsTarget, people: string[], last: string): Promise<void> {
+  private async tell(target: ProductTarget, people: string[], last: string): Promise<void> {
     const token = await target.token()
     for (let i = 0; i < people.length; i += PEOPLE_PER_EVENT) {
       const chunk = people.slice(i, i + PEOPLE_PER_EVENT)
       const id = createHash('sha256').update(`${last}\n${chunk.join('\n')}`).digest('hex').slice(0, 32)
-      const event = { specversion: '1.0', id, source: target.source, type: WAITS_EVENT, time: new Date().toISOString(), datacontenttype: 'application/json', data: { people: chunk } }
-      const res = await this.post(target.url, {
-        method: 'POST',
-        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/cloudevents+json' },
-        body: JSON.stringify(event),
-        signal: AbortSignal.timeout(10_000),
-      })
-      if (!res.ok) throw new Error(`${target.url} answered ${res.status}: ${(await res.text()).slice(0, 200)}`)
+      await tellProduct(this.post, target, token, WAITS_EVENT, id, { people: chunk })
     }
   }
 }

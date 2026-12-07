@@ -172,6 +172,13 @@ const schema = z.object({
   APPROVALS_EVENTS: z.string().optional(),
   /** Seconds between passes that tell those products. */
   APPROVALS_EVENTS_EVERY_SECONDS: z.coerce.number().positive().default(5),
+  /**
+   * The products to tell when runs ended (Orchard decision 1019), in the same JSON as `APPROVALS_EVENTS`. Each gets a
+   * CloudEvent `orrery.runs.ended` naming the runs by id, sent with the same kind of app token.
+   */
+  RUN_EVENTS: z.string().optional(),
+  /** Seconds between passes that tell those products. */
+  RUN_EVENTS_EVERY_SECONDS: z.coerce.number().positive().default(5),
   /** The dispatch desk's address for people. Set, the web app's profile menu links to the page where a person says how they are told. */
   DISPATCH_PUBLIC_URL: z.string().url().optional(),
   /**
@@ -195,32 +202,33 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (parsed.data.AUTH_DELEGATES?.trim() && !parsed.data.AUTH_API_SCOPE) throw new Error('Invalid configuration: AUTH_DELEGATES needs AUTH_API_SCOPE')
   try {
     parseDelegates(parsed.data.AUTH_DELEGATES)
-    parseWaitsTargets(parsed.data.APPROVALS_EVENTS)
+    parseProductTargets(parsed.data.APPROVALS_EVENTS, 'APPROVALS_EVENTS')
+    parseProductTargets(parsed.data.RUN_EVENTS, 'RUN_EVENTS')
   } catch (error) {
     throw new Error(`Invalid configuration: ${error instanceof Error ? error.message : String(error)}`)
   }
   return parsed.data
 }
 
-/** One product the hub tells of approvals that moved, as `APPROVALS_EVENTS` names it. */
-export interface WaitsTargetSetting {
+/** One product the hub tells of what moved, as `APPROVALS_EVENTS` or `RUN_EVENTS` names it. */
+export interface ProductTargetSetting {
   url: string
   scope: string
   source?: string
 }
 
-const waitsTargetsSchema = z.array(z.object({ url: z.string().url(), scope: z.string().min(1), source: z.string().min(1).optional() }).strict())
+const productTargetsSchema = z.array(z.object({ url: z.string().url(), scope: z.string().min(1), source: z.string().min(1).optional() }).strict())
 
-/** Reads `APPROVALS_EVENTS`: the products to tell, or none. */
-export function parseWaitsTargets(text: string | undefined): WaitsTargetSetting[] {
+/** Reads a setting that names products to tell, such as `APPROVALS_EVENTS`: the products, or none. */
+export function parseProductTargets(text: string | undefined, setting: string): ProductTargetSetting[] {
   if (!text?.trim()) return []
   let raw: unknown
   try {
     raw = JSON.parse(text)
   } catch {
-    throw new Error('APPROVALS_EVENTS is not JSON')
+    throw new Error(`${setting} is not JSON`)
   }
-  const parsed = waitsTargetsSchema.safeParse(raw)
-  if (!parsed.success) throw new Error(`APPROVALS_EVENTS: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`)
+  const parsed = productTargetsSchema.safeParse(raw)
+  if (!parsed.success) throw new Error(`${setting}: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`)
   return parsed.data
 }

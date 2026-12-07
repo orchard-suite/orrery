@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { loadConfig, parseWaitsTargets } from './config.ts'
+import { loadConfig, parseProductTargets } from './config.ts'
 import { createHub, type Hub } from './hub.ts'
 import { createLogger } from './log.ts'
 import { WaitsEvents, WAITS_EVENT } from './waits-events.ts'
@@ -89,8 +89,8 @@ describe('products told when what waits on a person changed', () => {
   })
 
   it('read the products to tell from one setting', () => {
-    expect(parseWaitsTargets(undefined)).toEqual([])
-    expect(parseWaitsTargets('[{"url":"https://product.example.com/api/v1/events","scope":"api://product/.default"}]')).toEqual([{ url: 'https://product.example.com/api/v1/events', scope: 'api://product/.default' }])
-    expect(() => parseWaitsTargets('[{"url":"nope"}]')).toThrow('APPROVALS_EVENTS')
+    expect(parseProductTargets(undefined, 'APPROVALS_EVENTS')).toEqual([])
+    expect(parseProductTargets('[{"url":"https://product.example.com/api/v1/events","scope":"api://product/.default"}]', 'APPROVALS_EVENTS')).toEqual([{ url: 'https://product.example.com/api/v1/events', scope: 'api://product/.default' }])
+    expect(() => parseProductTargets('[{"url":"nope"}]', 'APPROVALS_EVENTS')).toThrow('APPROVALS_EVENTS')
   })
 })
