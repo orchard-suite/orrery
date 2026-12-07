@@ -162,7 +162,7 @@ const schema = z.object({
    * the action's own approval and what its route asks (ORY-2002). `false`, a person's agent and the person are one
    * asker, and someone else decides. The agent never decides either way.
    */
-  AGENT_PERSON_DECIDES: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+  AGENT_PERSON_DECIDES: z.enum(['true', 'false']).default('true').transform((v) => v === 'true'),
   /**
    * The products to tell when what waits on a person in the approvals blueprint changed, as JSON:
    * `[{ "url": "<event door>", "scope": "<the product's API>/.default", "source": "app:<this hub's client id>" }]`.

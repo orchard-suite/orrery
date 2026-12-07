@@ -1964,7 +1964,9 @@ never restate it.
   and never runs an action `reservedForPeople` says only a person runs: the
   gate in `visibility.ts` closes it, and the ask refuses it.
   Whether its person decides what it asks, as someone who did not ask, is
-  the deployment's `AGENT_PERSON_DECIDES`, read in `asked` and nowhere else.
+  the deployment's `AGENT_PERSON_DECIDES` (on unless set to false,
+  ORC-2006), read in `asked` and nowhere else. The person who asked
+  decides their own run unless the action says `selfApproval: false`.
 - A view in preview does not exist to a caller it is not open to. Its
   routes answer `404` as an unknown address does, its agent tool is not
   listed, and the web app draws no link, page, or control of it and asks for

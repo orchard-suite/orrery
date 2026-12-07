@@ -59,7 +59,7 @@ beforeAll(async () => {
   const put = (id: string, spec: Record<string, unknown>) => session(`/v1/actions/${id}`, { method: 'PUT', ...body({ title: id, backend: { type: 'caller' }, inputs: { plan: { type: 'change', required: true } }, judge: true, ...spec }) })
   // An action that asks no one itself, one that always waits for someone who holds actions.approve, and one a run may ask with no statement.
   expect((await put('open', {})).status).toBe(200)
-  expect((await put('fixed', { approval: true })).status).toBe(200)
+  expect((await put('fixed', { approval: true, selfApproval: false })).status).toBe(200)
   expect((await put('optional', { inputs: { plan: { type: 'change' } } })).status).toBe(200)
 })
 
@@ -202,7 +202,8 @@ describe('the fences', () => {
     expect(r).toMatchObject({ state: 'awaiting', approvalsNeeded: 1, heldFor: 'others', routeAsks: null })
     const routed = await routedOf(r.id)
     expect(routed).not.toHaveProperty('judge')
-    expect(routed.route).toEqual({ to: 'people', grants: [{ values: ['lead'] }], quorum: 1 })
+    // The action says nothing about self approval, so its asker is among the people it waits on (ORC-2006).
+    expect(routed.route).toEqual({ to: 'people', grants: [{ values: ['admin@example.com', 'lead'] }], quorum: 1 })
     expect(routed.reasons).toEqual([{ fence: 'judge_down' }])
     expect(sentIssue(routed, statement)).toBeNull()
     expect((await json<ActionRun>(await approve('lead', r.id))).state).toBe('queued')

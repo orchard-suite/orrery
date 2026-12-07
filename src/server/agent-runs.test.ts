@@ -37,7 +37,7 @@ async function start(personDecides: boolean) {
   const key = (await json<{ token: string }>(made)).token
   const machine = (token: string) => (path: string, init?: RequestInit) => Promise.resolve(hub.app.request(path, { ...init, headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, ...init?.headers } }, { surface: 'machine' }))
   const owner = session(OWNER)
-  expect((await owner('/v1/actions/fixed', { method: 'PUT', ...body({ title: 'Fixed', backend: { type: 'caller' }, inputs: {}, approval: true, access: { everyone: true } }) })).status).toBe(200)
+  expect((await owner('/v1/actions/fixed', { method: 'PUT', ...body({ title: 'Fixed', backend: { type: 'caller' }, inputs: {}, approval: true, selfApproval: false, access: { everyone: true } }) })).status).toBe(200)
   expect((await owner('/v1/actions/routed', { method: 'PUT', ...body({ title: 'Routed', backend: { type: 'caller' }, inputs: { plan: { type: 'change', required: true } }, judge: true, access: { everyone: true } }) })).status).toBe(200)
   const agent = machine(key)
   const ask = async (action: string, inputs: Record<string, unknown> = {}) => {
