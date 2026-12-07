@@ -476,7 +476,7 @@ describe('who may run an action', () => {
 
 describe('approval', () => {
   it('holds the run until someone else approves, and declines', async () => {
-    await session('/v1/actions/careful', { method: 'PUT', ...body({ title: 'x', inputs: {}, approval: true, backend: { type: 'webhook', url: `${hookUrl}/x` } }) })
+    await session('/v1/actions/careful', { method: 'PUT', ...body({ title: 'x', inputs: {}, approval: true, selfApproval: false, backend: { type: 'webhook', url: `${hookUrl}/x` } }) })
     received = []
     const r = await json<ActionRun>(await session('/v1/actions/careful/run', { method: 'POST', ...body({ inputs: {} }) }))
     expect(r.state).toBe('awaiting')
@@ -497,7 +497,16 @@ describe('approval', () => {
     expect((await machine(`/v1/action-runs/${r2.id}/approve`, { method: 'POST' }, approver)).status).toBe(409)
   })
 
-  it('lets the person who asked approve their own run only when the action says so', async () => {
+  it('lets the person who asked approve their own run when the action says nothing (ORC-2006)', async () => {
+    expect((await session('/v1/actions/plain', { method: 'PUT', ...body({ title: 'Plain', inputs: {}, approval: true, backend: { type: 'caller' } }) })).status).toBe(200)
+    const r = await json<ActionRun>(await session('/v1/actions/plain/run', { method: 'POST', ...body({ inputs: {} }) }))
+    expect(r.state).toBe('awaiting')
+    const approved = await json<ActionRun>(await session(`/v1/action-runs/${r.id}/approve`, { method: 'POST' }))
+    expect(approved.state).toBe('queued')
+    expect(approved.decidedBy).toBe('local@example.org')
+  })
+
+  it('keeps the person who asked from approving their own run only when the action says selfApproval: false', async () => {
     const put = (selfApproval: boolean) => session('/v1/actions/solo', { method: 'PUT', ...body({ title: 'Solo', inputs: {}, approval: true, selfApproval, backend: { type: 'caller' } }) })
     expect((await put(false)).status).toBe(200)
     const r = await json<ActionRun>(await session('/v1/actions/solo/run', { method: 'POST', ...body({ inputs: {} }) }))

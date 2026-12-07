@@ -479,31 +479,30 @@ describe('a change set of runs made as a person that wait their turn', () => {
 
 describe('a run made as a person that nobody but its asker could approve', () => {
   // Only the admin may run it, so nobody else may approve it into running as them: lead holds actions.approve but may not run it.
-  const solo = (extra: Record<string, unknown> = {}) => unlock({}, { approval: true, batch: { max: 5 }, access: { grants: [{ values: ['admin@example.org'] }] }, ...extra })
-  let adminKey: string
+  const solo = (extra: Record<string, unknown> = {}) => unlock({}, { approval: true, selfApproval: false, batch: { max: 5 }, access: { grants: [{ values: ['admin@example.org'] }] }, ...extra })
 
   beforeAll(async () => {
     expect((await admin('/v1/actions/solo', { method: 'PUT', ...body(solo()) })).status).toBe(200)
-    adminKey = (await hub.sources.issueToken('personal', 'admin agent', { owner: 'admin@example.org' })).token
   })
 
-  it('is refused as it is asked, saying what would let someone approve it', async () => {
-    const said = await tool(adminKey, 'run_action', { action: 'solo', entity: 'account:ada' })
-    expect(JSON.stringify(said)).toContain('This run would wait for an approval nobody can give. Nobody but you could approve it')
-    expect(JSON.stringify(said)).toContain('selfApproval')
+  it('is refused as it is asked, where the action keeps its asker from approving, saying what would let someone approve it', async () => {
+    const res = await admin('/v1/actions/solo/run', { method: 'POST', ...body({ entity: { blueprint: 'account', key: 'ada' }, inputs: {} }) })
+    const said = await res.text()
+    expect(said).toContain('This run would wait for an approval nobody can give. Nobody but you could approve it')
+    expect(said).toContain('selfApproval: false')
     expect((await hub.db.query(`SELECT 1 FROM action_runs WHERE action = 'solo'`)).rowCount).toBe(0)
   })
 
   it('turns down every run of a batch nobody could approve, and asks none', async () => {
-    const res = await hub.app.request('/v1/actions/solo/batch', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${adminKey}` }, ...body({ entities: [{ blueprint: 'account', key: 'ada' }, { blueprint: 'account', key: 'bob' }] }) }, { surface: 'machine' })
+    const res = await admin('/v1/actions/solo/batch', { method: 'POST', ...body({ entities: [{ blueprint: 'account', key: 'ada' }, { blueprint: 'account', key: 'bob' }] }) })
     expect(res.status).toBe(400)
     expect(await res.text()).toContain('an approval nobody can give')
     expect((await hub.db.query(`SELECT 1 FROM action_runs WHERE action = 'solo'`)).rowCount).toBe(0)
   })
 
-  it('lets its asker approve it, signed in, once the action lets them approve their own, and runs it as them', async () => {
-    expect((await admin('/v1/actions/solo', { method: 'PUT', ...body(solo({ selfApproval: true })) })).status).toBe(200)
-    const res = await hub.app.request('/v1/actions/solo/batch', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${adminKey}` }, ...body({ entities: [{ blueprint: 'account', key: 'ada' }, { blueprint: 'account', key: 'bob' }] }) }, { surface: 'machine' })
+  it('lets its asker approve it, signed in, when the action says nothing of self approval, and runs it as them', async () => {
+    expect((await admin('/v1/actions/solo', { method: 'PUT', ...body(solo({ selfApproval: undefined })) })).status).toBe(200)
+    const res = await admin('/v1/actions/solo/batch', { method: 'POST', ...body({ entities: [{ blueprint: 'account', key: 'ada' }, { blueprint: 'account', key: 'bob' }] }) })
     expect(res.status).toBe(201)
     const batch = ((await res.json()) as { id: string }).id
     expect(calls).toHaveLength(0)

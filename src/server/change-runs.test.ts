@@ -42,7 +42,7 @@ beforeAll(async () => {
   approver = (await hub.sources.issueToken('access', 'lead', { role: 'lead' })).token
   reporter = (await hub.sources.issueToken('access', 'applier', { role: 'operator' })).token
   const put = (id: string, spec: Record<string, unknown>) => session(`/v1/actions/${id}`, { method: 'PUT', ...body({ title: id, backend: { type: 'caller' }, ...spec }) })
-  expect((await put('apply_change', { inputs: { plan: { type: 'change', title: 'The change', required: true } }, approval: true })).status).toBe(200)
+  expect((await put('apply_change', { inputs: { plan: { type: 'change', title: 'The change', required: true } }, approval: true, selfApproval: false })).status).toBe(200)
   expect((await put('apply_now', { inputs: { plan: { type: 'change', required: true } } })).status).toBe(200)
   expect((await put('plain', { inputs: { environment: { type: 'string' } } })).status).toBe(200)
 })

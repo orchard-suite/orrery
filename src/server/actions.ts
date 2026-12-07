@@ -1829,9 +1829,8 @@ export class Actions {
    * approval, or null when they may. A holder of `actions.approve` decides
    * any run; on an entity, so does whoever a rule lets run the action there
    * without someone else's approval: the people trusted to do it themselves
-   * vouch for someone else. The person who asked decides their own only where
-   * a rule says `approval: self`, or the action's `selfApproval` lets a
-   * decider. A run a rule holds for its asker's own approval (`heldFor:
+   * vouch for someone else. The person who asked decides their own too,
+   * unless the action says `selfApproval: false` (ORC-2006). A run a rule holds for its asker's own approval (`heldFor:
    * self`) is decided by its asker alone, while a rule still lets them run
    * it there: nobody else, not a holder of `actions.approve`, not an admin.
    * A rule that says self lets a person decide only their own run, never
@@ -1914,7 +1913,7 @@ export class Actions {
     }
     // A run asked before the hub kept whom it waits for is held for its asker where their rule says self.
     const legacySelf = run.heldFor == null && own && (await targetOf())?.approval === 'self'
-    if (asked && !legacySelf && !action?.selfApproval) return 'A run is approved by someone other than the person who asked for it'
+    if (asked && !legacySelf && action?.selfApproval === false) return `"${action.title}" is approved by someone other than the person who asked for it`
     if (!can(identity, 'actions.approve')) {
       const target = await targetOf()
       if (!(target && (target.approval === false || legacySelf))) return 'Only someone who may run this action here without approval, or who holds actions.approve, decides it'
@@ -1938,9 +1937,9 @@ export class Actions {
     const action = this.get(run.action)
     const title = action?.title ?? run.action
     const asker = people.find((p) => p.name === run.by)
-    const askerWould = !!asker && this.asked(run, asker) && can(asker, 'actions.approve') && !action?.selfApproval && run.heldFor !== 'self'
+    const askerWould = !!asker && this.asked(run, asker) && can(asker, 'actions.approve') && action?.selfApproval === false && run.heldFor !== 'self'
     const fix = askerWould
-      ? `Nobody but you could approve it, and "${title}" never lets the person who asked approve their own run: an admin turns on "the person who asked may approve their own run" (selfApproval) on the action, or gives someone else actions.approve`
+      ? `Nobody but you could approve it, and "${title}" says someone other than the person who asked approves it (selfApproval: false): an admin turns that off on the action, or gives someone else actions.approve`
       : `Nobody may approve it: an admin gives someone actions.approve, or a rule that lets someone run "${title}" here without approval`
     return { why: `This run would wait for an approval nobody can give. ${fix}` }
   }

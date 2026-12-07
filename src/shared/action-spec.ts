@@ -348,7 +348,7 @@ export function checkAction(input: unknown, blueprints?: Pick<Blueprint, 'id' | 
       issues.push({ path, message: `access: ${error instanceof Error ? error.message : String(error)}` })
     }
   }
-  if (spec.selfApproval && !spec.approval && !(spec.access?.rules ?? []).some((r) => r.approval)) issues.push({ path: ['selfApproval'], message: 'selfApproval: the action never waits for approval, so there is nothing to approve' })
+  if (spec.selfApproval !== undefined && !spec.approval && !(spec.access?.rules ?? []).some((r) => r.approval)) issues.push({ path: ['selfApproval'], message: 'selfApproval: the action never waits for approval, so there is nothing to approve' })
   if (spec.access?.tiers?.length && !targets.length) issues.push({ path: ['access', 'tiers'], message: 'access: tiers are held on an entity, so the action needs a blueprint' })
   if (spec.tool) {
     if (spec.backend.type !== 'runner') issues.push({ path: ['backend', 'type'], message: 'tool: a tool runs on a runner, which holds the identity it runs as' })
