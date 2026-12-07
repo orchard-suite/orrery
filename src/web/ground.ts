@@ -5,6 +5,7 @@
 // garden's word never reaches an address or the API.
 
 import { plain, type GroundBehind, type GroundBehindRow, type GroundCover, type GroundCrossing, type GroundGuard, type GroundItem, type GroundMeasure, type LensTrend } from '../shared/ground.ts'
+import type { Bounds, BudgetAmount } from '../shared/budget.ts'
 import { overBudget, type FieldBudget, type FieldDef, type GroundDef } from '../shared/model.ts'
 
 /** The name of each part of a ground. */
@@ -85,7 +86,7 @@ export function coverText(g: GroundCover): string {
 }
 
 /** A budget in words: "at most 15", "at least 80", "3 to 15". */
-export function budgetText(budget: FieldBudget | null): string {
+export function budgetText(budget: Pick<Bounds, 'max' | 'min'> | null): string {
   if (!budget || (budget.max === undefined && budget.min === undefined)) return 'no budget'
   if (budget.max !== undefined && budget.min !== undefined) return `${plain(budget.min)} to ${plain(budget.max)}`
   return budget.max !== undefined ? `at most ${plain(budget.max)}` : `at least ${plain(budget.min ?? 0)}`
@@ -192,7 +193,7 @@ export function fixText(fixes: readonly ToFix[]): string {
 }
 
 /** What a number should be, from its budget: "should be 0", "should be at most 15". Empty with no budget. */
-export function goalText(budget: FieldBudget | null): string {
+export function goalText(budget: Pick<Bounds, 'max' | 'min'> | null): string {
   if (!budget || (budget.max === undefined && budget.min === undefined)) return ''
   if (budget.max !== undefined && budget.min !== undefined) return budget.max === budget.min ? `should be ${plain(budget.max)}` : `should be ${plain(budget.min)} to ${plain(budget.max)}`
   if (budget.max === 0) return 'should be 0'
@@ -272,15 +273,31 @@ export function percent(share: number): string {
   return `${Math.round(share * 100)}%`
 }
 
-/** A field's budget with one side typed again: empty takes the side away, and a half-typed number changes nothing yet. */
+/** A budget's amount as the form shows it: a number, a field of each entity, or a field with the number that stands where it holds none (`budget_cents ?? 500`). */
+export function amountText(amount: BudgetAmount | undefined): string {
+  if (amount === undefined) return ''
+  if (typeof amount === 'number') return String(amount)
+  return amount.default === undefined ? amount.field : `${amount.field} ?? ${amount.default}`
+}
+
+/** An amount typed in the form, by `amountText`'s reading; undefined while it reads as neither. */
+export function amountOfText(text: string): BudgetAmount | undefined {
+  const typed = text.trim()
+  if (typed !== '' && Number.isFinite(Number(typed))) return Number(typed)
+  const m = /^([A-Za-z_][A-Za-z0-9_]*)(?:\s*\?\?\s*(-?\d+(?:\.\d+)?))?$/.exec(typed)
+  if (!m) return undefined
+  return m[2] === undefined ? { field: m[1]! } : { field: m[1]!, default: Number(m[2]) }
+}
+
+/** A field's budget with one part typed again: empty takes the part away, and a half-typed amount changes nothing yet. */
 export function withBudget(def: FieldDef, side: keyof FieldBudget, text: string): FieldDef {
   const typed = text.trim()
-  const n = Number(typed)
-  if (typed && !Number.isFinite(n)) return def
+  const next = side === 'forecast' ? (/^[A-Za-z_][A-Za-z0-9_]*$/.test(typed) ? typed : undefined) : amountOfText(typed)
+  if (typed && next === undefined) return def
   const { budget: was, ...rest } = def
   const { [side]: _drop, ...kept } = was ?? {}
-  const budget: FieldBudget = typed ? { ...kept, [side]: n } : kept
-  return budget.max === undefined && budget.min === undefined ? rest : { ...rest, budget }
+  const budget: FieldBudget = typed ? { ...kept, [side]: next } : kept
+  return budget.max === undefined && budget.min === undefined && budget.look === undefined && budget.forecast === undefined ? rest : { ...rest, budget }
 }
 
 /** A ground as it is saved: only the parts that name something. Nothing named is no ground at all. */

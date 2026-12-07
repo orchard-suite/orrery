@@ -323,7 +323,7 @@ export class Rules {
     const part = head === 'key' || head === 'title' || head === 'state' || head === 'owner' ? head : null
     const field = part ? null : ((head === 'fields' ? next : head) ?? null)
     const def = field === null ? undefined : this.blueprints.get(blueprint)?.fields[field]
-    return { blueprint, part, field, own: !!part || (!!def && !def.mirror && !def.aggregation && !def.calculation) }
+    return { blueprint, part, field, own: !!part || (!!def && !def.mirror && !def.aggregation && !def.calculation && !def.light) }
   }
 
   /** A rule's two sides, where what they hold can be told from what is stored. Null for a hub blueprint, whose live facts are laid over as it is read and stored nowhere. */
@@ -568,7 +568,7 @@ export class Rules {
     const [head, next] = path
     if (head && OWN.has(head)) return new Set([blueprint])
     const def = this.blueprints.get(blueprint)?.fields[(head === 'fields' ? next : head) ?? '']
-    if (head === 'title' || (def && !def.mirror && !def.aggregation && !def.calculation)) return new Set([blueprint])
+    if (head === 'title' || (def && !def.mirror && !def.aggregation && !def.calculation && !def.light)) return new Set([blueprint])
     return this.reads(blueprint)
   }
 

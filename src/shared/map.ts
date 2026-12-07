@@ -10,6 +10,7 @@
 import type { Scorecard, ScorecardPart, ScorecardRule } from './api.ts'
 import { groundFields, linksOf, type GroundLink } from './ground.ts'
 import { matches } from './filter.ts'
+import { boundsOf } from './budget.ts'
 import { overBudget, STATUS_LEVELS, type Blueprint, type Entity, type Filter, type MapDef, type StatusLevel } from './model.ts'
 import { partFor, ruleOutcome } from './scorecard.ts'
 
@@ -263,7 +264,7 @@ export function checksOf(e: Entity, bp: Blueprint | undefined, scorecards: reado
   for (const f of groundFields(bp)) {
     if (!f.budget) continue
     const v = e.fields[f.field]
-    out.push({ kind: 'budget', id: f.field, title: f.title, of: null, state: typeof v === 'number' ? (overBudget(v, f.budget) ? 'fail' : 'pass') : 'unknown', ladder: `budget:${f.field}`, rung: 0 })
+    out.push({ kind: 'budget', id: f.field, title: f.title, of: null, state: typeof v === 'number' ? (overBudget(v, boundsOf(f.budget, e.fields)) ? 'fail' : 'pass') : 'unknown', ladder: `budget:${f.field}`, rung: 0 })
   }
   for (const g of bp.ground?.guards ?? []) {
     const def = bp.fields[g]

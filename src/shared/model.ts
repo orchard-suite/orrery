@@ -2,6 +2,7 @@
 // knows blueprints, entities, relations, sources, and the layers a value can
 // come from. Both the server and the web app import this file.
 
+import { lightCalculation, type FieldBudget as Budget } from './budget.ts'
 import { INPUT_KINDS, kindOf, type InputKindName, type InputRules } from './input-kinds.ts'
 import type { ChangeRouting } from './change.ts'
 import type { OutputValue, RunLine, RunStep } from './run-marks.ts'
@@ -130,28 +131,29 @@ export function isTrendHistory(history: FieldHistory | TrendHistory | undefined)
 }
 
 /** A field the hub computes rather than stores: a mirror, an aggregation, a calculation, or a trend read from history. */
-export function isDerived(def: Pick<FieldDef, 'mirror' | 'aggregation' | 'calculation' | 'history' | 'derived'>): boolean {
-  return !!(def.mirror || def.aggregation || def.calculation || isTrendHistory(def.history) || def.derived)
+export function isDerived(def: Pick<FieldDef, 'mirror' | 'aggregation' | 'calculation' | 'history' | 'derived' | 'light'>): boolean {
+  return !!(def.mirror || def.aggregation || def.calculation || def.light || isTrendHistory(def.history) || def.derived)
 }
 
 /** How a field's value is shown. Only a `number` has one. */
 export type FieldFormat = CurrencyFormat
 
-/**
- * The range an estate wants a `number` kept in: at most `max`, at least
- * `min`, or both. A value outside it is over its budget. Nothing is refused
- * for it: the ground view shows it, and counts the entity as outside its
- * budgets.
- */
-export interface FieldBudget {
-  max?: number
-  min?: number
-}
+export { LIGHTS, LIGHT_TITLES, overBudget, type BudgetAmount, type FieldBudget, type Light } from './budget.ts'
 
-/** Whether a value is outside its budget. A value that is not a number is not judged. */
-export function overBudget(value: unknown, budget: FieldBudget | undefined): boolean {
-  if (!budget || typeof value !== 'number' || !Number.isFinite(value)) return false
-  return (budget.max !== undefined && value > budget.max) || (budget.min !== undefined && value < budget.min)
+/**
+ * The calculation a field runs: its own `calculation`, or, for a `light`,
+ * the one its number's budget makes (`lightCalculation`). Every reader of a
+ * field's calculation reads it here, so a light is derived, ordered, and
+ * withheld as any calculation is.
+ */
+export function calculationOf(fields: Record<string, FieldDef>, name: string): string | undefined {
+  const def = fields[name]
+  if (!def) return undefined
+  if (def.light) {
+    const of = fields[def.light]
+    return of?.budget ? lightCalculation(def.light, of.budget) : 'null'
+  }
+  return def.calculation
 }
 
 export interface FieldDef {
@@ -168,8 +170,14 @@ export interface FieldDef {
   aggregation?: AggregationDef
   /** For a `number`: how it is shown, such as money. The stored value is not changed. */
   format?: FieldFormat
-  /** For a `number`: the range it should stay in (`FieldBudget`). */
-  budget?: FieldBudget
+  /** For a `number`: the range it should stay in, the same for every entity or read from a field of each (`FieldBudget`). */
+  budget?: Budget
+  /**
+   * On an `enum`: the light of another `number` field's budget on each
+   * entity (`on_track`, `look`, or `off_track`), which the hub works out. Its
+   * values are always `LIGHTS`. Null where the number or its bound is missing.
+   */
+  light?: string
   /** Show the value as a coloured chip in tables: for short values that repeat, like a language or a person. Only a kind in `CHIP_TYPES` takes it. */
   chip?: boolean
   /**
@@ -960,6 +968,7 @@ export const CHANGE_KINDS = [
   'entity.restored',
   'entity.hidden',
   'entity.held',
+  'entity.light',
   'override.cleared',
   'run.committed',
   'run.failed',

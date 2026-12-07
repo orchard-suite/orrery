@@ -44,7 +44,7 @@ export type Source = 'typed' | 'mirror' | 'aggregation' | 'calculation'
 export function sourceOf(def: FieldDef): Source {
   if (def.aggregation) return 'aggregation'
   if (def.mirror) return 'mirror'
-  if (def.calculation !== undefined) return 'calculation'
+  if (def.calculation !== undefined || def.light) return 'calculation'
   return 'typed'
 }
 
@@ -128,6 +128,7 @@ export function fieldWords(def: FieldDef, bp: Blueprint, all: Blueprint[], name:
   if (def.mirror) return mirrorWords(def.mirror, bp, all, name)
   if (def.pivoted) return `the "${def.pivoted.key}" in ${def.pivoted.field}`
   if (def.calculation !== undefined) return `${kindWords(def)}, worked out`
+  if (def.light) return `the light of ${bp.fields[def.light]?.title ?? def.light} against its budget`
   return kindWords(def)
 }
 

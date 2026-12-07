@@ -35,7 +35,13 @@ never restate it.
   `current`, and the scope gives it as `run.current`), the expression
   language (`expr.ts`: no assignment, no loops, nothing but the names it is
   given; a calculation field reads the entity's own fields with it, and an
-  action's worked-out input reads the inputs above it), the access policy (`policy.ts`: audiences, field
+  action's worked-out input reads the inputs above it), a number's budget
+  (`budget.ts`, ORC-1015: each bound a number or a field of the same entity,
+  a look band, a forecast, and the one reading of the light they give; a
+  `light` field is derived through `calculationOf` in `model.ts` as the
+  calculation `lightCalculation` writes, so it is stored, filtered,
+  ordered, and withheld as every calculation is, and every reader of a
+  field's calculation reads it there), the access policy (`policy.ts`: audiences, field
   classes, held blueprints, and how a rule resolves through them), the ground (`ground.ts`:
   what a ground says of a blueprint's entities, worked out the same on
   either side), the change statement (`change.ts`: its check against the
@@ -167,7 +173,9 @@ never restate it.
     `DERIVE_EVERY_SECONDS`, queues the readers of whatever changed, emits a
     `derived` event per batch, and runs the rules pass after it. A
     derivation from older inputs never overwrites one from newer:
-    `derived_at` decides. Each stored row keeps a fingerprint of all it
+    `derived_at` decides. A light field whose stored value moves from one
+    light to another writes an `entity.light` row in the same transaction
+    (`lightsMoved`); one that comes or goes writes none. Each stored row keeps a fingerprint of all it
     holds (`fingerprint`, of this `WAY`): a row derived the same is told by
     it alone, has its `derived_at` moved in place and nothing else, and is
     never read whole; only a row whose fingerprint moved is read, to say

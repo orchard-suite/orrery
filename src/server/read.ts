@@ -3,7 +3,7 @@
 // comes through here.
 
 import { compare, fieldOf, matches, nextChange, parsePath, soonest, splitMirror, type Hop, usesIncoming } from '../shared/filter.ts'
-import { AGGREGATION_PERIODS, checksOf, ICON_FIELD, isDerived, isTrendHistory, SOURCE_BLUEPRINT, SOURCE_STANDING, TITLE_FIELD, entityId, parseDuration, parseEntityId, type AggregationDef, type Blueprint, type Change, type Entity, type EntityDetail, type EntityRef, type EntityState, type EntityStatus, type FieldProvenance, type Filter, isSpread, SHARED_LIST_MAX, type Layer, type RelatedRef, type RelationEnd, type StatusLevel } from '../shared/model.ts'
+import { AGGREGATION_PERIODS, calculationOf, checksOf, ICON_FIELD, isDerived, isTrendHistory, SOURCE_BLUEPRINT, SOURCE_STANDING, TITLE_FIELD, entityId, parseDuration, parseEntityId, type AggregationDef, type Blueprint, type Change, type Entity, type EntityDetail, type EntityRef, type EntityState, type EntityStatus, type FieldProvenance, type Filter, isSpread, SHARED_LIST_MAX, type Layer, type RelatedRef, type RelationEnd, type StatusLevel } from '../shared/model.ts'
 import { listActivity } from './activity.ts'
 import type { Blueprints } from './blueprints.ts'
 import type { EntityHead, EntityRow, RelationRow } from './entities.ts'
@@ -321,7 +321,10 @@ export class Reader {
   private calculations(bp: Blueprint): [string, string][] {
     let order = this.calculationOrder.get(bp)
     if (order) return order
-    const calculated = new Map(Object.entries(bp.fields).flatMap(([name, def]) => (def.calculation ? [[name, def.calculation] as const] : [])))
+    const calculated = new Map(Object.keys(bp.fields).flatMap((name) => {
+      const source = calculationOf(bp.fields, name)
+      return source ? [[name, source] as const] : []
+    }))
     const done = new Set<string>()
     order = []
     const visit = (name: string): void => {

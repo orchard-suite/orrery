@@ -3,7 +3,8 @@ import { z } from 'zod'
 import { neighbourWheres, parsePath, renamedIn, splitMirror, usesIncoming } from '../shared/filter.ts'
 import { type CatalogLayout, type CatalogLayoutPatch } from '../shared/api.ts'
 import { arrange } from '../shared/catalog-layout.ts'
-import { type AccessRule, AGGREGATION_FNS, FIELD_TYPES, PIVOT_LIMIT, TREND_POINTS, VALUE_COLORS, ICON_FIELD, RESERVED_PREFIX, TITLE_FIELD, inheritCases, inheritPaths, isDerived, isLocked, isTrendHistory, parseDuration, type Blueprint, type BlueprintInput, type BlueprintOrigin, type FieldDef, type Filter, type InheritCase, type StatusRollup } from '../shared/model.ts'
+import { isShare } from '../shared/budget.ts'
+import { type AccessRule, AGGREGATION_FNS, LIGHTS, FIELD_TYPES, PIVOT_LIMIT, TREND_POINTS, VALUE_COLORS, ICON_FIELD, RESERVED_PREFIX, TITLE_FIELD, inheritCases, inheritPaths, isDerived, isLocked, isTrendHistory, parseDuration, type Blueprint, type BlueprintInput, type BlueprintOrigin, type FieldDef, type Filter, type InheritCase, type StatusRollup } from '../shared/model.ts'
 import { record } from './activity.ts'
 import type { Db } from './db.ts'
 import type { Logger } from './log.ts'
@@ -48,6 +49,9 @@ const accessSchema = z.object({
 /** Who reads a blueprint's timeline: grants and audiences alone. */
 const timelineSchema = accessSchema.pick({ grants: true, audiences: true }).strict()
 
+/** An amount a budget reads: a number, or a number field of the same entity with the number that stands where it holds none. */
+const budgetAmount = z.union([z.number().finite(), z.object({ field: z.string().min(1), default: z.number().finite().optional() }).strict()])
+
 const fieldSchema = z.object({
   type: z.enum(FIELD_TYPES),
   access: accessSchema.optional(),
@@ -69,7 +73,8 @@ const fieldSchema = z.object({
   history: z.union([z.object({ keep: z.string().min(1) }).strict(), z.object({ of: z.string().min(1), every: z.string().min(1), last: z.string().min(1) }).strict()]).optional(),
   metric: z.boolean().optional(),
   summary: z.boolean().optional(),
-  budget: z.object({ max: z.number().finite().optional(), min: z.number().finite().optional() }).strict().optional(),
+  budget: z.object({ max: budgetAmount.optional(), min: budgetAmount.optional(), look: budgetAmount.optional(), forecast: z.string().min(1).optional() }).strict().optional(),
+  light: z.string().min(1).optional(),
   format: z.object({ kind: z.literal('currency'), currency: z.string().regex(/^[A-Z]{3}$/, 'a currency is its three-letter ISO 4217 code, such as USD'), minor: z.boolean().optional() }).optional(),
   icon: z.union([z.string().min(1), z.literal(false)]).optional(),
   colors: z.record(z.string(), z.enum(VALUE_COLORS)).optional(),
@@ -415,6 +420,7 @@ export class Blueprints {
     const parsed = blueprintSchema.safeParse(input)
     if (!parsed.success) throw new BlueprintError(invalidBlueprint(parsed.error))
     const spec = parsed.data as BlueprintInput
+    withLights(spec.fields)
     for (const reserved of [TITLE_FIELD, ICON_FIELD]) if (reserved in spec.fields) throw new BlueprintError(`"${reserved}" is reserved; every blueprint has it`)
     if (spec.id.startsWith(RESERVED_PREFIX) !== (origin.kind === 'hub')) throw new BlueprintError(`Blueprint ids starting with "${RESERVED_PREFIX}" are reserved for the hub's own blueprints`)
     const renamed = this.aliases.get(spec.id)
@@ -487,11 +493,8 @@ export class Blueprints {
         if (def.type !== 'number' && def.type !== 'trend' && def.aggregation.fn !== 'checks') throw new BlueprintError(`Field "${name}": a summary is a number, a trend, or checks, and this is a ${def.type}`)
         if (def.aggregation.fn === 'count' && def.type !== 'number') throw new BlueprintError(`Field "${name}": a count is a number, and this is a ${def.type}`)
       }
-      if (def.budget) {
-        if (def.type !== 'number') throw new BlueprintError(`Field "${name}": only a number has a budget, and this is a ${def.type}`)
-        if (def.budget.max === undefined && def.budget.min === undefined) throw new BlueprintError(`Field "${name}": a budget needs a max, a min, or both`)
-        if (def.budget.max !== undefined && def.budget.min !== undefined && def.budget.min > def.budget.max) throw new BlueprintError(`Field "${name}": a budget's min is at most its max`)
-      }
+      if (def.budget) checkBudget(spec.fields, name, def)
+      if (def.light !== undefined) checkLight(spec.fields, name, def)
     }
     // A ground is checked when it is set or changed. A field it names that goes later is read as not set.
     if (spec.ground && !equal(spec.ground, existing?.ground ?? null)) this.checkGround(spec, arriving)
@@ -1234,6 +1237,46 @@ function checkDuration(text: string, what: string): number {
  * read by a trend only from a field of the same blueprint that keeps it, over
  * no more than it keeps and in no more points than a trend holds.
  */
+/** A number's budget: each bound a number or a number field of the same entity, a look band that is a share, and a forecast that is a number. */
+function checkBudget(fields: Record<string, FieldDef>, name: string, def: FieldDef): void {
+  const budget = def.budget!
+  if (def.type !== 'number') throw new BlueprintError(`Field "${name}": only a number has a budget, and this is a ${def.type}`)
+  if (budget.max === undefined && budget.min === undefined) throw new BlueprintError(`Field "${name}": a budget needs a max, a min, or both`)
+  if (typeof budget.max === 'number' && typeof budget.min === 'number' && budget.min > budget.max) throw new BlueprintError(`Field "${name}": a budget's min is at most its max`)
+  const numberField = (field: string, what: string) => {
+    if (field === name) throw new BlueprintError(`Field "${name}": a budget's ${what} reads another field, not the number it judges`)
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(field)) throw new BlueprintError(`Field "${name}": a budget's ${what} names "${field}", which a budget cannot read`)
+    if (fields[field]?.type !== 'number') throw new BlueprintError(`Field "${name}": a budget's ${what} names "${field}", which is not a number field of this blueprint`)
+  }
+  for (const side of ['max', 'min', 'look'] as const) {
+    const amount = budget[side]
+    if (amount !== undefined && typeof amount === 'object') numberField(amount.field, side)
+  }
+  const look = budget.look
+  const share = typeof look === 'number' ? look : look?.default
+  if (share !== undefined && !isShare(share)) throw new BlueprintError(`Field "${name}": a budget's look band is a share of the bound, more than 0 and less than 1, such as 0.1`)
+  if (budget.forecast !== undefined) numberField(budget.forecast, 'forecast')
+}
+
+/** A light: an enum of `LIGHTS` alone, worked out from another number's budget, and nothing else. */
+function checkLight(fields: Record<string, FieldDef>, name: string, def: FieldDef): void {
+  const of = fields[def.light!]
+  if (def.type !== 'enum') throw new BlueprintError(`Field "${name}": a light is an enum, and this is a ${def.type}`)
+  if (def.many) throw new BlueprintError(`Field "${name}": a light holds one value`)
+  if (def.mirror || def.aggregation || def.calculation || def.history) throw new BlueprintError(`Field "${name}": a light is worked out from its number's budget alone, so it takes no mirror, aggregation, calculation, or history`)
+  if (!of?.budget) throw new BlueprintError(`Field "${name}": a light names a number field with a budget, and "${def.light}" ${of ? 'has no budget' : 'is not a field of this blueprint'}`)
+  if (!equal(def.values ?? [], [...LIGHTS])) throw new BlueprintError(`Field "${name}": a light's values are ${LIGHTS.join(', ')}`)
+}
+
+/** A light's values and colours, where its definition leaves them out: they are always the same. */
+function withLights(fields: Record<string, FieldDef>): void {
+  for (const def of Object.values(fields)) {
+    if (def.light === undefined) continue
+    def.values ??= [...LIGHTS]
+    def.colors ??= { on_track: 'green', look: 'yellow', off_track: 'red' }
+  }
+}
+
 function checkHistory(fields: Record<string, FieldDef>, name: string, def: FieldDef): void {
   const history = def.history
   if (!history) return
@@ -1285,7 +1328,7 @@ export function pivotPath(fields: Record<string, FieldDef>, name: string, seen: 
 /** What derivation never reads of a blueprint: who sees and changes it, how it is grouped and drawn, and what it was called. */
 const UNREAD_OF_BLUEPRINT = ['description', 'group', 'ground', 'map', 'access', 'timeline', 'adminEdit', 'formerly', 'origin', 'updatedAt', 'restricted', 'noTimeline', 'onlyYours', 'onlyAbout', 'decides'] as const
 /** What derivation never reads of a field: how it is named, explained, and shown, its range on a ground, and who sees it. */
-const UNREAD_OF_FIELD = ['title', 'description', 'format', 'budget', 'chip', 'spread', 'colors', 'metric', 'offered', 'access', 'adminEdit', 'summary', 'restricted'] as const
+const UNREAD_OF_FIELD = ['title', 'description', 'format', 'chip', 'spread', 'colors', 'metric', 'offered', 'access', 'adminEdit', 'summary', 'restricted'] as const
 /** What derivation never reads of a relation: how it is named, explained, and drawn, and what it was called. */
 const UNREAD_OF_RELATION = ['title', 'inverseTitle', 'description', 'display', 'formerly'] as const
 

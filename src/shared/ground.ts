@@ -7,6 +7,7 @@
 // picture the web app draws of them.
 
 import { compare, fieldOf } from './filter.ts'
+import { boundsOf, lightOf, type Bounds, type Light } from './budget.ts'
 import { isTrendHistory, overBudget, type AggregationDef, type Blueprint, type Entity, type FieldBudget, type RelatedRef, type StatusLevel } from './model.ts'
 
 export const GROUND_ROLES = ['loop', 'friction', 'unwanted'] as const
@@ -48,7 +49,10 @@ export interface GroundMeasure {
   title: string
   role: GroundRole | null
   value: number | null
-  budget: FieldBudget | null
+  /** The budget as this entity holds it: each bound a number, read from its own fields where the budget names one. */
+  budget: Bounds | null
+  /** How the number stands against that budget, as its light field would say. */
+  light: Light | null
   over: boolean
   bucket: Bucket
   /** How far it moved over the last week, where its past is kept. */
@@ -235,7 +239,7 @@ function heldAt(past: Past[], at: number): number | null {
 const numberOf = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null)
 const textOf = (value: unknown): string | null => (typeof value === 'string' && value !== '' ? value : typeof value === 'number' ? String(value) : null)
 
-export function bucketOf(value: number | null, budget: FieldBudget | null, largest: number): Bucket {
+export function bucketOf(value: number | null, budget: Bounds | null, largest: number): Bucket {
   if (value === null || value <= 0) return 0
   const top = budget?.max
   if (top !== undefined) return value > top ? 3 : value > top / 2 ? 2 : 1
@@ -245,9 +249,9 @@ export function bucketOf(value: number | null, budget: FieldBudget | null, large
 }
 
 /** A budget with only a lower end is one a falling number leaves. */
-const fallingIsWorse = (budget: FieldBudget | null) => budget?.max === undefined && budget?.min !== undefined
+const fallingIsWorse = (budget: Pick<FieldBudget, 'max' | 'min'> | null) => budget?.max === undefined && budget?.min !== undefined
 
-function overWords(title: string, value: number, budget: FieldBudget): string {
+function overWords(title: string, value: number, budget: Bounds): string {
   if (budget.max !== undefined && value > budget.max) return `${title} is ${plain(value)}, over its budget of ${plain(budget.max)}`
   return `${title} is ${plain(value)}, under its budget of ${plain(budget.min ?? 0)}`
 }
@@ -286,17 +290,18 @@ export function buildGround(bp: Blueprint, entities: Entity[], input: GroundInpu
       if (past.length) mine.set(f.field, past)
       const before = heldAt(past, weekAgo)
       const week = value !== null && before !== null ? value - before : null
-      const over = overBudget(value, f.budget ?? undefined)
-      if (over && value !== null && f.budget) why.push(overWords(f.title, value, f.budget))
+      const bounds = boundsOf(f.budget, e.fields)
+      const over = overBudget(value, bounds)
+      if (over && value !== null && bounds) why.push(overWords(f.title, value, bounds))
       if (week !== null && week !== 0) {
         const falling = fallingIsWorse(f.budget)
         const gotWorse = falling ? week < 0 : week > 0
         if (gotWorse) {
-          worse += Math.abs(week) / Math.max(Math.abs(f.budget?.max ?? f.budget?.min ?? before ?? 1), 1)
+          worse += Math.abs(week) / Math.max(Math.abs(bounds?.max ?? bounds?.min ?? before ?? 1), 1)
           why.push(`${f.title} ${falling ? 'down' : 'up'} ${plain(Math.abs(week))} this week`)
         }
       }
-      return { field: f.field, title: f.title, role: f.role, value, budget: f.budget, over, bucket: bucketOf(value, f.budget, largest.get(f.field) ?? 0), week }
+      return { field: f.field, title: f.title, role: f.role, value, budget: bounds, light: lightOf(value, bounds), over, bucket: bucketOf(value, bounds, largest.get(f.field) ?? 0), week }
     })
     const budgeted = measures.filter((m) => m.budget && m.value !== null)
     const over = measures.filter((m) => m.over).length
@@ -392,10 +397,10 @@ function crossingsOf(items: GroundItem[], budgeted: GroundField[], pasts: Map<st
     for (const f of budgeted) {
       const m = item.measures.find((x) => x.field === f.field)
       const past = pasts.get(item.key)?.get(f.field)
-      if (!m || m.value === null || m.over || !past || !f.budget) continue
+      if (!m || m.value === null || m.over || !past || !m.budget) continue
       const slope = slopePerDay([...past.filter((p) => p.at >= now - FORECAST_PAST_DAYS * DAY && p.at < now), { at: now, value: m.value }])
       if (slope === null) continue
-      const limit = slope > 0 ? f.budget.max : slope < 0 ? f.budget.min : undefined
+      const limit = slope > 0 ? m.budget.max : slope < 0 ? m.budget.min : undefined
       if (limit === undefined) continue
       const days = Math.max(1, Math.ceil((limit - m.value) / slope))
       if (days <= FORECAST_DAYS) out.push({ key: item.key, title: item.title, field: f.field, measure: f.title, value: m.value, limit, days })
@@ -441,7 +446,7 @@ function seasonsOf(items: GroundItem[], budgeted: GroundField[], pasts: Map<stri
         const value = back === 0 ? (item.measures.find((m) => m.field === f.field)?.value ?? null) : past ? heldAt(past, at) : null
         if (value === null) continue
         known = true
-        if (overBudget(value, f.budget ?? undefined)) over = true
+        if (overBudget(value, item.measures.find((m) => m.field === f.field)?.budget)) over = true
       }
       if (!known) continue
       measured++
@@ -604,7 +609,7 @@ export function lensTrend(items: readonly Pick<GroundItem, 'measures'>[], field:
     if (!past.length) continue
     known++
     const now = past.some((m) => m.over)
-    const before = past.some((m) => overBudget(m.value! - m.week!, m.budget ?? undefined))
+    const before = past.some((m) => overBudget(m.value! - m.week!, m.budget))
     if (now === before) out.same++
     else if (now) out.worse++
     else out.better++

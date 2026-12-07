@@ -1138,6 +1138,35 @@ rest, and worth setting before anyone looks.
   ignore it. It is not a load budget: it refuses nothing and raises no
   finding. A budget on a field a source brought is still yours: the source
   keeps the field's rule current and never moves the budget.
+- **Each entity may hold its own amount.** A bound is a number, the same for
+  every entity, or a `number` field of the same entity:
+  `max: { field: budget_month_cents }`, with `default` for an entity that
+  holds none. The source that pushes the cost pushes the budget beside it,
+  from wherever the estate sets it, so nobody sets one by hand.
+- **A look band warns before the bound.** `look` is a share of the bound,
+  such as `0.1` for the last tenth before it, the same for every entity or
+  read from a field (`look: { field: budget_look, default: 0.1 }`).
+  `forecast` names a `number` field of the same entity that forecasts the
+  value at period end: past the bound, it looks too.
+- **A light says where each entity stands.** An `enum` field with
+  `light: <number field>` holds `on_track`, `look`, or `off_track`, worked
+  out from that number's budget alone, or nothing where the number or its
+  bound is missing. It is filtered, sorted, queried, and shown like any
+  field. A cost judged for this period and the last is two numbers, each
+  with its budget and its light. A light that moves from one value to
+  another is an `entity.light` row in the activity log, which the hub's
+  forwarders carry.
+
+  ```yaml
+  fields:
+    cost_month_cents: { type: number, budget: { max: { field: budget_month_cents }, look: { field: budget_look, default: 0.1 }, forecast: forecast_month_cents } }
+    cost_last_month_cents: { type: number, budget: { max: { field: budget_month_cents }, look: { field: budget_look, default: 0.1 } } }
+    forecast_month_cents: { type: number }
+    budget_month_cents: { type: number }
+    budget_look: { type: number }
+    month_light: { type: enum, light: cost_month_cents }
+    last_month_light: { type: enum, light: cost_last_month_cents }
+  ```
 - **A model file can carry both.** An import gives a blueprint that exists
   the file's `ground` when it has none, and the file's `budget` on a number
   that has none. To put a budget on a field a source brought, name the field

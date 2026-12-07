@@ -773,7 +773,7 @@ function FieldRow({ blueprint, name, def, locked, onChange, onRemove }: { bluepr
   const [open, setOpen] = useState(false)
   const admin = useIsAdmin()
   const agg = def.aggregation
-  const derived = def.mirror ? `from ${def.mirror}` : agg ? `${agg.fn} of ${agg.relation}${agg.field ? ` ${agg.field}` : ''}${agg.window ? `, last ${agg.window.last}` : ''}${agg.per ? ` per ${agg.per}` : ''}` : def.pivoted ? `${def.pivoted.field} ▸ ${def.pivoted.key}` : def.calculation ? `= ${def.calculation}` : def.pivot ? 'pivoted' : null
+  const derived = def.mirror ? `from ${def.mirror}` : agg ? `${agg.fn} of ${agg.relation}${agg.field ? ` ${agg.field}` : ''}${agg.window ? `, last ${agg.window.last}` : ''}${agg.per ? ` per ${agg.per}` : ''}` : def.pivoted ? `${def.pivoted.field} ▸ ${def.pivoted.key}` : def.calculation ? `= ${def.calculation}` : def.light ? `light of ${def.light}` : def.pivot ? 'pivoted' : null
   return (
     <div className={open ? 'bg-ink-850/60' : ''}>
       <div className="flex items-center gap-2 px-3 py-2">

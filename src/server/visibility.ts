@@ -7,7 +7,7 @@
 import { timed } from './metrics.ts'
 import { fieldOf, parsePath, scorecardsIn, splitMirror } from '../shared/filter.ts'
 import { templateReads } from '../shared/action-spec.ts'
-import { actionTargets, reservedForPeople, checksOf, addressKey, entityId, isDerived, ICON_FIELD, namesSelf, SELF_ROLE, TITLE_FIELD, inheritCases, inheritPaths, inputPicks, ownsPaths, type AccessGrant, type OwnsPath, type ActionRule, type RelationRule, type AccessRule, type Action, type ActionRun, type Blueprint, type Change, type Entity, type EntityDetail, type EntityRef, type FieldDef, type FieldProvenance, type Filter, type Finding, type Identity, type PersonSetting, type PersonShown, type RelatedRef, type RelationEnd } from '../shared/model.ts'
+import { actionTargets, calculationOf, reservedForPeople, checksOf, addressKey, entityId, isDerived, ICON_FIELD, namesSelf, SELF_ROLE, TITLE_FIELD, inheritCases, inheritPaths, inputPicks, ownsPaths, type AccessGrant, type OwnsPath, type ActionRule, type RelationRule, type AccessRule, type Action, type ActionRun, type Blueprint, type Change, type Entity, type EntityDetail, type EntityRef, type FieldDef, type FieldProvenance, type Filter, type Finding, type Identity, type PersonSetting, type PersonShown, type RelatedRef, type RelationEnd } from '../shared/model.ts'
 import type { Alert, AssignedCheckView, ColumnDistribution, Scorecard } from '../shared/api.ts'
 import { actionGrants, actionGrantLists, audienceGrants, blueprintGrants, classFor, editCovers, editRulesFor, EMPTY_POLICY, holdOn, ownedCounts, type EditRule, fieldRule, normalizePolicy, opensToOwners, policyGrants, policyProblems, resolveRule, withCurrentIds, type AccessPolicy, type ClassOwned, type PolicyState } from '../shared/policy.ts'
 import { partFilters, partsOf } from '../shared/scorecard.ts'
@@ -2166,9 +2166,11 @@ class Restricted implements View {
   private readsWithheld(bp: Blueprint, def: FieldDef, own: ReadonlySet<string>): boolean {
     if (def.pivoted && own.has(def.pivoted.field)) return true
     if (def.history && 'of' in def.history && own.has(def.history.of)) return true
-    if (def.calculation) {
+    const name = Object.keys(bp.fields).find((k) => bp.fields[k] === def)
+    const calculation = name ? calculationOf(bp.fields, name) : def.calculation
+    if (calculation) {
       const sealed = this.sealed(bp.id)
-      if (wordsOf(def.calculation).some((w) => own.has(w) || sealed.includes(w))) return true
+      if (wordsOf(calculation).some((w) => own.has(w) || sealed.includes(w))) return true
     }
     if (def.mirror) {
       const { path, field } = splitMirror(def.mirror)

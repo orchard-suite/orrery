@@ -10,6 +10,8 @@
 //   unary    := ('!'|'-') unary | primary
 //   primary  := number | string | true | false | null | ident ('.' ident | '[' string ']')* | ident '(' args ')' | '(' expr ')'
 
+import { budgetLight } from './budget.ts'
+
 type Token = { kind: 'num'; value: number } | { kind: 'str'; value: string } | { kind: 'id'; value: string } | { kind: 'op'; value: string } | { kind: 'end' }
 
 const OPS = ['==', '!=', '<=', '>=', '&&', '||', '<', '>', '+', '-', '*', '/', '%', '!', '(', ')', '[', ']', '.', ',', '?', ':']
@@ -219,6 +221,8 @@ function zoned(tz: unknown, part: Intl.DateTimeFormatOptions): string {
 }
 
 const FUNCTIONS: Record<string, (...args: unknown[]) => unknown> = {
+  /** The light of a value against a budget: `budget_light(value, max, min, look, forecast)`, null for a bound left out. A light field runs it. */
+  budget_light: budgetLight,
   len: (v) => (typeof v === 'string' || Array.isArray(v) ? v.length : v && typeof v === 'object' ? Object.keys(v).length : 0),
   lower: (v) => (typeof v === 'string' ? v.toLowerCase() : Array.isArray(v) ? v.map((x) => (typeof x === 'string' ? x.toLowerCase() : x)) : v),
   upper: (v) => (typeof v === 'string' ? v.toUpperCase() : Array.isArray(v) ? v.map((x) => (typeof x === 'string' ? x.toUpperCase() : x)) : v),

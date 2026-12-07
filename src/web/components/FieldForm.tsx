@@ -2,7 +2,7 @@ import { Trash2, X } from 'lucide-react'
 import { useState } from 'react'
 import { useBlueprintName, useIsAdmin, usePolicy, usePreview, useSaveBlueprint } from '../api.ts'
 import { classFor } from '../../shared/policy.ts'
-import { withBudget } from '../ground.ts'
+import { amountText, withBudget } from '../ground.ts'
 import { Icon } from '../icons.tsx'
 import { AccessEditor } from './AccessEditor.tsx'
 import { IconPicker } from './editors.tsx'
@@ -195,15 +195,23 @@ export function FieldForm({ def, onChange, className = '' }: { def: FieldDef; on
         </label>
       )}
       {def.type === 'number' && ground && (
-        <fieldset className="grid grid-cols-2 gap-2 md:col-span-2" title="The range this number should stay in. Nothing is refused for it: the ground shows what is outside it. It is not a load budget, which limits what a source may send">
+        <fieldset className="grid grid-cols-2 gap-2 md:col-span-2" title="The range this number should stay in: a number for every entity, or a number field of each entity (budget_month_cents), with the number for one that holds none after ?? (budget_month_cents ?? 1000). Nothing is refused for it: the ground and a light field show where each entity stands. It is not a load budget, which limits what a source may send">
           <legend className="sr-only">Budget</legend>
           <label className="block">
             <Kicker>Budget: at least</Kicker>
-            <ParsedInput className={`${input} mt-1 w-full font-mono`} value={def.budget?.min?.toString() ?? ''} placeholder="No floor" onChange={(text) => onChange(withBudget(def, 'min', text))} />
+            <ParsedInput className={`${input} mt-1 w-full font-mono`} value={amountText(def.budget?.min)} placeholder="No floor" onChange={(text) => onChange(withBudget(def, 'min', text))} />
           </label>
           <label className="block">
             <Kicker>Budget: at most</Kicker>
-            <ParsedInput className={`${input} mt-1 w-full font-mono`} value={def.budget?.max?.toString() ?? ''} placeholder="No ceiling" onChange={(text) => onChange(withBudget(def, 'max', text))} />
+            <ParsedInput className={`${input} mt-1 w-full font-mono`} value={amountText(def.budget?.max)} placeholder="No ceiling" onChange={(text) => onChange(withBudget(def, 'max', text))} />
+          </label>
+          <label className="block" title="A share of the bound: 0.1 lights a number Look in the last tenth before it. A field of each entity may hold its own">
+            <Kicker>Look band</Kicker>
+            <ParsedInput className={`${input} mt-1 w-full font-mono`} value={amountText(def.budget?.look)} placeholder="No band" onChange={(text) => onChange(withBudget(def, 'look', text))} />
+          </label>
+          <label className="block" title="A number field of the same entity that forecasts this one at period end: past the bound, it lights the number Look">
+            <Kicker>Forecast</Kicker>
+            <ParsedInput className={`${input} mt-1 w-full font-mono`} value={def.budget?.forecast ?? ''} placeholder="No forecast" onChange={(text) => onChange(withBudget(def, 'forecast', text))} />
           </label>
         </fieldset>
       )}

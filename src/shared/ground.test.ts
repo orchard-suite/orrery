@@ -184,7 +184,7 @@ describe('the seasons', () => {
 })
 
 describe('a lens', () => {
-  const m = (field: string, value: number | null, max: number | null, week: number | null = null): GroundMeasure => ({ field, title: field, role: null, value, budget: max === null ? null : { max }, over: value !== null && max !== null && value > max, bucket: 0, week })
+  const m = (field: string, value: number | null, max: number | null, week: number | null = null): GroundMeasure => ({ field, title: field, role: null, value, budget: max === null ? null : { max }, over: value !== null && max !== null && value > max, light: null, bucket: 0, week })
   const it2 = (key: string, measures: GroundMeasure[]): GroundItem => ({ key, title: key, icon: null, level: 'green', reasons: [], measures, over: measures.filter((x) => x.over).length, inside: null, activity: null, activityBucket: 0, trial: false, template: null, taughtBy: [], actions: [], links: [], worse: 0, why: [] })
   const items = [
     it2('both', [m('prs', 3, 0, 1), m('red', 2, 0, -1), m('speed', 900, null)]),

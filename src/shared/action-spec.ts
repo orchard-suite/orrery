@@ -568,6 +568,7 @@ function refreshIssues(spec: ActionSpec, targets: string[], byId: Map<string, Pi
 /** What kind of field the hub works out, in a word. */
 function derivedKind(def: FieldDef): string {
   if (def.calculation) return 'a calculation'
+  if (def.light) return 'a budget\'s light'
   if (def.mirror) return 'a mirror'
   if (def.aggregation) return 'an aggregation'
   return 'derived'

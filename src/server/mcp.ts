@@ -295,7 +295,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
           ...(named(bp!) !== bp!.title ? { shownAs: named(bp!), group: bp!.group } : {}),
           description: bp!.description,
           ...seenPartly(view, bp!),
-          fields: Object.fromEntries(Object.entries(bp!.fields).filter(([k]) => !view.hiddenFields(bp!.id).has(k) || view.ownerOpened(bp!.id).has(k)).map(([k, f]) => [k, { type: f.type, title: f.title, description: f.description, values: f.values, mirror: f.mirror, aggregation: f.aggregation, calculation: f.calculation, format: f.format }])),
+          fields: Object.fromEntries(Object.entries(bp!.fields).filter(([k]) => !view.hiddenFields(bp!.id).has(k) || view.ownerOpened(bp!.id).has(k)).map(([k, f]) => [k, { type: f.type, title: f.title, description: f.description, values: f.values, mirror: f.mirror, aggregation: f.aggregation, calculation: f.calculation, format: f.format, budget: f.budget, light: f.light }])),
           relations: Object.fromEntries(Object.entries(bp!.relations).filter(([, r]) => view.seesSome(r.target)).map(([k, r]) => [k, { target: r.target, many: !!r.many, required: !!r.required, title: r.title, description: r.description }])),
         })),
       )
@@ -891,13 +891,13 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
     async ({ hours }) => (await refused('audit.view', 'get_load')) ?? text(await deps.load(hours)),
   )
 
-  server.registerTool('get_budgets', { description: 'The budgets the hub holds its sources, callers, and blueprints to. Needs the audit.view permission.', inputSchema: {} }, async () => (await refused('audit.view', 'get_budgets')) ?? text(deps.budgets.get()))
+  server.registerTool('get_budgets', { description: 'The load budgets the hub holds its sources, callers, and blueprints to. Not a number\'s budget on an entity: that is model (a field\'s budget, read with describe_model), and how each entity stands against it is its light field, read with get_entity, search_entities, or run_query. Needs the audit.view permission.', inputSchema: {} }, async () => (await refused('audit.view', 'get_budgets')) ?? text(deps.budgets.get()))
 
   server.registerTool(
     'set_budgets',
     {
       description:
-        'Set the budgets the hub holds. Send every budget of all four kinds each time: one left out is no longer held, so read get_budgets first and change what it answers. A budget is {warn, limit}, either or both: past warn the hub raises a finding, past limit it refuses. changes is entities a source changes in an hour, by source id; calls is API calls a token makes in an hour, by its name; entities is how many a blueprint holds, and reads is how many entities one of its rows reads on average, both by blueprint id. The name "*" is every one with no budget of its own. Set one only when the person asked for it, and take the number from get_load. Needs the budgets.set permission.',
+        'Set the load budgets the hub holds; a number\'s budget on an entity is model, changed with edit_model. Send every budget of all four kinds each time: one left out is no longer held, so read get_budgets first and change what it answers. A budget is {warn, limit}, either or both: past warn the hub raises a finding, past limit it refuses. changes is entities a source changes in an hour, by source id; calls is API calls a token makes in an hour, by its name; entities is how many a blueprint holds, and reads is how many entities one of its rows reads on average, both by blueprint id. The name "*" is every one with no budget of its own. Set one only when the person asked for it, and take the number from get_load. Needs the budgets.set permission.',
       inputSchema: { changes: namedBudgets, calls: namedBudgets, entities: namedBudgets, reads: namedBudgets },
     },
     async (given) => {
@@ -928,7 +928,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
     }
   }
   const caller = { name: identity.name, view }
-  const kindArg = z.enum(MODEL_KINDS).default('blueprint').describe('blueprint (fields, relations, mirrors, aggregations, calculations, access, lifecycle, status, ground, map), rule (a relation rule: links two blueprints by matching values), scorecard, or alert_rule')
+  const kindArg = z.enum(MODEL_KINDS).default('blueprint').describe('blueprint (fields, relations, mirrors, aggregations, calculations, budgets and their lights, access, lifecycle, status, ground, map), rule (a relation rule: links two blueprints by matching values), scorecard, or alert_rule')
   /** One part of the model as an agent reads it, and for a blueprint the ids of the rules, scorecards, and alert rules on it. */
   const definitionOf = (kind: ModelKind, id: string) => {
     const part = deps.model.part(caller, kind, id)
@@ -952,7 +952,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
     'edit_model',
     {
       description:
-        'Change the model on the hub, as the model page does, with the same checks: add, change, or remove a blueprint\'s fields and relations (a calculation, a mirror, an aggregation, a type, a title, values, access, adminEdit, summary, and every other property), change its title, description, icon, group, or any other setting, and add or change a relation rule, a scorecard, or an alert rule. change is laid over the definition get_model_definition answers, as JSON Merge Patch: an object merges into what it names, null removes what it names, and anything else, a list included, replaces it whole. So {fields: {cost: {calculation: "a + b"}}} changes one field\'s calculation; {fields: {old: null}} removes a field; {fields: {owner_keys: {type: "string", title: "Owner keys"}}} adds one; {relations: {team: {target: "team"}}} adds a relation; {description: "..."} changes the blueprint\'s. A list is sent whole: to take one key out of a list in a calculation, send the calculation with it gone. An id that does not exist yet is created from change, which is then the whole definition. A change the hub refuses (a calculation that does not compile, a type the stored values do not fit, a rule only an admin sets) changes nothing and says why. The change is recorded under the person you answer for. Needs the model.edit permission.',
+        'Change the model on the hub, as the model page does, with the same checks: add, change, or remove a blueprint\'s fields and relations (a calculation, a mirror, an aggregation, a budget on a number, read from a field of each entity with { field } and warned of by a look band, a light that names a budgeted number, a type, a title, values, access, adminEdit, summary, and every other property), change its title, description, icon, group, or any other setting, and add or change a relation rule, a scorecard, or an alert rule. change is laid over the definition get_model_definition answers, as JSON Merge Patch: an object merges into what it names, null removes what it names, and anything else, a list included, replaces it whole. So {fields: {cost: {calculation: "a + b"}}} changes one field\'s calculation; {fields: {old: null}} removes a field; {fields: {owner_keys: {type: "string", title: "Owner keys"}}} adds one; {relations: {team: {target: "team"}}} adds a relation; {description: "..."} changes the blueprint\'s. A list is sent whole: to take one key out of a list in a calculation, send the calculation with it gone. An id that does not exist yet is created from change, which is then the whole definition. A change the hub refuses (a calculation that does not compile, a type the stored values do not fit, a rule only an admin sets) changes nothing and says why. The change is recorded under the person you answer for. Needs the model.edit permission.',
       inputSchema: {
         kind: kindArg,
         id: z.string().describe('The blueprint id, or the id of the rule, scorecard, or alert rule'),

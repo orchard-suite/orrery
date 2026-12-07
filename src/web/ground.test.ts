@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { GroundBehindRow, GroundItem, GroundMeasure } from '../shared/ground.ts'
-import { breaksText, budgetText, checkText, foldText, checksText, fixText, goalText, nameBeside, sharedStart, toFix, valueText, counted, coverText, crossingText, dueDay, itemText, measureText, percent, sharedActions, spanText, standing, tidyGround, trendText, weekText, withBudget } from './ground.ts'
+import { amountOfText, amountText, breaksText, budgetText, checkText, foldText, checksText, fixText, goalText, nameBeside, sharedStart, toFix, valueText, counted, coverText, crossingText, dueDay, itemText, measureText, percent, sharedActions, spanText, standing, tidyGround, trendText, weekText, withBudget } from './ground.ts'
 
-const measure = (over: Partial<GroundMeasure>): GroundMeasure => ({ field: 'pipeline_minutes', title: 'Pipeline minutes', role: 'loop', value: 19, budget: { max: 15 }, over: true, bucket: 3, week: 4, ...over })
+const measure = (over: Partial<GroundMeasure>): GroundMeasure => ({ field: 'pipeline_minutes', title: 'Pipeline minutes', role: 'loop', value: 19, budget: { max: 15 }, light: 'off_track', over: true, bucket: 3, week: 4, ...over })
 
 const item = (over: Partial<GroundItem>): GroundItem => ({ key: 'billing', title: 'Billing', icon: null, level: 'amber', reasons: [], measures: [measure({})], over: 1, inside: false, activity: 12, activityBucket: 2, trial: false, template: null, taughtBy: [], actions: [], links: [], worse: 0.2, why: [], ...over })
 
@@ -210,5 +210,21 @@ describe('what is wrong with one entity, and how its numbers are worked out', ()
     expect(sharedStart(['cloud/finops / Pipeline'])).toBe('')
     expect(sharedStart(['cloud/a / Pipeline', 'cloud/b / Pipeline'])).toBe('cloud/')
     expect(sharedStart(['build', 'deploy'])).toBe('')
+  })
+})
+
+describe('a budget amount typed in the form', () => {
+  it('reads a number, a field of each entity, and a field with the number that stands for none', () => {
+    expect(amountOfText('15')).toBe(15)
+    expect(amountOfText('budget_month_cents')).toEqual({ field: 'budget_month_cents' })
+    expect(amountOfText('budget_month_cents ?? 500')).toEqual({ field: 'budget_month_cents', default: 500 })
+    expect(amountOfText('budget month')).toBeUndefined()
+    for (const a of [15, { field: 'budget_look' }, { field: 'budget_look', default: 0.1 }]) expect(amountOfText(amountText(a))).toEqual(a)
+  })
+
+  it('sets a field as a bound, and a forecast as a field alone', () => {
+    expect(withBudget({ type: 'number' }, 'max', 'budget_month_cents')).toEqual({ type: 'number', budget: { max: { field: 'budget_month_cents' } } })
+    expect(withBudget({ type: 'number', budget: { max: 10 } }, 'forecast', 'forecast_cents')).toEqual({ type: 'number', budget: { max: 10, forecast: 'forecast_cents' } })
+    expect(withBudget({ type: 'number', budget: { max: 10 } }, 'forecast', '12')).toEqual({ type: 'number', budget: { max: 10 } })
   })
 })

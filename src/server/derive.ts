@@ -18,6 +18,7 @@ import type { Events } from './events.ts'
 import type { Load } from './load.ts'
 import type { Logger } from './log.ts'
 import { timed } from './metrics.ts'
+import { record } from './activity.ts'
 import { PART, type Derivation, type Reader } from './read.ts'
 import type { Rules } from './rules.ts'
 import type { Sources } from './sources.ts'
@@ -498,6 +499,7 @@ export class Deriver implements Queue {
         const prev = before.get(d.e.id)
         const moved = prev ? partsMoved(prev, d.stored) : null
         if (moved?.size) changed.push({ blueprint: d.e.blueprint, key: d.e.key, moved })
+        if (prev && moved?.size) await this.lightsMoved(client, d.e, prev.fields, d.stored.fields, started)
       }
       await keepRows(client, derived, started)
       if (gone.length) {
@@ -508,6 +510,25 @@ export class Deriver implements Queue {
       if (opts.consume) await client.query('DELETE FROM derive_queue WHERE (blueprint, key) IN (SELECT * FROM unnest($1::text[], $2::text[])) AND taken_until IS NOT NULL', [refs.map((r) => r.blueprint), refs.map((r) => r.key)])
       return { changed, started, weight }
     })
+  }
+
+  /**
+   * A light that moved from one light to another is an event (ORC-1015),
+   * written with the row that moved it, so the forwarders carry it with the
+   * rest of the log. A light that comes or goes with its number or its bound
+   * says nothing: a new budget would tell every entity at once.
+   */
+  private async lightsMoved(client: pg.PoolClient, e: Entity, was: Record<string, unknown>, now: Record<string, unknown>, at: Date): Promise<void> {
+    const bp = this.blueprints.get(e.blueprint)
+    if (!bp) return
+    for (const [field, def] of Object.entries(bp.fields)) {
+      if (!def.light) continue
+      const from = was[field] ?? null
+      const to = now[field] ?? null
+      if (from === null || to === null || from === to) continue
+      await record(client, 'entity.light', e, null, null, { field, of: def.light, from, to }, at)
+      this.log.info('budget light moved', { blueprint: e.blueprint, key: e.key, field, from, to })
+    }
   }
 
   /**

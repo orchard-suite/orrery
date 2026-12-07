@@ -205,7 +205,7 @@ export function ModelWalk({ id }: { id: string | null }) {
           </Sentence>
         )}
         {fields.map(([key, def]) => {
-          const derived = !!(def.aggregation || def.mirror || def.pivoted || def.calculation !== undefined || def.derived)
+          const derived = !!(def.aggregation || def.mirror || def.pivoted || def.calculation !== undefined || def.light || def.derived)
           const counting = !!def.aggregation && !!reachOf(def.aggregation.relation, bp, all, name)
           return (
             <Sentence key={key} note={def.description}>

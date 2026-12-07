@@ -52,6 +52,7 @@ as the person you answer for.
 | What a thing looks like right now, from its own systems | `list_tools` (with `entity`), then `call_tool`; the answer is what the tool printed |
 | How each thing of a kind stands against the budgets its estate set, worst first | `get_ground`, when the hub lists it (the ground is in preview) |
 | What costs the hub, and who asks the most | `get_load` |
+| How one thing stands against its own budget | its light field (`on_track`, `look`, `off_track`) in `get_entity`, `search_entities`, or `run_query`; the budget itself is in `describe_model` |
 | What the hub holds its sources and callers to | `get_budgets`, and `set_budgets` to change it |
 
 When the MCP server is not connected, and for any hub but the one it is
