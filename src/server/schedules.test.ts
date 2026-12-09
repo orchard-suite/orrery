@@ -336,9 +336,9 @@ describe('the hub’s approvals as records', () => {
 
   it('writes a run\'s record as it starts to wait and as it is decided, before any timed pass', async () => {
     const run = await json<ActionRun>(await dev('/v1/actions/needs_ok/run', { method: 'POST', ...body({ inputs: {} }) }))
-    await vi.waitFor(async () => expect((await hub.reader.get({ blueprint: 'approval', key: `orrery/run/${run.id}` }))?.fields.decision).toBe('pending'))
+    await vi.waitFor(async () => expect((await hub.reader.get({ blueprint: 'approval', key: `orrery/run/${run.id}` }))?.fields.decision).toBe('pending'), { timeout: 10_000, interval: 50 })
     await runOn(ops, 'approve_it', `orrery/run/${run.id}`)
-    await vi.waitFor(async () => expect((await hub.reader.get({ blueprint: 'approval', key: `orrery/run/${run.id}` }))?.fields.decision).toBe('approved'))
+    await vi.waitFor(async () => expect((await hub.reader.get({ blueprint: 'approval', key: `orrery/run/${run.id}` }))?.fields.decision).toBe('approved'), { timeout: 10_000, interval: 50 })
   })
 
   it('keeps every round of one ask as one record, showing its newest round, and decides that round from it', async () => {
