@@ -526,7 +526,7 @@ describe('an approval record of a run made as a person', () => {
     expect((await admin('/v1/access/person', { method: 'PUT', ...body({ blueprint: 'person', field: 'email' }) })).status).toBe(200)
     const pusher = (await hub.sources.issueToken('source', 'people', { source: 'seed@test' })).token
     for (const who of ['admin', 'lead', 'dev']) await hub.app.request(`/v1/ingest/entities/person/${who}`, { method: 'PUT', headers: { 'content-type': 'application/json', authorization: `Bearer ${pusher}` }, ...body({ title: who, fields: { email: `${who}@example.org` } }) }, { surface: 'machine' })
-    const approval = { title: 'Approval', fields: { decision: { type: 'enum', values: ['pending', 'approved', 'declined', 'expired'] }, requested_by: { type: 'string' }, decided_by: { type: 'string' } }, relations: { requester: { target: 'person' }, approvers: { target: 'person', many: true } } }
+    const approval = { title: 'Approval', fields: { decision: { type: 'enum', values: ['pending', 'approved', 'declined', 'expired'] }, requested_by: { type: 'string' }, decided_by: { type: 'string' }, reason: { type: 'markdown' }, reason_parts: { type: 'array' } }, relations: { requester: { target: 'person' }, approvers: { target: 'person', many: true } } }
     expect((await admin('/v1/blueprints/approval', { method: 'PUT', ...body(approval) })).status).toBeLessThan(300)
     expect((await admin('/v1/access/approvals', { method: 'PUT', ...body({ blueprint: 'approval' }) })).status).toBe(200)
     expect((await admin('/v1/actions/approve_record', { method: 'PUT', ...body({ title: 'Approve', blueprint: 'approval', inputs: {}, access: { everyone: true }, backend: { type: 'decide', verdict: 'approve' } }) })).status).toBe(200)
@@ -543,6 +543,17 @@ describe('an approval record of a run made as a person', () => {
     expect((await admin('/v1/actions/gated', { method: 'PUT', ...body(unlock({}, { approval: true, batch: { max: 5 }, access: { rules: [{ grants: [{ values: ['dev@example.org', 'lead@example.org'] }] }, { grants: [{ values: ['outsider@example.org'] }], where: { field: '$key', op: 'eq', value: 'bob' } }] } })) })).status).toBe(200)
     await hub.approvals.pass()
     expect((await recordOf(id)).relations.approvers?.map((r) => r.key).sort()).toEqual(['admin', 'lead'])
+  })
+
+  it('says why it was asked as Markdown and part by part, a plan thing by thing', async () => {
+    const planned = { items: [{ act: 'remove', kind: 'azurerm_key_vault', name: 'old' }, { act: 'add', kind: 'azurerm_key_vault', name: 'shop', parts: [{ name: 'sku', how: 'added' }] }] }
+    expect((await admin('/v1/actions/planned_unlock', { method: 'PUT', ...body(unlock({}, { approval: true, inputs: { environment: { type: 'string', title: 'Environment' }, planned: { type: 'planned', title: 'Planned' } } })) })).status).toBe(200)
+    const said = await tool(agentKey, 'run_action', { action: 'planned_unlock', entity: 'account:ada', inputs: { planned, environment: 'prod' } })
+    expect(said.state).toBe('awaiting')
+    await hub.approvals.pass()
+    const { fields } = await recordOf(said.run as string)
+    expect(fields.reason).toBe('Environment: prod\n\nPlanned: Removes 1 and adds 1.')
+    expect(fields.reason_parts).toEqual([{ title: 'Environment', value: 'prod' }, { title: 'Planned', planned }])
   })
 
   it('is approved from its row as the person who pressed Approve, signed in, and runs as them', async () => {

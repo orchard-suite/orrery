@@ -8,7 +8,8 @@
 //
 // A record carries the fields its blueprint declares and no other, so an
 // estate names only what it wants: `source`, `kind`, `title`, `decision`
-// (pending, approved, declined, or expired), `reason`, `requested_by`,
+// (pending, approved, declined, or expired), `reason` (and `reason_parts`,
+// the same part by part), `requested_by`,
 // `requested_at`, `decided_by`, `decided_at`, `decision_note`, `approvals_needed`
 // (how many people must approve; one unless the action asks for more),
 // `approved_by` (who has, while it waits for the rest), `round` (which round
@@ -26,6 +27,7 @@
 // hub as runs.
 
 import type { MyApprovals, WaitingApproval } from '../shared/api.ts'
+import { kindOf } from '../shared/input-kinds.ts'
 import { changeLines, runChanges } from '../shared/list-change.ts'
 import { actionTargets, entityId, type ActionInputDef, type ActionRun, type Blueprint, type Entity, type EntityRef, type Identity } from '../shared/model.ts'
 import type { Actions } from './actions.ts'
@@ -34,6 +36,7 @@ import type { ChangeSets } from './change-sets.ts'
 import { isDuplicate, type Db } from './db.ts'
 import type { Entities } from './entities.ts'
 import type { Logger } from './log.ts'
+import type { Planned } from '../shared/planned.ts'
 import type { Reader } from './read.ts'
 import type { Schedules } from './schedules.ts'
 import type { Sources } from './sources.ts'
@@ -96,26 +99,47 @@ export interface ApprovalsDeps {
   log: Logger
 }
 
-/** One part of a reason: a line, or a value of several lines, kept exactly as it was given. */
-export type ReasonPart = string | { title: string; text: string }
+/**
+ * One part of a reason: a line of its own (what a run does to a list), an
+ * input of one line, an input of several lines kept exactly as it was given,
+ * or what the run plans to change, thing by thing.
+ */
+export type ReasonPart = string | { title: string; value: string } | { title: string; text: string } | { title: string; planned: Planned }
+
+const isPlanned = (v: unknown): v is Planned => !!v && typeof v === 'object' && Array.isArray((v as Planned).items)
 
 /**
- * What a run asks, a part an input: each value as given, and for an input that
- * changes a list the entity holds, what it adds and what it removes against
- * the list kept as it was asked, so whoever approves reads the change itself.
- * A value of several lines, such as a plan, is a part of its own.
+ * What a run asks, a part an input, in the order its action declares them: each
+ * value as given, and for an input that changes a list the entity holds, what it
+ * adds and what it removes against the list kept as it was asked, so whoever
+ * approves reads the change itself. A value of several lines, such as a plan, is
+ * a part of its own; a plan thing by thing stays whole; any other value that is
+ * not text reads as its kind says it.
  */
 export function reasonOf(defs: Record<string, ActionInputDef> | undefined, run: Pick<ActionRun, 'inputs' | 'current'>): ReasonPart[] {
   const changed = runChanges(defs, run.inputs, run.current)
-  return Object.entries(run.inputs)
+  const declared = Object.keys(defs ?? {}).filter((k) => k in run.inputs)
+  const order = [...declared, ...Object.keys(run.inputs).filter((k) => !declared.includes(k))]
+  return order
+    .map((k): [string, unknown] => [k, run.inputs[k]])
     .filter(([, v]) => v !== null && v !== '')
     .flatMap(([k, v]): ReasonPart[] => {
-      const title = defs?.[k]?.title ?? k
+      const def = defs?.[k]
+      const title = def?.title ?? k
       const c = changed[k]
       if (c) return changeLines(title, c)
-      const text = typeof v === 'object' ? JSON.stringify(v) : String(v)
-      return text.includes('\n') ? [{ title, text: text.replace(/^\n+/, '').replace(/\s+$/, '') }] : [`${title}: ${text}`]
+      if (def && kindOf(def.type).shows === 'planned' && isPlanned(v)) return [{ title, planned: v }]
+      const text = typeof v !== 'object' ? String(v) : def ? kindOf(def.type).text(v) : JSON.stringify(v)
+      return text.includes('\n') ? [{ title, text: text.replace(/^\n+/, '').replace(/\s+$/, '') }] : [{ title, value: text }]
     })
+}
+
+/** A part as one line or a block: the words it says. */
+function partText(p: ReasonPart): { line: string } | { title: string; text: string } {
+  if (typeof p === 'string') return { line: p }
+  if ('planned' in p) return { line: `${p.title}: ${kindOf('planned').text(p.planned)}` }
+  if ('value' in p) return { line: `${p.title}: ${p.value}` }
+  return p
 }
 
 /**
@@ -125,10 +149,11 @@ export function reasonOf(defs: Record<string, ActionInputDef> | undefined, run: 
  */
 export function reasonText(parts: ReasonPart[], markdown: boolean): string | null {
   if (!parts.length) return null
-  if (!markdown) return parts.map((p) => (typeof p === 'string' ? p : `${p.title}:\n${p.text}`)).join('\n')
-  return parts
+  const said = parts.map(partText)
+  if (!markdown) return said.map((p) => ('line' in p ? p.line : `${p.title}:\n${p.text}`)).join('\n')
+  return said
     .map((p) => {
-      if (typeof p === 'string') return mdLine(p)
+      if ('line' in p) return mdLine(p.line)
       const fence = '`'.repeat(Math.max(3, ...[...p.text.matchAll(/`+/g)].map((m) => m[0].length + 1)))
       return `${mdLine(p.title)}:\n\n${fence}\n${p.text}\n${fence}`
     })
@@ -455,6 +480,8 @@ export class Approvals {
   private async write(bp: Blueprint, rec: Record_): Promise<boolean> {
     const fields = Object.fromEntries(Object.entries(rec.fields).filter(([name]) => name in bp.fields))
     if (bp.fields.reason && rec.reason) fields.reason = reasonText(rec.reason, bp.fields.reason.type === 'markdown')
+    // The same reason part by part, for a reader that draws each part as its own: a line, an input, a block, or a plan.
+    if (bp.fields.reason_parts?.type === 'array' && rec.reason) fields.reason_parts = rec.reason
     const relations: Record<string, string | string[] | null> = {}
     const person = this.deps.person()
     const target = (name: string) => bp.relations[name] && person && bp.relations[name]!.target === person.blueprint

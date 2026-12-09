@@ -2438,8 +2438,15 @@ own approval, the asker alone. Who that is is judged again for every
 pending record when it may have moved: an action's definition, a role, a
 person enrolled, changed, or removed, the access policy, and the approvals
 setting. `decision_note` is what its decider wrote.
-`reason` says each input the run was asked with, in full, so a plan a
-product asked about is read in the record as well as on the run's page. A
+`reason` says each input the run was asked with, in full, in the order the
+action declares them, so a plan a product asked about is read in the record
+as well as on the run's page; a `planned` input reads as its counts in
+words. `reason_parts`, an `array` field, says the same part by part, for a
+portal that draws each part as its own: `{ "title", "value" }` for an input
+of one line, `{ "title", "text" }` for a value of several lines kept as
+given, `{ "title", "planned" }` for what a run plans to change, thing by
+thing, in the shape of a `planned` input, and a plain string for a line of
+its own, such as what a run adds to or removes from a list. A
 record that should link to another record the asking product writes, such
 as a change request, links by a relation rule on the run's address: the
 product keeps the run's page in a field of its own record, and the rule
