@@ -5,8 +5,16 @@ name: Test
 # beside the job as a service on the port `make check` expects.
 on:
   pull_request:
-  # The release runs this beside its build, as a witness that holds nothing up.
-  workflow_call:
+  # Every push to main runs the check again from a clean checkout, as a
+  # witness in a run of its own beside the release (ORC-5004).
+  push:
+    branches: [main]
+    # Docs alone do not release, but a skill's text ships in the plugin.
+    paths:
+      - '**'
+      - '!**/*.md'
+      - '!docs/**'
+      - 'skills/**'
 
 permissions:
   contents: read

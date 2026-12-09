@@ -5,8 +5,8 @@ name: Release
 # the version job cuts the version and, when it cut one, the build publishes
 # the images, the agent plugin, and the command line of the new tag, each
 # signed, through the pipeline kit (orchard-suite/pipelines). The witness
-# runs the check beside them from a clean checkout, and holds nothing up
-# (ORC-5004).
+# runs the check again in a run of its own (test.yml), from a clean
+# checkout, so this run ends when the release publishes (ORC-5004).
 on:
   push:
     branches: [main]
@@ -25,12 +25,6 @@ permissions:
   id-token: write
 
 jobs:
-  witness:
-    if: ${{ !contains(github.event.head_commit.message, '[skip ci]') }}
-    permissions:
-      contents: read
-    uses: ./.github/workflows/test.yml
-
   # The kit's version job verifies the landing proof and cuts the version;
   # only it holds the release lock, so a release waits for the one before it
   # to tag, never for it to build.
