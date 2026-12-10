@@ -202,6 +202,12 @@ All notable changes to this project will be documented in this file. See [standa
 * hide a column on a grid with no saved layout ([bf0b005](https://github.com/orchard-suite/orrery/commit/bf0b005b3df3da0a23aeab19002eefe03cf68a9c))
 * keep blueprint fields in the order written ([4606692](https://github.com/orchard-suite/orrery/commit/460669295d0c49554ce15b4d3a42a6f1b8c648f0))
 
+## [3.39.0](https://github.com/orchard-suite/orrery/compare/v3.38.0...v3.39.0) (2026-12-10)
+
+### Features
+
+* **orrery:** k8s workloads say how they bound themselves ([26b8d1b](https://github.com/orchard-suite/orrery/commit/26b8d1bd5f3908cc9a95ce38e3d4c710caf2c045))
+
 ## [3.38.0](https://github.com/orchard-suite/orrery/compare/v3.37.0...v3.38.0) (2026-12-09)
 
 ### Features
