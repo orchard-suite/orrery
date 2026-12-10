@@ -73,6 +73,11 @@ blueprints:
       images: { type: array }
       replicas: { type: number, title: Desired }
       ready: { type: number }
+      no_requests: { type: array, title: No requests, description: "The containers of its pod template, init and regular, that set no cpu or no memory request. A limit alone counts as a request, since Kubernetes makes the request the limit. Empty when every container sets both." }
+      no_limits: { type: array, title: No limits, description: "The containers of its pod template, init and regular, that set no cpu or no memory limit. Empty when every container sets both." }
+      disruption_budget: { type: boolean, title: Disruption budget, description: "Whether a PodDisruptionBudget in its namespace selects its pods, so a node drain leaves some of them running. Empty for a CronJob or a Job, and when the pusher may not list disruption budgets." }
+      spread: { type: boolean, title: Spread across nodes, description: "Whether its pod template asks the scheduler to put its replicas on different nodes: a topology spread constraint on kubernetes.io/hostname, or a required or preferred pod anti-affinity on it, that selects its own pods. Empty for a DaemonSet, a CronJob, or a Job." }
+      persistent_volumes: { type: number, title: Persistent volumes, description: "How many PersistentVolumeClaims its pods mount: a StatefulSet's volume claim templates, plus the claims its pod template names. An ephemeral volume is not counted. 0 when none." }
       health: { type: enum, values: [red, amber, green, grey] }
       health_reason: { type: string }
       schedule: { type: string, description: Cron schedule, for CronJobs. }

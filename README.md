@@ -1278,6 +1278,21 @@ what it read before; without them it pushes no keys. Its source must be
 allowed to write `sec_key`: a source that may not is refused the offer,
 and the run fails until an admin adds the blueprint to it.
 
+Each workload also says how it bounds itself, for a scorecard to judge:
+`no_requests` and `no_limits` name the containers of its pod template, init
+and regular, that set no cpu or no memory request or limit (a limit alone
+counts as a request, since Kubernetes makes the request the limit);
+`disruption_budget` says whether a PodDisruptionBudget in its namespace
+selects its pods; `spread` says whether its pod template asks to put its
+replicas on different nodes, by a topology spread constraint or a pod
+anti-affinity on `kubernetes.io/hostname` that selects its own pods; and
+`persistent_volumes` counts the PersistentVolumeClaims its pods mount. A
+CronJob or a Job says neither `disruption_budget` nor `spread`, and a
+DaemonSet no `spread`. The role the pusher reads with is
+`cmd/pusher-k8s/rbac.yaml`, list and watch on everything it reads; without
+`poddisruptionbudgets` in `policy` no workload says `disruption_budget`, and
+the rest pushes.
+
 `cmd/pusher-entra` pushes one Entra tenant, one snapshot per run: each
 enabled enterprise app the tenant owns or an admin added, with a web sign-in,
 as `entra_app` (whether anyone in the tenant may sign in or only those

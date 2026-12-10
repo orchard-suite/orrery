@@ -1891,7 +1891,8 @@ never restate it.
   terminal the run is not asked for. `output.go` is the tables and `help.go`
   every command's help, written for an agent that reads it cold: a new
   command or flag is added there in the same change. `cmd/pusher-k8s` is
-  the in-cluster pusher, with its blueprints in `blueprints.yaml` beside it;
+  the in-cluster pusher, with its blueprints in `blueprints.yaml` and the
+  role it reads with in `rbac.yaml` beside it;
   `cmd/pusher-entra` pushes an Entra tenant's enterprise apps, their
   assignments, groups, and users, the same way, and puts each user's
   profile photo, through `sdk/photos`, as their picture; `cmd/entra-grant` gives a
