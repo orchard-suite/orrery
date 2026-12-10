@@ -16,7 +16,8 @@ import { OUTPUT_IMAGE_MAX, OUTPUT_NAME, OUTPUT_VALUE_MAX, STEP_NAME_MAX, isImage
 import { modellingGuide } from './guide.ts'
 import { importModel, listTemplates, readTemplate } from './catalog.ts'
 import { isHubBlueprint, setHubAccess } from './builtin.ts'
-import { ACTION_RUN_STATES, BATCH_MAX, CHANGE_SET_MAX, ENTITY_STATES, FILTER_OPS, MOST_PINS, isFinished, PERMISSIONS, PIN_KINDS, RESERVED_PREFIX, SOURCE_BLUEPRINT, TITLE_FIELD, blueprintNamer, can, entityId, parseEntityId, type AccessGrant, type AccessRule, type ActionOrigin, type ScorecardOrigin, type ActionRunState, type Blueprint, type BlueprintNamer, type BlueprintInput, type Entity, type EntityRef, type FieldDef, type Filter, type Finding, type Identity, type Permission, type Pin, type StatusLevel, type User } from '../shared/model.ts'
+import { ACTION_RUN_STATES, BATCH_MAX, CHANGE_SET_MAX, ENTITY_STATES, FILTER_OPS, MOST_PINS, isFinished, PERMISSIONS, PIN_KINDS, RESERVED_PREFIX, SOURCE_BLUEPRINT, TITLE_FIELD, blueprintNamer, can, entityId, parseEntityId, type AccessGrant, type ActionRun, type AccessRule, type ActionOrigin, type ScorecardOrigin, type ActionRunState, type Blueprint, type BlueprintNamer, type BlueprintInput, type Entity, type EntityRef, type FieldDef, type Filter, type Finding, type Identity, type Permission, type Pin, type StatusLevel, type User } from '../shared/model.ts'
+import { withoutAttached } from '../shared/input-kinds.ts'
 import { AccessError, type Access } from './access.ts'
 import { ActionError, CLAIM_MAX, RUNNER_WIDTH_MAX, STARTER_SEEN_MAX, TOOL_WAIT_MS, type Actions, type Lent } from './actions.ts'
 import { SignInAgain } from './behalf.ts'
@@ -1776,6 +1777,8 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     log.info(letsIn ? 'grants let the person in' : 'grants do not let the person in', { actor: actor(c), grants: grants.length, entity: entity ?? null })
     return c.json({ letsIn })
   })
+  // Whoever asked holds what they sent, so the answer leaves each attachment out, as a list of runs does: a plan can be a megabyte.
+  const asked = (run: ActionRun): ActionRun => ({ ...run, inputs: withoutAttached(actions.get(run.action)?.inputs, run.inputs) })
   // No permission gates a run: the action itself names who may run it, and the check inside records a refusal.
   app.post('/v1/actions/:id/run', allow(null, 'action.requested', { deep: true }), async (c) => {
     const action = await seenAction(c, c.req.param('id'))
@@ -1789,18 +1792,18 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
       await machineHolds(c, 'actions.ask')
       const requestedFor = access.address(body.requestedFor)
       log.info('action asked by a product for a person', { actor: actor(c), action: action.id, approvers: body.approvers?.length ?? 0, requesterDecides: body.requesterDecides === true })
-      return c.json(await actions.request(action.id, { ...body, requestedFor }, c.get('identity'), await viewOf(c), { via: 'tool' }), 201)
+      return c.json(asked(await actions.request(action.id, { ...body, requestedFor }, c.get('identity'), await viewOf(c), { via: 'tool' })), 201)
     }
     if (person) {
       // A product that takes a person's request asks as them: the hub judges it by that person's rules, and the row says who carried it.
       await machineHolds(c, 'actions.ask')
       const them = await standIn(person, true)
       if (!them.view.seesAction(action)) throw new Hidden(`Unknown action "${action.id}"`)
-      return c.json(await spokenFor(them.person, () => actions.request(action.id, body, them.person, them.view, { via: 'tool', through: actor(c) })), 201)
+      return c.json(asked(await spokenFor(them.person, () => actions.request(action.id, body, them.person, them.view, { via: 'tool', through: actor(c) }))), 201)
     }
     // A browser is a form; a token on the machine port is a tool. Where the caller is goes with a run only a person asks for themselves.
     const address = ownAddress(c)
-    return c.json(await actions.request(action.id, body, c.get('identity'), await viewOf(c), { via: c.env.surface === 'machine' ? 'tool' : 'form', ...(address ? { address } : {}) }), 201)
+    return c.json(asked(await actions.request(action.id, body, c.get('identity'), await viewOf(c), { via: c.env.surface === 'machine' ? 'tool' : 'form', ...(address ? { address } : {}) })), 201)
   })
   // Queries: the catalog read whole across blueprints, each source through the reader's own view, as one table to look at, export, or act on.
   // How the answer is shown once read: conditions on its columns, the order, the groups, the totals, and the widths. Any column id may be named; one the answer does not hold is passed over.

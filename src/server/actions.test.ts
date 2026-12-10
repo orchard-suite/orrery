@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { checkAction } from '../shared/action-spec.ts'
+import { ATTACHMENT_MAX } from '../shared/input-kinds.ts'
 import type { ActionRun, ActionView, Change } from '../shared/model.ts'
 import type { PostureResponse } from '../shared/posture.ts'
 import type { ActionBatchResponse, ActionBatchSummary, ActionBatchesResponse, ActionRunsResponse, ActionsLayout, ActionsResponse, BatchPreview, ChangesResponse, RunnerJob } from '../shared/api.ts'
@@ -571,6 +572,29 @@ describe('an attachment', () => {
     const waiting = sent.find((e) => e.labels.action === 'apply_attached' && e.kind === 'action.awaiting_approval')!
     expect(waiting.facts).toContainEqual({ name: 'environment', value: 'prod' })
     expect(JSON.stringify(waiting)).not.toContain('azurerm_api_management_subscription')
+  })
+
+  it('is left out of the answer to asking for the run and of an agent\'s read of it, which reads it alone', async () => {
+    // A whole plan at its most, with the lines and quotes that make its JSON longer than its text.
+    const whole = '  + resource "azurerm_resource_group" "rg" {}\n'.repeat(Math.floor(ATTACHMENT_MAX / 46))
+    const answer = await ada('/v1/actions/apply_attached/run', { method: 'POST', ...body({ inputs: { environment: 'stage', plan: whole } }) })
+    expect(answer.status).toBe(201)
+    const text = await answer.text()
+    expect(text.length).toBeLessThan(10_000)
+    const asked = JSON.parse(text) as ActionRun
+    expect(asked.state).toBe('awaiting')
+    expect(asked.inputs).toEqual({ environment: 'stage', plan: `attached: ${whole.length} characters` })
+    expect((await json<ActionRun>(await session(`/v1/action-runs/${asked.id}`))).inputs.plan).toBe(whole)
+    const rpc = async (params: Record<string, unknown>) => {
+      const res = await session('/mcp', { method: 'POST', headers: { accept: 'application/json, text/event-stream' }, ...body({ jsonrpc: '2.0', id: 1, method: 'tools/call', params }) })
+      const raw = await res.text()
+      const line = raw.split('\n').find((l) => l.startsWith('data:'))
+      return JSON.parse((JSON.parse(line ? line.slice(5) : raw) as { result: { content: { text: string }[] } }).result.content[0]!.text) as Record<string, unknown>
+    }
+    const read = await rpc({ name: 'get_action_run', arguments: { id: asked.id } })
+    expect(read.inputs).toEqual({ environment: 'stage', plan: `attached: ${whole.length} characters` })
+    expect(await rpc({ name: 'get_action_run', arguments: { id: asked.id, attachment: 'plan' } })).toEqual({ run: asked.id, attachment: 'plan', text: whole })
+    expect(await rpc({ name: 'get_action_run', arguments: { id: asked.id, attachment: 'environment' } })).toEqual({ error: `run ${asked.id} has no attachment environment`, attachments: ['plan'] })
   })
 
   it('refuses one past its most', async () => {

@@ -9,7 +9,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { Context } from 'hono'
 import { z } from 'zod'
 import { QUERY_GROUPS_MAX, QUERY_TOTALS, type Budgets as BudgetSet, type LoadResponse, type ReportEditionRead, type SummaryResponse, type WriteLog } from '../shared/api.ts'
-import { INPUT_KINDS, INPUT_RULES } from '../shared/input-kinds.ts'
+import { attachedInputs, INPUT_KINDS, INPUT_RULES, withoutAttached } from '../shared/input-kinds.ts'
 import { runChanges } from '../shared/list-change.ts'
 import { ENTITY_STATES, datasetOf, FILTER_OPS, actionTargets, blueprintNamer, can, entityId, inputPicks, isFinished, parseEntityId, REPORT_BLUEPRINT, type Action, type Entity, type EntityState, type Filter, type Identity, type Permission } from '../shared/model.ts'
 import { listActivity, record } from './activity.ts'
@@ -689,15 +689,22 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
     },
   )
 
-  const getActionRun = async ({ id, action, limit }: { id?: string; action?: string; limit: number }) => {
+  const getActionRun = async ({ id, action, limit, attachment }: { id?: string; action?: string; limit: number; attachment?: string }) => {
     const visible = (r: { action: string }) => { const a = actions.get(r.action); return !a || view.seesAction(a) }
     if (!id) return text(view.runs((await actions.listRuns({ action, limit })).runs).filter(visible).map((r) => ({ id: r.id, action: r.action, entity: r.entity ? `${r.entity.blueprint}:${r.entity.key}` : undefined, state: r.state, by: r.by, createdAt: r.createdAt, finishedAt: r.finishedAt, summary: r.summary })))
     const found = await actions.getRun(id)
     const run = found && view.runs([found]).length && visible(found) ? found : null
-    return text(run ? { ...run, outputs: shownOutputs(run.outputs), entity: run.entity ? `${run.entity.blueprint}:${run.entity.key}` : null } : { error: `no run ${id}` })
+    if (!run) return text({ error: `no run ${id}` })
+    const defs = actions.get(run.action)?.inputs
+    if (attachment !== undefined) {
+      const named = attachedInputs(defs)
+      return text(named.includes(attachment) ? { run: run.id, attachment, text: run.inputs[attachment] ?? null } : { error: `run ${id} has no attachment ${attachment}`, attachments: named })
+    }
+    // An attachment, such as a whole plan, can be a megabyte: it is said by its length, and read alone with attachment.
+    return text({ ...run, inputs: withoutAttached(defs, run.inputs), outputs: shownOutputs(run.outputs), entity: run.entity ? `${run.entity.blueprint}:${run.entity.key}` : null })
   }
 
-  server.registerTool('get_action_run', { description: 'One action run: its state, what the backend reported, the steps it named, the outputs it ended with, its link, and the log, each line under its step. Read it at any time, however long after it was asked for: a run needs nobody connected to go on, and heardAt says when the hub last heard from one under way. Omit id to list the latest runs.', inputSchema: { id: z.string().optional(), action: z.string().optional(), limit: z.number().int().min(1).max(100).default(20) } }, (args) => getActionRun(args))
+  server.registerTool('get_action_run', { description: 'One action run: its state, what the backend reported, the steps it named, the outputs it ended with, its link, and the log, each line under its step. Read it at any time, however long after it was asked for: a run needs nobody connected to go on, and heardAt says when the hub last heard from one under way. Omit id to list the latest runs. An input that is an attachment, such as a whole plan, is said by its length; give attachment, its name, to read its text alone.', inputSchema: { id: z.string().optional(), action: z.string().optional(), limit: z.number().int().min(1).max(100).default(20), attachment: z.string().optional().describe('With id: the name of one attachment input, read whole') } }, (args) => getActionRun(args))
 
   const getReport = async ({ report, edition, compare, period, comparePeriod, layout }: { report?: string; edition?: number; compare?: number; period?: string; comparePeriod?: string; layout?: boolean }) => {
     if (!report) return text({ error: `report is the key of a report. ${FIND_FIRST}` })

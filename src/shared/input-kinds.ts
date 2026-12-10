@@ -458,7 +458,7 @@ export type InputKindName = keyof typeof KINDS
 /** Every kind of input, in the order the builder offers them. */
 export const INPUT_KINDS: Record<InputKindName, InputKind> = KINDS
 
-/** The names of the inputs that are attachments: long texts a run keeps for its own page, never copied into a list of runs, an activity row, or a notice. */
+/** The names of the inputs that are attachments: long texts a run keeps for its own page, never copied into a list of runs, the answer to asking for a run, an agent's read of one, an activity row, or a notice. */
 export function attachedInputs(inputs: Record<string, { type: InputKindName }> | undefined): string[] {
   return Object.entries(inputs ?? {}).flatMap(([name, def]) => (INPUT_KINDS[def.type]?.shows === 'attachment' ? [name] : []))
 }
