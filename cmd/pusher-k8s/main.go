@@ -26,6 +26,11 @@
 // policies join the network policies, and Longhorn replicas name the nodes
 // that hold each volume, on the same terms.
 //
+// Each workload says how it bounds itself: the containers with no cpu or
+// memory request or limit, whether a disruption budget covers its pods,
+// whether it asks to be spread across nodes, and the volume claims its pods
+// mount. rbac.yaml beside this file is the role it reads with.
+//
 // The blueprints it writes travel with it in blueprints.yaml and are offered
 // to the hub at start, so the source must be registered for all of them.
 //
@@ -238,6 +243,15 @@ func collect(ctx context.Context, kube kubernetes.Interface, dyn dynamic.Interfa
 		return Cluster{}, fmt.Errorf("jobs: %w", err)
 	}
 	in.Jobs = jobs.Items
+	// Disruption budgets are read where the role allows: without them a
+	// workload says nothing of whether one covers it, and the rest pushes.
+	budgets, err := kube.PolicyV1().PodDisruptionBudgets("").List(ctx, opts)
+	if err != nil {
+		log.Warn("no disruption budgets read; workloads carry no disruption_budget", "reason", err.Error())
+	} else {
+		in.DisruptionBudgets = budgets.Items
+		in.BudgetsRead = true
+	}
 	// ArgoCD is optional: a cluster without the CRD simply has no applications.
 	apps, err := dyn.Resource(schema.GroupVersionResource{Group: "argoproj.io", Version: "v1alpha1", Resource: "applications"}).List(ctx, opts)
 	if err != nil {
@@ -284,6 +298,6 @@ func collect(ctx context.Context, kube kubernetes.Interface, dyn dynamic.Interfa
 		}
 		*r.into = list.Items
 	}
-	log.Info("collected", "cluster", cluster, "externalSecrets", len(in.ExternalSecrets), "networkPolicies", len(in.NetworkPolicies), "ciliumPolicies", len(in.CiliumPolicies), "claims", len(in.Claims), "longhornReplicas", len(in.LonghornReplicas), "nodes", len(nodes.Items), "namespaces", len(namespaces.Items), "workloads", len(deployments.Items)+len(statefulsets.Items)+len(daemonsets.Items)+len(cronjobs.Items), "jobs", len(in.Jobs), "pods", len(in.Pods), "services", len(services.Items), "ingresses", len(ingresses.Items), "gateways", len(in.Gateways), "httpRoutes", len(in.HTTPRoutes), "argoApps", len(in.ArgoApps))
+	log.Info("collected", "cluster", cluster, "externalSecrets", len(in.ExternalSecrets), "networkPolicies", len(in.NetworkPolicies), "ciliumPolicies", len(in.CiliumPolicies), "claims", len(in.Claims), "disruptionBudgets", len(in.DisruptionBudgets), "longhornReplicas", len(in.LonghornReplicas), "nodes", len(nodes.Items), "namespaces", len(namespaces.Items), "workloads", len(deployments.Items)+len(statefulsets.Items)+len(daemonsets.Items)+len(cronjobs.Items), "jobs", len(in.Jobs), "pods", len(in.Pods), "services", len(services.Items), "ingresses", len(ingresses.Items), "gateways", len(in.Gateways), "httpRoutes", len(in.HTTPRoutes), "argoApps", len(in.ArgoApps))
 	return in, nil
 }

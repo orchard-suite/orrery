@@ -12,6 +12,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 )
@@ -51,6 +52,10 @@ type Cluster struct {
 	// objects, read only where Cilium's CRDs exist.
 	CiliumPolicies []unstructured.Unstructured
 	Claims         []corev1.PersistentVolumeClaim
+	// DisruptionBudgets is read only where the pusher may list them
+	// (BudgetsRead); otherwise no workload says whether one covers it.
+	DisruptionBudgets []policyv1.PodDisruptionBudget
+	BudgetsRead       bool
 	// LonghornReplicas is read only where Longhorn's CRDs exist.
 	LonghornReplicas []unstructured.Unstructured
 	// ExternalSecrets and their stores are read only where the External
@@ -127,7 +132,14 @@ func Shape(c Cluster, log *slog.Logger) []sdk.Entity {
 	keys := map[string]bool{}
 	var workloads []workload
 	at := map[string]int{} // a workload's place in out, by key
-	add := func(ns, name, kind string, sel labels.Selector, tmpl corev1.PodTemplateSpec, annotations map[string]string, e sdk.Entity) {
+	bound := bounding{nsLabels: map[string]labels.Set{}}
+	if c.BudgetsRead {
+		bound.budgets = append([]policyv1.PodDisruptionBudget{}, c.DisruptionBudgets...)
+	}
+	for _, ns := range c.Namespaces {
+		bound.nsLabels[ns.Name] = ns.Labels
+	}
+	add := func(ns, name, kind string, sel labels.Selector, tmpl corev1.PodTemplateSpec, claimTemplates int, annotations map[string]string, e sdk.Entity) {
 		podLabels := tmpl.Labels
 		key := clusterKey + "/" + ns + "/" + name
 		if keys[key] {
@@ -140,6 +152,7 @@ func Shape(c Cluster, log *slog.Logger) []sdk.Entity {
 		e.Title = name
 		e.Fields["name"] = name
 		e.Fields["kind"] = kind
+		bound.bounds(e.Fields, kind, ns, tmpl, claimTemplates)
 		if cm := annotations[SettingsAnnotation]; cm != "" {
 			e.Fields["settings"] = cm
 		}
@@ -155,7 +168,7 @@ func Shape(c Cluster, log *slog.Logger) []sdk.Entity {
 		}
 		health, reason := replicaHealth(desired, d.Status.ReadyReplicas)
 		sel, _ := labelSelector(d.Spec.Selector)
-		add(d.Namespace, d.Name, "Deployment", sel, d.Spec.Template, d.Annotations, sdk.Entity{Fields: map[string]any{
+		add(d.Namespace, d.Name, "Deployment", sel, d.Spec.Template, 0, d.Annotations, sdk.Entity{Fields: map[string]any{
 			"images": images(d.Spec.Template.Spec), "replicas": desired, "ready": d.Status.ReadyReplicas, "health": health, "health_reason": reason,
 			"labels": stringMap(d.Labels), "created_at": d.CreationTimestamp.UTC().Format(time.RFC3339),
 		}})
@@ -167,7 +180,7 @@ func Shape(c Cluster, log *slog.Logger) []sdk.Entity {
 		}
 		health, reason := replicaHealth(desired, s.Status.ReadyReplicas)
 		sel, _ := labelSelector(s.Spec.Selector)
-		add(s.Namespace, s.Name, "StatefulSet", sel, s.Spec.Template, s.Annotations, sdk.Entity{Fields: map[string]any{
+		add(s.Namespace, s.Name, "StatefulSet", sel, s.Spec.Template, len(s.Spec.VolumeClaimTemplates), s.Annotations, sdk.Entity{Fields: map[string]any{
 			"images": images(s.Spec.Template.Spec), "replicas": desired, "ready": s.Status.ReadyReplicas, "health": health, "health_reason": reason,
 			"labels": stringMap(s.Labels), "created_at": s.CreationTimestamp.UTC().Format(time.RFC3339),
 		}})
@@ -175,7 +188,7 @@ func Shape(c Cluster, log *slog.Logger) []sdk.Entity {
 	for _, d := range c.DaemonSets {
 		health, reason := replicaHealth(d.Status.DesiredNumberScheduled, d.Status.NumberReady)
 		sel, _ := labelSelector(d.Spec.Selector)
-		add(d.Namespace, d.Name, "DaemonSet", sel, d.Spec.Template, d.Annotations, sdk.Entity{Fields: map[string]any{
+		add(d.Namespace, d.Name, "DaemonSet", sel, d.Spec.Template, 0, d.Annotations, sdk.Entity{Fields: map[string]any{
 			"images": images(d.Spec.Template.Spec), "replicas": d.Status.DesiredNumberScheduled, "ready": d.Status.NumberReady, "health": health, "health_reason": reason,
 			"labels": stringMap(d.Labels), "created_at": d.CreationTimestamp.UTC().Format(time.RFC3339),
 		}})
@@ -215,7 +228,7 @@ func Shape(c Cluster, log *slog.Logger) []sdk.Entity {
 			lastSuccess = j.Status.LastSuccessfulTime.Time
 		}
 		fields["health"], fields["health_reason"] = runRecord(fields, runsOf[j.Namespace+"/"+j.Name], suspended, lastSuccess)
-		add(j.Namespace, j.Name, "CronJob", nil, j.Spec.JobTemplate.Spec.Template, j.Annotations, sdk.Entity{Fields: fields})
+		add(j.Namespace, j.Name, "CronJob", nil, j.Spec.JobTemplate.Spec.Template, 0, j.Annotations, sdk.Entity{Fields: fields})
 	}
 	for _, j := range c.Jobs {
 		if _, ok := cronOf[j.Namespace+"/"+j.Name]; ok {
@@ -227,7 +240,7 @@ func Shape(c Cluster, log *slog.Logger) []sdk.Entity {
 			"labels": stringMap(j.Labels), "created_at": j.CreationTimestamp.UTC().Format(time.RFC3339),
 		}
 		fields["health"], fields["health_reason"] = runRecord(fields, []run{runOf(j, podsOf[j.Namespace+"/"+j.Name])}, suspended, time.Time{})
-		add(j.Namespace, j.Name, "Job", nil, j.Spec.Template, j.Annotations, sdk.Entity{Fields: fields})
+		add(j.Namespace, j.Name, "Job", nil, j.Spec.Template, 0, j.Annotations, sdk.Entity{Fields: fields})
 	}
 
 	// Services route to the workloads whose pod template their selector matches.
