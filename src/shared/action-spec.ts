@@ -99,7 +99,7 @@ const backendSchema = z.discriminatedUnion('type', [
     args: z.array(z.string()).optional(),
     env: z.record(z.string().regex(ENV_NAME, 'an environment name is letters, digits, and _'), z.string()).optional(),
   }),
-  z.object({ type: z.literal('decide'), verdict: z.enum(['approve', 'decline']), note: z.string().optional() }),
+  z.object({ type: z.literal('decide'), verdict: z.enum(['approve', 'decline']), note: z.string().optional(), to: z.string().optional() }),
   z.object({ type: z.literal('schedule'), verb: z.enum(['pause', 'resume', 'run']) }),
   z.object({ type: z.literal('report'), verb: z.enum(REPORT_VERBS) }),
 ])

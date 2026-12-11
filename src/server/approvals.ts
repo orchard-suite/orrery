@@ -21,6 +21,11 @@
 // whose target is that entity's blueprint, so an estate links what it wants
 // by declaring a relation to it: `service` to its services, say.
 //
+// A held entity that waits to be vetted (ORY-2005) is an approval too: its
+// record waits on whoever may release it, an approval releases it, and
+// nothing declines it. It is approved once released, and expires when the
+// entity goes or its blueprint is no longer held.
+//
 // A run that `revises` another is the next round of the same ask, so an ask
 // is one record however many rounds it takes: keyed by its first round, and
 // showing its newest, whose page `url` names. The rounds before stay on the
@@ -29,16 +34,20 @@
 import type { MyApprovals, WaitingApproval } from '../shared/api.ts'
 import { kindOf } from '../shared/input-kinds.ts'
 import { changeLines, runChanges } from '../shared/list-change.ts'
-import { actionTargets, entityId, type ActionInputDef, type ActionRun, type Blueprint, type Entity, type EntityRef, type Identity } from '../shared/model.ts'
+import { actionTargets, entityId, parseEntityId, type ActionInputDef, type ActionRun, type Blueprint, type Entity, type EntityRef, type Identity } from '../shared/model.ts'
 import type { Actions } from './actions.ts'
 import type { Blueprints } from './blueprints.ts'
 import type { ChangeSets } from './change-sets.ts'
 import { isDuplicate, type Db } from './db.ts'
 import type { Entities } from './entities.ts'
+import type { Holds } from './holds.ts'
 import type { Logger } from './log.ts'
 import type { Planned } from '../shared/planned.ts'
+import { ALL } from './query.ts'
 import type { Reader } from './read.ts'
 import type { Schedules } from './schedules.ts'
+import type { HeldBlueprint } from '../shared/policy.ts'
+import { mayRelease } from './vetting.ts'
 import type { Sources } from './sources.ts'
 import type { View } from './visibility.ts'
 
@@ -49,7 +58,9 @@ export interface ApprovalsSetting {
 
 const SETTING_KEY = 'approvals'
 const MARK_KEY = 'approvals.mirrored'
-const KINDS = ['action.set_requested', 'action.set_approved', 'action.set_rejected', 'action.set_withdrawn', 'action.requested', 'action.voted', 'action.approved', 'action.declined', 'action.returned', 'action.cancelled', 'action.finished', 'schedule.requested', 'schedule.changed', 'schedule.approved', 'schedule.declined', 'schedule.removed']
+/** What moves whether an entity waits to be vetted: held (new, or again), released, or gone. A deletion is read only on held blueprints. */
+const HOLD_KINDS = ['entity.held', 'access.released']
+const KINDS = [...HOLD_KINDS, 'action.set_requested', 'action.set_approved', 'action.set_rejected', 'action.set_withdrawn', 'action.requested', 'action.voted', 'action.approved', 'action.declined', 'action.returned', 'action.cancelled', 'action.finished', 'schedule.requested', 'schedule.changed', 'schedule.approved', 'schedule.declined', 'schedule.removed']
 /**
  * What moves who may decide a run or schedule already waiting, without
  * naming one: an action's definition, a role, a person coming, changing, or
@@ -87,6 +98,9 @@ export interface ApprovalsDeps {
   actions: Actions
   schedules: Schedules
   sets: ChangeSets
+  holds: Holds
+  /** How a blueprint is held, or null when it is not. */
+  held: (blueprint: string) => HeldBlueprint | null
   /** Everyone enrolled, as the hub judges each now. */
   people: () => Identity[]
   /** What a person sees, to judge whether they may decide a run. */
@@ -163,15 +177,25 @@ export function reasonText(parts: ReasonPart[], markdown: boolean): string | nul
 /** One line of plain text as Markdown that shows it as written. */
 const mdLine = (line: string): string => line.replace(/[\\`*_[\]<>#|~]/g, '\\$&').replace(/^(\s*)(?:([-+])|(\d+)\.)(\s)/, (_, pad: string, mark: string | undefined, n: string | undefined, gap: string) => `${pad}${mark ? `\\${mark}` : `${n}\\.`}${gap}`)
 
-/** The key of the record a run, schedule, or change set of the hub's is written under: for a run, the first round of its ask. */
-export function approvalKey(kind: 'run' | 'schedule' | 'set', id: string): string {
-  return `orrery/${kind}/${id}`
+/** What one of the hub's approval records stands for: a run, a schedule, a change set, or a held entity that waits to be vetted (ORY-2005). */
+export type ApprovalKind = 'run' | 'schedule' | 'set' | 'hold'
+
+/** The key of the record a run, schedule, change set, or held entity of the hub's is written under: for a run, the first round of its ask; for a hold, the entity's id. */
+export function approvalKey(kind: ApprovalKind, id: string): string {
+  return `orrery/${kind}/${kind === 'hold' ? encodeURIComponent(id) : id}`
 }
 
-/** What a record's key says it stands for: one of the hub's runs, schedules, or change sets, or null for anyone else's. */
-export function approvalOf(key: string): { kind: 'run' | 'schedule' | 'set'; id: string } | null {
-  const m = /^orrery\/(run|schedule|set)\/([^/]+)$/.exec(key)
-  return m ? { kind: m[1] as 'run' | 'schedule' | 'set', id: m[2]! } : null
+/** What a record's key says it stands for: one of the hub's runs, schedules, change sets, or holds (by the entity's id), or null for anyone else's. */
+export function approvalOf(key: string): { kind: ApprovalKind; id: string } | null {
+  const m = /^orrery\/(run|schedule|set|hold)\/([^/]+)$/.exec(key)
+  if (!m) return null
+  const kind = m[1] as ApprovalKind
+  if (kind !== 'hold') return { kind, id: m[2]! }
+  try {
+    return { kind, id: decodeURIComponent(m[2]!) }
+  } catch {
+    return null
+  }
 }
 
 export class Approvals {
@@ -250,16 +274,28 @@ export class Approvals {
       return 0
     }
     const mark = (await this.deps.db.query<{ value: { id: string } }>('SELECT value FROM settings WHERE key = $1', [MARK_KEY])).rows[0]?.value.id ?? '0'
+    const heldBlueprints = (await this.deps.db.query<{ blueprint: string }>('SELECT DISTINCT blueprint FROM entity_holds')).rows.map((r) => r.blueprint)
     let after = mark
     let written = 0
     let moved: string | null = null
     const seen = new Set<string>()
     for (;;) {
-      const rows = await this.deps.db.query<{ id: string; kind: string; detail: Record<string, unknown> }>(`SELECT id, kind, detail FROM changes WHERE id > $1 AND kind = ANY($2) ORDER BY id LIMIT $3`, [after, [...KINDS, ...MOVES_DECIDERS], BATCH])
+      const rows = await this.deps.db.query<{ id: string; kind: string; blueprint: string | null; key: string | null; detail: Record<string, unknown> }>(
+        `SELECT id, kind, blueprint, key, detail FROM changes WHERE id > $1 AND (kind = ANY($2) OR (kind = 'entity.deleted' AND blueprint = ANY($4))) ORDER BY id LIMIT $3`,
+        [after, [...KINDS, ...MOVES_DECIDERS], BATCH, heldBlueprints],
+      )
       for (const row of rows.rows) {
         after = row.id
         if (MOVES_DECIDERS.includes(row.kind)) {
           moved ??= row.kind
+          continue
+        }
+        if ((HOLD_KINDS.includes(row.kind) || row.kind === 'entity.deleted') && row.blueprint && row.key) {
+          const at = { blueprint: row.blueprint, key: row.key }
+          if (seen.has(`h:${entityId(at)}`)) continue
+          seen.add(`h:${entityId(at)}`)
+          const rec = await this.holdRecord(at)
+          if (rec && (await this.write(bp, rec))) written++
           continue
         }
         const schedule = typeof row.detail.schedule === 'string' ? row.detail.schedule : null
@@ -303,9 +339,28 @@ export class Approvals {
         const rec = await this.scheduleRecord(id, 'schedule.changed')
         if (rec && (await this.write(bp, rec))) again++
       }
+      // Every hold that waits, and every hold record still pending, which a change to the policy may have let go.
+      const pendingHolds = await this.deps.reader.sql.refs({ blueprint: bp.id, states: ['active'], includeHidden: true, filter: { and: [{ field: 'decision', op: 'eq', value: 'pending' }, { field: '$key', op: 'prefix', value: 'orrery/hold/' }] } }, ALL)
+      const holds = [...(await this.waitingHolds()), ...pendingHolds.flatMap((r) => { const of = approvalOf(r.key); const at = of?.kind === 'hold' ? parseEntityId(of.id) : null; return at ? [at] : [] })]
+      for (const at of holds) {
+        if (seen.has(`h:${entityId(at)}`)) continue
+        seen.add(`h:${entityId(at)}`)
+        const rec = await this.holdRecord(at)
+        if (rec && (await this.write(bp, rec))) again++
+      }
       written += again
-      this.deps.log.info('pending approvals judged again: who may decide them moved', { blueprint: bp.id, because: moved, runs: runs.rowCount, sets: sets.rowCount, schedules: schedules.rowCount, written: again })
+      this.deps.log.info('pending approvals judged again: who may decide them moved', { blueprint: bp.id, because: moved, runs: runs.rowCount, sets: sets.rowCount, schedules: schedules.rowCount, holds: holds.length, written: again })
     } else this.deps.log.debug('who may decide pending approvals did not move this pass', { blueprint: bp.id })
+    // A hold that waits with no record yet, such as one held before the hub wrote holds here, gets one.
+    let caught = 0
+    for (const at of await this.waitingHolds()) {
+      if (seen.has(`h:${entityId(at)}`) || (await this.deps.reader.get({ blueprint: bp.id, key: approvalKey('hold', entityId(at)) }))) continue
+      seen.add(`h:${entityId(at)}`)
+      const rec = await this.holdRecord(at)
+      if (rec && (await this.write(bp, rec))) caught++
+    }
+    if (caught) this.deps.log.info('held entities with no approval record written', { blueprint: bp.id, written: caught })
+    written += caught
     if (after !== mark) await this.deps.db.query('INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [MARK_KEY, JSON.stringify({ id: after })])
     if (written) this.deps.log.info('approvals written', { blueprint: bp.id, written })
     return written
@@ -389,6 +444,57 @@ export class Approvals {
         url: set.url,
       },
     }
+  }
+
+  /** Every entity that waits to be vetted on a blueprint held now. */
+  private async waitingHolds(): Promise<EntityRef[]> {
+    const rows = await this.deps.db.query<{ blueprint: string }>('SELECT DISTINCT blueprint FROM entity_holds WHERE released_at IS NULL')
+    const held = rows.rows.map((r) => r.blueprint).filter((b) => this.deps.held(b))
+    return (await this.deps.holds.waiting(held)).map((e) => ({ blueprint: e.blueprint, key: e.key }))
+  }
+
+  /**
+   * The record of a held entity: pending while it waits, on whoever may
+   * release it; approved once released; expired when the entity went or its
+   * blueprint is no longer held. Null when it was never held.
+   */
+  private async holdRecord(at: EntityRef): Promise<Record_ | null> {
+    const row = (await this.deps.db.query<{ held_at: Date; released_at: Date | null; released_by: string | null; released_to: string[] | null }>('SELECT held_at, released_at, released_by, released_to FROM entity_holds WHERE blueprint = $1 AND key = $2', [at.blueprint, at.key])).rows[0]
+    if (!row) return null
+    const entity = await this.deps.reader.get(at, { includeDeleted: true })
+    const there = !!entity && (entity.state === 'active' || entity.state === 'missing')
+    const hold = this.deps.held(at.blueprint)
+    const decision: Decision = row.released_at ? 'approved' : there && hold ? 'pending' : 'expired'
+    const kind = this.deps.blueprints.get(at.blueprint)?.title ?? at.blueprint
+    const from = entity?.owner ?? null
+    return {
+      key: approvalKey('hold', entityId(at)),
+      title: `Vet ${kind}: ${entity?.title ?? at.key}`,
+      reason: [`A new ${kind}${from ? ` from ${from}` : ''} is seen only by ${hold ? `the audience "${hold.audience}"` : 'its vetters'} until someone releases it.`, 'Approving releases it to everyone its kind is open to.'],
+      requester: from ?? '',
+      approvers: decision === 'pending' ? await this.mayVet(at.blueprint) : [],
+      on: there ? at : null,
+      fields: {
+        source: 'orrery',
+        kind: 'held entry',
+        decision,
+        requested_by: from,
+        requested_at: row.held_at.toISOString(),
+        decided_by: row.released_by,
+        decided_at: row.released_at?.toISOString() ?? null,
+        decision_note: row.released_at ? `released to ${row.released_to?.length ? row.released_to.join(', ') : 'everyone it is open to'}` : null,
+        approvals_needed: 1,
+        approved_by: [],
+        url: `${this.deps.publicUrl.replace(/\/+$/, '')}/entities/${encodeURIComponent(at.blueprint)}/${encodeURIComponent(at.key)}`,
+      },
+    }
+  }
+
+  /** The sign-in addresses of everyone enrolled who may release what is held on a blueprint. */
+  private async mayVet(blueprint: string): Promise<string[]> {
+    const named: string[] = []
+    for (const person of this.deps.people()) if (mayRelease(person, await this.deps.viewOf(person), blueprint)) named.push(person.name)
+    return named
   }
 
   /** The sign-in addresses of everyone enrolled who may decide a run that waits. */

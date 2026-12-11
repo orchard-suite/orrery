@@ -58,6 +58,7 @@ import { idTokenVerifier, type IdTokenVerifier } from './signin.ts'
 import { Behalf, parseDelegates } from './behalf.ts'
 import { identityFromEnv, type WorkloadIdentity } from './workload.ts'
 import { Holds } from './holds.ts'
+import { Vetting } from './vetting.ts'
 import { Visibility } from './visibility.ts'
 import { WALK_CONNECTIONS } from './ownership.ts'
 import { holdOn } from '../shared/policy.ts'
@@ -219,6 +220,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
   await holds.load()
   visibility.attachHolds(holds)
   entities.holding = { held: (blueprint) => !!holdOn(visibility.accessPolicy(), blueprint), hold: (client, refs, at) => holds.hold(client, refs, at) }
+  const vetting = new Vetting({ db, holds, reader, events, policy: () => visibility.accessPolicy(), log: createLogger('vetting') })
   pictures.person = () => visibility.personSetting()
   pictures.peopleOf = async (address) => {
     const ref = await visibility.personOf(address)
@@ -270,16 +272,19 @@ export async function createHub(config: Config, version: string, opts: { reset?:
   const past = new Past({ db, blueprints, sources, icons, history: values, model: reader, most: config.PAST_ENTITIES_MAX, atOnce: config.PAST_READS_AT_ONCE, waiting: config.PAST_READS_WAITING, log: createLogger('past') })
   const queries = new Queries({ db, actions, reader, blueprints, datasets, visibility, askers, past, log: createLogger('queries') })
   const schedules = new Schedules({ db, actions, batches, queries, reader, blueprints, identityFor: (email) => people().find((p) => p.name === email) ?? null, viewOf: (identity) => visibility.view(identity), events, log: createLogger('schedules') })
-  const approvals = new Approvals({ db, blueprints, entities, reader, sources, actions, schedules, sets: changeSets, people, viewOf: (identity) => visibility.view(identity), person: () => visibility.personSetting(), personOf: (address) => visibility.personOf(address), publicUrl: config.PUBLIC_URL, log: createLogger('approvals') })
+  const approvals = new Approvals({ db, blueprints, entities, reader, sources, actions, schedules, sets: changeSets, holds, held: (blueprint) => holdOn(visibility.accessPolicy(), blueprint), people, viewOf: (identity) => visibility.view(identity), person: () => visibility.personSetting(), personOf: (address) => visibility.personOf(address), publicUrl: config.PUBLIC_URL, log: createLogger('approvals') })
   actions.controlsSchedulesWith(schedules)
+  actions.controlsHoldsWith(vetting)
   const reports = new Reports({ db, entities, reader, blueprints, sources, queries, actions, schedules, events, identityFor: (email) => people().find((p) => p.name.toLowerCase() === email.toLowerCase()) ?? null, arriving: (email) => identityOf({ email: email.toLowerCase(), admin: false, roles: [], firstSeenAt: null, lastSeenAt: null }, access), viewOf: (identity) => visibility.view(identity), zoneOf: async (person) => (await preferences.of(person)).timeZone, owns: (identity, home) => visibility.homeLetsIn(identity, home, true), publicUrl: config.PUBLIC_URL, icon: (name, theme) => icons.image(name, theme), log: createLogger('reports') })
   actions.controlsReportsWith(reports)
   const scheduleRecords = new ScheduleRecords({ db, entities, blueprints, actions, sources, schedules, events, publicUrl: config.PUBLIC_URL, log: createLogger('schedule-records') })
   // A change shows in the schedule blueprint at once on the hub that took it; an action's change moves what it links to.
-  // A run, schedule, or change set that starts or stops waiting, or a change to who may decide one, shows in the approvals blueprint at once too.
+  // A run, schedule, change set, or held entity that starts or stops waiting, or a change to who may decide one, shows in the approvals blueprint at once too.
   events.subscribe((event) => {
     if (event.type === 'schedules' || event.type === 'actions') scheduleRecords.soon()
     if ((event.type === 'action_run' && !event.log) || event.type === 'schedules' || event.type === 'actions' || event.type === 'access') approvals.soon()
+    // An entity of a held blueprint arriving, held again, or going moves what waits to be vetted.
+    else if (event.type === 'entity' && !event.values && holdOn(visibility.accessPolicy(), event.blueprint)) approvals.soon()
   })
   await approvals.load()
   entities.inbox(() => approvals.setting()?.blueprint ?? null)
@@ -291,7 +296,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
   const oauth = new OAuth(db, createLogger('oauth'))
   const idTokens = opts.idTokens ?? (config.AUTH_MODE === 'proxy' && config.AUTH_ISSUER ? idTokenVerifier(config.AUTH_ISSUER, config.AUTH_AUDIENCE ?? '', undefined, config.AUTH_API_SCOPE) : undefined)
   let draining = false
-  const app = createApp({ draining: () => draining, idTokens, oauth, config, db, values, blueprints, standards, conventions, welcome, entities, reader, runs, rules, sources, writes, load, cardinality, budgets, previews, holds, access, findings, git, scorecards, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, verdicts, logWrites, events, visibility, lists, icons, pictures, presence, pins, stars, walks, preferences, askers, log: createLogger('http'), version, webDir: existsSync(webDir) ? webDir : null })
+  const app = createApp({ draining: () => draining, idTokens, oauth, config, db, values, blueprints, standards, conventions, welcome, entities, reader, runs, rules, sources, writes, load, cardinality, budgets, previews, holds, vetting, access, findings, git, scorecards, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, verdicts, logWrites, events, visibility, lists, icons, pictures, presence, pins, stars, walks, preferences, askers, log: createLogger('http'), version, webDir: existsSync(webDir) ? webDir : null })
   const tick = () => timed('lifecycle.tick', async () => {
     await runs.tick(config.TOMBSTONE_DAYS, config.RUN_DAYS, config.RELINK_MINUTES)
     await scorecards.recordHistory()

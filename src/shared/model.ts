@@ -1435,7 +1435,8 @@ export type ActionBackend =
    * its key names, as the person who ran the action, judged as their own
    * decision would be. `note` is rendered and given as why.
    */
-  | { type: 'decide'; verdict: 'approve' | 'decline'; note?: string }
+  /** `to`, on a held entity's record, renders the audiences an approval releases it to: a list, or names split by commas; none is everyone its blueprint lets in. */
+  | { type: 'decide'; verdict: 'approve' | 'decline'; note?: string; to?: string }
   /**
    * Pauses, resumes, or fires now the action schedule an entity of the hub's
    * schedule blueprint stands for, as the person who ran the action, judged

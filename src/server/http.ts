@@ -70,6 +70,7 @@ import { MCP_SCOPE, oauthRoutes, type OAuth } from './oauth.ts'
 import { reachesOut, type Lists } from './lists.ts'
 import { PolicyError, type View, type Visibility } from './visibility.ts'
 import { countingOwnershipWait, type OwnershipWait, type WaitedOn } from './ownership.ts'
+import { mayRelease, UnknownAudience, type Vetting } from './vetting.ts'
 import { holdOn, normalizePolicy, type AccessPolicy, type PolicyState } from '../shared/policy.ts'
 import { tally, type Writes } from './writes.ts'
 import { recordRefusal, recordRequest, timed, working } from './metrics.ts'
@@ -116,6 +117,7 @@ export interface HttpDeps {
   budgets: Budgets
   previews: Previews
   holds: Holds
+  vetting: Vetting
   access: Access
   findings: Findings
   git: GitSources
@@ -2366,8 +2368,6 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     return c.json(await accessSettings())
   })
   // Held entities (ORY-2005): what waits to be vetted on the held blueprints the caller vets, and its release.
-  /** Whether the caller releases what is held on a blueprint: an admin, or a person in its vetting audience who holds access.values. Never an agent: a release is a decision. */
-  const releases = (identity: Identity, view: View, blueprint: string) => !identity.agent && identity.kind === 'user' && (identity.admin || (view.vets(blueprint) && identity.permissions.includes('access.values')))
   app.get('/v1/access/holds', async (c) => {
     const identity = c.get('identity')
     const view = await viewOf(c)
@@ -2377,40 +2377,21 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const waiting = (await deps.holds.waiting(vetted.map((h) => h.blueprint))).filter((e) => view.seesEntity(e)).map((e) => (view.hiddenFields(e.blueprint).has(TITLE_FIELD) ? { ...e, title: e.key } : e))
     log.debug('held entities listed', { actor: actor(c), blueprints: vetted.length, waiting: waiting.length })
     return c.json({
-      blueprints: vetted.map((h) => ({ blueprint: h.blueprint, audience: h.audience, releases: releases(identity, view, h.blueprint) })),
+      blueprints: vetted.map((h) => ({ blueprint: h.blueprint, audience: h.audience, releases: mayRelease(identity, view, h.blueprint) })),
       waiting,
-      audiences: (identity.admin && !identity.agent) || vetted.some((h) => releases(identity, view, h.blueprint)) ? policy.audiences.map((a) => ({ id: a.id, title: a.title })) : [],
+      audiences: (identity.admin && !identity.agent) || vetted.some((h) => mayRelease(identity, view, h.blueprint)) ? policy.audiences.map((a) => ({ id: a.id, title: a.title })) : [],
     } satisfies HoldsResponse)
   })
   app.post('/v1/access/holds/:blueprint/:key/release', async (c) => {
-    const identity = c.get('identity')
     const at = ref(c)
-    if (identity.agent) {
-      log.info('release refused: an agent never releases a held entity', { actor: actor(c), agent: identity.agent, ...at })
-      throw new AdminOnly('An agent never releases a held entity: a person decides what is vetted')
-    }
-    const view = await viewOf(c)
-    const hold = holdOn(visibility.accessPolicy(), at.blueprint)
-    if (!hold || !(await reader.get(at)) || !view.seesEntity(at)) throw new Hidden(`Unknown entity "${at.blueprint}:${at.key}"`)
-    if (!releases(identity, view, at.blueprint)) {
-      log.info('release refused: not an admin, or not a vetting member who holds access.values', { actor: actor(c), ...at, audience: hold.audience })
-      throw new AdminOnly(`Only an admin, or someone in the audience "${hold.audience}" who holds access.values, releases what is held on ${at.blueprint}`)
-    }
     const { to } = z.object({ to: z.array(z.string().min(1).max(64)).min(1).max(50).optional() }).strict().parse(await c.req.json().catch(() => ({}))) satisfies ReleaseRequest
-    const known = new Set(visibility.accessPolicy().audiences.map((a) => a.id))
-    const unknown = (to ?? []).filter((a) => !known.has(a))
-    if (unknown.length) return c.json({ error: `No audience ${unknown.map((a) => `"${a}"`).join(', ')}` }, 400)
-    const released = await deps.holds.release(at, to ?? null, identity.name)
-    if (!released) {
-      log.info('release changed nothing: not held, or released the same way already', { actor: actor(c), ...at })
-      return c.json({ released: false })
+    try {
+      const done = await deps.vetting.release(c.get('identity'), await viewOf(c), at, to ?? null)
+      return c.json(done.released ? { released: true, to: done.to } : { released: false })
+    } catch (error) {
+      if (error instanceof UnknownAudience) return c.json({ error: error.message }, 400)
+      throw error
     }
-    await record(db, 'access.released', at, null, null, { to: released.to ?? 'everyone', heldAt: released.heldAt })
-    log.info('held entity released', { actor: actor(c), ...at, to: released.to ?? 'everyone' })
-    // Who sees it moved: every open page asks again, and every kept answer is built again.
-    events.emit({ type: 'access' })
-    events.emit({ type: 'entity', blueprint: at.blueprint, key: at.key, titled: true })
-    return c.json({ released: true, to: released.to })
   })
   /** Which blueprints are held, and who vets each. An admin's alone, and refused while git declares the policy: git marks them under config.access. */
   app.put('/v1/access/holds', async (c) => {

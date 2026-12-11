@@ -387,6 +387,17 @@ export interface SetControl {
   decide(id: string, approve: boolean, who: Identity, view: View, note?: string): Promise<void>
 }
 
+/** How a `decide` run releases a held entity (ORY-2005): as the person who ran it, judged as their own release would be. */
+export interface HoldControl {
+  release(identity: Identity, view: View, at: EntityRef, to: string[] | null, actor: string | null): Promise<{ released: boolean; to: string[] | null }>
+}
+
+/** The audiences a `decide` backend's `to` renders: a list, or names split by commas; none is everyone. */
+function audiencesOf(v: unknown): string[] | null {
+  const names = (Array.isArray(v) ? v.map((x) => String(x)) : typeof v === 'string' ? v.split(',') : []).map((x) => x.trim()).filter(Boolean)
+  return names.length ? [...new Set(names)] : null
+}
+
 /** Where an activity row is written: the pool, or the transaction the change it records is made in. */
 type Recorder = Parameters<typeof record>[0]
 
@@ -634,6 +645,8 @@ export class Actions {
         }
       }
     }
+    // A held entity's record is released or left held (ORY-2005): an action that declines is not open on it.
+    if (action.backend.type === 'decide' && action.backend.verdict === 'decline') for (const id of [...out.keys()]) if (approvalOf(parseEntityId(id)!.key)?.kind === 'hold') out.delete(id)
     if (view && !view.all) for (const id of [...out.keys()]) if (!view.seesEntity(parseEntityId(id)!)) out.delete(id)
     const asked = among ? among.length : 'every entity'
     if (gate.open) this.deps.log.debug('action targets: open on everything its filter takes', { action: action.id, by: identity.name, asked, targets: out.size })
@@ -3171,6 +3184,13 @@ export class Actions {
     this.schedules = schedules
   }
 
+  private holds: HoldControl | null = null
+
+  /** Lets a `decide` action release what is held: the release is made after the actions. */
+  controlsHoldsWith(holds: HoldControl): void {
+    this.holds = holds
+  }
+
   /**
    * Decides the hub's own run or schedule the run's entity, a record of the
    * approvals blueprint, stands for, as the person who ran the action: the
@@ -3187,8 +3207,27 @@ export class Actions {
     if (!target) return fail('this is not an approval the hub holds: decide it where it came from')
     const who = this.deps.identityFor(run.by)
     if (!who) return fail(`${run.by} no longer signs in to the hub`)
-    const note = backend.note ? asText(render(backend.note, scope)) || undefined : undefined
     const approve = backend.verdict === 'approve'
+    // A held entity is released or left held: nothing declines it (ORY-2005).
+    if (target.kind === 'hold') {
+      if (!approve) return fail('a held entry is released or left held: it is never declined')
+      if (!this.holds) return fail('the hub vets nothing here')
+      const at = parseEntityId(target.id)
+      if (!at) return fail(`"${target.id}" names no entity`)
+      const to = backend.to ? audiencesOf(render(backend.to, scope)) : null
+      let done: { released: boolean; to: string[] | null }
+      try {
+        done = await this.holds.release(who, await this.deps.seenBy(who), at, to, who.name)
+      } catch (error) {
+        return fail(error instanceof Error ? error.message : String(error))
+      }
+      if (!done.released) return fail(`${target.id} no longer waits to be vetted`)
+      const summary = `released ${target.id} to ${done.to ? done.to.join(', ') : 'everyone it is open to'}`
+      await this.update(run.id, { state: 'succeeded', startedAt: new Date(), finishedAt: new Date(), summary }, summary)
+      await this.finished(run, null, null, { action: run.action, run: run.id, state: 'succeeded', summary })
+      return
+    }
+    const note = backend.note ? asText(render(backend.note, scope)) || undefined : undefined
     // A run's record stands for every round of one ask: what is decided is its newest round.
     const decided = target.kind === 'run' ? ((await this.roundsOf(target.id))?.latest.id ?? target.id) : target.id
     try {

@@ -2426,7 +2426,7 @@ ask, however many rounds it takes, titled `(round <n>)` from the second
 round on. Deciding the record decides its newest round.
 
 A record carries only what its blueprint declares of `source` (`orrery`),
-`kind` (`action run` or `schedule`), `decision` (`pending`, `approved`,
+`kind` (`action run`, `change set`, `schedule`, or `held entry`), `decision` (`pending`, `approved`,
 `declined`, or `expired`; the blueprint must have this one), `reason`,
 `requested_by`, `requested_at`, `decided_by`, `decided_at`, `decision_note`,
 `round` (which round of its ask it shows, from 1), and `url` (the newest
@@ -2497,7 +2497,32 @@ backend: { type: decide, verdict: approve }    # or decline, with note: "{{ inpu
 
 It decides as the person who ran it, judged as their own decision on the run
 or schedule would be: someone who may not decide it gets a failed run that
-says why, and the run or schedule is left as it was. A record of another
+says why, and the run or schedule is left as it was.
+
+A held entity that waits to be vetted (ORY-2005, `holds` in the access
+policy) is an approval too: the hub writes it under the key
+`orrery/hold/<blueprint>:<key>` (the entity's id, URL-encoded), with
+`kind` `held entry`, `requested_by` the source that owns it, and
+`approvers` everyone who may release it: admins, and the people of its
+vetting audience who hold `access.values`. It is `pending` while it waits,
+`approved` once released (`decided_by` who released it, `decision_note` to
+whom), and `expired` when the entity goes or its blueprint is no longer held.
+The entity is linked as a run's is. Approving the record with a `decide`
+action releases it as the person who ran it, judged as their release on the
+Access page would be: to everyone its blueprint lets in, or, with `to` on
+the backend, to the audiences it renders (a list, or names split by
+commas). Nothing declines a held entity, so an action that declines is not
+open on its record. A hold that waited before the hub wrote holds is
+written on the next pass.
+
+```yaml
+id: release_in_inbox
+blueprint: it_approval
+where: { field: kind, op: eq, value: held entry }
+listed: false
+inputs: { to: { type: enum, values: [platform, readers], many: true } }
+backend: { type: decide, verdict: approve, to: "{{ inputs.to }}" }
+``` A record of another
 system's is decided by an action of that system's, which is a row action
 too: `listed: false`.
 

@@ -613,7 +613,7 @@ export class Entities {
     // A new entity of a held blueprint waits to be vetted; so does a change its source marks to vet again (ORY-2005).
     if (this.holding.held(ref.blueprint) && (outcome === 'created' || (write.vet && (outcome === 'updated' || outcome === 'restored')))) {
       held.holds.push(ref)
-      if (outcome !== 'created') held.recording.add('entity.held', ref, source.id, null, { again: true, run: opts.runId ?? null }, now)
+      held.recording.add('entity.held', ref, source.id, null, { again: outcome !== 'created', run: opts.runId ?? null }, now)
       this.log.info(outcome === 'created' ? 'new entity of a held blueprint waits to be vetted' : 'source marked a change to vet again: the entity is held', { ...ref, source: source.id })
     }
     if (outcome === 'created') {

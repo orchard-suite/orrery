@@ -1,3 +1,4 @@
+import { holdOn } from '../shared/policy.ts'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -250,7 +251,7 @@ describe('the hub’s approvals as records', () => {
 
   it('writes a run that waits as a pending record, linked to who asked, from a hub that did not take the setting', async () => {
     // The hub that leads the background work never saw the setting saved: it reads it, and who may write, again.
-    const leader = new Approvals({ db: hub.db, blueprints: hub.blueprints, entities: hub.entities, reader: hub.reader, sources: hub.sources, actions: hub.actions, schedules: hub.schedules, sets: hub.changeSets, people: () => hub.people(), viewOf: (identity) => hub.visibility.view(identity), person: () => hub.visibility.personSetting(), personOf: (address) => hub.visibility.personOf(address), publicUrl: 'https://hub.example.org', log: createLogger('approvals-test') })
+    const leader = new Approvals({ db: hub.db, blueprints: hub.blueprints, entities: hub.entities, reader: hub.reader, sources: hub.sources, actions: hub.actions, schedules: hub.schedules, sets: hub.changeSets, holds: hub.holds, held: (b) => holdOn(hub.visibility.accessPolicy(), b), people: () => hub.people(), viewOf: (identity) => hub.visibility.view(identity), person: () => hub.visibility.personSetting(), personOf: (address) => hub.visibility.personOf(address), publicUrl: 'https://hub.example.org', log: createLogger('approvals-test') })
     expect(await leader.pass()).toBeGreaterThanOrEqual(1)
     const rec = await record(`orrery/run/${waiting.id}`)
     expect(rec.owner).toBe('hub')

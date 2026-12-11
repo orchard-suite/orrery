@@ -591,6 +591,10 @@ never restate it.
     only, as one snapshot in memory, read again when another hub says
     `entity_holds` moved; the release, which only a person makes (never an
     agent); and the list of what waits, for the Access page and the desk.
+    `vetting.ts` is the one release every door uses (the Access page's, and
+    a `decide` action's on a hold's approvals record) and who may make it
+    (`mayRelease`). `approvals.ts` writes each hold as an approvals record
+    (`orrery/hold/<entity id>`), so the estate's inbox holds it too.
   - `access.ts` keeps the people the login proxy has let in and the roles
     given to them. `auth.ts` turns a request into an identity with
     permissions, and `allow` in it guards a route. The permissions are the
