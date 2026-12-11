@@ -79,6 +79,19 @@ describe('products told when what waits on a person changed', () => {
     expect(d.events).toHaveLength(1)
   })
 
+  it('hear the approvers a decision took off a record, though it names none now', async () => {
+    await put('run/r3', ['ada@example.com', 'bo@example.com'])
+    await door().waits.pass()
+    await settle()
+    const res = await hub.app.request(`/v1/ingest/entities/${INBOX}/run%2Fr3`, { method: 'PUT', headers: { 'content-type': 'application/json', authorization: `Bearer ${inbox}` }, ...body({ title: 'run/r3', fields: { decision: 'approved' }, relations: { approvers: [] } }) }, { surface: 'machine' })
+    expect(res.status, await res.clone().text()).toBeLessThan(300)
+    const d = door()
+    expect(await d.waits.pass()).toBe(2)
+    expect(d.events[0]!.data.people).toEqual(expect.arrayContaining(['ada@example.com', 'bo@example.com']))
+    await settle()
+    await door().waits.pass()
+  })
+
   it('tell a product again on the next pass when it did not take the event', async () => {
     await put('run/r2', ['cy@example.com'])
     const down = door(503)

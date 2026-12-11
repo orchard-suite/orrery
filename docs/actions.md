@@ -2477,7 +2477,9 @@ A portal keeps what it read and asks again when the hub says it changed
 of the approvals blueprint is told, a few seconds later, to each product
 the setting names: a CloudEvent `orrery.approvals.changed` with data
 `{ "people": [<address>, ...] }`, the people the records name as
-`approvers`, POSTed to the product's event door with an app token the
+`approvers` and the people a write took off a record's `approvers` (a
+decided record names none, so its approvers learn it left their list),
+POSTed to the product's event door with an app token the
 pod's workload identity gets for the product's scope. The event says
 whose list to read again, never what is on it, so the portal still reads
 `GET /v1/mine/approvals?for=` for each person it names.

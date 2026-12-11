@@ -549,6 +549,8 @@ export class Entities {
 
     const keep = new Set<string>()
     const changedRelations = new Set<string>()
+    /** The entities each changed relation stopped naming, kept with the change so a reader of the log knows who it left. */
+    const ended: Record<string, string[]> = {}
     const wanted: RelationRow[] = []
     for (const [name, targets] of relations) {
       for (const t of targets ?? []) {
@@ -565,6 +567,7 @@ export class Entities {
       const touched = relations.has(r.relation) || opts.replace
       if (touched && !keep.has(`${r.relation}|${r.target_blueprint}|${r.target_key}`)) {
         changedRelations.add(r.relation)
+        ended[r.relation] = [...(ended[r.relation] ?? []), entityId({ blueprint: r.target_blueprint, key: r.target_key })]
         held.ends.push({ blueprint: r.target_blueprint, key: r.target_key })
         await client.query('DELETE FROM relations WHERE blueprint = $1 AND key = $2 AND relation = $3 AND layer = $4 AND source = $5 AND target_blueprint = $6 AND target_key = $7', [
           r.blueprint,
@@ -618,7 +621,7 @@ export class Entities {
     } else if (outcome === 'restored') {
       held.recording.add('entity.restored', ref, source.id, null, { previous: row?.state, fields: changedFields, run: opts.runId ?? null }, now)
     } else if (outcome === 'updated') {
-      held.recording.add('entity.updated', ref, source.id, null, { fields: changedFields, relations: [...changedRelations], layer: opts.layer, run: opts.runId ?? null, ...(Object.keys(overwrote).length ? { overwrote } : {}) }, now)
+      held.recording.add('entity.updated', ref, source.id, null, { fields: changedFields, relations: [...changedRelations], layer: opts.layer, run: opts.runId ?? null, ...(Object.keys(ended).length ? { ended } : {}), ...(Object.keys(overwrote).length ? { overwrote } : {}) }, now)
     }
     for (const c of clearedOverrides) {
       held.recording.add('override.cleared', ref, source.id, null, c, now)
@@ -725,6 +728,8 @@ export class Entities {
     const changedRelations: string[] = []
     /** The entities each changed relation named by hand before. */
     const wasRelations: Record<string, string[]> = {}
+    /** The entities each changed relation stopped naming by hand, as a source's write keeps them. */
+    const ended: Record<string, string[]> = {}
     /** The links to nothing a source had made, dropped with the edit. */
     const dangling: Record<string, string[]> = {}
     const ends: EntityRef[] = []
@@ -752,6 +757,8 @@ export class Entities {
       } else {
         this.log.debug('hand edit found no source link to nothing', { ...ref, relation: name })
       }
+      const gone = wasRelations[name].filter((id) => !targets.some((t) => entityId(t) === id))
+      if (gone.length) ended[name] = gone
       for (const t of targets) {
         await client.query(`INSERT INTO relations (blueprint, key, relation, layer, source, target_blueprint, target_key, at) VALUES ($1,$2,$3,'ui',$4,$5,$6,$7)`, [ref.blueprint, ref.key, name, actor, t.blueprint, t.key, now])
         ends.push(t)
@@ -763,7 +770,7 @@ export class Entities {
     if (changed.length || changedRelations.length) {
       // A value too long to keep in the log is left out: the edit is still named, and is put back by hand.
       const kept = Object.fromEntries(Object.entries(was).filter(([, v]) => JSON.stringify(v).length <= WAS_LIMIT))
-      await record(client, 'entity.updated', ref, 'ui', actor, { fields: changed, relations: changedRelations, layer: 'ui', ...(changed.length ? { was: kept } : {}), ...(Object.keys(wasRelations).length ? { wasRelations } : {}), ...(Object.keys(dangling).length ? { dangling } : {}) }, now)
+      await record(client, 'entity.updated', ref, 'ui', actor, { fields: changed, relations: changedRelations, layer: 'ui', ...(changed.length ? { was: kept } : {}), ...(Object.keys(wasRelations).length ? { wasRelations } : {}), ...(Object.keys(ended).length ? { ended } : {}), ...(Object.keys(dangling).length ? { dangling } : {}) }, now)
     }
     await this.queue.enqueue(client, [ref, ...ends])
     if (patch.fields !== undefined && TITLE_FIELD in patch.fields) await this.queue.enqueueReaders(client, [ref])
