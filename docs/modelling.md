@@ -417,6 +417,19 @@ lifecycle:
   expire: { after: 730d, field: released_at }
 ```
 
+Name the field whenever the source knows when the thing happened. Without
+one, age counts from when the hub first saw the entity, so a record a source
+brings in late, or again after a backfill, lives a full term from then. A
+record whose field already says it is past the term is never brought in. The
+hub keeps when each entity's age counts from and reads only what is due, so a
+kind of a million costs a pass what leaves and what changed.
+
+History is not checked for its links as inventory is: a record pointing at
+what is gone, or at nothing, is no gap, and the findings for a dangling
+relation or an entity connected to nothing pass it over. Mark a relation of
+history `required` only when a record without it is a real gap: that finding
+still reads every record of the kind.
+
 Noise is never a blueprint: a run, a build, a job execution, an intermediate
 build output such as a package handed to a deploy, a commit, a log line, a
 metric sample a scrape takes, or an alert below incident level. The
@@ -444,6 +457,12 @@ budgets set there. Five habits keep a model inside them:
 - **Roll up in steps.** A field that aggregates over thousands of entities
   is worked out again when any one of them changes. Aggregate onto the
   thing one level up, and from there onto the next.
+- **Count plainly.** A `count` of who points in along one hop, with no
+  `where` and no window, is counted in the database: it reads none of what
+  it counts, so a group of a hundred thousand costs one statement when one
+  joins or leaves. Any other aggregation reads every entity it covers each
+  time; for counts by week or by a value over a large group, ask a saved
+  query instead of keeping a field.
 - **Read once and listen.** A consumer pages through a list once, keeps what
   it read, and follows the events stream for what moves. One that pulls
   whole lists in a loop is held by its budget of calls.

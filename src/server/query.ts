@@ -523,7 +523,17 @@ export class Query {
       const own = `jsonb_array_elements(coalesce(d.relations->${q.add(spec)}::text, '[]'::jsonb)) t`
       if (target === undefined) return `(jsonb_array_length(coalesce(d.relations->${q.add(spec)}::text, '[]'::jsonb)) > 0)`
       const t = q.add(target)
-      return `EXISTS (SELECT 1 FROM ${own} WHERE ((t->>'blueprint') || ':' || (t->>'key')) = ${t} OR (t->>'key') = ${t} OR ((t->>'title') = ${t} AND (t->>'blueprint') = ANY(${seen()}::text[])))`
+      const links = `EXISTS (SELECT 1 FROM ${own} WHERE ((t->>'blueprint') || ':' || (t->>'key')) = ${t} OR (t->>'key') = ${t} OR ((t->>'title') = ${t} AND (t->>'blueprint') = ANY(${seen()}::text[])))`
+      const def = bp?.relations[spec]
+      if (!bp || !def) return links
+      // The rows linked to what the target names, read by `relations_pointing` from the far end: every link of every
+      // layer, so a superset of the winning links the row holds, which the row's own links then decide. A row of a
+      // kind of a million is read only when it points there.
+      const at = target.indexOf(':')
+      const keys = at > 0 && target.slice(0, at) === def.target ? [target, target.slice(at + 1)] : [target]
+      const tb = q.add(def.target)
+      const named = `SELECT unnest(${q.add(keys)}::text[]) UNION SELECT x.key FROM entities x WHERE x.blueprint = ${tb} AND x.title = ${t}`
+      return `((e.blueprint, e.key) IN (SELECT r.blueprint, r.key FROM relations r WHERE r.target_blueprint = ${tb} AND r.target_key IN (${named}) AND r.relation = ${q.add(spec)} AND r.blueprint = ${q.add(bp.id)}) AND ${links})`
     }
     const pointing = this.pointing(parsePath(spec)[0]!, q)
     if (target === undefined) return `EXISTS (${pointing})`

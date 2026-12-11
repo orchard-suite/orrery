@@ -86,8 +86,10 @@ export interface DerivationSteps {
 
 /** What a blueprint's derived fields and status rollup read from the graph. */
 interface Plan {
-  /** Every relation path a mirror, an aggregation, or the rollup follows. */
+  /** Every relation path a mirror, an aggregation, or the rollup follows, but those only counted in the database. */
   paths: string[]
+  /** The paths only counted, in the database, as `countedPath` says: none of their ends is loaded, and none is read. */
+  counted: string[]
   /** Paths whose ends are filtered by who points at them. */
   incomingWhere: string[]
   /**
@@ -113,6 +115,8 @@ interface Pass {
   along: Map<string, Inward[]>
   /** The entities at the end of each path, keyed by `endsKey`. */
   ends: Map<string, Entity[]>
+  /** How many entities point in along a path counted in the database (`countedPath`), keyed by `endsKey`: none of them is loaded. */
+  counts: Map<string, number>
   /** Ends loaded with only the values a path reads of them (`Plan.narrow`), by id, with the names each was loaded with; never in `known`, which holds whole entities. */
   narrow: Map<string, { entity: Entity; names: ReadonlySet<string> }>
   /** The entities each path stepped through on its way, and those it found there but did not take as present, keyed by `endsKey`: what it read without reaching. */
@@ -301,7 +305,7 @@ export class Reader {
   private providers: { checks: Checks; alerts: Alerts } | null = null
   private scorecards: ScorecardSource = { forBlueprint: () => [], changedAt: () => null, revision: () => 0 }
   /** What `readsFor`, `derivationSteps`, and `modelStamp` answered, for the blueprints and scorecards as they stood at `at`. */
-  private model: { at: string; reads: Map<string, ReadonlySet<string> | null>; steps: Map<string, DerivationSteps>; stamp: string | null; wanted: Wanted | null } = { at: '', reads: new Map(), steps: new Map(), stamp: null, wanted: null }
+  private model: { at: string; reads: Map<string, ReadonlySet<string> | null>; steps: Map<string, DerivationSteps>; stamp: string | null; wanted: Wanted | null; counted?: [string[], string[]] } = { at: '', reads: new Map(), steps: new Map(), stamp: null, wanted: null }
 
   /** Scorecards give every entity the levels it reached; they are built after the reader, so they attach here. */
   attachScorecards(scorecards: ScorecardSource): void {
@@ -934,7 +938,7 @@ export class Reader {
     const pointed = new Map<string, string>()
     if (!rows.length) return { entities: [], reads, expires, pointed }
     const signals: Signals | null = this.providers ? { results: new Map(), alerts: new Map() } : null
-    const pass: Pass = { signals, borrow: true, known: new Map(), absent: new Set(), incoming: new Map(), along: new Map(), ends: new Map(), narrow: new Map(), through: new Map(), gathered: new Set(), computed: new Set(), bare: null, values: true, present: true, history: new Map(), now: this.now(), reads, expires, model: this.modelStamp() }
+    const pass: Pass = { signals, borrow: true, known: new Map(), absent: new Set(), incoming: new Map(), along: new Map(), ends: new Map(), counts: new Map(), narrow: new Map(), through: new Map(), gathered: new Set(), computed: new Set(), bare: null, values: true, present: true, history: new Map(), now: this.now(), reads, expires, model: this.modelStamp() }
     const base = await this.load(pass, rows)
     await this.gather(pass, base)
     await this.readHistory(pass)
@@ -948,7 +952,7 @@ export class Reader {
 
   /** These rows as entities of their stored values and their own relations alone: nothing derived, nothing read beside them. */
   async storedOf(rows: EntityRow[]): Promise<Entity[]> {
-    const pass: Pass = { signals: null, borrow: false, known: new Map(), absent: new Set(), incoming: new Map(), along: new Map(), ends: new Map(), narrow: new Map(), through: new Map(), gathered: new Set(), computed: new Set(), bare: null, values: true, present: false, history: new Map(), now: this.now(), reads: new Map(), expires: new Map(), model: this.modelStamp() }
+    const pass: Pass = { signals: null, borrow: false, known: new Map(), absent: new Set(), incoming: new Map(), along: new Map(), ends: new Map(), counts: new Map(), narrow: new Map(), through: new Map(), gathered: new Set(), computed: new Set(), bare: null, values: true, present: false, history: new Map(), now: this.now(), reads: new Map(), expires: new Map(), model: this.modelStamp() }
     return this.load(pass, rows)
   }
 
@@ -1003,7 +1007,7 @@ export class Reader {
   }
 
   private async walkFrom(refs: EntityRef[], paths: string[], values: boolean, present = false): Promise<Map<string, Map<string, Entity[]>>> {
-    const pass: Pass = { signals: null, borrow: false, known: new Map(), absent: new Set(), incoming: new Map(), along: new Map(), ends: new Map(), narrow: new Map(), through: new Map(), gathered: new Set(), computed: new Set(), bare: new Set(), values, present, history: new Map(), now: this.now(), reads: new Map(), expires: new Map(), model: this.modelStamp() }
+    const pass: Pass = { signals: null, borrow: false, known: new Map(), absent: new Set(), incoming: new Map(), along: new Map(), ends: new Map(), counts: new Map(), narrow: new Map(), through: new Map(), gathered: new Set(), computed: new Set(), bare: new Set(), values, present, history: new Map(), now: this.now(), reads: new Map(), expires: new Map(), model: this.modelStamp() }
     const loaded = await this.load(pass, await this.rowsFor(refs))
     const unique = [...new Set(paths)]
     await this.walk(pass, unique.flatMap((path) => loaded.map((entity) => ({ entity, path }))))
@@ -1169,6 +1173,86 @@ export class Reader {
     }
   }
 
+  /**
+   * Whether an aggregation is counted in the database rather than over its
+   * ends loaded into the hub: a plain count of who points in along one hop,
+   * with no `where` and no window. A group of a hundred thousand then costs
+   * one statement, and its row reads none of them: a link that comes or goes
+   * queues both its ends, and an end whose state moves queues what it points
+   * at through such a hop (`countedLinks`, which `enqueueReaders` reads).
+   */
+  private counted(agg: AggregationDef): boolean {
+    if (agg.fn !== 'count' || agg.where || agg.window || agg.per) return false
+    const hops = this.hops(agg.relation)
+    return hops.length === 1 && hops[0]!.incoming
+  }
+
+  /** The links every count in the database steps along, as the blueprints and relations they are declared on, side by side. */
+  countedLinks(): [string[], string[]] {
+    const kept = this.standing()
+    if (kept.counted) return kept.counted
+    const pairs = new Set<string>()
+    for (const bp of this.blueprints.list()) {
+      for (const path of this.plan(bp).counted) {
+        const hop = this.hops(path)[0]!
+        for (const other of this.blueprints.list()) if (other.relations[hop.relation] && (!hop.from || hop.from === other.id)) pairs.add(`${other.id}\n${hop.relation}`)
+      }
+    }
+    const out: [string[], string[]] = [[], []]
+    for (const pair of pairs) {
+      const [b, r] = pair.split('\n') as [string, string]
+      out[0].push(b)
+      out[1].push(r)
+    }
+    return (kept.counted = out)
+  }
+
+  /**
+   * How many active entities point in along each asked path, in one statement:
+   * a link counts in its winning layer alone, as a walk takes it, and an entity
+   * that points twice counts once.
+   */
+  private async countAlong(pass: Pass, asked: { e: Entity; path: string }[]): Promise<void> {
+    const cols: [string[], string[], string[], string[]] = [[], [], [], []]
+    const pairs = new Set<string>()
+    for (const { e, path } of asked) {
+      pass.counts.set(endsKey(e, path), 0)
+      const hop = this.hops(path)[0]!
+      for (const bp of this.blueprints.list()) {
+        if (!bp.relations[hop.relation] || (hop.from && hop.from !== bp.id)) continue
+        const pair = `${e.id}\n${bp.id}\n${hop.relation}`
+        if (pairs.has(pair)) continue
+        pairs.add(pair)
+        cols[0].push(e.blueprint)
+        cols[1].push(e.key)
+        cols[2].push(bp.id)
+        cols[3].push(hop.relation)
+      }
+    }
+    if (!cols[0].length) return
+    const counts = await this.db.query<{ target_blueprint: string; target_key: string; blueprint: string; relation: string; n: number }>(
+      `SELECT a.target_blueprint, a.target_key, a.blueprint, a.relation, count(DISTINCT r.key)::int AS n
+       FROM unnest($1::text[], $2::text[], $3::text[], $4::text[]) AS a(target_blueprint, target_key, blueprint, relation)
+       JOIN relations r ON r.target_blueprint = a.target_blueprint AND r.target_key = a.target_key AND r.relation = a.relation AND r.blueprint = a.blueprint
+       JOIN entities e ON e.blueprint = r.blueprint AND e.key = r.key
+       WHERE ${pass.present ? "e.state = 'active'" : "e.state <> 'deleted'"}
+         AND NOT EXISTS (SELECT 1 FROM relations w WHERE w.blueprint = r.blueprint AND w.key = r.key AND w.relation = r.relation AND w.layer = ANY(${ABOVE}))
+       GROUP BY 1, 2, 3, 4`,
+      cols,
+    )
+    const by = new Map<string, number>()
+    for (const c of counts.rows) {
+      const id = `${c.target_blueprint}:${c.target_key}\n${c.relation}`
+      by.set(id, (by.get(id) ?? 0) + c.n)
+      // One blueprint's count for a hop that names it, every blueprint's for one that does not.
+      by.set(`${id}\n${c.blueprint}`, c.n)
+    }
+    for (const { e, path } of asked) {
+      const hop = this.hops(path)[0]!
+      pass.counts.set(endsKey(e, path), by.get(`${e.id}\n${hop.relation}${hop.from ? `\n${hop.from}` : ''}`) ?? 0)
+    }
+  }
+
   /** Who points at `e` along one incoming hop: from every link into it where those are read, else from the hop's own read. */
   private along(pass: Pass, e: Entity, hop: Hop): Inward[] {
     const all = pass.incoming.get(e.id)
@@ -1282,7 +1366,8 @@ export class Reader {
       if (this.scorecards.forBlueprint(bpId).some(scorecardUsesIncoming)) {
         for (const other of all) if (Object.values(other.relations).some((r) => r.target === bpId)) out.add(other.id)
       }
-      for (const path of this.plan(bp).paths) {
+      const plan = this.plan(bp)
+      for (const path of [...plan.paths, ...plan.counted]) {
         let at = new Set([bpId])
         const hops = this.hops(path)
         if (!hops.length) return false
@@ -1316,7 +1401,8 @@ export class Reader {
       else {
         const plan = this.plan(bp)
         const deep = this.deep(bp, this.modelStamp())
-        steps = { paths: plan.paths.map((path) => ({ hops: this.hops(path), deep: deep.has(path), pointedEnds: plan.incomingWhere.includes(path) })).filter((p) => p.hops.length), pointed }
+        // A path counted in the database reads its links and their ends' state, so a read of the past builds them too.
+        steps = { paths: [...plan.paths, ...plan.counted].map((path) => ({ hops: this.hops(path), deep: deep.has(path), pointedEnds: plan.incomingWhere.includes(path) })).filter((p) => p.hops.length), pointed }
       }
       kept.steps.set(blueprint, steps)
     }
@@ -1350,7 +1436,7 @@ export class Reader {
       if (def.mirror) {
         const { path, field } = splitMirror(def.mirror)
         uses.push({ path, parts: partsOfField(field) })
-      } else if (def.aggregation) {
+      } else if (def.aggregation && !this.counted(def.aggregation)) {
         const { relation, field, where, window } = def.aggregation
         uses.push({ path: relation, parts: [...(field ? partsOfField(field) : []), ...(window ? partsOfField(window.field) : []), ...(where ? partsOfFilter(where) : [])] })
       }
@@ -1416,8 +1502,10 @@ export class Reader {
     if (cached?.at === bp.updatedAt) return cached.plan
     const paths = new Set<string>(bp.status?.relations ?? [])
     const incomingWhere = new Set<string>()
+    const counted = new Set<string>()
     for (const def of Object.values(bp.fields)) {
       if (def.mirror) paths.add(splitMirror(def.mirror).path)
+      else if (def.aggregation && this.counted(def.aggregation)) counted.add(def.aggregation.relation)
       else if (def.aggregation) {
         paths.add(def.aggregation.relation)
         if (def.aggregation.where && usesIncoming(def.aggregation.where)) incomingWhere.add(def.aggregation.relation)
@@ -1437,7 +1525,7 @@ export class Reader {
       if (def.mirror) {
         const { path, field } = splitMirror(def.mirror)
         want(path, [field])
-      } else if (def.aggregation) {
+      } else if (def.aggregation && !this.counted(def.aggregation)) {
         const { relation, field, where, window } = def.aggregation
         const named = where ? valueNames(where) : []
         want(relation, named === null ? null : [...(field ? [field] : []), ...(window ? [window.field] : []), ...named])
@@ -1445,7 +1533,7 @@ export class Reader {
     }
     const narrow = new Map<string, string[]>()
     for (const [path, names] of reads) if (names) narrow.set(path, [...names].map((n) => (n.startsWith('fields.') ? n.slice(7) : n)).filter((n) => !n.startsWith('$')))
-    const plan = { paths: [...paths], incomingWhere: [...incomingWhere], narrow }
+    const plan = { paths: [...paths], counted: [...counted].filter((path) => !paths.has(path)), incomingWhere: [...incomingWhere], narrow }
     this.plans.set(bp.id, { at: bp.updatedAt, plan })
     return plan
   }
@@ -1465,7 +1553,7 @@ export class Reader {
       if (def.mirror) {
         const { path, field } = splitMirror(def.mirror)
         if (!this.storedAt(bp.id, path, [field])) out.add(path)
-      } else if (def.aggregation) {
+      } else if (def.aggregation && !this.counted(def.aggregation)) {
         const { relation, field, where, window } = def.aggregation
         const read = [...(field ? [field] : []), ...(window ? [window.field] : [])]
         if (!this.storedAt(bp.id, relation, read) || (where && !storedOnly(where, (f) => this.storedAt(bp.id, relation, [f])))) out.add(relation)
@@ -1561,12 +1649,14 @@ export class Reader {
     const starts: { entity: Entity; path: string; deep: boolean; narrow: string[] | null }[] = []
     const filtered: string[] = []
     const scoredByIncoming: Entity[] = []
+    const counting: { e: Entity; path: string }[] = []
     for (const e of todo) {
       pass.gathered.add(e.id)
       if (this.scorecards.forBlueprint(e.blueprint).some(scorecardUsesIncoming)) scoredByIncoming.push(e)
       const bp = this.blueprints.get(e.blueprint)
       if (!bp) continue
       const plan = this.plan(bp)
+      for (const path of plan.counted) counting.push({ e, path })
       for (const path of plan.paths) {
         const deep = this.deep(bp, pass.model).has(path)
         starts.push({ entity: e, path, deep, narrow: deep || !pass.values || !pass.borrow ? null : (plan.narrow.get(path) ?? null) })
@@ -1574,6 +1664,7 @@ export class Reader {
       for (const path of plan.incomingWhere) filtered.push(endsKey(e, path))
     }
     await this.needIncoming(pass, scoredByIncoming)
+    await this.countAlong(pass, counting)
     if (!starts.length) return
     await this.walk(pass, starts)
     const asked = filtered.flatMap((k) => pass.ends.get(k) ?? [])
@@ -1621,6 +1712,8 @@ export class Reader {
         const { path, field } = splitMirror(def.mirror)
         const [first] = at(path)
         e.fields[name] = (first && fieldOf(first, field)) ?? null
+      } else if (def.aggregation && pass.counts.has(endsKey(e, def.aggregation.relation))) {
+        e.fields[name] = pass.counts.get(endsKey(e, def.aggregation.relation))!
       } else if (def.aggregation) {
         const related = at(def.aggregation.relation)
         e.fields[name] = aggregate(def.aggregation, related, pass.now)

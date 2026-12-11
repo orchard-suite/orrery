@@ -124,13 +124,18 @@ never restate it.
     up only the rows that hold several, and keeps the top values in the
     statement, so it answers in a few rows; a column where a row holds more
     than `SHARED_LIST_MAX` values is a document, and is left out unopened),
+    a relation leaf that names a target reads the rows linked to it from
+    the far end (`relations_pointing`) and then checks each row's own
+    links, so a grid of one target's records reads only theirs,
     the reader's visibility inside the statement (a hidden field is refused
     before it, an owner-opened field reads only on the rows they own, and a
     relation to or from a blueprint they may not see is refused before it),
     and only the page asked for
     is hydrated and put through the view. Before a blueprint is listed,
     `ensureDerived` derives what is missing or stale among its rows while
-    that is few. Nothing is kept in memory across reads: copy an entity
+    that is few: it reads the blueprint whole once a hub for the model as it
+    stands (`swept` in `derive.ts`), and from then on only what waits on the
+    queue, since every writer queues what it touched. Nothing is kept in memory across reads: copy an entity
     before adding to it, and put the reader's view on it before anyone sees
     it. The hub's own
     source and runner entities get their live facts (`status`, last run,
@@ -163,7 +168,14 @@ never restate it.
     reads its title and state, which are in no stored row: whoever changes
     one calls `enqueueReaders`, which sends every reader back. So a new way
     for a derived value to read a neighbour names the part it reads in
-    `needs`, or the value goes stale. `way` on a row counts how it was
+    `needs`, or the value goes stale. A plain count of who points in along
+    one hop (`counted` in `read.ts`: `fn: count`, no `where`, no window) is
+    the one value read from no neighbour's row: it is counted in the
+    database as it is derived (`countAlong`), its row reads none of what it
+    counts, a link that comes or goes queues both ends as every link does,
+    and an entity whose state moves queues what it points at through such a
+    hop (`countedLinks`, read by `enqueueReaders`). A group of a hundred
+    thousand then costs one statement, and its `reads` stays small. `way` on a row counts how it was
     derived; count `WAY` up when a release derives rows another way: a hub
     that takes the lead queues every row an earlier way derived (`upgrade`)
     and the deriving passes work them out again a batch at a time, while the
@@ -255,6 +267,17 @@ never restate it.
     once when the scope's last snapshot committed. `seenAt` reads an active
     entity's last-seen from that, and `SEEN` in `query.ts` is the same in
     SQL. A value a snapshot leaves as it was keeps its `observedAt`.
+    Expiry by age never reads a kind whole: each entity keeps when its age
+    counts from (`aged_from`, worked out by `aged` through `agedFrom` in
+    `entities.ts`, `infinity` where it reads no time), a trigger makes it
+    unknown again whenever a layer moves, whoever wrote it, and a pass works
+    out only the unknown ones (by the `entities_unaged` index) and reads
+    what is due (by `entities_aged`). Each index holds only the rows its
+    own test of `aged_from` names: one that held every live row would be
+    taken by the planner for a read of a kind by key alone. `aged_marks`
+    names the field each kind's instants were read from; a policy that
+    names another makes them all unknown. `held` counts what leaves by day
+    from the same instants.
   - `rules.ts` computes relations: relation rules into the `rule` layer, and
     relations that inherit into the `inherited` layer, below every other.
     A rule on a relation that holds one target reads a list on its source
@@ -298,7 +321,11 @@ never restate it.
     says which blueprint moved as it changes it.
     `findings.ts` computes findings from current state, no more often
     than `FINDINGS_SETTLE_SECONDS` (`settle` on a kept page in
-    `lists.ts`): every write moves them, and they read the estate whole.
+    `lists.ts`): every write moves them, and they read the estate whole,
+    but for a kind that leaves by age (`lifecycle.expire`): what one points
+    at is history and one that points at nothing is no gap, so the scans for
+    dangling relations and for what is connected to nothing read none of its
+    entities but where another kind points at them (`scanned`).
     Only a hub that does background work works them out (the leader on its
     `findings` job, and whoever asks on such a hub); it keeps them in
     `findings_kept`, and a hub that only serves (`ROLE=api`) gives what was
@@ -2269,6 +2296,15 @@ to owners through a relation path (`owners.through`), as a person who owns
 two of its fifty programs, cold, warm, and after a push moves a link, and
 fails when a warm read takes over half a second. Run it when you change what
 `owners.through` or `ownership.ts` reads. It uses `orrery_bench_through`.
+
+`bench/history.ts` holds one kind of history of a million records
+(`BENCH_RECORDS`), each linked five ways and kept by `lifecycle.expire` on a
+date field, with three targets that hold a hundred thousand each and a plain
+count of who points in on two kinds. It times the grid of one target's
+records, the page of the largest target, one expiry pass, one findings pass,
+and one new record written and derived until the queue is empty. Run it when
+you change what expiry, findings, a relation filter, or a count reads. It
+uses `orrery_bench_history`, with parallel plans off.
 
 `bench/front.ts` reads the calls a person's front page makes, as people
 who are not admins, while a source commits moves, a long read holds a

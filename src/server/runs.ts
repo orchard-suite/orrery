@@ -7,7 +7,7 @@ import type { Blueprints } from './blueprints.ts'
 import type { LoadHeld, LoadHeldBlueprint } from '../shared/api.ts'
 import type { Db } from './db.ts'
 import { record } from './activity.ts'
-import { expiresAt, type Entities, type EntityRow, type WriteInput } from './entities.ts'
+import { agedFrom, type Entities, type EntityRow, type WriteInput } from './entities.ts'
 import type { Events } from './events.ts'
 import { NO_QUEUE, type Queue } from './derive.ts'
 import type { Logger } from './log.ts'
@@ -40,6 +40,14 @@ const DAY_MS = 86_400_000
 const HELD_DAYS = 90
 /** How far ahead `held` says what expiry takes. */
 const HELD_AHEAD_DAYS = 365
+/** How many entities whose age is not yet worked out one round of `aged` reads. */
+const AGED_BATCH = 5000
+
+/** The layers as stored, each holding only the one field expiry reads, so `resolve` decides between them as it does everywhere. */
+function oneField(field: string, row: { ui: unknown; pushed: unknown; override: unknown; git: unknown }): Layers {
+  const one = (v: unknown) => (v === null || v === undefined ? {} : { [field]: v })
+  return { ui: one(row.ui), pushed: one(row.pushed), override: one(row.override), git: one(row.git) } as Layers
+}
 
 export class RunError extends Error {
   readonly status: 400 | 403 | 404 | 409
@@ -342,7 +350,9 @@ export class Runs {
   /**
    * Deletes entities past their blueprint's `lifecycle.expire`. This is how
    * things that happened (a deployment, an incident) leave: no snapshot ever
-   * stops mentioning them, so age is the only thing that can.
+   * stops mentioning them, so age is the only thing that can. What is due is
+   * read by an index on when each entity's age counts from (`aged`), so a pass
+   * over a kind of a million reads what leaves and what changed since.
    */
   async expireAged(): Promise<number> {
     let total = 0
@@ -350,16 +360,63 @@ export class Runs {
     for (const bp of this.blueprints.list()) {
       const policy = bp.lifecycle?.expire
       if (!policy) continue
-      const rows = await this.db.query<EntityRow>(`SELECT * FROM entities WHERE blueprint = $1 AND state <> 'deleted'`, [bp.id])
-      const expired = rows.rows.filter((row) => {
-        const until = expiresAt(bp, (name) => resolve(name, { ui: row.ui, pushed: row.pushed, override: row.override, git: row.git }, bp.fields[name])?.value, row.created_at)
-        return until !== null && until <= now
-      })
-      this.log.info('expiry pass', { blueprint: bp.id, after: policy.after, field: policy.field ?? 'createdAt', kept: rows.rows.length - expired.length, expired: expired.length })
-      if (expired.length) await this.entities.tombstone(expired.map((e) => ({ blueprint: e.blueprint, key: e.key })), 'hub', null, { reason: 'expired', after: policy.after, field: policy.field ?? 'createdAt' }, false)
-      total += expired.length
+      const worked = await this.aged(bp)
+      const due = await this.db.query<EntityRef>(`SELECT blueprint, key FROM entities WHERE blueprint = $1 AND state <> 'deleted' AND aged_from <= $2 ORDER BY aged_from, key`, [bp.id, new Date(now - parseDuration(policy.after))])
+      this.log.info('expiry pass', { blueprint: bp.id, after: policy.after, field: policy.field ?? 'createdAt', worked, expired: due.rows.length })
+      if (due.rows.length) await this.entities.tombstone(due.rows, 'hub', null, { reason: 'expired', after: policy.after, field: policy.field ?? 'createdAt' }, false)
+      total += due.rows.length
     }
     return total
+  }
+
+  /**
+   * Works out when the age of each entity of `bp` counts from, for those not
+   * yet worked out (`aged_from` is NULL: new, or a layer moved since), and
+   * keeps it: the policy's field as `resolve` decides it, else when the hub
+   * first saw the entity, and `infinity` where that reads no time. A policy
+   * that reads another field than the kept instants were read from makes them
+   * all unknown first. Returns how many it worked out.
+   */
+  private async aged(bp: Blueprint): Promise<number> {
+    const policy = bp.lifecycle!.expire!
+    const field = policy.field ?? ''
+    const mark = await this.db.query<{ field: string }>(`SELECT field FROM aged_marks WHERE blueprint = $1`, [bp.id])
+    if (mark.rows[0]?.field !== field) {
+      const reset = await this.db.query(`UPDATE entities SET aged_from = NULL WHERE blueprint = $1 AND state <> 'deleted' AND aged_from IS NOT NULL`, [bp.id])
+      await this.db.query(`INSERT INTO aged_marks (blueprint, field) VALUES ($1, $2) ON CONFLICT (blueprint) DO UPDATE SET field = EXCLUDED.field`, [bp.id, field])
+      this.log.info('expiry reads another field: ages worked out again', { blueprint: bp.id, field: field || 'createdAt', was: mark.rows[0]?.field ?? null, reset: reset.rowCount ?? 0 })
+    } else this.log.debug('expiry reads the field it read', { blueprint: bp.id, field: field || 'createdAt' })
+    // Kept with no point of value history: the instant is the hub's own reading, and nothing a person or a source said.
+    const keep = (sql: string, params: unknown[]) =>
+      this.db.tx(async (client) => {
+        await client.query(`SET LOCAL orrery.history = 'off'`)
+        return (await client.query(sql, params)).rowCount ?? 0
+      })
+    if (!field) return keep(`UPDATE entities SET aged_from = created_at WHERE blueprint = $1 AND state <> 'deleted' AND aged_from IS NULL`, [bp.id])
+    let worked = 0
+    for (;;) {
+      // `updated_at` as Postgres's own text: a JS date holds milliseconds, and the column microseconds.
+      const rows = await this.db.query<{ key: string; created_at: Date; stamp: string; ui: unknown; pushed: unknown; override: unknown; git: unknown }>(
+        `SELECT key, created_at, updated_at::text AS stamp, ui -> $2 AS ui, pushed -> $2 AS pushed, override -> $2 AS override, git -> $2 AS git
+         FROM entities WHERE blueprint = $1 AND state <> 'deleted' AND aged_from IS NULL LIMIT ${AGED_BATCH}`,
+        [bp.id, field],
+      )
+      if (!rows.rows.length) break
+      const at = rows.rows.map((row) => {
+        const from = agedFrom(bp, (name) => resolve(name, oneField(field, row), bp.fields[name])?.value, row.created_at)
+        return from === null ? 'infinity' : new Date(from).toISOString()
+      })
+      // A write since the read moved `updated_at` and made the instant unknown again: that row waits for the next round.
+      const kept = await keep(
+        `UPDATE entities e SET aged_from = v.at::timestamptz FROM unnest($2::text[], $3::timestamptz[], $4::text[]) AS v(key, updated_at, at)
+         WHERE e.blueprint = $1 AND e.key = v.key AND e.updated_at = v.updated_at AND e.aged_from IS NULL`,
+        [bp.id, rows.rows.map((r) => r.key), rows.rows.map((r) => r.stamp), at],
+      )
+      worked += kept
+      // A round that kept nothing was written over meanwhile, whole: the next pass reads it again.
+      if (rows.rows.length < AGED_BATCH || !kept) break
+    }
+    return worked
   }
 
   /**
@@ -398,24 +455,21 @@ export class Runs {
     for (const bp of this.blueprints.list()) {
       const policy = bp.lifecycle?.expire
       if (!policy) continue
-      const f = policy.field ?? null
-      const rows = await this.db.query<{ created_at: Date; ui: unknown; pushed: unknown; override: unknown; git: unknown }>(
-        f
-          ? `SELECT created_at, ui -> $2 AS ui, pushed -> $2 AS pushed, override -> $2 AS override, git -> $2 AS git FROM entities WHERE blueprint = $1 AND state <> 'deleted'`
-          : `SELECT created_at, NULL AS ui, NULL AS pushed, NULL AS override, NULL AS git FROM entities WHERE blueprint = $1 AND state <> 'deleted'`,
-        f ? [bp.id, f] : [bp.id],
+      await this.aged(bp)
+      const after = parseDuration(policy.after)
+      // Each entity leaves on the day `after` past when its age counts from; one that reads no time never leaves (NULL).
+      const rows = await this.db.query<{ day: number | null; n: number }>(
+        `SELECT CASE WHEN aged_from = 'infinity' THEN NULL ELSE floor((extract(epoch FROM aged_from) * 1000 + $2) / ${DAY_MS})::int END AS day, count(*)::int AS n
+         FROM entities WHERE blueprint = $1 AND state <> 'deleted' GROUP BY 1`,
+        [bp.id, after],
       )
       const ahead = new Array<number>(HELD_AHEAD_DAYS).fill(0)
-      // Each layer holds the one field expiry reads, as stored, so `resolve` decides between them as it does everywhere.
-      const one = (v: unknown) => (v === null || v === undefined || !f ? {} : { [f]: v })
       for (const row of rows.rows) {
-        const layers = { ui: one(row.ui), pushed: one(row.pushed), override: one(row.override), git: one(row.git) } as Layers
-        const until = expiresAt(bp, (name) => resolve(name, layers, bp.fields[name])?.value, row.created_at)
-        if (until === null) continue
-        const at = Math.max(0, Math.floor(until / DAY_MS) - today)
-        if (at < HELD_AHEAD_DAYS) ahead[at]! += 1
+        if (row.day === null) continue
+        const at = Math.max(0, row.day - today)
+        if (at < HELD_AHEAD_DAYS) ahead[at]! += row.n
       }
-      if (rows.rows.length) of(bp.id).expire = { afterDays: parseDuration(policy.after) / DAY_MS, ahead }
+      if (rows.rows.length) of(bp.id).expire = { afterDays: after / DAY_MS, ahead }
     }
     return { today, blueprints: [...out.values()].sort((a, b) => a.id.localeCompare(b.id)) }
   }

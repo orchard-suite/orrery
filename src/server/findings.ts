@@ -138,19 +138,38 @@ export class Findings {
     return counts
   }
 
+  /**
+   * The blueprints the link scans read from, and those they may find at the far end. A kind whose entities leave by
+   * age (`lifecycle.expire`) holds records of what happened, often by the million: what one points at is history,
+   * and one that points at nothing is no gap, so neither scan reads it. It is still read where another kind points.
+   */
+  private scanned(): { from: string[]; to: string[]; relations: [string[], string[]] } {
+    const [bps, rels] = this.blueprints.definedRelations()
+    const keep = bps.map((b) => !this.blueprints.get(b)?.lifecycle?.expire)
+    const relations: [string[], string[]] = [bps.filter((_, i) => keep[i]), rels.filter((_, i) => keep[i])]
+    const from = this.blueprints.list().filter((b) => !b.lifecycle?.expire).map((b) => b.id)
+    const to = new Set(relations[0])
+    relations[0].forEach((b, i) => {
+      const target = this.blueprints.get(b)?.relations[relations[1][i]!]?.target
+      if (target) to.add(target)
+    })
+    return { from, to: [...to], relations }
+  }
+
   private async danglingRelations(): Promise<Finding[]> {
-    // The active entities are read once and both ends of every relation are matched against that one read. Asked
-    // per relation instead, each end is a lookup by key: two for every relation in the estate, to name the few
-    // whose far end is gone. Only those few then look up what state the far end is in.
+    // The live entities of the kinds either end may be are read once and both ends of every relation are matched
+    // against that one read. Asked per relation instead, each end is a lookup by key: two for every relation in the
+    // estate, to name the few whose far end is gone. Only those few then look up what state the far end is in.
+    const { to, relations } = this.scanned()
     const rows = await this.db.query<{ blueprint: string; key: string; relation: string; target_blueprint: string; target_key: string; at: Date; target_state: string | null; title: string }>(
-      `WITH live AS MATERIALIZED (SELECT blueprint, key, title FROM entities WHERE state = 'active')
+      `WITH live AS MATERIALIZED (SELECT blueprint, key, title FROM entities WHERE blueprint = ANY($3) AND state = 'active')
        SELECT DISTINCT ON (r.blueprint, r.key, r.relation, r.target_blueprint, r.target_key)
          r.blueprint, r.key, r.relation, r.target_blueprint, r.target_key, r.at, t.state AS target_state, e.title
        FROM relations r JOIN live e ON e.blueprint = r.blueprint AND e.key = r.key
        LEFT JOIN entities t ON t.blueprint = r.target_blueprint AND t.key = r.target_key
        WHERE NOT EXISTS (SELECT 1 FROM live a WHERE a.blueprint = r.target_blueprint AND a.key = r.target_key)
          AND (r.blueprint, r.relation) IN (SELECT * FROM unnest($1::text[], $2::text[]))`,
-      this.blueprints.definedRelations(),
+      [...relations, to],
     )
     const now = Date.now()
     const out: Finding[] = []
@@ -161,8 +180,6 @@ export class Findings {
         if (now - r.at.getTime() < PENDING_TOLERANCE_MS) continue
         out.push({ kind: 'dangling_relation', level: 'amber', title: `${r.title} → ${target} never arrived`, detail: `Relation "${r.relation}" has pointed at ${target} since ${r.at.toISOString()} and no source has written it.`, entity: ref, target: { blueprint: r.target_blueprint, key: r.target_key } })
       } else {
-        // A blueprint that expires by age holds things that happened. A record of one pointing at what has since been removed is history.
-        if (r.target_state === 'deleted' && this.blueprints.get(r.blueprint)?.lifecycle?.expire) continue
         out.push({ kind: 'dangling_relation', level: 'amber', title: `${r.title} → ${target} is ${r.target_state}`, detail: `Relation "${r.relation}" points at an entity that is ${r.target_state}.`, entity: ref, target: { blueprint: r.target_blueprint, key: r.target_key } })
       }
     }
@@ -187,14 +204,15 @@ export class Findings {
   }
 
   private async noRelations(): Promise<Finding[]> {
+    const skipped = new Set([SOURCE_BLUEPRINT, RUNNER_BLUEPRINT, ...this.blueprints.list().filter((b) => b.standalone).map((b) => b.id)])
     const rows = await this.db.query<{ blueprint: string; key: string; title: string }>(
       `WITH defined AS (SELECT * FROM unnest($2::text[], $3::text[]) AS d(blueprint, relation))
        SELECT e.blueprint, e.key, e.title FROM entities e
-       WHERE e.state = 'active' AND e.hidden = false AND e.blueprint <> ALL($1)
+       WHERE e.state = 'active' AND e.hidden = false AND e.blueprint = ANY($1)
          AND NOT EXISTS (SELECT 1 FROM relations r WHERE r.blueprint = e.blueprint AND r.key = e.key AND (r.blueprint, r.relation) IN (SELECT * FROM defined))
          AND NOT EXISTS (SELECT 1 FROM relations r WHERE r.target_blueprint = e.blueprint AND r.target_key = e.key AND (r.blueprint, r.relation) IN (SELECT * FROM defined))
        ORDER BY e.blueprint, e.title`,
-      [[SOURCE_BLUEPRINT, RUNNER_BLUEPRINT, ...this.blueprints.list().filter((b) => b.standalone).map((b) => b.id)], ...this.blueprints.definedRelations()],
+      [this.scanned().from.filter((b) => !skipped.has(b)), ...this.blueprints.definedRelations()],
     )
     return rows.rows.map((r) => ({ kind: 'no_relations', level: 'grey', title: `${r.title} (${r.blueprint}) is connected to nothing`, detail: 'No relation points at it and it points at nothing. Add a relation, a relation rule, or a note on why it stands alone.', entity: r }))
   }

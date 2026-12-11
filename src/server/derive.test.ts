@@ -615,12 +615,17 @@ describe('derived state in the database', () => {
       const was = noted.get(name) ?? { rows: 0, ms: 0 }
       noted.set(name, { rows: was.rows + (add.rows ?? 0), ms: was.ms + add.ms })
     }
+    // A plain count reads none of what it counts (it is counted in the database): the cluster reads every node it holds
+    // through the largest node's cores instead, and each node reads its cluster alone.
+    const { origin, updatedAt: _at, ...spec } = hub.blueprints.get('k8s_cluster')!
+    const save = (next: typeof spec) => hub.blueprints.save(next, origin, 'test', (bp, field) => hub.entities.valuesOf(bp, field))
+    await save({ ...spec, fields: { ...spec.fields, most_cpu: { type: 'number', aggregation: { relation: '<-k8s_node:cluster', fn: 'max', field: 'cpu' } } } })
     try {
       const nodes = (await hub.db.query<{ blueprint: string; key: string }>(`SELECT blueprint, key FROM entities WHERE blueprint = 'k8s_node' AND state <> 'deleted'`)).rows
-      // The cluster reads every node it holds; each node reads its cluster alone.
       await hub.deriver.derive([...nodes, { blueprint: 'k8s_cluster', key: 'home' }], { consume: false })
     } finally {
       load.note = note
+      await save(spec)
     }
     const node = noted.get('k8s_node')!
     const cluster = noted.get('k8s_cluster')!

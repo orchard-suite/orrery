@@ -173,9 +173,17 @@ export function blank(value: unknown): boolean {
 export function expiresAt(bp: Blueprint, value: (field: string) => unknown, createdAt: Date | null): number | null {
   const policy = bp.lifecycle?.expire
   if (!policy) return null
+  const from = agedFrom(bp, value, createdAt)
+  return from === null ? null : from + parseDuration(policy.after)
+}
+
+/** When an entity's age counts from under its blueprint's `lifecycle.expire`: its `field`, else when the hub first saw it. Null when that reads no time, or nothing expires. */
+export function agedFrom(bp: Blueprint, value: (field: string) => unknown, createdAt: Date | null): number | null {
+  const policy = bp.lifecycle?.expire
+  if (!policy) return null
   const raw = policy.field ? value(policy.field) : null
   const from = policy.field ? (typeof raw === 'string' ? Date.parse(raw) : Number.NaN) : (createdAt?.getTime() ?? Number.NaN)
-  return Number.isNaN(from) ? null : from + parseDuration(policy.after)
+  return Number.isNaN(from) ? null : from
 }
 
 export class Entities {

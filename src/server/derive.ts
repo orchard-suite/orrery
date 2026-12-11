@@ -143,8 +143,9 @@ const shows = (c: Changed): boolean => c.moved === null || [...c.moved].some((pa
  * 2: `reads` names what a path steps through, and `pointed` is kept.
  * 3: `fingerprint` is kept, and a row is told the same by it alone.
  * 4: a path reaches only active entities.
+ * 5: a plain count of who points in along one hop is counted in the database, and reads none of them.
  */
-const WAY = 4
+const WAY = 5
 
 /** What joins a row's `reads` into one text to hash: a character no id holds. */
 const READS_SEP = '\u0001'
@@ -320,6 +321,8 @@ export class Deriver implements Queue {
   private readonly standings = new Map<string, string>()
   /** Each source's own status and reason the last time its own entities, the source and its runner, were derived. */
   private readonly own = new Map<string, string>()
+  /** Per blueprint, the `staleBefore` a list's whole read was last made for (`ensure`): while it stands, the queue holds what is left. */
+  private readonly swept = new Map<string, number | null>()
   /** One drain at a time; a tick that lands while one runs joins it. */
   private draining: Promise<number> | null = null
   /** The rows an earlier way derived that this hub queued as it took the lead, while some are left; `checked` is when it last looked. */
@@ -360,7 +363,18 @@ export class Deriver implements Queue {
     const ids = [...new Set([...refs].map(entityId))]
     if (!ids.length) return 0
     // One index lookup per id: `reads @> ARRAY[id]` walks the GIN index, where an overlap with a long array would scan the table.
-    return queueing(client, `SELECT DISTINCT d.blueprint, d.key FROM unnest($1::text[]) AS c(id) JOIN derived d ON d.reads @> ARRAY[c.id] ${before ? 'WHERE d.derived_at < $2' : ''}`, before ? [ids, before] : [ids])
+    const readers = await queueing(client, `SELECT DISTINCT d.blueprint, d.key FROM unnest($1::text[]) AS c(id) JOIN derived d ON d.reads @> ARRAY[c.id] ${before ? 'WHERE d.derived_at < $2' : ''}`, before ? [ids, before] : [ids])
+    // A count in the database reads none of who it counts, so what they point at through such a link is told here.
+    const [bps, rels] = this.reader.countedLinks()
+    if (!bps.length) return readers
+    const at = ids.map((id) => id.indexOf(':'))
+    const counted = await queueing(
+      client,
+      `SELECT DISTINCT r.target_blueprint AS blueprint, r.target_key AS key FROM unnest($1::text[], $2::text[]) AS c(blueprint, key) JOIN relations r ON r.blueprint = c.blueprint AND r.key = c.key
+       WHERE (r.blueprint, r.relation) IN (SELECT * FROM unnest($3::text[], $4::text[]))`,
+      [ids.map((id, i) => id.slice(0, at[i])), ids.map((id, i) => id.slice(at[i]! + 1)), bps, rels],
+    )
+    return readers + counted
   }
 
   /** Forgets the derived rows of entities that are deleted or gone, and queues what read them. */
@@ -538,15 +552,27 @@ export class Deriver implements Queue {
    * the rows as they stand until it lands.
    */
   async ensure(blueprint: string, staleBefore: Date | null, keys?: readonly string[]): Promise<void> {
-    // Asked about some entities, only theirs are looked at: a page of a grid, not the whole blueprint.
+    // Asked about some entities, only theirs are looked at: a page of a grid, not the whole blueprint. Asked about the
+    // whole blueprint, it is read whole once for the model as it stands; after that only what waits on the queue can
+    // be missing or stale, since every writer queues what it touched: a kind of a million is not read on every build.
+    const stamp = staleBefore?.getTime() ?? null
+    const queued = !keys && this.swept.has(blueprint) && this.swept.get(blueprint) === stamp
     const values: unknown[] = [blueprint, this.config.inlineMax + 1]
     const stale = staleBefore ? ` OR d.derived_at < $${values.push(staleBefore)}` : ''
     const only = keys ? ` AND e.key = ANY($${values.push(keys)}::text[])` : ''
     const cold = await this.db.query<{ blueprint: string; key: string }>(
-      `SELECT e.blueprint, e.key FROM entities e LEFT JOIN derived d ON d.blueprint = e.blueprint AND d.key = e.key
-       WHERE e.blueprint = $1${only} AND e.state <> 'deleted' AND (d.blueprint IS NULL${stale}) LIMIT $2`,
+      queued
+        ? `SELECT DISTINCT e.blueprint, e.key FROM derive_queue q JOIN entities e ON e.blueprint = q.blueprint AND e.key = q.key LEFT JOIN derived d ON d.blueprint = e.blueprint AND d.key = e.key
+           WHERE q.blueprint = $1 AND e.state <> 'deleted' AND (d.blueprint IS NULL${stale}) LIMIT $2`
+        : `SELECT e.blueprint, e.key FROM entities e LEFT JOIN derived d ON d.blueprint = e.blueprint AND d.key = e.key
+           WHERE e.blueprint = $1${only} AND e.state <> 'deleted' AND (d.blueprint IS NULL${stale}) LIMIT $2`,
       values,
     )
+    // What a whole read found is derived now or queued below: either way, from here the queue holds the rest.
+    if (!keys && !queued) {
+      this.swept.set(blueprint, stamp)
+      this.log.debug('read a blueprint whole for rows to derive before a list', { blueprint, found: cold.rows.length })
+    } else if (queued) this.log.debug('read the queue for rows to derive before a list', { blueprint, found: cold.rows.length })
     if (!cold.rows.length) return
     if (cold.rows.length > this.config.inlineMax) {
       // Too many for a request: queued for the leader, and the list shows what is stored meanwhile.
