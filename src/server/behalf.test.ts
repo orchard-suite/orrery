@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, type JWK } from 'jose'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { MyApprovals } from '../shared/api.ts'
 import type { ActionRun } from '../shared/model.ts'
 import { Behalf, BehalfError, askingAs, parseDelegates } from './behalf.ts'
 import { loadConfig } from './config.ts'
@@ -566,6 +567,19 @@ describe('an approval record of a run made as a person', () => {
     expect(calls).toHaveLength(1)
     const row = await hub.db.query<{ detail: { runsAs?: string } }>(`SELECT detail FROM changes WHERE kind = 'action.approved' AND detail->>'run' = $1`, [id])
     expect(row.rows[0]!.detail.runsAs).toBe('lead@example.org')
+  })
+
+  it('tells a portal reading for its approver that approving it needs their own sign-in, and a signed-in reader nothing', async () => {
+    const id = await asked()
+    await hub.approvals.pass()
+    await hub.access.saveRole('portal', { title: 'Portal', permissions: ['actions.list', 'actions.ask'] }, { admin: true, permissions: [] })
+    const portal = (await hub.sources.issueToken('access', 'portal', { role: 'portal' })).token
+    const actionsOf = (mine: MyApprovals) => mine.rows!.find((r) => r.key === `orrery/run/${id}`)!.actions
+    const read = await hub.app.request('/v1/mine/approvals?for=lead@example.org&rows=50', { headers: { authorization: `Bearer ${portal}` } }, { surface: 'machine' })
+    expect(actionsOf((await read.json()) as MyApprovals)).toMatchObject([{ id: 'approve_record', ownSignIn: true }])
+    const own = actionsOf((await (await session('lead@example.org', '/v1/mine/approvals?rows=50')).json()) as MyApprovals)
+    expect(own).toHaveLength(1)
+    expect(own[0]!.ownSignIn).toBeUndefined()
   })
 
   it('says where to approve it when the press carries no sign-in of theirs, and leaves it waiting', async () => {

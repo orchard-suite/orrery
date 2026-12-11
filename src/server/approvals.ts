@@ -34,8 +34,9 @@
 import type { MyApprovals, WaitingApproval } from '../shared/api.ts'
 import { kindOf } from '../shared/input-kinds.ts'
 import { changeLines, runChanges } from '../shared/list-change.ts'
-import { actionTargets, entityId, parseEntityId, type ActionInputDef, type ActionRun, type Blueprint, type Entity, type EntityRef, type Identity } from '../shared/model.ts'
-import type { Actions } from './actions.ts'
+import { actionTargets, entityId, parseEntityId, type Action, type ActionInputDef, type ActionRun, type Blueprint, type Entity, type EntityRef, type Identity } from '../shared/model.ts'
+import { madeAsPerson, type Actions } from './actions.ts'
+import { askingFor } from './behalf.ts'
 import type { Blueprints } from './blueprints.ts'
 import type { ChangeSets } from './change-sets.ts'
 import { isDuplicate, type Db } from './db.ts'
@@ -186,6 +187,9 @@ export function approvalKey(kind: ApprovalKind, id: string): string {
 }
 
 /** What a record's key says it stands for: one of the hub's runs, schedules, change sets, or holds (by the entity's id), or null for anyone else's. */
+/** Whether an action approves the record it runs on. */
+const isApprove = (a: Pick<Action, 'backend'>): boolean => a.backend.type === 'decide' && a.backend.verdict === 'approve'
+
 export function approvalOf(key: string): { kind: ApprovalKind; id: string } | null {
   const m = /^orrery\/(run|schedule|set|hold)\/([^/]+)$/.exec(key)
   if (!m) return null
@@ -567,19 +571,34 @@ export class Approvals {
     const refs = entities.map((e) => ({ blueprint: e.blueprint, key: e.key }))
     const offered = refs.length ? (await this.deps.actions.listFor(identity, view)).filter((a) => a.canRun && actionTargets(a).includes(blueprint)) : []
     const open = await Promise.all(offered.map((a) => this.deps.actions.targets(identity, view, a, refs)))
-    return entities.map((e) => ({
-      key: e.key,
-      title: e.title,
-      fields: e.fields,
-      requester: e.relations.requester?.[0]?.key ?? null,
-      updatedAt: e.updatedAt,
-      actions: offered.flatMap((a, i) => {
-        const on = open[i]!.get(entityId(e))
-        if (!on) return []
-        const inputs = Object.fromEntries(Object.entries(a.inputs).filter(([, def]) => def.value === undefined))
-        return [{ id: a.id, title: a.title, description: a.description ?? '', approval: on.approval, inputs }]
-      }),
+    // A request that carries the person's own sign-in runs anything as them; one that does not (a portal reading for them) cannot.
+    const signedIn = askingFor()?.toLowerCase() === identity.name.toLowerCase()
+    return Promise.all(entities.map(async (e) => {
+      const asApprover = !signedIn && offered.some((a) => isApprove(a)) && (await this.madeAsApprover(e.key))
+      return {
+        key: e.key,
+        title: e.title,
+        fields: e.fields,
+        requester: e.relations.requester?.[0]?.key ?? null,
+        updatedAt: e.updatedAt,
+        actions: offered.flatMap((a, i) => {
+          const on = open[i]!.get(entityId(e))
+          if (!on) return []
+          const inputs = Object.fromEntries(Object.entries(a.inputs).filter(([, def]) => def.value === undefined))
+          const ownSignIn = !signedIn && (!!madeAsPerson(a) || (asApprover && isApprove(a)))
+          return [{ id: a.id, title: a.title, description: a.description ?? '', approval: on.approval, inputs, ...(ownSignIn ? { ownSignIn: true as const } : {}) }]
+        }),
+      }
     }))
+  }
+
+  /** Whether approving this record starts something made as whoever approves it: a run, or a run of a set, called as a person. */
+  private async madeAsApprover(key: string): Promise<boolean> {
+    const of = approvalOf(key)
+    const asPerson = (r: ActionRun) => { const a = this.deps.actions.get(r.action); return !!a && !!madeAsPerson(a) }
+    if (of?.kind === 'run') { const rounds = await this.deps.actions.roundsOf(of.id); return !!rounds && asPerson(rounds.latest) }
+    if (of?.kind === 'set') { const told = await this.deps.sets.told(of.id); return !!told && told.runs.some((r) => r.state === 'awaiting' && asPerson(r)) }
+    return false
   }
 
   /** Writes a record as the hub, with the fields and relations its blueprint declares. False when the hub refused it. */

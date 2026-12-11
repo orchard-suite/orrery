@@ -1073,6 +1073,8 @@ export interface WaitingAction {
   approval: boolean | 'self'
   /** The inputs it asks, without those the hub works out. */
   inputs: Record<string, ActionInputDef>
+  /** True when running it needs the person's own sign-in, which the asking request does not carry: a portal sends them to the record's page. */
+  ownSignIn?: true
 }
 
 /** A person's pins, in their order: only those to what they may use today. */

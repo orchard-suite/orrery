@@ -2470,7 +2470,10 @@ shows a person their approvals reads it with `?for=<address>` and a token
 that holds `actions.list`, judged as that person, and decides one by running
 its action with `for` and a token that holds `actions.ask`. A decision the
 hub takes only from the person's own sign-in is refused that way, and says
-where to make it.
+where to make it. The list says so first: such an action carries
+`ownSignIn: true` (an action made as a person, or the approve of a record
+whose run is made as whoever approves it), so the portal draws it as a link
+to the record's `url` in place of a button.
 
 A portal keeps what it read and asks again when the hub says it changed
 (Orchard decision 1013). With `APPROVALS_EVENTS` set, each write to a record
