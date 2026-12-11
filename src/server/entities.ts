@@ -6,7 +6,7 @@ import { DELETE_BLOCK_WINDOW, ICON_FIELD, TITLE_FIELD, entityId, isDerived, pars
 import type { BulkEditResponse, EntityPatch } from '../shared/api.ts'
 import { Recording, record } from './activity.ts'
 import type { Blueprints } from './blueprints.ts'
-import type { Db } from './db.ts'
+import { isDuplicate, type Db } from './db.ts'
 import type { Events } from './events.ts'
 import { NO_QUEUE, type Queue } from './derive.ts'
 import type { Load } from './load.ts'
@@ -283,7 +283,11 @@ export class Entities {
     if (!pending.length && !sightings.length) return results
     const moved: (EntityRef & { titled: boolean; values: boolean })[] = []
     const ends: EntityRef[] = []
-    await this.db.tx(async (client) => {
+    // Two writers that create the same entity at once both find no row to lock; the one that commits second
+    // is refused its key, and runs again once, when the row is there to lock and read.
+    await retryTaken(() => this.db.tx(async (client) => {
+      moved.length = 0
+      ends.length = 0
       const refs = pending.map((p) => p.write.ref)
       const rows = await lockRows(client, refs)
       const relations = await relationsOf(client, refs, opts.layer, source.id)
@@ -318,7 +322,7 @@ export class Entities {
       // What shows a retitled, new, or restored entity beside its own rows carries its title and state.
       await this.queue.enqueueReaders(client, moved.filter((m) => m.titled))
       ends.push(...held.ends)
-    })
+    }))
     for (const ref of moved) this.events.emit({ type: 'entity', ...ref })
     // A run's writes wait for the leader: a pusher needs its answer, not the derived rows.
     if (!opts.runId) await this.queue.inline([...moved, ...ends], moved.filter((m) => m.titled))
@@ -486,7 +490,8 @@ export class Entities {
     if (opts.layer === 'pushed') {
       if (opts.replace) {
         for (const [name, entry] of Object.entries(layers.pushed)) {
-          if (entry.source === source.id && !(name in fields)) {
+          // A field a later reading wrote stays: this write saw the entity before it.
+          if (entry.source === source.id && !(name in fields) && !earlier(opts.observedAt, entry.observedAt)) {
             delete layers.pushed[name]
             changedFields.push(name)
           }
@@ -494,8 +499,8 @@ export class Entities {
       }
       for (const [name, value] of Object.entries(fields)) {
         const current = layers.pushed[name]
-        if (current?.observedAt && opts.observedAt && opts.observedAt < current.observedAt) {
-          this.log.debug('field skipped: older than stored observation', { ...ref, field: name, observedAt: opts.observedAt, stored: current.observedAt })
+        if (earlier(opts.observedAt, current?.observedAt)) {
+          this.log.debug('field skipped: older than stored observation', { ...ref, field: name, observedAt: opts.observedAt, stored: current?.observedAt })
           continue
         }
         if (current && equal(current.value, value)) {
@@ -887,6 +892,21 @@ function stripNul(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(stripNul)
   if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([k, v]) => [k.replaceAll('\0', ''), stripNul(v)]))
   return value
+}
+
+/** Whether a write's reading came before the one a stored value was written from, compared as instants. */
+function earlier(observed: string | undefined, stored: string | undefined): boolean {
+  return observed !== undefined && stored !== undefined && Date.parse(observed) < Date.parse(stored)
+}
+
+/** Runs a write once more when Postgres refuses a key another writer took between its read and its insert. */
+async function retryTaken<T>(write: () => Promise<T>): Promise<T> {
+  try {
+    return await write()
+  } catch (error) {
+    if (!isDuplicate(error)) throw error
+    return write()
+  }
 }
 
 async function lockRow(client: pg.PoolClient, ref: EntityRef): Promise<EntityRow | undefined> {

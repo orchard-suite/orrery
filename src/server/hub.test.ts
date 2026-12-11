@@ -237,6 +237,28 @@ describe('ingest and precedence', () => {
     const e = await json<{ fields: Record<string, unknown> }>(await session('/v1/entities/k8s_workload/home%2Fbeacon%2Fgateway'))
     expect(e.fields.ready).toBe(2)
   })
+
+  it('weighs readings as instants, whatever their precision', async () => {
+    await machine('/v1/ingest/entities/k8s_workload/home%2Fbeacon%2Fgateway', { method: 'PATCH', ...body({ fields: { ready: 4 }, observedAt: '2026-10-01T10:00:00.1Z' }) })
+    await machine('/v1/ingest/entities/k8s_workload/home%2Fbeacon%2Fgateway', { method: 'PATCH', ...body({ fields: { ready: 5 }, observedAt: '2026-10-01T10:00:00.15Z' }) })
+    const e = await json<{ fields: Record<string, unknown> }>(await session('/v1/entities/k8s_workload/home%2Fbeacon%2Fgateway'))
+    expect(e.fields.ready).toBe(5)
+  })
+
+  it('keeps a field a later reading wrote when an older full write lands after it', async () => {
+    const at = (observedAt: string, fields: Record<string, unknown>) =>
+      machine('/v1/ingest/entities/k8s_workload/home%2Fbeacon%2Flate', { method: 'PUT', ...body({ title: 'late', fields: { name: 'late', kind: 'Deployment', ...fields }, relations: { namespace: 'home/beacon' }, observedAt }) })
+    expect((await at('2026-10-01T10:00:00Z', { health: 'red' })).ok).toBe(true)
+    expect((await at('2026-10-01T09:00:00Z', {})).ok).toBe(true)
+    const e = await json<{ fields: Record<string, unknown> }>(await session('/v1/entities/k8s_workload/home%2Fbeacon%2Flate'))
+    expect(e.fields.health).toBe('red')
+  })
+
+  it('takes two writes that create the same entity at once', async () => {
+    const put = (n: number) => machine('/v1/ingest/entities/k8s_workload/home%2Fbeacon%2Ftwins', { method: 'PUT', ...body({ title: 'twins', fields: { name: 'twins', kind: 'Deployment', ready: n }, relations: { namespace: 'home/beacon' } }) })
+    const answers = await Promise.all([1, 2, 3, 4, 5, 6].map(put))
+    expect(answers.map((a) => a.ok)).toEqual([true, true, true, true, true, true])
+  })
 })
 
 describe('lifecycle', () => {
