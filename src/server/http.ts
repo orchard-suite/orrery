@@ -1699,7 +1699,14 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   })
   app.get('/v1/actions/:id', async (c) => {
     const a = await seenAction(c, c.req.param('id'))
-    return c.json((await actions.shown(a, c.get('identity'), await viewOf(c), await visibility.mayRun(c.get('identity'), a))) satisfies ActionView)
+    const person = c.req.query('for')?.trim()
+    if (!person) return c.json((await actions.shown(a, c.get('identity'), await viewOf(c), await visibility.mayRun(c.get('identity'), a))) satisfies ActionView)
+    // A portal reads the form one person runs the action with, as them, and changes nothing: an action they may not run is not there for them.
+    await machineHolds(c, 'actions.list')
+    const them = await standIn(person, false)
+    if (!them.view.seesAction(a) || !(await visibility.mayRun(them.person, a))) throw new Hidden(`Unknown action "${a.id}"`)
+    log.debug('action read for a person', { actor: actor(c), action: a.id })
+    return c.json((await actions.shown(a, them.person, them.view, true)) satisfies ActionView)
   })
   // A source that holds the `actions` grant holds `actions.manage` for these two routes alone; its put is its own, by origin.
   const originOf = (c: Context<AppEnv>): ActionOrigin => {

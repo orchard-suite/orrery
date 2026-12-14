@@ -1784,7 +1784,7 @@ changes from admins only, so nobody adds themselves to a team.
 | `tools.lend` | call a tool in a named person's name, with the tiers their request holds (Tools, below): for a product whose agent works that person's request. A machine access token only |
 | `tools.read` | call any tool of the `read` tier: for an assistant that only looks |
 | `queries.read` | list and run the saved queries a named person may open, `GET /v1/queries?for=<email>` and `GET /v1/queries/<id>/run?for=<email>`: for a portal that shows each person their own. It reads as that person and changes nothing; an admin is read as anyone else, so a query they did not save or have shared with them is not found |
-| `actions.list` | list the actions a named person may run, `GET /v1/actions?for=<email>`: for a portal that shows each person their own buttons. It reads as that person, changes nothing, and answers only what a button needs: id, title, description, icon, the icon to draw (`iconShown`), group, home (`{id, title}`, when the person may see it), blueprint, approval, and the last run |
+| `actions.list` | list the actions a named person may run, `GET /v1/actions?for=<email>`, and read one with its form as they run it, `GET /v1/actions/<id>?for=<email>` (not found when they may not run it): for a portal that shows each person their own buttons. It reads as that person, changes nothing, and answers only what a button needs: id, title, description, icon, the icon to draw (`iconShown`), group, home (`{id, title}`, when the person may see it), blueprint, approval, and the last run |
 
 An action with `approval: true` holds every run in `awaiting` until someone
 other than the requester approves it; declining closes it. A holder of

@@ -3756,10 +3756,28 @@
     },
     "/v1/actions/{id}": {
       "get": {
-        "summary": "One action, as the list answers it",
+        "summary": "One action, as the list answers it, with its inputs. ?for=<address>, from a machine access token that holds actions.list, reads it as that person instead, judged by the rules alone: a portal draws the form they run it with. An action they may not run is not found",
         "security": [
           {
             "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "for",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "operationId": "getActionsById",

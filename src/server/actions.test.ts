@@ -472,6 +472,11 @@ describe('who may run an action', () => {
     expect((await bob('/v1/actions?for=ada%40example.org')).status).toBe(403)
     const refused = (await json<{ changes: Change[] }>(await session('/v1/changes?kind=access.refused&actor=bob'))).changes
     expect(refused[0]).toMatchObject({ actor: 'bob@example.org', detail: { listFor: 'ada@example.org', reason: 'missing actions.list' } })
+    // One action's form, as the person runs it: there only when they may run it.
+    expect(await json<{ id: string; canRun: boolean; inputs: unknown }>(await machine('/v1/actions/named?for=bob%40example.org', undefined, portal))).toMatchObject({ id: 'named', canRun: true, inputs: {} })
+    expect((await machine('/v1/actions/crew?for=bob%40example.org', undefined, portal)).status).toBe(404)
+    expect((await machine('/v1/actions/named?for=bob%40example.org', undefined, viewer)).status).toBe(403)
+    expect((await bob('/v1/actions/named?for=bob%40example.org')).status).toBe(403)
   })
 })
 
