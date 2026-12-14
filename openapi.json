@@ -4836,6 +4836,16 @@
             "bearerAuth": []
           }
         ],
+        "parameters": [
+          {
+            "name": "for",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "A person, by email: lists or runs as that person sees it, for a machine token that holds queries.read; an admin is read as anyone else"
+          }
+        ],
         "operationId": "getQueries",
         "responses": {
           "default": {
@@ -4927,6 +4937,14 @@
           }
         ],
         "parameters": [
+          {
+            "name": "for",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "A person, by email: lists or runs as that person sees it, for a machine token that holds queries.read; an admin is read as anyone else"
+          },
           {
             "name": "asOf",
             "in": "query",
