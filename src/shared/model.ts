@@ -1210,6 +1210,7 @@ export const PERMISSIONS = {
   'actions.ask': 'Ask for an action in a named person\'s name, for a product that takes a signed-in person\'s request and has the hub judge it as theirs',
   'tools.lend': 'Call a tool in a named person\'s name, with the tiers one of their runs was granted, for a product whose agent works that person\'s request',
   'tools.read': 'Call any tool of the read tier, for an assistant that only looks',
+  'queries.read': 'List and run the saved queries a named person may open, as they see them, for a portal that shows each person their own',
 } as const
 export type Permission = keyof typeof PERMISSIONS
 export const PERMISSION_IDS = Object.keys(PERMISSIONS) as Permission[]
@@ -1225,7 +1226,7 @@ export const PERMISSION_FAMILIES: readonly { id: string; title: string; permissi
   { id: 'sources', title: 'Sources', permissions: [{ id: 'sources.refresh', short: 'Refresh git' }, { id: 'sources.manage', short: 'Manage sources' }, { id: 'secrets.manage', short: 'Check secrets' }, { id: 'budgets.set', short: 'Set budgets' }] },
   { id: 'access', title: 'Access', permissions: [{ id: 'users.manage', short: 'People and roles' }, { id: 'tokens.manage', short: 'Tokens' }, { id: 'access.values', short: 'Access values' }, { id: 'audit.view', short: 'Activity log' }, { id: 'posture.read', short: 'Security posture' }] },
   { id: 'actions', title: 'Self-service', permissions: [{ id: 'actions.manage', short: 'Define actions' }, { id: 'actions.approve', short: 'Approve runs' }, { id: 'actions.report', short: 'Report on runs' }] },
-  { id: 'behalf', title: 'For others', permissions: [{ id: 'actions.list', short: 'List their actions' }, { id: 'actions.ask', short: 'Ask in their name' }, { id: 'tools.lend', short: 'Lend tools' }, { id: 'tools.read', short: 'Read-tier tools' }] },
+  { id: 'behalf', title: 'For others', permissions: [{ id: 'actions.list', short: 'List their actions' }, { id: 'actions.ask', short: 'Ask in their name' }, { id: 'tools.lend', short: 'Lend tools' }, { id: 'tools.read', short: 'Read-tier tools' }, { id: 'queries.read', short: 'Read their queries' }] },
 ]
 
 /** The role a person holds on their own person entity, for an edit rule that lets a person describe themselves, or an action rule that lets them act on themselves. No ownership path gives it. */

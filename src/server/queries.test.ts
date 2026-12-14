@@ -165,6 +165,23 @@ describe('a saved query', () => {
   })
 })
 
+describe('a saved query read for a person', () => {
+  it('lists and runs only what that person may open, to a machine token that holds queries.read', async () => {
+    const saved = await json<SavedQuery>(await as('bob@example.org', 'User')('/v1/queries', { method: 'POST', ...body({ title: 'Bob nodes', spec }) }))
+    await hub.access.saveRole('portal-queries', { title: 'Portal', permissions: ['queries.read'] }, { admin: true, permissions: [] })
+    const portal = (await hub.sources.issueToken('access', 'portal-queries', { role: 'portal-queries' })).token
+    const read = (path: string, token = portal) => Promise.resolve(hub.app.request(path, { headers: { authorization: `Bearer ${token}` } }, { surface: 'machine' }))
+    expect((await json<SavedQueriesResponse>(await read('/v1/queries?for=bob@example.org'))).queries.map((q) => q.id)).toEqual([saved.id])
+    expect((await json<QueryAnswer>(await read(`/v1/queries/${saved.id}/run?for=bob@example.org&shaped=true`))).counts).toEqual({ k8s_node: 2, k8s_cluster: 2 })
+    // Someone else, even an admin, never opens it through the token: an admin is read as anyone else.
+    expect((await json<SavedQueriesResponse>(await read('/v1/queries?for=ada@example.org'))).queries).toEqual([])
+    expect((await read(`/v1/queries/${saved.id}/run?for=ada@example.org`)).status).toBe(404)
+    const viewer = (await hub.sources.issueToken('access', 'bot-queries', { role: 'viewer' })).token
+    expect((await read('/v1/queries?for=bob@example.org', viewer)).status).toBe(403)
+    expect((await as('bob@example.org', 'User')(`/v1/queries?for=ada@example.org`)).status).toBe(403)
+  })
+})
+
 describe('a query shared with an audience', () => {
   const bob = as('bob@example.org', 'User')
   const carol = as('carol@example.org', 'User')

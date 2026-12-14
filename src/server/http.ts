@@ -1872,7 +1872,14 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const title = body.title?.trim() || 'Query'
     return xlsx(c, await queries.export(readSources(view, body.spec), body.spec.columns, view, title, c.get('identity'), body.spec.view, asOfAsked(c)), title)
   })
-  app.get('/v1/queries', async (c) => c.json({ queries: await queries.list(c.get('identity'), c.req.query('home') || undefined) } satisfies SavedQueriesResponse))
+  /** The person a saved query is read for: the caller, or, with `for=`, the named person to a machine token that holds queries.read, who sees only what they would. */
+  const queryReader = async (c: Context<AppEnv>): Promise<{ person: Identity; view: View }> => {
+    const named = c.req.query('for')?.trim()
+    if (!named) return { person: c.get('identity'), view: await viewOf(c) }
+    await machineHolds(c, 'queries.read')
+    return standIn(named, false)
+  }
+  app.get('/v1/queries', async (c) => c.json({ queries: await queries.list((await queryReader(c)).person, c.req.query('home') || undefined) } satisfies SavedQueriesResponse))
   app.get('/v1/queries/audiences', async (c) => c.json({ audiences: await queries.audiences(c.get('identity')) } satisfies QueryAudiencesResponse))
   app.post('/v1/queries', async (c) => c.json((await queries.save(null, saveQuerySchema.parse(await c.req.json()), c.get('identity'))) satisfies SavedQuery, 201))
   app.get('/v1/queries/:id', async (c) => c.json((await queries.get(c.req.param('id'), c.get('identity'))) satisfies SavedQuery))
@@ -1883,9 +1890,9 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   })
   // A saved query runs and exports by its id, so an agent or a link reaches it without sending the query.
   app.get('/v1/queries/:id/run', async (c) => {
-    const saved = await queries.get(c.req.param('id'), c.get('identity'))
-    const view = await viewOf(c)
-    const result = await queries.run(readSources(view, saved.spec), saved.spec.columns, view, c.get('identity'), asOfAsked(c))
+    const { person, view } = await queryReader(c)
+    const saved = await queries.get(c.req.param('id'), person)
+    const result = await queries.run(readSources(view, saved.spec), saved.spec.columns, view, person, asOfAsked(c))
     return shapedAsked(c) ? c.json(queries.shown(result, saved.spec.view, shownLimit(c)) satisfies QueryAnswer) : c.json(result satisfies QueryResult)
   })
   app.get('/v1/queries/:id/export', async (c) => {
