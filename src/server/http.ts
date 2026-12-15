@@ -17,6 +17,7 @@ import { modellingGuide } from './guide.ts'
 import { importModel, listTemplates, readTemplate } from './catalog.ts'
 import { isHubBlueprint, setHubAccess } from './builtin.ts'
 import { ACTION_RUN_STATES, BATCH_MAX, CHANGE_SET_MAX, ENTITY_STATES, FILTER_OPS, MOST_PINS, isFinished, PERMISSIONS, PIN_KINDS, RESERVED_PREFIX, SOURCE_BLUEPRINT, TITLE_FIELD, blueprintNamer, can, entityId, parseEntityId, type AccessGrant, type ActionRun, type AccessRule, type ActionOrigin, type ScorecardOrigin, type ActionRunState, type Blueprint, type BlueprintNamer, type BlueprintInput, type Entity, type EntityRef, type FieldDef, type Filter, type Finding, type Identity, type Permission, type Pin, type StatusLevel, type User } from '../shared/model.ts'
+import { parsePeriod, PERIOD_EXAMPLES, type Period } from '../shared/period.ts'
 import { withoutAttached } from '../shared/input-kinds.ts'
 import { AccessError, type Access } from './access.ts'
 import { ActionError, CLAIM_MAX, RUNNER_WIDTH_MAX, STARTER_SEEN_MAX, TOOL_WAIT_MS, type Actions, type Lent } from './actions.ts'
@@ -1864,11 +1865,20 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     if (at.getTime() > Date.now()) throw new HTTPException(400, { message: 'asOf is in the future: leave it out to read the catalog as it is' })
     return { asOf: at, ...(carry === 'false' ? { carry: false } : {}), signal: c.req.raw.signal }
   }
+  // `period` (a day, a week, a month, or a quarter, by its key) fills a report's period names in a query, on the reader's own clock.
+  const periodAsked = async (c: Context<AppEnv>, reader: Identity): Promise<{ period?: Period }> => {
+    const key = c.req.query('period')?.trim()
+    if (!key) return {}
+    const zone = reader.kind === 'user' ? ((await deps.preferences.of(reader.name)).timeZone ?? 'UTC') : 'UTC'
+    const period = parsePeriod(key, zone)
+    if (!period) throw new HTTPException(400, { message: `period is ${PERIOD_EXAMPLES}` })
+    return { period }
+  }
   const shownLimit = (c: Context<AppEnv>) => Math.min(Math.max(Math.trunc(Number(c.req.query('limit'))) || 200, 1), 2000)
   app.post('/v1/query', async (c) => {
     const spec = querySchema.parse(await c.req.json())
     const view = await viewOf(c)
-    const result = await queries.run(readSources(view, spec), spec.columns, view, c.get('identity'), asOfAsked(c))
+    const result = await queries.run(readSources(view, spec), spec.columns, view, c.get('identity'), { ...asOfAsked(c), ...(await periodAsked(c, c.get('identity'))) })
     if (!shapedAsked(c)) return c.json(result satisfies QueryResult)
     const problem = queries.problem(result, spec.view)
     return problem ? c.json({ error: problem }, 400) : c.json(queries.shown(result, spec.view, shownLimit(c)) satisfies QueryAnswer)
@@ -1899,7 +1909,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   app.get('/v1/queries/:id/run', async (c) => {
     const { person, view } = await queryReader(c)
     const saved = await queries.get(c.req.param('id'), person)
-    const result = await queries.run(readSources(view, saved.spec), saved.spec.columns, view, person, asOfAsked(c))
+    const result = await queries.run(readSources(view, saved.spec), saved.spec.columns, view, person, { ...asOfAsked(c), ...(await periodAsked(c, person)) })
     return shapedAsked(c) ? c.json(queries.shown(result, saved.spec.view, shownLimit(c)) satisfies QueryAnswer) : c.json(result satisfies QueryResult)
   })
   app.get('/v1/queries/:id/export', async (c) => {

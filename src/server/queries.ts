@@ -16,7 +16,7 @@ import { sheetMoney } from '../shared/currency.ts'
 import { askerValue, FilterError, forAsker, matches, namesAsker, parsePath, type Asker } from '../shared/filter.ts'
 import { datasetOf, entityId, isDerived, parseEntityId, type ActionRun, type Blueprint, type Entity, type EntityRef, type EntityState, type Filter, type Identity } from '../shared/model.ts'
 import { audienceGrants } from '../shared/policy.ts'
-import { PERIOD_COLUMNS, periodColumnValue, withPeriod, type Period } from '../shared/period.ts'
+import { namesPeriod, PERIOD_COLUMNS, PERIOD_EXAMPLES, periodColumnValue, withPeriod, type Period } from '../shared/period.ts'
 import type { Actions } from './actions.ts'
 import type { Askers } from './askers.ts'
 import type { Blueprints } from './blueprints.ts'
@@ -240,6 +240,8 @@ export class Queries {
     // Who it is read for, now: what `@me` and the day names in its conditions stand for, and in its view's, which the answer carries.
     const who = identity ? await this.deps.askers.of(identity, { ...(at.zone ? { zone: at.zone } : {}), sees: (r) => view.seesEntity(r) }) : null
     const asked = who ? { asked: { address: who.address, times: who.times } } : {}
+    // A query that names a report's period reads nothing without one, so it says so in place of an empty answer.
+    if (!at.period && (namesPeriod(sources) || namesPeriod(columns))) throw new QueryError(`It reads for a report's period: name one (${PERIOD_EXAMPLES}), or read it in its report`, 400)
     const filled = this.filled(sources, at, who)
     const catalog = this.catalogOf(filled)
     if (!at.asOf || !catalog.length || !this.deps.past) return { ...(await this.read(this.deps.reader, filled, columns, view, identity, at)), ...asked }

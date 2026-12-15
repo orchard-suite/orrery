@@ -4784,6 +4784,15 @@
         ],
         "parameters": [
           {
+            "name": "period",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-(\\d{2}-\\d{2}|\\d{2}|Q[1-4]|W\\d{2})$"
+            },
+            "description": "Fills a report's period names (@period, @periodStart, @periodEnd, and the $period columns) with this period, on the reader's own clock: a day as 2026-03-05, a week as 2026-W10, a month as 2026-03, or a quarter as 2026-Q1. A query that names the period is refused without one"
+          },
+          {
             "name": "asOf",
             "in": "query",
             "schema": {
@@ -4955,6 +4964,15 @@
           }
         ],
         "parameters": [
+          {
+            "name": "period",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-(\\d{2}-\\d{2}|\\d{2}|Q[1-4]|W\\d{2})$"
+            },
+            "description": "Fills a report's period names (@period, @periodStart, @periodEnd, and the $period columns) with this period, on the reader's own clock: a day as 2026-03-05, a week as 2026-W10, a month as 2026-03, or a quarter as 2026-Q1. A query that names the period is refused without one"
+          },
           {
             "name": "for",
             "in": "query",

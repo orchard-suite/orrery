@@ -784,7 +784,9 @@ publish, else of its owner.
   `{field: finished_at, op: gte, value: "@periodStart"}` and
   `{field: finished_at, op: lt, value: "@periodEnd"}`. A runner tool that
   declares an input named `period`, `period_start`, or `period_end` is given
-  it.
+  it. Outside a report, such a query reads for the period it is given
+  (`period=2026-W10` on its run, on the reader's own clock), and without
+  one it is refused with a reason, never answered empty.
 - **Again.** Publishing a period again keeps the edition before as an older
   revision and shows the newest. A backfill reruns cleanly this way.
 - **Before.** An edition's change since the one before reads the newest

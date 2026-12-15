@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { ReportEditionRead, ReportPage, SavedQuery } from '../shared/api.ts'
+import type { ReportEditionRead, ReportPage, QueryResult, SavedQuery } from '../shared/api.ts'
 import { REPORT_BLUEPRINT, isFinished, type ActionRun } from '../shared/model.ts'
 import { dayOf } from '../shared/day.ts'
 import { lastClosed } from '../shared/period.ts'
@@ -199,6 +199,7 @@ describe('publishing a period', () => {
 describe('a daily report', () => {
   const ZONE = 'America/Chicago'
   let daily = ''
+  let dayQuery = ''
   const DAY = 86_400_000
   // On the report's clock: one visit the day before, one today, and one the day before that.
   const today = dayOf(new Date(), ZONE).startedAt.getTime()
@@ -211,6 +212,7 @@ describe('a daily report', () => {
     for (const [key, at] of [['before', before + DAY / 2], ['yesterday', yesterday + DAY / 2], ['today', today + 60_000]] as const) await machine(`/v1/ingest/entities/visit/${key}`, put({ title: key, fields: { at: new Date(at).toISOString() } }))
     await hub.deriver.backfill()
     const period = await json<SavedQuery>(await ops('/v1/queries', post({ title: 'The day', spec: { sources: [{ blueprint: 'visit', clauses: [{ field: 'at', op: 'gte', value: '@periodStart' }, { field: 'at', op: 'lt', value: '@periodEnd' }] }], columns: ['title', 'at'] } })))
+    dayQuery = period.id
     const named = await json<SavedQuery>(await ops('/v1/queries', post({ title: 'Yesterday', spec: { sources: [{ blueprint: 'visit', clauses: [{ field: 'at', op: 'gte', value: '@yesterday' }, { field: 'at', op: 'lt', value: '@today' }] }], columns: ['title', 'at'] } })))
     const layout = `---\ncovers: day\ndata:\n  day: { query: ${period.id} }\n  named: { query: ${named.id} }\n---\n\n# Daily visits\n\n\`\`\`table\ndata: day\nlimit: 10\n\`\`\`\n\n\`\`\`table\ndata: named\nlimit: 10\n\`\`\`\n`
     const made = await ops('/v1/actions/orrery_report_new/run', post({ inputs: { title: 'Daily visits', home: 'crew:builders', layout, recipients: [] } }))
@@ -233,6 +235,15 @@ describe('a daily report', () => {
     const read = await json<ReportEditionRead>(await ops(`/v1/reports/${daily}/periods/${key}`))
     expect(read.content).toMatchObject({ period: key, covers: 'day', zone: ZONE })
     expect(tables(read.content.blocks)).toEqual([['yesterday'], ['yesterday']])
+  })
+
+  it('refuses a query that names the period, run without one, in place of an empty answer, and reads the period it is given', async () => {
+    const bare = await ops(`/v1/queries/${dayQuery}/run`)
+    expect(bare.status).toBe(400)
+    expect(((await bare.json()) as { error: string }).error).toContain("report's period")
+    const key = dayOf(new Date(yesterday + DAY / 2), ZONE).date
+    const read = await json<QueryResult>(await ops(`/v1/queries/${dayQuery}/run?period=${key}`))
+    expect(read.rows.map((r) => r.values[0])).toEqual(['yesterday'])
   })
 
   it('publishes a day named for it, midnight to midnight', async () => {
