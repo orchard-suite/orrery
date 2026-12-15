@@ -422,12 +422,15 @@ export class Queries {
    */
   shown(result: QueryResult, view: QueryView | undefined, limit: number): QueryAnswer {
     const bps = this.kinds()
-    const shaped = shape(result.rows, askedView(view, result.asked), result.columns, result.columns.map((c) => columnKind(c, bps)))
+    const kinds = result.columns.map((c) => columnKind(c, bps))
+    const shaped = shape(result.rows, askedView(view, result.asked), result.columns, kinds)
     // A column shown as money says so, so its stored minor units are read as the amounts they are.
-    const columns = result.columns.map((c) => {
+    // Each column says what its cells hold, so a caller shows a time as a time without reading the model.
+    const columns = result.columns.map((c, i) => {
       const format = columnFormat(c, bps)
       const link = columnLink(c, bps)
-      return { ...c, ...(format ? { format } : {}), ...(link ? { link } : {}) }
+      const kind = kinds[i]
+      return { ...c, ...(kind ? { kind } : {}), ...(format ? { format } : {}), ...(link ? { link } : {}) }
     })
     return { counts: result.counts, columns, kept: shaped.rows.length, rows: shaped.rows.slice(0, limit), shown: Math.min(limit, shaped.rows.length), truncated: result.truncated, ...(shaped.groups ? { groups: shaped.groups.map(groupSummary) } : {}), ...(Object.keys(shaped.totals).length ? { totals: shaped.totals } : {}), ...(result.asOf ? { asOf: result.asOf } : {}) }
   }

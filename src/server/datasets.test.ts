@@ -107,6 +107,8 @@ describe('a dataset', () => {
     expect(narrowed.rows.map((r) => r.values)).toEqual([['api', 2], ['ui', 12]])
     const shaped = await json<QueryAnswer>(await ada('/v1/query?shaped=true', post(spec({ group: ['pipeline'], totals: { passed: 'sum' }, sort: [{ column: 'pipeline' }] }))))
     expect(shaped.groups?.map((g) => [g.value, g.count, g.totals.passed])).toEqual([['api', 2, 78], ['ui', 1, 10]])
+    // Each column says what it holds, so a caller shows the night as a time without reading the model.
+    expect(shaped.columns.map((c) => c.kind)).toEqual(['string', 'datetime', 'number', 'number'])
     // A report takes that answer as the query shapes it: one row a group, with the totals as its numbers and its chart.
     const set = dataOfAnswer(shaped, { group: ['pipeline'], totals: { passed: 'sum' } })
     expect(set.columns.map((c) => c.id)).toEqual(['pipeline', 'rows', 'passed_sum'])
