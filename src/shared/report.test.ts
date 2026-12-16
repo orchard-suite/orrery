@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { buildContent, cellOf, withTableSources, changeOf, draftOf, leadOf, formatNumber, gap, headlineOf, iconsOf, parseLayout, printLayout, tableOf, toneOf, writerData, WRITER_DATA_MAX, type DataSet, type EditionBlock } from './report.ts'
-import { axisLabels, coversOf, drawEdition, GRID_OPEN_MAX, GRID_OPEN_MIN, gridWidth, whenOf } from './report-draw.ts'
+import { axisLabels, coversOf, drawEdition, GRID_OPEN_MAX, GRID_OPEN_MIN, gridWidth, periodHead, whenOf } from './report-draw.ts'
 
 const front = '---\nwriter: write_prose\ndata:\n  runs: { query: q1 }\n  flaky: { tool: flaky_tests, entity: repo:api, inputs: { days: 7 } }\n---\n'
 
@@ -285,6 +285,50 @@ describe('a report as a letter', () => {
     expect(coversOf({ ...head, covers: 400 })).toBe('October 16, 2025 to November 19, 2026')
     expect(coversOf(head)).toBe('')
     expect(parseLayout(text.replace('covers: 30', 'covers: 0')).issues[0]!.message).toMatch(/^covers is what each edition covers/)
+  })
+
+  describe('a period edition\'s head', () => {
+    const zone = 'America/Chicago'
+    const read = '2026-12-15T21:32:00Z'
+    const edition = (period: string, publishedAt = read, revision = 2) => ({ title: 'Weekly', number: 7, publishedAt, zone, covers: 'week' as const, period, revision, blocks: [] })
+
+    it('says a finished week\'s days, that it reaches the whole week, and when it was read', () => {
+      expect(periodHead(edition('2026-W50'))).toEqual({ covers: 'Week 50 · December 7 to 13, 2026', mark: null, reach: 'Monday 12:00 AM to Sunday 11:59 PM CST · the whole week', read: 'Read Tuesday, December 15, 3:32 PM CST · revision 2' })
+      expect(coversOf(edition('2026-W50'))).toBe('Week 50 · December 7 to 13, 2026')
+    })
+
+    it('marks a week still going so far, and says how far its data reaches and what is still to come', () => {
+      expect(periodHead(edition('2026-W51'), true)).toEqual({ covers: 'Week 51 · December 14 to 20, 2026', mark: 'so far', reach: 'Data through Tuesday, December 15, 3:32 PM CST · 5 days still to come', read: 'Read Tuesday, December 15, 3:32 PM CST · preview' })
+      expect(periodHead(edition('2026-W51', '2026-12-19T15:00:00Z'))!.reach).toBe('Data through Saturday, December 19, 9:00 AM CST · 1 day still to come')
+      expect(periodHead(edition('2026-W51', '2026-12-20T15:00:00Z'))!.reach).toBe('Data through Sunday, December 20, 9:00 AM CST · its last day')
+      expect(periodHead(edition('2026-W52'))).toMatchObject({ mark: 'not begun', reach: 'Read before it began · the whole week still to come' })
+    })
+
+    it('says a month by its days', () => {
+      expect(periodHead(edition('2026-10', '2026-11-02T15:00:00Z', 1))).toEqual({ covers: 'October 1 to 31, 2026', mark: null, reach: 'October 1, 12:00 AM to October 31, 11:59 PM CDT · the whole month', read: 'Read Monday, November 2, 9:00 AM CST · revision 1' })
+      expect(coversOf({ ...edition('2026-11'), covers: 'month' })).toBe('November 1 to 30, 2026')
+    })
+
+    it('names both years of a week across a year boundary', () => {
+      expect(periodHead(edition('2026-W53', '2027-01-04T15:00:00Z'))).toMatchObject({ covers: 'Week 53 · December 28, 2026 to January 3, 2027', mark: null, reach: 'Monday 12:00 AM to Sunday 11:59 PM CST · the whole week' })
+    })
+
+    it('names each end\'s zone where the clocks moved inside the period', () => {
+      expect(periodHead(edition('2026-W44', '2026-11-03T15:00:00Z'))).toMatchObject({ covers: 'Week 44 · October 26 to November 1, 2026', reach: 'Monday 12:00 AM CDT to Sunday 11:59 PM CST · the whole week' })
+    })
+
+    it('draws the head on the page and in the mail, in place of the edition line', () => {
+      const going = edition('2026-W51')
+      const web = drawEdition(going, 'web', undefined, undefined, true)
+      expect(web).toContain('<header class="rp-head"><p class="rp-head-covers">Week 51 · December 14 to 20, 2026 <span class="rp-sofar">so far</span></p>')
+      expect(web).toContain('Read Tuesday, December 15, 3:32 PM CST · preview')
+      const mail = drawEdition(going, 'email')
+      expect(mail).toContain('Data through Tuesday, December 15, 3:32 PM CST · 5 days still to come')
+      expect(mail).toContain('so far</span>')
+      expect(mail).toContain('Read Tuesday, December 15, 3:32 PM CST · revision 2')
+      expect(mail).not.toContain('Edition 7 ·')
+      expect(drawEdition(edition('2026-W50'), 'web')).not.toContain('rp-sofar')
+    })
   })
 
   it('draws the lead apart, a zero as a line on the floor, and a layout\'s lone link as a button', () => {

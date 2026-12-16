@@ -8,7 +8,8 @@
 
 import { formatCurrency } from './currency.ts'
 import type { FieldFormat } from './model.ts'
-import { periodWords } from './period.ts'
+import { dayOf } from './day.ts'
+import { parsePeriod, periodWords } from './period.ts'
 import { amountOf, changeOf, formatNumber, type ChartPoint, type EditionBlock, type EditionContent, type EditionIcon, type EditionLink, type EditionStat, type FlowEdge, type FlowNode, type ScoreRow, type Tone } from './report.ts'
 
 export type DrawProfile = 'web' | 'email'
@@ -106,29 +107,94 @@ export function whenOf(content: Pick<EditionContent, 'publishedAt' | 'zone'>): s
   }
 }
 
+/** The zone a time is said in: the edition's own, else UTC where it names none or one this clock does not know. */
+function zoneOf(zone: string | undefined): string {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: zone ?? 'UTC' })
+    return zone ?? 'UTC'
+  } catch {
+    return 'UTC'
+  }
+}
+
+/** A moment's parts in a zone, by part. */
+function partsOf(at: Date, timeZone: string, options: Intl.DateTimeFormatOptions): Partial<Record<Intl.DateTimeFormatPartTypes, string>> {
+  return Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone, ...options }).formatToParts(at).map((p) => [p.type, p.value]))
+}
+
+/** A moment's clock time and its zone's short name, as of that moment: "3:32 PM", "CST". */
+function clockOf(at: Date, timeZone: string): { time: string; zone: string; weekday: string; month: string; day: string } {
+  const p = partsOf(at, timeZone, { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true, timeZoneName: 'short' })
+  return { time: `${p.hour}:${p.minute} ${p.dayPeriod}`, zone: p.timeZoneName ?? timeZone, weekday: p.weekday!, month: p.month!, day: p.day! }
+}
+
+/** "Tuesday, December 15, 3:32 PM CST": a moment as a reader of a period's header reads it. */
+function momentWords(at: Date, timeZone: string): string {
+  const c = clockOf(at, timeZone)
+  return `${c.weekday}, ${c.month} ${c.day}, ${c.time} ${c.zone}`
+}
+
+/** The days from one moment's date to another's, in a zone: "December 7 to 13, 2026", "December 28, 2026 to January 3, 2027". */
+function daysWords(first: Date, last: Date, timeZone: string): string {
+  const [a, b] = [first, last].map((d) => partsOf(d, timeZone, { month: 'long', day: 'numeric', year: 'numeric' })) as [Record<string, string>, Record<string, string>]
+  if (a.year !== b.year) return `${a.month} ${a.day}, ${a.year} to ${b.month} ${b.day}, ${b.year}`
+  if (a.month !== b.month) return `${a.month} ${a.day} to ${b.month} ${b.day}, ${b.year}`
+  return a.day === b.day ? `${b.month} ${b.day}, ${b.year}` : `${a.month} ${a.day} to ${b.day}, ${b.year}`
+}
+
+/** The whole days between two moments' dates in a zone. */
+function daysBetween(from: Date, to: Date, timeZone: string): number {
+  const date = (d: Date) => Date.parse(`${dayOf(d, timeZone).date}T00:00:00Z`)
+  return Math.round((date(to) - date(from)) / 86_400_000)
+}
+
 /**
- * What an edition covers, in words: the period it was published for, and
- * which revision of it where it is not the first; else the days it covers as
- * a range in its own time zone, its publish day the last; nothing where it
- * names none.
+ * The head of an edition that covers a period, in its own time zone: the days
+ * it covers (`covers`); whether it was read before the period ended (`mark`:
+ * "so far", or "not begun" where it was read before the period began); how far
+ * its data reaches (`reach`); and when it was read and which revision it is, or
+ * that it is a preview (`read`). Null where it covers no period.
+ */
+export interface PeriodHead {
+  covers: string
+  mark: 'so far' | 'not begun' | null
+  reach: string
+  read: string
+}
+
+/** The head of a period edition, or null where it covers no period. */
+export function periodHead(content: Pick<EditionContent, 'publishedAt' | 'zone' | 'period' | 'revision'>, preview = false): PeriodHead | null {
+  if (!content.period) return null
+  const zone = zoneOf(content.zone)
+  const p = parsePeriod(content.period, zone)
+  if (!p) return null
+  const at = new Date(content.publishedAt)
+  const last = new Date(p.end.getTime() - 60_000)
+  const name = p.kind === 'week' ? `Week ${Number(p.key.slice(6))} · ` : p.kind === 'quarter' ? `${p.key.slice(5)} · ` : ''
+  const covers = `${name}${daysWords(p.start, last, zone)}`
+  const read = `Read ${momentWords(at, zone)} · ${preview ? 'preview' : `revision ${content.revision ?? 1}`}`
+  if (at.getTime() < p.start.getTime()) return { covers, mark: 'not begun', reach: `Read before it began · the whole ${p.kind} still to come`, read }
+  if (at.getTime() < p.end.getTime()) {
+    const left = daysBetween(at, last, zone)
+    return { covers, mark: 'so far', reach: `Data through ${momentWords(at, zone)} · ${left === 0 ? 'its last day' : `${left} ${left === 1 ? 'day' : 'days'} still to come`}`, read }
+  }
+  const [a, b] = [clockOf(p.start, zone), clockOf(last, zone)]
+  // Each end says its own zone's name where the clocks moved inside the period.
+  const from = a.zone === b.zone ? a.time : `${a.time} ${a.zone}`
+  const reach = p.kind === 'day' ? `${from} to ${b.time} ${b.zone}` : p.kind === 'week' ? `${a.weekday} ${from} to ${b.weekday} ${b.time} ${b.zone}` : `${a.month} ${a.day}, ${from} to ${b.month} ${b.day}, ${b.time} ${b.zone}`
+  return { covers, mark: null, reach: `${reach} · the whole ${p.kind}`, read }
+}
+
+/**
+ * What an edition covers, in words: the days of the period it was published
+ * for, by its real bounds; else the days it covers as a range in its own time
+ * zone, its publish day the last; nothing where it names none.
  */
 export function coversOf(content: Pick<EditionContent, 'publishedAt' | 'zone' | 'covers' | 'period' | 'revision'>): string {
-  if (content.period) return `${periodWords(content.period)}${content.revision && content.revision > 1 ? ` · revision ${content.revision}` : ''}`
+  if (content.period) return periodHead(content)?.covers ?? periodWords(content.period)
   if (typeof content.covers !== 'number') return ''
-  const days = content.covers
   const end = new Date(content.publishedAt)
-  const start = new Date(end.getTime() - (days - 1) * 86_400_000)
-  const say = (timeZone: string) => {
-    const parts = (d: Date) => Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone, month: 'long', day: 'numeric', year: 'numeric' }).formatToParts(d).map((p) => [p.type, p.value]))
-    const [a, b] = [parts(start), parts(end)]
-    if (days === 1) return `${b.month} ${b.day}, ${b.year}`
-    return a.year === b.year ? `${a.month} ${a.day} to ${b.month} ${b.day}, ${b.year}` : `${a.month} ${a.day}, ${a.year} to ${b.month} ${b.day}, ${b.year}`
-  }
-  try {
-    return say(content.zone ?? 'UTC')
-  } catch {
-    return say('UTC')
-  }
+  return daysWords(new Date(end.getTime() - (content.covers - 1) * 86_400_000), end, zoneOf(content.zone))
 }
 
 /**
@@ -343,12 +409,19 @@ function exportFor(b: EditionBlock, index: number, exportOf: ExportOf | undefine
   return exportOf && b.kind === 'table' && b.data && b.columns.length ? exportOf(index, b.data) : null
 }
 
-export function drawEdition(content: EditionContent, profile: DrawProfile, link?: string, exportOf?: ExportOf): string {
+export function drawEdition(content: EditionContent, profile: DrawProfile, link?: string, exportOf?: ExportOf, preview = false): string {
   const body = content.blocks.map((b, i) => { const shown = withMarks(b); const download = exportFor(b, i, exportOf); return profile === 'web' ? `${webBlock(shown, content.zone, content.icons ?? {}, download)}${webEstimate(b)}` : `${mailBlock(shown, content.zone, download)}${mailEstimate(b)}` }).join('\n')
+  const head = periodHead(content, preview)
   const covers = coversOf(content)
-  if (profile === 'web') return `<article class="rp">${covers ? `<p class="rp-note">${escapeHtml(covers)}</p>` : ''}${body}</article>`
+  if (profile === 'web') return `<article class="rp">${head ? webHead(head) : covers ? `<p class="rp-note">${escapeHtml(covers)}</p>` : ''}${body}</article>`
   const foot = link ? `<p style="margin:24px 0 0;font-size:13px;color:${MAIL.soft}"><a href="${escapeHtml(link)}" style="color:${MAIL.accent}">Open this edition</a> to read it whole and compare it with others.</p>` : ''
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(content.title)}</title></head><body style="margin:0;padding:0;background:#ffffff"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse"><tr><td align="center" style="padding:24px 16px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:680px;border-collapse:collapse;font-family:-apple-system,'Segoe UI',Helvetica,Arial,sans-serif;color:${MAIL.ink};font-size:15px;line-height:1.5"><tr><td bgcolor="${MAIL.band}" style="background:${MAIL.band};padding:20px 24px">${content.home ? `<p style="margin:0 0 4px;font-size:12px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:${MAIL.onBandSoft}">${escapeHtml(content.home)}</p>` : ''}<h1 style="margin:0;font-size:24px;line-height:1.25;color:${MAIL.onBand}">${escapeHtml(content.title)}</h1>${covers ? `<p style="margin:6px 0 0;font-size:14px;color:${MAIL.onBand}">${escapeHtml(covers)}</p>` : ''}<p style="margin:6px 0 0;font-size:13px;color:${MAIL.onBandSoft}">Edition ${content.number} · ${escapeHtml(whenOf(content))}</p></td></tr><tr><td style="padding:20px 0 0">${body}${foot}</td></tr></table></td></tr></table></body></html>`
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(content.title)}</title></head><body style="margin:0;padding:0;background:#ffffff"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse"><tr><td align="center" style="padding:24px 16px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:680px;border-collapse:collapse;font-family:-apple-system,'Segoe UI',Helvetica,Arial,sans-serif;color:${MAIL.ink};font-size:15px;line-height:1.5"><tr><td bgcolor="${MAIL.band}" style="background:${MAIL.band};padding:20px 24px">${content.home ? `<p style="margin:0 0 4px;font-size:12px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:${MAIL.onBandSoft}">${escapeHtml(content.home)}</p>` : ''}<h1 style="margin:0;font-size:24px;line-height:1.25;color:${MAIL.onBand}">${escapeHtml(content.title)}</h1>${head ? mailHead(head) : `${covers ? `<p style="margin:6px 0 0;font-size:14px;color:${MAIL.onBand}">${escapeHtml(covers)}</p>` : ''}<p style="margin:6px 0 0;font-size:13px;color:${MAIL.onBandSoft}">Edition ${content.number} · ${escapeHtml(whenOf(content))}</p>`}</td></tr><tr><td style="padding:20px 0 0">${body}${foot}</td></tr></table></td></tr></table></body></html>`
+}
+
+/** A period edition's head in a mail's band, every style inline. */
+function mailHead(h: PeriodHead): string {
+  const mark = h.mark ? ` <span style="display:inline-block;padding:0 6px;border-radius:4px;background:${MAIL.lead};color:${MAIL.band};font-size:12px;font-weight:600">${escapeHtml(h.mark)}</span>` : ''
+  return `<p style="margin:6px 0 0;font-size:14px;color:${MAIL.onBand}">${escapeHtml(h.covers)}${mark}</p><p style="margin:4px 0 0;font-size:13px;color:${MAIL.onBand}">${escapeHtml(h.reach)}</p><p style="margin:4px 0 0;font-size:13px;color:${MAIL.onBandSoft}">${escapeHtml(h.read)}</p>`
 }
 
 /** Written prose in a mail: every style inline. */
@@ -371,6 +444,11 @@ function estimateWords(b: EditionBlock): string | null {
 }
 
 // Web -----------------------------------------------------------------------
+
+/** A period edition's head on the page: the days it covers with its mark, how far its data reaches, and when it was read. */
+function webHead(h: PeriodHead): string {
+  return `<header class="rp-head"><p class="rp-head-covers">${escapeHtml(h.covers)}${h.mark ? ` <span class="rp-sofar">${escapeHtml(h.mark)}</span>` : ''}</p><p class="rp-note">${escapeHtml(h.reach)}</p><p class="rp-note">${escapeHtml(h.read)}</p></header>`
+}
 
 function webEstimate(b: EditionBlock): string {
   const words = estimateWords(b)

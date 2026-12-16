@@ -787,6 +787,11 @@ publish, else of its owner.
   it. Outside a report, such a query reads for the period it is given
   (`period=2026-W10` on its run, on the reader's own clock), and without
   one it is refused with a reason, never answered empty.
+- **Its head.** Each edition says the days it covers, in its own zone
+  ("Week 50 · December 7 to 13, 2026"); how far its data reaches, the whole
+  period, or, for one read before the period ended, marked so far with the
+  moment it reaches and the days still to come; and when it was read, with
+  its revision, or that it is a preview.
 - **Again.** Publishing a period again keeps the edition before as an older
   revision and shows the newest. A backfill reruns cleanly this way.
 - **Before.** An edition's change since the one before reads the newest

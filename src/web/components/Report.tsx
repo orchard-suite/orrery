@@ -146,13 +146,16 @@ function Edition({ read, reportKey, preview }: { read: ReportEditionRead; report
   const base = `/v1/reports/${encodeURIComponent(reportKey)}/editions/${read.content.number}`
   // Each table downloads the rows this edition, or this preview, kept of it.
   const kept = preview ? `/v1/reports/${encodeURIComponent(reportKey)}/previews/${encodeURIComponent(preview)}` : base
-  const html = useMemo(() => drawEdition(read.content, 'web', undefined, (block, data) => `${kept}/data/${encodeURIComponent(data)}/export?table=${block}`), [read, kept])
+  const html = useMemo(() => drawEdition(read.content, 'web', undefined, (block, data) => `${kept}/data/${encodeURIComponent(data)}/export?table=${block}`, preview !== null), [read, kept, preview])
   const drawn = useRef<HTMLDivElement>(null)
   useReportGrids(drawn, html)
   return (
     <Panel className="p-4">
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-        <p className="text-[13px] text-ink-300">{preview ? 'Preview' : `Edition ${read.content.number}`} · {when(read.content.publishedAt)}</p>
+        <p className="text-[13px] text-ink-300">{preview ? 'Preview' : `Edition ${read.content.number}`}
+          {/* A period edition's own head says when it was read. */}
+          {read.content.period ? '' : ` · ${when(read.content.publishedAt)}`}
+        </p>
         {!preview && (
           <p className="flex gap-3 text-[13px]">
             <a href={`${base}/body`} target="_blank" rel="noreferrer" className="text-orbit hover:underline">Open as a page to forward</a>

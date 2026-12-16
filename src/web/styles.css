@@ -516,6 +516,9 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
 .rp-block { margin: 16px 0; }
 .rp-gap { color: var(--color-ink-400); font-style: italic; font-size: 13px; margin: 4px 0; }
 .rp-note { color: var(--color-ink-400); font-size: 12px; margin: 6px 0 0; }
+.rp-head { margin: 0 0 12px; }
+.rp-head-covers { font-size: 15px; font-weight: 600; margin: 0; }
+.rp-sofar { display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--color-amber); color: var(--color-amber); font-size: 12px; font-weight: 600; vertical-align: 1px; }
 .rp-estimate { color: var(--color-ink-300); font-style: italic; }
 .rp-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
 .rp-stat { border: 1px solid var(--color-ink-700); background: var(--color-ink-900); border-radius: 8px; padding: 10px 12px; }
