@@ -10,7 +10,7 @@
 // more than they may see.
 
 import { randomBytes } from 'node:crypto'
-import { RUN_COLUMNS, RUNS_SOURCE, type GridClause, type QueryAnswer, type QueryAnswerGroup, type QueryAudiencesResponse, type QueryColumn, type QueryColumnSpec, type QueryResult, type QueryRow, type QuerySpec, type QueryView, type SaveQueryRequest, type SavedQuery } from '../shared/api.ts'
+import { RUN_COLUMNS, RUNS_SOURCE, type GridClause, type QueryAnswer, type QueryAnswerGroup, type QueryAudiencesResponse, type QueryColumn, type QueryRange, type ReadRange, type QueryColumnSpec, type QueryResult, type QueryRow, type QuerySpec, type QueryView, type SaveQueryRequest, type SavedQuery } from '../shared/api.ts'
 import { askedView, columnFormat, columnKind, columnLink, keptRows, labelOf, META_COLUMNS, metaIn, pathColumn, shape, viewProblem, type AnswerGroup } from '../shared/answer.ts'
 import { sheetMoney } from '../shared/currency.ts'
 import { askerValue, FilterError, forAsker, matches, namesAsker, parsePath, type Asker } from '../shared/filter.ts'
@@ -46,6 +46,8 @@ export interface ReadSource {
   filter?: Filter
   states?: EntityState[]
   hidden?: boolean
+  /** For a dataset alone: the time it is read over, when it takes one (ORY-3012). */
+  range?: QueryRange
 }
 
 /**
@@ -69,7 +71,7 @@ export function sourcesOf(spec: QuerySpec, view: View, blueprints: Pick<Blueprin
         return []
       }
       const filter = conditionsFilter(s.clauses, s.search, typesIn(data, (id) => blueprints.get(id)))
-      return [{ blueprint: s.blueprint, ...(filter ? { filter } : {}) }]
+      return [{ blueprint: s.blueprint, ...(filter ? { filter } : {}), ...(spec.range ? { range: spec.range } : {}) }]
     }
     if (!blueprints.get(s.blueprint) || !view.seesSome(s.blueprint)) {
       if (view.all) throw new QueryError(`Unknown blueprint "${s.blueprint}"`, 404)
@@ -86,8 +88,9 @@ export function sourcesOf(spec: QuerySpec, view: View, blueprints: Pick<Blueprin
   })
 }
 
-function groupSummary(g: AnswerGroup): QueryAnswerGroup {
-  return { column: g.column, value: g.path.at(-1) === null ? null : labelOf(g.value), count: g.count, totals: g.totals, ...(g.groups ? { groups: g.groups.map(groupSummary) } : {}) }
+/** A group as an answer carries it: what it holds and adds up to, and, for one with no groups inside it, where its shown rows stand among the answer's rows, so a caller folds it. */
+function groupSummary(g: AnswerGroup, at: ReadonlyMap<QueryRow, number>): QueryAnswerGroup {
+  return { column: g.column, value: g.path.at(-1) === null ? null : labelOf(g.value), count: g.count, totals: g.totals, ...(g.groups ? { groups: g.groups.map((inner) => groupSummary(inner, at)) } : { rows: g.rows.flatMap((r) => at.get(r) ?? []) }) }
 }
 
 export class QueryError extends Error {
@@ -315,6 +318,7 @@ export class Queries {
     const cols = this.columns(columns, bps, view, sources.some((s) => s.blueprint === RUNS_SOURCE), at.period)
     const rows: QueryRow[] = []
     const counts: Record<string, number> = {}
+    const ranges: Record<string, ReadRange> = {}
     let truncated = false
     for (const source of sources) {
       if (source.blueprint === RUNS_SOURCE) {
@@ -334,7 +338,7 @@ export class Queries {
         }
         let read: DatasetRead
         try {
-          read = await this.deps.datasets.read(dataset, identity, view)
+          read = await this.deps.datasets.read(dataset, identity, view, false, source.range)
         } catch (error) {
           if (error instanceof DatasetError) throw new QueryError(error.message, error.status === 409 ? 400 : error.status)
           throw error
@@ -353,6 +357,7 @@ export class Queries {
           rows.push({ blueprint: data.id, key: e.key, values: cols.map((c) => { const id = c.from[data.id]; return id ? valueOf(e, id, data) : null }) })
         }
         counts[data.id] = matched
+        if (read.range) ranges[data.id] = read.range
         if (read.truncated) truncated = true
         continue
       }
@@ -377,7 +382,7 @@ export class Queries {
     }
     const ms = Date.now() - started
     this.deps.log.info('query run', { sources: sources.map((s) => s.blueprint), columns: cols.length, rows: rows.length, truncated, ms })
-    return { columns: cols, rows, counts, truncated, ms }
+    return { columns: cols, rows, counts, truncated, ms, ...(Object.keys(ranges).length ? { ranges } : {}) }
   }
 
   /**
@@ -432,7 +437,9 @@ export class Queries {
       const kind = kinds[i]
       return { ...c, ...(kind ? { kind } : {}), ...(format ? { format } : {}), ...(link ? { link } : {}) }
     })
-    return { counts: result.counts, columns, kept: shaped.rows.length, rows: shaped.rows.slice(0, limit), shown: Math.min(limit, shaped.rows.length), truncated: result.truncated, ...(shaped.groups ? { groups: shaped.groups.map(groupSummary) } : {}), ...(Object.keys(shaped.totals).length ? { totals: shaped.totals } : {}), ...(result.asOf ? { asOf: result.asOf } : {}) }
+    const rows = shaped.rows.slice(0, limit)
+    const at = new Map(rows.map((r, i) => [r, i]))
+    return { counts: result.counts, columns, kept: shaped.rows.length, rows, shown: rows.length, truncated: result.truncated, ...(shaped.groups ? { groups: shaped.groups.map((g) => groupSummary(g, at)) } : {}), ...(Object.keys(shaped.totals).length ? { totals: shaped.totals } : {}), ...(result.asOf ? { asOf: result.asOf } : {}), ...(result.ranges ? { ranges: result.ranges } : {}) }
   }
 
   /** What in a view a caller just sent cannot be judged against the answer, said so they mend it, or null (`viewProblem`). */

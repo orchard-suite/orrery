@@ -10,7 +10,7 @@ import { aKind, defIssues, INPUT_KINDS } from './input-kinds.ts'
 import { editsList } from './list-change.ts'
 import { REPORT_INPUTS, REPORT_VERBS, type ReportVerb } from './report.ts'
 import { hasTemplate, pathsOf, render } from './template.ts'
-import { ACTION_INPUT_TYPES, DATASET_TYPES, BATCH_MAX, QUORUM_MAX, SCHEDULE_MIN_MS, RETRY_BACKOFF_MAX_MS, RETRY_TRIES_MAX, actionTargets, entityId, FILTER_OPS, inputPicks, isDerived, parseDuration, parseEntityId, REPORT_BLUEPRINT, SHOW_MAX, TOOL_TIERS, type ActionInputDef, type Blueprint, type Entity, type FieldDef, type Filter } from './model.ts'
+import { ACTION_INPUT_TYPES, DATASET_TYPES, BATCH_MAX, QUORUM_MAX, SCHEDULE_MIN_MS, RETRY_BACKOFF_MAX_MS, RETRY_TRIES_MAX, actionTargets, entityId, FILTER_OPS, inputPicks, isDerived, parseDuration, parseEntityId, RANGE_INPUTS, REPORT_BLUEPRINT, SHOW_MAX, TOOL_TIERS, type ActionInputDef, type Blueprint, type Entity, type FieldDef, type Filter } from './model.ts'
 
 const NAME = /^[a-z][a-z0-9_]*$/
 /** A name in a change statement: an effect's kind or its path. */
@@ -185,6 +185,7 @@ export const actionSchema = z.object({
       entity: z.string().refine((id) => !!parseEntityId(id), 'a dataset is called on an entity id, as blueprint:key').optional(),
       columns: z.array(z.object({ id: z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/, 'a column id is letters, digits, and _'), title: z.string().min(1).optional(), type: z.enum(DATASET_TYPES).optional() })).min(1).max(DATASET_COLUMNS_MAX),
       fresh: z.string().min(1).optional(),
+      range: z.object({ last: z.string().min(1).optional(), step: z.string().min(1).optional() }).optional(),
     })
     .optional(),
 })
@@ -379,7 +380,21 @@ export function checkAction(input: unknown, blueprints?: Pick<Blueprint, 'id' | 
     const ids = d.columns.map((c) => c.id.toLowerCase())
     const twice = ids.find((id, i) => ids.indexOf(id) !== i)
     if (twice) issues.push({ path: ['dataset', 'columns'], message: `dataset: column "${twice}" is named twice` })
-    for (const [name, def] of Object.entries(spec.inputs)) if (def.required && def.default === undefined) issues.push({ path: ['inputs', name], message: `dataset: a dataset is read with no inputs, so input "${name}" takes a default or is not required` })
+    // A ranged dataset's tool is called with its range (ORY-3012), and with nothing else.
+    const ranged = d.range ? RANGE_INPUTS : []
+    for (const [name, def] of Object.entries(spec.inputs)) if (!ranged.includes(name) && def.required && def.default === undefined) issues.push({ path: ['inputs', name], message: `dataset: a dataset is read with no inputs, so input "${name}" takes a default or is not required` })
+    for (const name of ranged) if (!spec.inputs[name] || spec.inputs[name]!.type !== 'string') issues.push({ path: ['inputs', name], message: `dataset: a dataset read over a range is called with ${RANGE_INPUTS.join(', ')}, so it declares the input "${name}" as a string` })
+    if (d.range) {
+      for (const key of ['last', 'step'] as const) {
+        const text = d.range[key]
+        if (text === undefined) continue
+        try {
+          parseDuration(text)
+        } catch {
+          issues.push({ path: ['dataset', 'range', key], message: `dataset: range ${key} is a duration, such as 24h or 5m` })
+        }
+      }
+    }
     if (d.fresh !== undefined) {
       try {
         if (parseDuration(d.fresh) < 60_000) issues.push({ path: ['dataset', 'fresh'], message: 'dataset: an answer is kept for a minute at least' })

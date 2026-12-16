@@ -938,6 +938,29 @@ backend:
 - **One dataset is one table**, already at the grain people ask about. The
   tool takes no inputs, and its answer is at most what one tool call
   carries (64 KB), so publish a summarised view, never a raw fact table.
+- **A dataset over time takes a range.** One that reads a time series, the
+  way a dashboard panel does, declares `range`, and the tool is called with
+  the span a query reads as three string inputs it declares: `from` and
+  `to`, ISO times, and `step`, a duration. It answers one row a step.
+
+  ```yaml
+  inputs:
+    from: { type: string }
+    to: { type: string }
+    step: { type: string }
+  dataset:
+    range: { last: 24h, step: 5m }   # read when a query names no range; the step is the finest it takes
+  ```
+
+  A query names its range as `range: { from, to, step }`, or as `from`,
+  `to`, and `step` on its address (`POST /v1/query?from=7d`). `from` is an
+  ISO time or a span back from `to`; `to` is an ISO time or `now`, and
+  left out is now. A step left out is the one that cuts the span into a few
+  hundred points, never finer than the dataset's. The hub rounds `from`
+  down and `to` up to whole steps, so readers who ask nearly the same span
+  share one call, and keeps each rounded range's answer for `fresh`. The
+  answer names the range it read under `ranges`. A range is refused when it
+  ends before it starts or is cut into more than 2000 steps.
 - **Its columns are declared**, each a `string`, `number`, `boolean`, or
   `datetime`, so a column sorts, filters, and adds up as its type before any
   row is read. A column the tool does not answer is empty; one the dataset

@@ -433,10 +433,20 @@
   "paths": {
     "/v1/blueprints": {
       "get": {
-        "summary": "The model: every blueprint with fields, relations, and descriptions",
+        "summary": "The model: every blueprint the caller sees, with the fields, relations, and descriptions they see",
         "security": [
           {
             "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "for",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "A person, by email: answers as that person sees it, for a machine token that holds catalog.read; an admin is read as anyone else"
           }
         ],
         "operationId": "getBlueprints",
@@ -449,7 +459,7 @@
     },
     "/v1/blueprints/{id}": {
       "get": {
-        "summary": "One blueprint",
+        "summary": "One blueprint, with the fields and relations the caller sees",
         "security": [
           {
             "bearerAuth": []
@@ -463,6 +473,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "for",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "A person, by email: answers as that person sees it, for a machine token that holds catalog.read; an admin is read as anyone else"
           }
         ],
         "operationId": "getBlueprintsById",
@@ -1136,6 +1154,43 @@
               "type": "string"
             },
             "description": "The next a page answered with: the page right after it, reading none of the rows before. It fits only the same blueprint, filter, state, sort, and group"
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "A person's words for the thing, searched as a filter's {search} is, beside the filter: for a picker"
+          },
+          {
+            "name": "group",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "With blueprint: a field, $owner, or r:<relation> to group the rows by; the answer carries groups: [{key, count, start}], each a run of rows from start"
+          },
+          {
+            "name": "distribution",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "later",
+                "only"
+              ]
+            },
+            "description": "With blueprint: how each column's values share out the rows that matched, as distribution: {<column>: {buckets: [{value, label, count}], other}}. later answers the rows without it, and only answers it without rows, so a grid shows rows first and the shares beside them"
+          },
+          {
+            "name": "for",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "A person, by email: answers as that person sees it, for a machine token that holds catalog.read; an admin is read as anyone else"
           }
         ],
         "operationId": "getEntities",
@@ -1226,6 +1281,16 @@
         "security": [
           {
             "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "for",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "A person, by email: answers as that person sees it, for a machine token that holds catalog.read; an admin is read as anyone else"
           }
         ],
         "operationId": "getEntitiesByBlueprintKey",
@@ -4339,10 +4404,20 @@
     },
     "/v1/datasets": {
       "get": {
-        "summary": "The published datasets the caller may read in a query, as the source $data:<id>: {datasets: [{id, title, description, icon, columns: [{id, title, type}], fresh, entity, fetchedAt}]}",
+        "summary": "The published datasets the caller may read in a query, as the source $data:<id>: {datasets: [{id, title, description, icon, columns: [{id, title, type}], fresh, entity, fetchedAt, range}]}. range is null for a table read whole, or {last, step} for one read over a time range (ORY-3012): a query names its range, or reads its last span",
         "security": [
           {
             "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "for",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "A person, by email: answers as that person sees it, for a machine token that holds queries.read; an admin is read as anyone else"
           }
         ],
         "operationId": "getDatasets",
@@ -4355,7 +4430,7 @@
     },
     "/v1/datasets/{id}/refresh": {
       "post": {
-        "summary": "Reads a dataset from its tool again, whatever answer is kept, as a run of the caller: {fetchedAt, rows}",
+        "summary": "Reads a dataset from its tool again, whatever answer is kept, as a run of the caller: {fetchedAt, rows, range?}; one that takes a range reads the one from, to, and step name",
         "security": [
           {
             "bearerAuth": []
@@ -4369,6 +4444,30 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "For a dataset that takes a range: an ISO time, or a span back from to, such as 24h or 30d. Rounded down to a whole step"
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "For a dataset that takes a range: an ISO time, or now (left out). Rounded up to a whole step"
+          },
+          {
+            "name": "step",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "For a dataset that takes a range: one point's width, such as 5m; left out, one that cuts the span into a few hundred points, never finer than the dataset's own"
           }
         ],
         "operationId": "postDatasetsRefreshById",
@@ -4923,13 +5022,63 @@
     },
     "/v1/query": {
       "post": {
-        "summary": "Runs a query: every row each of its blueprints matches, read through the caller's view, up to 50,000. Body {sources: [{blueprint, clauses: [{field, op, value, not?, where?, match?}], search?, states?, hidden?}] where a clause on a relation (field r:<name>, op exists) may hold where, conditions on the entities it reaches, and match any|all|none of them meeting them, columns: [id or {id, title, from}], view?}; a column is a field, a relation as r:<name>, or $type, title, key, $status, state, $owner, lastSeenAt, updatedAt, or read through relations: r:<path> the titles at the end of a relation path (team.department, <-blueprint:relation for a hop in) and r:<path>@<field> a field there, each a list. view {where: [{field: <column id>, op, value, not?}], sort: [{column, desc?}], group: [column], totals: {column: count|filled|distinct|sum|avg|min|max}, widths} is how the answer is shown; this route answers the rows as read, and an export, a batch, or a schedule takes the rows it keeps. Answers {columns, rows: [{blueprint, key, values}], counts, truncated, ms}",
+        "summary": "Runs a query: every row each of its blueprints matches, read through the caller's view, up to 50,000. Body {sources: [{blueprint, clauses: [{field, op, value, not?, where?, match?}], search?, states?, hidden?}] where a clause on a relation (field r:<name>, op exists) may hold where, conditions on the entities it reaches, and match any|all|none of them meeting them, columns: [id or {id, title, from}], view?}; a column is a field, a relation as r:<name>, or $type, title, key, $status, state, $owner, lastSeenAt, updatedAt, or read through relations: r:<path> the titles at the end of a relation path (team.department, <-blueprint:relation for a hop in) and r:<path>@<field> a field there, each a list. view {where: [{field: <column id>, op, value, not?}], sort: [{column, desc?}], group: [column], totals: {column: count|filled|distinct|sum|avg|min|max}, widths} is how the answer is shown; this route answers the rows as read, and an export, a batch, or a schedule takes the rows it keeps. range? {from?, to?, step?} is the time every dataset that takes one is read over (ORY-3012). Answers {columns, rows: [{blueprint, key, values}], counts, truncated, ms, ranges?}; with shaped=true, the rows the view keeps, up to limit, as {columns (with kind, format, link), rows, kept, shown, groups?, totals?, ranges?}, each innermost group naming its rows by place",
         "security": [
           {
             "bearerAuth": []
           }
         ],
         "parameters": [
+          {
+            "name": "shaped",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Answers as the view shows it"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 200,
+              "maximum": 2000
+            },
+            "description": "With shaped: the most rows the answer holds"
+          },
+          {
+            "name": "for",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "A person, by email: answers as that person sees it, for a machine token that holds queries.read; an admin is read as anyone else"
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "For a dataset that takes a range: an ISO time, or a span back from to, such as 24h or 30d. Rounded down to a whole step"
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "For a dataset that takes a range: an ISO time, or now (left out). Rounded up to a whole step"
+          },
+          {
+            "name": "step",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "For a dataset that takes a range: one point's width, such as 5m; left out, one that cuts the span into a few hundred points, never finer than the dataset's own"
+          },
           {
             "name": "period",
             "in": "query",
@@ -4975,6 +5124,38 @@
           }
         ],
         "parameters": [
+          {
+            "name": "for",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "A person, by email: answers as that person sees it, for a machine token that holds queries.read; an admin is read as anyone else"
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "For a dataset that takes a range: an ISO time, or a span back from to, such as 24h or 30d. Rounded down to a whole step"
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "For a dataset that takes a range: an ISO time, or now (left out). Rounded up to a whole step"
+          },
+          {
+            "name": "step",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "For a dataset that takes a range: one point's width, such as 5m; left out, one that cuts the span into a few hundred points, never finer than the dataset's own"
+          },
           {
             "name": "asOf",
             "in": "query",
@@ -5112,6 +5293,30 @@
         ],
         "parameters": [
           {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "For a dataset that takes a range: an ISO time, or a span back from to, such as 24h or 30d. Rounded down to a whole step"
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "For a dataset that takes a range: an ISO time, or now (left out). Rounded up to a whole step"
+          },
+          {
+            "name": "step",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "For a dataset that takes a range: one point's width, such as 5m; left out, one that cuts the span into a few hundred points, never finer than the dataset's own"
+          },
+          {
             "name": "period",
             "in": "query",
             "schema": {
@@ -5164,6 +5369,38 @@
           }
         ],
         "parameters": [
+          {
+            "name": "for",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "A person, by email: answers as that person sees it, for a machine token that holds queries.read; an admin is read as anyone else"
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "For a dataset that takes a range: an ISO time, or a span back from to, such as 24h or 30d. Rounded down to a whole step"
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "For a dataset that takes a range: an ISO time, or now (left out). Rounded up to a whole step"
+          },
+          {
+            "name": "step",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "For a dataset that takes a range: one point's width, such as 5m; left out, one that cuts the span into a few hundred points, never finer than the dataset's own"
+          },
           {
             "name": "asOf",
             "in": "query",

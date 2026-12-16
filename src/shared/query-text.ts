@@ -111,7 +111,8 @@ export function normalizeQuery(spec: QuerySpec): QuerySpec {
   }))
   const columns = spec.columns.map((c) => (typeof c === 'string' ? c : { id: c.id, title: c.title, from: { ...c.from } }))
   const view = normalView(spec.view)
-  return { sources, columns, ...(view ? { view } : {}) }
+  const range = spec.range && (spec.range.from || spec.range.to || spec.range.step) ? { ...(spec.range.from ? { from: spec.range.from } : {}), ...(spec.range.to ? { to: spec.range.to } : {}), ...(spec.range.step ? { step: spec.range.step } : {}) } : undefined
+  return { sources, columns, ...(view ? { view } : {}), ...(range ? { range } : {}) }
 }
 
 function normalClauses(clauses: readonly GridClause[]): GridClause[] {

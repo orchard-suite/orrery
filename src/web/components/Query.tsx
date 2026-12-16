@@ -139,7 +139,7 @@ function Workbench({ tab }: { tab: Tab }) {
   useEffect(() => {
     if (tab.loaded || !tab.id || !saved.data || !all) return
     const read = saved.data.spec.sources.map((s) => readableOf(s.blueprint, all)).filter((b): b is Readable => !!b)
-    const next: Draft = { title: saved.data.title, shared: saved.data.shared, audience: saved.data.audience?.id ?? null, home: saved.data.home?.id ?? null, homeShared: saved.data.homeShared, sources: saved.data.spec.sources, columns: editable(saved.data.spec.columns, read), ...(saved.data.spec.view ? { view: saved.data.spec.view } : {}) }
+    const next: Draft = { title: saved.data.title, shared: saved.data.shared, audience: saved.data.audience?.id ?? null, home: saved.data.home?.id ?? null, homeShared: saved.data.homeShared, sources: saved.data.spec.sources, columns: editable(saved.data.spec.columns, read), ...(saved.data.spec.view ? { view: saved.data.spec.view } : {}), ...(saved.data.spec.range ? { range: saved.data.spec.range } : {}) }
     updateTab(tab.key, { draft: next, kept: next, loaded: true, ran: next.sources.length ? readOf(next) : null })
   }, [tab.loaded, tab.id, saved.data, all])
 

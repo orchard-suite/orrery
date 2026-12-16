@@ -2351,7 +2351,7 @@ export class Actions {
    * in the ledger like any tool call. Refused for whoever may not read it,
    * and when its runner no longer serves it.
    */
-  async askDataset(id: string, identity: Identity, view: View | undefined): Promise<ActionRun> {
+  async askDataset(id: string, identity: Identity, view: View | undefined, inputs: Record<string, string> = {}): Promise<ActionRun> {
     const action = this.require(id)
     if (!(await this.mayReadDataset(action, identity, view))) {
       await record(this.deps.db, 'access.refused', this.datasetEntity(action) ?? firstTarget(action), null, identity.name, { action: id, reason: 'the dataset is not open to them' }, new Date(), 'refused')
@@ -2365,7 +2365,7 @@ export class Actions {
     }
     const entity = this.datasetEntity(action)
     this.deps.log.debug('dataset read allowed', { action: id, by: identity.name })
-    return this.ask(action, { ...(entity ? { entity } : {}), inputs: {} }, identity, view, { tool: true })
+    return this.ask(action, { ...(entity ? { entity } : {}), inputs }, identity, view, { tool: true })
   }
 
   /**

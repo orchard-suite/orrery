@@ -1213,7 +1213,8 @@ export const PERMISSIONS = {
   'events.send': 'Send the events that start actions, for the broker that carries a product\'s events to the hub',
   'tools.lend': 'Call a tool in a named person\'s name, with the tiers one of their runs was granted, for a product whose agent works that person\'s request',
   'tools.read': 'Call any tool of the read tier, for an assistant that only looks',
-  'queries.read': 'List and run the saved queries a named person may open, as they see them, for a portal that shows each person their own',
+  'queries.read': 'List and run the saved queries a named person may open, and run a query sent in their name, as they see them, for a portal that shows each person their own',
+  'catalog.read': 'List a blueprint and read one entity as a named person sees them, for a portal that shows each person their own',
 } as const
 export type Permission = keyof typeof PERMISSIONS
 export const PERMISSION_IDS = Object.keys(PERMISSIONS) as Permission[]
@@ -1229,7 +1230,7 @@ export const PERMISSION_FAMILIES: readonly { id: string; title: string; permissi
   { id: 'sources', title: 'Sources', permissions: [{ id: 'sources.refresh', short: 'Refresh git' }, { id: 'sources.manage', short: 'Manage sources' }, { id: 'secrets.manage', short: 'Check secrets' }, { id: 'budgets.set', short: 'Set budgets' }] },
   { id: 'access', title: 'Access', permissions: [{ id: 'users.manage', short: 'People and roles' }, { id: 'tokens.manage', short: 'Tokens' }, { id: 'access.values', short: 'Access values' }, { id: 'audit.view', short: 'Activity log' }, { id: 'posture.read', short: 'Security posture' }] },
   { id: 'actions', title: 'Self-service', permissions: [{ id: 'actions.manage', short: 'Define actions' }, { id: 'actions.approve', short: 'Approve runs' }, { id: 'actions.report', short: 'Report on runs' }, { id: 'events.send', short: 'Send events' }] },
-  { id: 'behalf', title: 'For others', permissions: [{ id: 'actions.list', short: 'List their actions' }, { id: 'actions.ask', short: 'Ask in their name' }, { id: 'tools.lend', short: 'Lend tools' }, { id: 'tools.read', short: 'Read-tier tools' }, { id: 'queries.read', short: 'Read their queries' }] },
+  { id: 'behalf', title: 'For others', permissions: [{ id: 'actions.list', short: 'List their actions' }, { id: 'actions.ask', short: 'Ask in their name' }, { id: 'tools.lend', short: 'Lend tools' }, { id: 'tools.read', short: 'Read-tier tools' }, { id: 'queries.read', short: 'Read their queries' }, { id: 'catalog.read', short: 'Read their catalog' }] },
 ]
 
 /** The role a person holds on their own person entity, for an edit rule that lets a person describe themselves, or an action rule that lets them act on themselves. No ownership path gives it. */
@@ -1585,7 +1586,17 @@ export interface ActionDataset {
   columns: DatasetColumn[]
   /** How long an answer is kept before the tool is called again, such as `15m`. Left out: `DATASET_FRESH`. */
   fresh?: string
+  /**
+   * Makes it answer for a time range (ORY-3012): its tool is called with the
+   * inputs `from` and `to` (ISO times) and `step` (a duration such as `5m`),
+   * and each range's answer is kept apart. `last` is the span read when a
+   * query names none (`24h` left out), and `step` the finest it is cut into.
+   */
+  range?: { last?: string; step?: string }
 }
+
+/** The inputs a dataset read over a range has its tool called with (ORY-3012): ISO times, and a duration. */
+export const RANGE_INPUTS: readonly string[] = ['from', 'to', 'step']
 
 /** How long a dataset's answer is kept when it does not say. */
 export const DATASET_FRESH = '15m'
