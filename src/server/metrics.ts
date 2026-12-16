@@ -78,6 +78,7 @@ interface Instruments {
   kept: Counter
   annals: Counter
   dispatchChanges: Counter
+  events: Counter
   auth: Counter
   refusals: Counter
   usage: Counter
@@ -118,6 +119,7 @@ function instruments(): Instruments {
     kept: meter.createCounter('orrery.kept.lookups', { description: 'Questions asked of the kept answers, by kind and whether one was kept.' }),
     annals: meter.createCounter('orrery.annals.events', { description: 'Activity rows sent to Annals, by what it answered: stored, duplicate, refused, error, or failed when the post itself failed.' }),
     dispatchChanges: meter.createCounter('orrery.dispatch.change_events', { description: 'Change events sent to the dispatch desk, by what it answered: kept, duplicate, refused, or failed when the desk did not take the post.' }),
+    events: meter.createCounter('orrery.ingest.events', { description: 'What the events posted to start actions did, by outcome: a run started, a run an earlier delivery started, a run an action refused, or an event no action names.' }),
     client: meter.createHistogram('http.client.request.duration', { unit: 's', description: 'How long a call the hub made took, by who it called and the status it answered.', advice: { explicitBucketBoundaries: SECONDS } }),
     auth: meter.createCounter('orrery.auth', { description: 'How each request signed in, by surface and outcome: let in, refused as unknown or not signed in, or a token whose person is no longer here.' }),
     refusals: meter.createCounter('orrery.refusals', { description: 'Requests the hub turned down on policy, by reason: a permission not held, a hidden field read, a hand edit of what access is decided from, a write a source does not own.' }),
@@ -397,6 +399,11 @@ export function recordAnnals(outcome: string, n: number): void {
 
 export function recordDispatchChanges(outcome: 'kept' | 'duplicate' | 'refused' | 'failed', n: number): void {
   instruments().dispatchChanges.add(n, { 'orrery.outcome': outcome })
+}
+
+/** Counts what the events posted to start actions did: runs started, runs found from an earlier delivery, runs refused, and events nothing names. */
+export function recordEvents(outcome: 'started' | 'repeat' | 'refused' | 'unmatched', n: number): void {
+  if (n > 0) instruments().events.add(n, { 'orrery.outcome': outcome })
 }
 
 /** Set while a gauge reads the database for a collection: those reads are the metrics' own, and no caller waits on them. */

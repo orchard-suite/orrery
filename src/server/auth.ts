@@ -174,11 +174,13 @@ export function authenticate(config: Config, sources: Sources, access: Access, l
         recordAuth(c.env.surface, 'refused')
         return c.json({ error: 'Unknown token', docs: SPEC }, 401)
       }
-      // A source holds no permission but the one an admin grants it on the source itself: defining actions, anywhere
-      // with `actions`, or on the approvals blueprint alone with `approvals` (ORY-2004, held in `Actions.save`).
+      // A source holds no permission but those an admin grants it on the source itself: defining actions, anywhere
+      // with `actions`, or on the approvals blueprint alone with `approvals` (ORY-2004, held in `Actions.save`), and
+      // sending the events that start actions with `events`.
       if (found.kind === 'source') {
         const granted = sources.get(found.source!)
-        c.set('identity', { ...nobody, kind: 'source', name: found.name, source: found.source!, permissions: granted?.actions || granted?.approvals ? ['actions.manage'] : [] })
+        const permissions: Permission[] = [...(granted?.actions || granted?.approvals ? (['actions.manage'] as const) : []), ...(granted?.events ? (['events.send'] as const) : [])]
+        c.set('identity', { ...nobody, kind: 'source', name: found.name, source: found.source!, permissions })
       }
       else if (found.kind === 'personal') {
         // A personal token is its person's agent (ORY-2002, ORY-2003): their roles and what they may see, with the agent it was made for as who asks.
@@ -327,7 +329,11 @@ export const requireReader: MiddlewareHandler<AppEnv> = async (c, next) => {
   return next()
 }
 
+/** The ingest routes a caller that is not a source may reach: each guards itself with a permission. */
+const INGEST_OPEN = new Set(['/v1/ingest/events'])
+
 export const requireSource: MiddlewareHandler<AppEnv> = async (c, next) => {
+  if (INGEST_OPEN.has(c.req.path)) return next()
   if (c.get('identity').kind !== 'source') return c.json({ error: 'This needs a source token' }, 403)
   return next()
 }

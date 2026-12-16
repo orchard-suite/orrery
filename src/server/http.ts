@@ -7,7 +7,7 @@ import { matchedRoutes, routePath } from 'hono/route'
 import { streamSSE } from 'hono/streaming'
 import { stringify as toYaml } from 'yaml'
 import { z } from 'zod'
-import type { ChangeSetApproval, ChangeSetRequest, ChangeSetResponse, ChangeSetSummary, ChangeSetsResponse, ActionInsights, DatasetsResponse, ReportsResponse, ActionSchedule, MyApprovals, ScheduleHistory, ScheduleRequest, SchedulesResponse, QueryAnswer, QueryResult, QuerySpec, SaveQueryRequest, SavedQueriesResponse, QueryAudiencesResponse, SavedQuery, AccessSettingsResponse, ActionBatchResponse, ActionBatchSummary, ActionBatchesResponse, BatchAgainRequest, BatchApproval, BatchPreview, BulkEditResponse, StreamHello, IconsResponse, MyPerson, PicturesResponse, ActionReport, EndRunRequest, ActionSummariesResponse, ActionSummary, ActionRunsResponse, ActionTargetsResponse, ActionsLayout, ActionsResponse, ActionView, AssignedCheckView, BlueprintsResponse, ModelLayout, ModelPlacement, ChangesResponse, EntitiesResponse, LoadResponse, Budgets as BudgetSet, EntityPageResponse, FindingsResponse, GridLayout, GridLayoutPatch, MineResponse, NotGreenCounts, PinsResponse, StarResponse, StarsResponse, RolesResponse, RunActionRequest, ScorecardResults, SummaryResponse, UsersResponse, WallResponse, ProtectedResourceInfo, SignInInfo, WhoAmIResponse, MapIndexResponse, MapResponse, WalkResponse, GroundIndexResponse, GroundItemResponse, GroundResponse, PreviewsResponse, ReturnRunRequest, ToolCallRequest, ToolCallResponse, ToolCaller, ToolsResponse, StarterRunsRequest, StarterRunsResponse, BackfillResponse, ReportEditionRead } from '../shared/api.ts'
+import type { ChangeSetApproval, ChangeSetRequest, ChangeSetResponse, ChangeSetSummary, ChangeSetsResponse, ActionInsights, DatasetsResponse, ReportsResponse, ActionSchedule, MyApprovals, ScheduleHistory, ScheduleRequest, SchedulesResponse, QueryAnswer, QueryResult, QuerySpec, SaveQueryRequest, SavedQueriesResponse, QueryAudiencesResponse, SavedQuery, AccessSettingsResponse, ActionBatchResponse, ActionBatchSummary, ActionBatchesResponse, BatchAgainRequest, BatchApproval, BatchPreview, BulkEditResponse, StreamHello, IconsResponse, MyPerson, PicturesResponse, ActionReport, EndRunRequest, ActionSummariesResponse, ActionSummary, ActionTriggered, ActionsTriggeredResponse, EventsTakenResponse, ActionRunsResponse, ActionTargetsResponse, ActionsLayout, ActionsResponse, ActionView, AssignedCheckView, BlueprintsResponse, ModelLayout, ModelPlacement, ChangesResponse, EntitiesResponse, LoadResponse, Budgets as BudgetSet, EntityPageResponse, FindingsResponse, GridLayout, GridLayoutPatch, MineResponse, NotGreenCounts, PinsResponse, StarResponse, StarsResponse, RolesResponse, RunActionRequest, ScorecardResults, SummaryResponse, UsersResponse, WallResponse, ProtectedResourceInfo, SignInInfo, WhoAmIResponse, MapIndexResponse, MapResponse, WalkResponse, GroundIndexResponse, GroundItemResponse, GroundResponse, PreviewsResponse, ReturnRunRequest, ToolCallRequest, ToolCallResponse, ToolCaller, ToolsResponse, StarterRunsRequest, StarterRunsResponse, BackfillResponse, ReportEditionRead } from '../shared/api.ts'
 import { MONTH_DAY_MAX, WEEKDAYS } from '../shared/cadence.ts'
 import { SCHEDULE_TELLS } from '../shared/schedule.ts'
 import { CHART_TOTALS, clauseRelation, ENTITY_LINKS, QUERY_GROUPS_MAX, RELATION_MATCHES, type GridClause, QUERY_TOTALS, TARGET_PAGE_MAX, type QueryView } from '../shared/api.ts'
@@ -51,7 +51,7 @@ import { MODEL_LAYOUT_GENERATION, placeAll } from './layout.ts'
 import { resultSchema, type Checks } from './checks.ts'
 import type { Scorecards } from './scorecards.ts'
 import { partFilters, partsOf } from '../shared/scorecard.ts'
-import { tiersSchema } from '../shared/action-spec.ts'
+import { tiersSchema, triggerSchema } from '../shared/action-spec.ts'
 import type { Logger } from './log.ts'
 import { createMcpHandler } from './mcp.ts'
 import type { Askers } from './askers.ts'
@@ -92,6 +92,7 @@ import { MOST_STEP_THINGS, WalkFull, type Walks } from './walks.ts'
 import { PreferenceError, type Preferences } from './preferences.ts'
 import { WelcomeError, type Welcome } from './welcome.ts'
 import { VerdictRefused, VERDICTS_MAX, type Verdicts } from './verdicts.ts'
+import { cloudEventSchema, EVENTS_MAX, type Triggers } from './triggers.ts'
 import { writesBodySchema, type LogWrites } from './log-writes.ts'
 import { BACKFILL_MAX, type ValueHistory } from './value-history.ts'
 import { isPreferenceName, type PreferenceValues } from '../shared/preferences.ts'
@@ -137,6 +138,8 @@ export interface HttpDeps {
   verdicts: Verdicts
   /** The writes the estate's activity logs recorded, as their readers post them. */
   logWrites: LogWrites
+  /** The events that start actions. */
+  triggers: Triggers
   events: Events
   visibility: Visibility
   lists: Lists
@@ -1649,6 +1652,27 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     return shown
   }
   app.get('/v1/actions', async (c) => {
+    const type = c.req.query('on')
+    if (type !== undefined) {
+      // What a given event type starts, so a product shows which actions each of its events starts.
+      const caller = c.get('identity')
+      if (!can(caller, 'actions.list')) {
+        await record(db, 'access.refused', null, null, null, { on: type, reason: 'missing actions.list', method: c.req.method, path: c.req.path }, new Date(), 'refused')
+        log.warn('actions an event starts: refused', { actor: caller.name, type, reason: 'missing actions.list' })
+        return c.json({ error: 'Listing the actions an event starts needs actions.list' }, 403)
+      }
+      if (!type.trim()) return c.json({ error: 'on names an event type, such as com.example.item.moved' }, 400)
+      const view = await viewOf(c)
+      const listed: ActionTriggered[] = deps.triggers
+        .startedBy(type.trim())
+        .filter(({ action }) => view.seesAction(action))
+        .map(({ action, on }) => {
+          const home = action.home ? parseEntityId(action.home) : null
+          return { id: action.id, title: action.title, ...(action.description ? { description: action.description } : {}), ...(home && view.seesBlueprint(home.blueprint) ? { home: action.home! } : {}), on, defined: action.origin.kind === 'git' ? 'git' : 'desk' }
+        })
+      log.debug('actions an event starts listed', { actor: caller.name, type, actions: listed.length })
+      return c.json({ actions: listed } satisfies ActionsTriggeredResponse)
+    }
     const person = c.req.query('for')?.trim()
     if (!person) {
       const reader = c.get('identity')
@@ -1714,6 +1738,37 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const id = c.get('identity')
     return id.kind === 'source' ? { kind: 'source', source: id.source! } : { kind: 'ui' }
   }
+  /** Whether an address is the caller's own: a person names themselves in an action's on. */
+  const namesSelf = (caller: Identity, address: string): boolean => caller.kind === 'user' && address.trim().toLowerCase() === caller.name.toLowerCase()
+  /** Whether the caller names anyone in an action's on: an admin, or a caller that may ask in anyone's name. */
+  const namesAnyone = (c: Context<AppEnv>, view: View): boolean => (view.admin && originOf(c).kind !== 'source') || can(c.get('identity'), 'actions.ask')
+  // One entry of an action's on, added or taken away by itself: nothing else of the action moves, its origin included.
+  // A caller names only themselves, unless it names anyone, and the person named must be one who may run the action.
+  const triggerRoute = (add: boolean) => async (c: Context<AppEnv>) => {
+    const a = await seenAction(c, c.req.param('id')!)
+    const entry = triggerSchema.parse(await c.req.json())
+    if (a.origin.kind === 'git') throw new ActionError(`Action "${a.id}" is defined in git (${a.origin.file}): what starts it is changed there`, 409)
+    const caller = c.get('identity')
+    const view = await viewOf(c)
+    if (!namesSelf(caller, entry.as) && !namesAnyone(c, view)) {
+      await record(db, 'access.refused', null, null, null, { action: a.id, reason: 'names someone else in on', method: c.req.method, path: c.req.path }, new Date(), 'refused')
+      log.warn('action trigger refused: it names someone else', { action: a.id, actor: caller.name })
+      throw new ActionError(`on: a run an event starts is asked for the person it names, and only an admin or a caller that holds actions.ask names someone else (${entry.as})`, 403)
+    }
+    if (add) {
+      const known = access.find(entry.as)
+      if (!known) throw new ActionError(`on: ${entry.as} has never signed in to the hub, so no run could be asked for them`, 409)
+      const person = identityOf({ ...known, admin: false }, access)
+      if (!(await visibility.mayRun(person, a))) {
+        log.warn('action trigger refused: the person named may not run the action', { action: a.id, actor: caller.name })
+        throw new ActionError(`on: ${entry.as} may not run "${a.id}", so no run could be asked for them`, 403)
+      }
+    }
+    const done = await actions.trigger(a.id, { ...entry, as: entry.as.toLowerCase() }, add)
+    return c.json({ action: { id: a.id, title: a.title }, on: done.on, ...(add ? { added: done.moved } : { removed: done.moved }) })
+  }
+  app.post('/v1/actions/:id/on', allow(null, 'action.changed', { deep: true }), triggerRoute(true))
+  app.delete('/v1/actions/:id/on', allow(null, 'action.changed', { deep: true }), triggerRoute(false))
   app.put('/v1/actions/:id', allow('actions.manage', 'action.changed', { deep: true }), async (c) => {
     const body = (await c.req.json()) as Record<string, unknown>
     const view = await viewOf(c)
@@ -1722,6 +1777,17 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     // Its home may open it to the home's people, so the home is an admin's to set too.
     // Anyone else's save, such as a product declaring its own actions, keeps the access and the home an admin set.
     const existing = actions.get(c.req.param('id'))
+    // Whom an event's runs are asked for is spoken for by whoever names them: a person names themselves; an admin, or a
+    // caller that may ask in anyone's name (actions.ask), names anyone. An entry the action already holds stays.
+    const caller = c.get('identity')
+    const entry = (t: unknown) => (t && typeof t === 'object' ? stableJson({ ...(t as Record<string, unknown>), as: String((t as { as?: unknown }).as ?? '').trim().toLowerCase() }) : '')
+    const held = new Set((existing?.on ?? []).map(entry))
+    const spoken = (Array.isArray(body.on) ? (body.on as unknown[]) : []).filter((t) => !held.has(entry(t))).map((t) => String((t as { as?: unknown })?.as ?? '').trim().toLowerCase())
+    const others = [...new Set(spoken.filter((a) => a && !namesSelf(caller, a)))]
+    if (others.length && !namesAnyone(c, view)) {
+      log.warn('action refused: its on asks runs for someone else', { action: c.req.param('id'), actor: caller.name, others: others.length })
+      throw new ActionError(`on: a run an event starts is asked for the person it names, and only an admin or a caller that holds actions.ask names someone else (${others.join(', ')})`, 403)
+    }
     if (!view.admin || origin.kind === 'source') {
       if (body.access !== undefined && stableJson(body.access) !== stableJson(existing?.access ?? null)) throw new AdminOnly('Only an admin sets who may run an action')
       if (existing?.access) body.access = existing.access
@@ -2209,7 +2275,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   const manageSources = allow('sources.manage', 'source.changed', { deep: true })
   app.put('/v1/sources/:id', manageSources, async (c) => {
     const { gitToken, ...spec } = (await c.req.json()) as Record<string, unknown> & { gitToken?: string | null }
-    // What a source acts for, whether it may define actions, put scorecards, post the watch's verdicts, or offer its approvals, and which tools a runner serves are set by admins alone; anyone else's save keeps them.
+    // What a source acts for, whether it may define actions, put scorecards, post the watch's verdicts, send the events that start actions, or offer its approvals, and which tools a runner serves are set by admins alone; anyone else's save keeps them.
     const existing = sources.get(c.req.param('id'))
     if (!c.get('identity').admin) {
       if ('serves' in spec && stableJson(spec.serves ?? null) !== stableJson(existing?.serves ?? null)) throw new AdminOnly('Only an admin says which tools a runner serves')
@@ -2217,6 +2283,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
       if ('actions' in spec && Boolean(spec.actions) !== (existing?.actions ?? false)) throw new AdminOnly('Only an admin lets a source define actions')
       if ('scorecards' in spec && Boolean(spec.scorecards) !== (existing?.scorecards ?? false)) throw new AdminOnly('Only an admin lets a source put scorecards')
       if ('watches' in spec && Boolean(spec.watches) !== (existing?.watches ?? false)) throw new AdminOnly("Only an admin lets a source post the watch's verdicts")
+      if ('events' in spec && Boolean(spec.events) !== (existing?.events ?? false)) throw new AdminOnly('Only an admin lets a source send the events that start actions')
       if ('approvals' in spec && Boolean(spec.approvals) !== (existing?.approvals ?? false)) throw new AdminOnly('Only an admin lets a source offer its approvals')
       if ('log' in spec && stableJson(spec.log ?? null) !== stableJson(existing?.log ?? null)) throw new AdminOnly('Only an admin says which activity log a source reads')
     }
@@ -2750,6 +2817,27 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     await sources.touch(source.id, { seen: new Date() })
     const { seen } = starterRunsSchema.parse(await c.req.json().catch(() => ({})))
     return c.json({ starter: source.id, runs: await actions.heldBy(source.id, seen ?? []) } satisfies StarterRunsResponse)
+  })
+  // The events that start actions, as a broker carries them: one CloudEvents envelope, or a list of them, in structured
+  // mode. A source an admin gave the events grant sends them, or any caller that holds events.send.
+  const EVENT_TYPES = new Set(['application/cloudevents+json', 'application/cloudevents-batch+json', 'application/json'])
+  app.post('/v1/ingest/events', allow('events.send'), async (c) => {
+    const media = (c.req.header('content-type') ?? '').split(';')[0]!.trim().toLowerCase()
+    if (!EVENT_TYPES.has(media)) return c.json({ error: 'Send application/cloudevents+json (one event), application/cloudevents-batch+json (a list), or application/json (either)' }, 415)
+    const raw: unknown = await c.req.json().catch(() => undefined)
+    const list = Array.isArray(raw) ? raw : raw && typeof raw === 'object' ? [raw] : []
+    if (!list.length || list.length > EVENTS_MAX) return c.json({ error: `The body is one CloudEvents 1.0 envelope or a list of 1 to ${EVENTS_MAX}` }, 400)
+    const parsed = list.map((e) => cloudEventSchema.safeParse(e))
+    const bad = parsed.findIndex((p) => !p.success)
+    if (bad >= 0) {
+      const issues = parsed[bad]!.error!.issues.map((i) => `${i.path.join('.') || 'event'}: ${i.message}`).join('; ')
+      log.warn('events refused: none taken', { actor: actor(c), events: list.length, index: bad, reason: issues })
+      return c.json({ error: `events[${bad}]: ${issues}`, index: bad }, 400)
+    }
+    const caller = c.get('identity')
+    const taken = await deps.triggers.take(parsed.map((p) => p.data!), caller.source ?? caller.name)
+    if (caller.kind === 'source') await sources.touch(caller.source!, { seen: new Date() })
+    return c.json(taken satisfies EventsTakenResponse, 202)
   })
   // The watch's verdict on a change this hub stated, from a source an admin let post it. The source is the sender.
   const verdictsSchema = z.object({ events: z.array(z.unknown()).min(1).max(VERDICTS_MAX) }).strict()

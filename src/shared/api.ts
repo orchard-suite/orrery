@@ -1,5 +1,5 @@
 import type { LayoutColumn } from './columns.ts'
-import type { AccessGrant, DatasetColumn, FILTER_OPS, ScorecardOrigin, FieldFormat, FieldType, ActionInputDef, ActionRun, ActionRunState, ActionView, Blueprint, Change, Entity, EntityDetail, EntityRef, EntityState, Filter, Finding, Home, Identity, PersonSetting, PersonShown, Pin, RelationRule, RoleDef, Run, RunError, Source, StatusLevel, ToolTier, User } from './model.ts'
+import type { AccessGrant, DatasetColumn, FILTER_OPS, ScorecardOrigin, FieldFormat, FieldType, ActionInputDef, ActionRun, ActionRunState, ActionTrigger, ActionView, Blueprint, Change, Entity, EntityDetail, EntityRef, EntityState, Filter, Finding, Home, Identity, PersonSetting, PersonShown, Pin, RelationRule, RoleDef, Run, RunError, Source, StatusLevel, ToolTier, User } from './model.ts'
 import type { CustomIconType } from './icons.ts'
 import type { OutputValue } from './run-marks.ts'
 import type { BatchEstimate } from './estimate.ts'
@@ -1041,6 +1041,41 @@ export type ActionSummary = Pick<ActionView, 'id' | 'title' | 'description' | 'i
 }
 export interface ActionSummariesResponse {
   actions: ActionSummary[]
+}
+
+/** An action one event type starts, as `GET /v1/actions?on=<type>` answers it: only the entries of that type. */
+export interface ActionTriggered {
+  id: string
+  title: string
+  description?: string
+  /** The action's home, `blueprint:key`, when it has one the caller may see. */
+  home?: string
+  on: ActionTrigger[]
+  /** Where its definition is changed: in its catalog file in git, or on the desk (by hand or by a source's put). */
+  defined: 'git' | 'desk'
+}
+export interface ActionsTriggeredResponse {
+  actions: ActionTriggered[]
+}
+
+/** One run an event started at `POST /v1/ingest/events`, or the run it started when it was delivered before (`repeat`). */
+export interface EventRun {
+  event: string
+  action: string
+  run: string
+  repeat?: true
+}
+/** An action an event matches that could not start a run for it, and why: nothing is kept, so the event delivered again tries again. */
+export interface EventRefusal {
+  event: string
+  action: string
+  error: string
+}
+export interface EventsTakenResponse {
+  /** How many events the post carried. */
+  events: number
+  runs: EventRun[]
+  refused: EventRefusal[]
 }
 
 /** The records of the estate's approvals blueprint that wait for this person: pending, and naming them among the approvers. */

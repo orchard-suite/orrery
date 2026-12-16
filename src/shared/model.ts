@@ -881,6 +881,8 @@ export interface Source {
   scorecards: boolean
   /** The source may post the watch's verdict on the changes this hub stated, as the estate's watch does. Set by an admin. */
   watches: boolean
+  /** The source may send the events that start actions, at POST /v1/ingest/events, as a broker does. Set by an admin. */
+  events: boolean
   /**
    * The source is a member that offers its approvals (ORY-2004): it writes records into the estate's approvals
    * blueprint, whichever one Access names, and declares the row actions that decide them there, which the hub opens
@@ -1208,6 +1210,7 @@ export const PERMISSIONS = {
   'actions.manage': 'Define and remove self-service actions',
   'actions.list': 'List the actions a named person may run, for a portal that shows each person their own',
   'actions.ask': 'Ask for an action in a named person\'s name, for a product that takes a signed-in person\'s request and has the hub judge it as theirs',
+  'events.send': 'Send the events that start actions, for the broker that carries a product\'s events to the hub',
   'tools.lend': 'Call a tool in a named person\'s name, with the tiers one of their runs was granted, for a product whose agent works that person\'s request',
   'tools.read': 'Call any tool of the read tier, for an assistant that only looks',
   'queries.read': 'List and run the saved queries a named person may open, as they see them, for a portal that shows each person their own',
@@ -1225,7 +1228,7 @@ export const PERMISSION_FAMILIES: readonly { id: string; title: string; permissi
   { id: 'model', title: 'Model', permissions: [{ id: 'model.edit', short: 'Change the model' }] },
   { id: 'sources', title: 'Sources', permissions: [{ id: 'sources.refresh', short: 'Refresh git' }, { id: 'sources.manage', short: 'Manage sources' }, { id: 'secrets.manage', short: 'Check secrets' }, { id: 'budgets.set', short: 'Set budgets' }] },
   { id: 'access', title: 'Access', permissions: [{ id: 'users.manage', short: 'People and roles' }, { id: 'tokens.manage', short: 'Tokens' }, { id: 'access.values', short: 'Access values' }, { id: 'audit.view', short: 'Activity log' }, { id: 'posture.read', short: 'Security posture' }] },
-  { id: 'actions', title: 'Self-service', permissions: [{ id: 'actions.manage', short: 'Define actions' }, { id: 'actions.approve', short: 'Approve runs' }, { id: 'actions.report', short: 'Report on runs' }] },
+  { id: 'actions', title: 'Self-service', permissions: [{ id: 'actions.manage', short: 'Define actions' }, { id: 'actions.approve', short: 'Approve runs' }, { id: 'actions.report', short: 'Report on runs' }, { id: 'events.send', short: 'Send events' }] },
   { id: 'behalf', title: 'For others', permissions: [{ id: 'actions.list', short: 'List their actions' }, { id: 'actions.ask', short: 'Ask in their name' }, { id: 'tools.lend', short: 'Lend tools' }, { id: 'tools.read', short: 'Read-tier tools' }, { id: 'queries.read', short: 'Read their queries' }] },
 ]
 
@@ -1753,6 +1756,13 @@ export interface Action {
    * is the shortest gap between two firings a schedule of it may ask for.
    */
   schedule?: { min: string }
+  /**
+   * The events that start a run of it: each names a CloudEvents type, what
+   * the event's `data` must hold, and the person the run is asked for, as a
+   * schedule's runs are asked for its owner. A run an event starts is judged
+   * as that person asking it themselves, approvals included.
+   */
+  on?: ActionTrigger[]
   /** The form's headings: each names the inputs under it. An input no section names goes under a last one with no heading. */
   sections?: ActionSection[]
   /** The form asks one section at a time, as steps. It needs `sections`. */
@@ -1791,6 +1801,16 @@ export const QUORUM_MAX = 5
 export const PREVIEW_LISTED = 500
 /** The most runs one change set holds: each is judged, listed, and approved one by one, so a set stays what a person reads through. */
 export const CHANGE_SET_MAX = 500
+
+/** One event that starts a run of an action. */
+export interface ActionTrigger {
+  /** The event's CloudEvents `type`, such as `com.example.item.moved`. */
+  event: string
+  /** Fields of the event's `data`, each read as text, that must all equal these. */
+  where?: Record<string, string>
+  /** The sign-in address of the person each run is asked for. */
+  as: string
+}
 
 /** How an action's failed runs are tried again: `tries` in all, the first wait `backoff` (a duration, such as 5s). */
 export interface ActionRetry {

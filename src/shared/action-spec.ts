@@ -116,6 +116,14 @@ const ruleSchema = z.object({
   where: filterSchema.optional(),
   approval: z.union([z.boolean(), z.literal('self')]).optional(),
 })
+/** The most events one action names as what starts it. */
+export const ACTION_TRIGGERS_MAX = 50
+/** One event that starts a run of the action: its CloudEvents type, what its `data` must hold (each field read as text), and the person the run is asked for. */
+export const triggerSchema = z.object({
+  event: z.string().trim().min(1).max(256),
+  where: z.record(z.string().min(1).max(200), z.string().max(1000)).optional(),
+  as: z.string().trim().min(3).max(320).regex(/^[^\s@]+@[^\s@]+$/, 'as is the sign-in address of the person a run is asked for'),
+})
 /** Tool tiers, each named once. */
 export const tiersSchema = z.array(z.enum(TOOL_TIERS)).refine((l) => new Set(l).size === l.length, 'name each tier once')
 
@@ -160,6 +168,8 @@ export const actionSchema = z.object({
   retry: z.object({ tries: z.number().int().min(2).max(RETRY_TRIES_MAX), backoff: z.string().min(1) }).optional(),
   /** People may schedule it, at most once every `min`, once a schedule is approved. */
   schedule: z.object({ min: z.string().min(1) }).optional(),
+  /** The events that start a run of it, each asked for the person it names. */
+  on: z.array(triggerSchema).min(1).max(ACTION_TRIGGERS_MAX).optional(),
   /** The headings of the form, each over the inputs it names. */
   sections: z.array(z.object({ title: z.string().min(1), description: z.string().optional(), inputs: z.array(z.string().regex(NAME)) })).optional(),
   /** true: the form is walked one section at a time. */
@@ -212,6 +222,8 @@ export function checkAction(input: unknown, blueprints?: Pick<Blueprint, 'id' | 
     else if (person !== undefined && !targets.includes(person)) issues.push({ path: ['self'], message: `self: it runs on the caller's own person, so its blueprint is ${person}, the one the estate says a person is` })
     if (spec.batch) issues.push({ path: ['batch'], message: 'batch: a self action runs on one entity, the caller\'s own, so it is never asked for many' })
   }
+  if (spec.on && targets.length) issues.push({ path: ['on'], message: `on: an event names no entity of ${targets.join(', ')}, so an action an event starts runs on nothing` })
+  if (spec.on && spec.tool) issues.push({ path: ['on'], message: 'on: a tool is called, never started by an event' })
   const declared = Object.keys(spec.inputs)
   // A run states at most one change: the change events and the approval read one statement.
   const stating = declared.filter((name) => INPUT_KINDS[spec.inputs[name]!.type]?.shows === 'change')

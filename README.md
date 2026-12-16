@@ -2420,8 +2420,11 @@ An app can put its own actions with its source token when an admin gives its
 source the `actions` grant; such an action's origin is `{kind: "source",
 source}`, and no other source may put over it or remove it.
 Agents see the actions they may run through `list_actions` and run one with
-`run_action`. The permissions are `actions.report`, `actions.approve`,
-`actions.manage`, `actions.list`, and `actions.ask`; every request, refusal,
+`run_action`. An action may also name the events that start it (`on`): a
+broker posts them to `POST /v1/ingest/events`, and each starts one run, asked
+for the person the action names, once however often it is delivered. The
+permissions are `actions.report`, `actions.approve`, `actions.manage`,
+`actions.list`, `actions.ask`, and `events.send`; every request, refusal,
 approval, send-back, and finish is an activity row. `docs/actions.md` has the
 details and a worked example.
 

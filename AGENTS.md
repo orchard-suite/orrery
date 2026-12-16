@@ -456,6 +456,17 @@ never restate it.
     zone (`days`, asked as `group=origin`), shown where its batches would
     be shown, and opened to its firings (`components/ScheduleLine.tsx`);
     the runs and batches beside it are only what a person asked by hand.
+    An action's `on` names the events that start it (`triggers.ts`): an
+    event posted to `POST /v1/ingest/events` by a caller holding
+    `events.send` (a source gets it from its `events` grant) starts one run
+    of each action it meets, an ordinary run asked as the entry's `as`
+    person, as a schedule's firing is its owner's. `action_event_runs` keeps
+    each by its action and the event's id, claimed in a transaction held
+    while the run is asked, so a delivery again, even at the same moment,
+    answers that run and starts nothing. Who an entry names is the namer's
+    word for them: a caller names only themselves, unless an admin or a
+    holder of `actions.ask`, on a whole save and on `POST` and `DELETE
+    /v1/actions/:id/on`, which move one entry and nothing else.
     A run whose action has a `change` input states a change
     (`change-events.ts`): its digest is kept on the run, and its
     `change.stated` and `change.routed` events are written in the
