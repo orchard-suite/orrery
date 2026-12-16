@@ -891,6 +891,11 @@ export class Visibility {
     return this.ownership.settled()
   }
 
+  /** Waits, `ms` at most, until what people own has read everything written before the call. Whether it has. */
+  ownershipReadNow(ms: number): Promise<boolean> {
+    return this.ownership.readNow(ms)
+  }
+
   /** Told that a page asked the keeper for someone it keeps nothing for yet: a keeper keeps them first. */
   ownershipAsked(): void {
     this.ownership.asked()

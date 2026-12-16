@@ -26,7 +26,7 @@ const put = async (key: string, approvers: string[]) => {
 }
 
 /** A product's event door that keeps each event it takes, or refuses them all. */
-function door(status = 202) {
+function door(status = 202, ownedReadNow: (ms: number) => Promise<boolean> = (ms) => hub.visibility.ownershipReadNow(ms)) {
   const events: { source: string; type: string; id: string; data: { people: string[] } }[] = []
   const post: typeof fetch = async (url, init) => {
     expect(String(url)).toBe('https://product.example.com/api/v1/events')
@@ -35,7 +35,7 @@ function door(status = 202) {
     if (status < 300) events.push(JSON.parse(String(init?.body)))
     return new Response(status < 300 ? '{}' : 'down', { status })
   }
-  const waits = new WaitsEvents({ db: hub.db, reader: hub.reader, approvals: async () => (await hub.approvals.load(), hub.approvals.setting()?.blueprint ?? null), person: () => hub.visibility.personSetting(), log: createLogger('approvals-events'), post }, [{ url: 'https://product.example.com/api/v1/events', token: async () => 'app-token', source: 'app:hub-app' }])
+  const waits = new WaitsEvents({ db: hub.db, reader: hub.reader, approvals: async () => (await hub.approvals.load(), hub.approvals.setting()?.blueprint ?? null), person: () => hub.visibility.personSetting(), ownedReadNow, log: createLogger('approvals-events'), post }, [{ url: 'https://product.example.com/api/v1/events', token: async () => 'app-token', source: 'app:hub-app' }])
   return { events, waits }
 }
 
@@ -99,6 +99,21 @@ describe('products told when what waits on a person changed', () => {
     const up = door()
     expect(await up.waits.pass()).toBe(1)
     expect(up.events[0]!.data.people).toEqual(['cy@example.com'])
+  })
+
+  it('hold the event until what people own read the records, so a product never reads one without its actions', async () => {
+    await settle()
+    await door().waits.pass()
+    await put('run/r4', ['bo@example.com'])
+    const behind = door(202, async () => false)
+    expect(await behind.waits.pass()).toBe(0)
+    expect(behind.events).toEqual([])
+    await settle()
+    // Settled rows still wait: the mark does not move past records nobody was told of.
+    expect(await behind.waits.pass()).toBe(0)
+    const caught = door()
+    expect(await caught.waits.pass()).toBe(1)
+    expect(caught.events[0]!.data.people).toEqual(['bo@example.com'])
   })
 
   it('read the products to tell from one setting', () => {

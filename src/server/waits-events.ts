@@ -6,6 +6,11 @@
 // `orrery.approvals.changed`, naming by address the people those records
 // name as approvers, and the people a write took off a record's approvers:
 // a decided record names none, and its approvers' lists moved most of all.
+// A product reads each record with the row actions the person may run on it,
+// and those are judged on what people own (`ownership.ts`), which reads a
+// write a moment after it commits. So a pass tells only once what people own
+// has read every record it found: told sooner, a product's first read finds
+// the record without its Approve, and keeps that until its next read.
 // The event is a hint: it says whose list to read again,
 // never what is on it, so a person named who is not one of the record's
 // approvers any longer only costs a read, and a person it missed is caught
@@ -31,6 +36,8 @@ const MARK_KEY = 'approvals.waits.forwarded'
 const BATCH = 500
 /** People named in one event. */
 const PEOPLE_PER_EVENT = 1000
+/** How long a pass waits for what people own to read the records it found; past it, the next pass tells of them. */
+export const OWNED_WAIT_MS = 2000
 
 export interface WaitsEventsDeps {
   db: Db
@@ -38,6 +45,8 @@ export interface WaitsEventsDeps {
   /** The estate's approvals blueprint, or null when the hub keeps none. */
   approvals: () => Promise<string | null>
   person: () => PersonSetting | null
+  /** Waits, `ms` at most, until what people own has read every write committed before the call. Whether it has. */
+  ownedReadNow: (ms: number) => Promise<boolean>
   log: Logger
   post?: typeof fetch
 }
@@ -77,6 +86,10 @@ export class WaitsEvents {
       fresh.push(...rows.rows.filter((r) => !this.sent.has(r.id)))
       if (rows.rows.length < BATCH) break
       after = rows.rows.at(-1)!.id
+    }
+    if (fresh.length && !(await this.deps.ownedReadNow(OWNED_WAIT_MS))) {
+      this.deps.log.info('approvals changed; held until what people own reads them', { records: fresh.length, waitedMs: OWNED_WAIT_MS })
+      return 0
     }
     const people = fresh.length ? await this.approversOf(blueprint, [...new Set(fresh.map((r) => r.key))], fresh.flatMap((r) => r.ended ?? [])) : []
     if (people.length) for (const target of this.targets) await this.tell(target, people, fresh.at(-1)!.id)

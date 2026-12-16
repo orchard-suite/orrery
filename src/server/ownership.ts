@@ -446,6 +446,13 @@ export class Ownership {
     if (at !== null) await this.covered(at, Infinity)
   }
 
+  /** Waits, `ms` at most, until a pass read every write committed before the call. Whether one did; true where nothing is kept. */
+  async readNow(ms: number): Promise<boolean> {
+    if (!this.shape) return true
+    const at = await this.xactNow()
+    return at === null || (await this.covered(at, ms))
+  }
+
   /** Reads again where the keeping stands: another hub's pass moved it. */
   async reload(): Promise<void> {
     if (this.shape) await this.readState(true)
