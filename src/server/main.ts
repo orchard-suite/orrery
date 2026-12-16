@@ -7,6 +7,7 @@ import { createHub } from './hub.ts'
 import { Jobs } from './jobs.ts'
 import { JournalPruner } from './ownership.ts'
 import { Leadership } from './leader.ts'
+import { stopHub } from './stopping.ts'
 import { AnnalsForwarder } from './annals.ts'
 import { NoticeForwarder } from './notices.ts'
 import { DispatchChanges } from './dispatch-changes.ts'
@@ -45,6 +46,8 @@ jobs.add('derive clock', config.DERIVE_CLOCK_SECONDS * 1000, () => hub.deriver.c
 jobs.add('checks', config.CHECK_MINUTES * 60_000, () => checks.runHub())
 jobs.add('lifecycle', config.LIFECYCLE_MINUTES * 60_000, () => hub.tick())
 jobs.add('action watch', config.ACTION_WATCH_SECONDS * 1000, () => hub.actions.watch())
+// A run the hub carries itself, left under way by a hub that stopped, is settled as soon as that hub is gone.
+jobs.add('action strays', 5000, () => hub.actions.strays())
 // A retry's wait is a few seconds at its shortest, so its next try is handed on within five of being due.
 jobs.add('action retries', 5000, () => hub.actions.retryDue())
 // A run waiting its turn is handed on as the one before it ends; this is the backstop for a turn a stopped hub held.
@@ -143,21 +146,27 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => {
     if (stopping) return
     stopping = true
-    void (async () => {
+    void stopHub({
       // Stop asking for traffic, and keep answering while the load balancer moves away.
-      hub.drain()
-      log.info('draining', { signal, seconds: config.DRAIN_SECONDS })
-      await sleep(config.DRAIN_SECONDS * 1000)
-      // Take no new connections, end the browser streams so they reconnect to the next hub, and let the rest finish.
-      log.info('shutting down', { signal })
-      hub.events.end()
-      await Promise.all([closeServer(session), closeServer(machine), stopWork(), deriving.stop()])
-      // What this hub wrote is stored before the lead passes on, so the next leader reads all of it.
-      await hub.writes.flush()
-      await leadership.stop()
-      await Promise.all([hub.close(), telemetry.shutdown(), usage.shutdown()])
-      log.info('stopped')
-    })()
+      drain: () => {
+        hub.drain()
+        log.info('draining', { signal, seconds: config.DRAIN_SECONDS })
+      },
+      letGo: async () => {
+        // What this hub wrote is stored before the lead passes on, so the next leader reads all of it.
+        await hub.writes.flush()
+        await leadership.stop()
+      },
+      grace: () => sleep(config.DRAIN_SECONDS * 1000),
+      close: async () => {
+        // Take no new connections, end the browser streams so they reconnect to the next hub, and let the rest finish.
+        log.info('shutting down', { signal })
+        hub.events.end()
+        await Promise.all([closeServer(session), closeServer(machine), deriving.stop()])
+        await Promise.all([hub.close(), telemetry.shutdown(), usage.shutdown()])
+        log.info('stopped')
+      },
+    })
       .catch((error) => log.error('stop failed', { error }))
       .finally(() => process.exit(0))
   })

@@ -8,6 +8,7 @@ import { createHub, type Hub } from './hub.ts'
 import { Jobs } from './jobs.ts'
 import { Leadership } from './leader.ts'
 import { createLogger } from './log.ts'
+import { stopHub } from './stopping.ts'
 
 const DATABASE_URL = process.env.DATABASE_URL ?? 'postgres://orrery:orrery@localhost:5433/orrery'
 const config = () => loadConfig({ DATABASE_URL, DATA_DIR: mkdtempSync(join(tmpdir(), 'orrery-')), AUTH_MODE: 'none' })
@@ -78,6 +79,38 @@ describe('the leader lock', () => {
     expect(second.isLeader).toBe(true)
     await second.stop()
     expect(led).toEqual(['first', 'first follows', 'second', 'second follows'])
+  })
+
+  it('passes from a hub that drains to the next as the drain starts, so the next fires what is due while it still answers', async () => {
+    const draining = new Leadership({ url: DATABASE_URL }, createLogger('leader'), 50)
+    const next = new Leadership({ url: DATABASE_URL }, createLogger('leader'), 50)
+    const fired: string[] = []
+    const jobsOf = { draining: new Jobs(createLogger('jobs')), next: new Jobs(createLogger('jobs')) }
+    jobsOf.draining.add('schedules', 20, async () => void fired.push('draining'))
+    jobsOf.next.add('schedules', 20, async () => void fired.push('next'))
+    draining.start({ lead: async () => jobsOf.draining.start(), follow: () => jobsOf.draining.stop() })
+    for (let i = 0; i < 100 && !draining.isLeader; i++) await sleep(10)
+    next.start({ lead: async () => jobsOf.next.start(), follow: () => jobsOf.next.stop() })
+    const steps: string[] = []
+    await stopHub({
+      drain: () => void steps.push('drain'),
+      letGo: async () => {
+        await draining.stop()
+        steps.push('let go')
+      },
+      grace: async () => {
+        fired.length = 0
+        // The grace a hub keeps answering through: the next hub leads within it, and this one fires nothing.
+        for (let i = 0; i < 200 && !next.isLeader; i++) await sleep(10)
+        await sleep(100)
+        steps.push(`grace: next leads ${next.isLeader}`)
+      },
+      close: async () => void steps.push('close'),
+    })
+    expect(steps).toEqual(['drain', 'let go', 'grace: next leads true', 'close'])
+    expect(fired.length).toBeGreaterThan(0)
+    expect(new Set(fired)).toEqual(new Set(['next']))
+    await next.stop()
   })
 })
 

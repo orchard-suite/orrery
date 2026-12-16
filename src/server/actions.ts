@@ -165,6 +165,8 @@ const GITHUB_WAIT_MS = 30_000
 const REVEAL_WAIT_MS = 30_000
 /** How long whatever hands a run on waits for its backend's answer before the call carries on behind it, so a batch hands its calls out one after another and nobody's request is held. */
 export const HOLD_MS = 2_000
+/** How many tries a run the hub carries itself gets when each hub carrying it stops before it ends (`strays`). */
+const CARRY_TRIES = 3
 /** The longest the door holds a tool call open for its run to end. */
 export const TOOL_WAIT_MS = 120_000
 /** The most jobs one claim hands a runner. */
@@ -227,6 +229,8 @@ interface RunRow {
   steps: RunStep[]
   outputs: Record<string, OutputValue>
   claimed_by: string | null
+  /** The hub carrying the run itself while it is under way, by its database name; null when no hub does. */
+  carried_by: string | null
   decided_by: string | null
   decided_at: Date | null
   created_at: Date
@@ -273,7 +277,7 @@ interface RunRow {
 }
 
 /** What a change to a run replaces on its row. */
-type RunPatch = Partial<Pick<RunRow, 'state' | 'label' | 'link' | 'summary' | 'claimed_by' | 'decided_by' | 'watch_url' | 'note'>> & { startedAt?: Date; finishedAt?: Date; decidedAt?: Date; heardAt?: Date }
+type RunPatch = Partial<Pick<RunRow, 'state' | 'label' | 'link' | 'summary' | 'claimed_by' | 'carried_by' | 'decided_by' | 'watch_url' | 'note'>> & { startedAt?: Date; finishedAt?: Date; decidedAt?: Date; heardAt?: Date }
 
 /** A failed try's next one: when it is due, its number, how long it waits, and the log line that says so, given why the try failed. */
 interface NextTry {
@@ -2684,6 +2688,60 @@ export class Actions {
   }
 
   /**
+   * Whether a run of the action that a hub carried itself, and stopped before
+   * it ended, is carried again from the start. Only a backend whose work is
+   * the hub's own, and that takes up again where a try before it ended
+   * (`publish` keeps one edition a run), is: anything handed to a backend
+   * outside the hub may have done its work.
+   */
+  private carriesAgain(action: Action | undefined): boolean {
+    return action?.backend.type === 'report' && (action.backend.verb === 'publish' || action.backend.verb === 'preview')
+  }
+
+  /**
+   * Settles every run a hub carried itself that is still under way once that
+   * hub is gone: no connection of the database carries its name. A run that
+   * is carried again goes back in the queue, due at once, up to
+   * `CARRY_TRIES` tries; one whose tries are spent fails, saying why; and one
+   * handed to a backend outside the hub ends unknown, since it may have done
+   * its work. None waits to be given up for silence. How many it settled.
+   */
+  async strays(): Promise<number> {
+    const rows = await this.deps.db.query<RunRow>(
+      `SELECT * FROM action_runs r WHERE state = 'running' AND carried_by IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datname = current_database() AND a.application_name = r.carried_by)`,
+    )
+    let settled = 0
+    for (const row of rows.rows) {
+      // Taken from the hub that carried it, once: a second pass, or the hub itself were it still alive, finds it no longer that hub's.
+      const taken = await this.deps.db.query(`UPDATE action_runs SET carried_by = NULL WHERE id = $1 AND state = 'running' AND carried_by = $2 AND attempt = $3`, [row.id, row.carried_by, row.attempt])
+      if (!taken.rowCount) continue
+      settled++
+      const run = toRun(row)
+      const action = this.get(run.action)
+      const gone = `the hub carrying it stopped before it ended`
+      if (this.carriesAgain(action) && run.attempt < CARRY_TRIES) {
+        const again: NextTry = { at: new Date(), attempt: run.attempt + 1, waitMs: 0, line: () => `${gone}; carried again from the start, try ${run.attempt + 1} of ${CARRY_TRIES}` }
+        await this.update(run.id, {}, again.line(null))
+        await this.requeue(this.deps.db, run.id, again.at)
+        this.deps.events.emit({ type: 'action_run', id: run.id })
+        await this.retried(run, again, gone, null)
+        this.deps.log.warn('action run carried again: the hub carrying it stopped', { run: run.id, action: run.action, hub: row.carried_by, attempt: run.attempt })
+      } else if (this.carriesAgain(action)) {
+        const why = `${gone}, ${CARRY_TRIES} times`
+        await this.update(run.id, { state: 'failed', finishedAt: new Date() }, why)
+        await this.finished(run, null, null, { action: run.action, run: run.id, state: 'failed', reason: why, stray: true }, 'failed')
+        this.deps.log.warn('action run failed: each hub carrying it stopped before it ended', { run: run.id, action: run.action, hub: row.carried_by, attempt: run.attempt })
+      } else {
+        await this.unknown(run, `${gone}, while it waited for its backend to answer`, { stray: true })
+      }
+    }
+    if (settled) await this.retryDue()
+    else this.deps.log.debug('no action run is left under way by a hub that stopped', { looked: rows.rowCount })
+    return settled
+  }
+
+  /**
    * Gives up on runs under way that passed their ceiling, or that the hub
    * has not heard from for as long as they may be silent: since their last
    * report, or their start when nothing reported. Nothing said how one
@@ -3055,9 +3113,12 @@ export class Actions {
     let timer: NodeJS.Timeout | undefined
     const held = await Promise.race([call.then(() => true), new Promise<false>((done) => (timer = setTimeout(done, HOLD_MS, false)))]).finally(() => clearTimeout(timer))
     if (held) return
-    void call.catch((error: unknown) => this.deps.log.error('action run not ended after its backend answered', { run: run.id, action: action.id, error }))
+    // This hub waits for the answer from here on, so the run is its own until the call ends.
+    void call
+      .catch((error: unknown) => this.deps.log.error('action run not ended after its backend answered', { run: run.id, action: action.id, error }))
+      .finally(() => this.putDown(run))
     // A run that took its turn is running already; the line is written on it all the same.
-    await this.deps.db.query(`UPDATE action_runs SET state = 'running', started_at = coalesce(started_at, $2), log = log || $3::jsonb WHERE id = $1 AND state IN ('queued', 'running')`, [run.id, sent, JSON.stringify([{ at: new Date().toISOString(), message: `waiting for ${req.what} to answer, for up to ${spoken(wait)}` }])])
+    await this.deps.db.query(`UPDATE action_runs SET state = 'running', started_at = coalesce(started_at, $2), carried_by = $4, log = log || $3::jsonb WHERE id = $1 AND state IN ('queued', 'running')`, [run.id, sent, JSON.stringify([{ at: new Date().toISOString(), message: `waiting for ${req.what} to answer, for up to ${spoken(wait)}` }]), this.deps.db.name])
     this.deps.events.emit({ type: 'action_run', id: run.id })
     this.deps.log.info('action run waits for its backend to answer, behind whatever handed it on', { run: run.id, action: action.id, backend: backend.type, waitMs: wait })
   }
@@ -3079,6 +3140,7 @@ export class Actions {
   private async hand(run: ActionRun, action: Action, backend: Extract<ActionBackend, { type: 'webhook' | 'github_workflow' }>, req: NonNullable<Awaited<ReturnType<Actions['build']>>>, sent: Date, wait: number, as: string, tell?: (answer: string) => void): Promise<void> {
     try {
       const res = await fetchPatient(backend.type === 'github_workflow' ? 'github' : 'webhook', req.url, { method: req.method, headers: req.headers, ...(req.method === 'GET' ? {} : { body: req.body }), signal: AbortSignal.timeout(wait) })
+      if (!(await this.stillOpen(run))) return
       if (res.status === 504) {
         // Something in front of the backend gave up waiting on it: the backend had the request, and may still have done the work.
         const text = (await res.text().catch(() => '')).slice(0, 200)
@@ -3125,6 +3187,7 @@ export class Actions {
       await this.update(run.id, { state: 'running', startedAt: sent, ...(req.link ? { link: req.link } : {}) }, `${req.what} accepted (${res.status})`)
       this.deps.log.info('action run handed to its backend', { run: run.id, action: action.id, backend: backend.type, status: res.status, asPerson: backend.type === 'webhook' && Boolean(backend.onBehalf) })
     } catch (error) {
+      if (!(await this.stillOpen(run))) return
       const reason = error instanceof Error ? error.message : String(error)
       if (mayHaveLanded(error)) {
         const why = error instanceof Error && error.name === 'TimeoutError' ? `${req.what} did not answer within ${spoken(wait)}` : `${req.what} closed the connection before it answered (${causeOf(error) ?? reason})`
@@ -3164,12 +3227,16 @@ export class Actions {
    * as it goes. A run that no longer finishes is given up as any other is.
    */
   private async carryReport(run: ActionRun, backend: Extract<ActionBackend, { type: 'report' }>): Promise<void> {
+    // Whether this hub carries the run behind the answer: then it ends the run only while the run is still its own.
+    let carried = false
     const fail = async (reason: string) => {
+      if (carried && !(await this.stillOpen(run))) return
       await this.update(run.id, { state: 'failed', finishedAt: new Date() }, reason)
       await this.finished(run, null, null, { action: run.action, run: run.id, state: 'failed', reason }, 'failed')
       this.deps.log.warn('action run failed: report not changed', { run: run.id, action: run.action, verb: backend.verb, reason })
     }
     const succeed = async (done: ReportDone, started = false) => {
+      if (carried && !(await this.stillOpen(run))) return
       await this.write(this.deps.db, run.id, { state: 'succeeded', ...(started ? { startedAt: new Date() } : {}), finishedAt: new Date(), summary: done.summary, link: done.link }, { log: [{ at: new Date().toISOString(), message: `succeeded: ${done.summary}` }], outputs: done.outputs ?? {} })
       this.deps.events.emit({ type: 'action_run', id: run.id })
       await this.finished(run, null, null, { action: run.action, run: run.id, state: 'succeeded', summary: done.summary })
@@ -3186,10 +3253,13 @@ export class Actions {
         return fail(error instanceof Error ? error.message : String(error))
       }
     }
-    await this.update(run.id, { state: 'running', startedAt: new Date() }, backend.verb === 'preview' ? 'drawing a preview' : 'publishing')
+    await this.update(run.id, { state: 'running', startedAt: new Date(), carried_by: this.deps.db.name }, backend.verb === 'preview' ? 'drawing a preview' : 'publishing')
+    carried = true
     let under: string | null = null
     const pen: RunPen = {
       step: async (name) => {
+        // A try another hub settled goes no further: what it would keep is that hub's to keep.
+        if (!(await this.stillOpen(run))) throw new Error('this try was settled by another hub')
         under = name
         await this.write(this.deps.db, run.id, {}, { log: [], steps: [{ name, at: new Date().toISOString() }] })
         this.deps.events.emit({ type: 'action_run', id: run.id, log: true })
@@ -3204,6 +3274,24 @@ export class Actions {
       .publish(run, backend.verb === 'preview', who, pen)
       .then(succeed, (error: unknown) => fail(error instanceof Error ? error.message : String(error)))
       .catch((error: unknown) => this.deps.log.error('report run could not be ended', { run: run.id, error }))
+      .finally(() => this.putDown(run))
+  }
+
+  /** This hub no longer carries the run: whatever it did is written, or the run is no longer its own. */
+  private async putDown(run: ActionRun): Promise<void> {
+    await this.deps.db.query('UPDATE action_runs SET carried_by = NULL WHERE id = $1 AND attempt = $2 AND carried_by = $3', [run.id, run.attempt, this.deps.db.name]).catch((error: unknown) => this.deps.log.warn('action run not put down by the hub that carried it', { run: run.id, error }))
+  }
+
+  /**
+   * Whether this try of a run is still this hub's to carry on and end: not
+   * ended, not tried again, and carried by no other hub. A hub taken for
+   * stopped had its run settled by another (`strays`), and that stands.
+   */
+  private async stillOpen(run: ActionRun): Promise<boolean> {
+    const rows = await this.deps.db.query(`SELECT 1 FROM action_runs WHERE id = $1 AND attempt = $2 AND state IN ('queued', 'running') AND (carried_by IS NULL OR carried_by = $3)`, [run.id, run.attempt, this.deps.db.name])
+    if (rows.rowCount) return true
+    this.deps.log.warn('action run try left as it is: another hub settled it', { run: run.id, action: run.action, attempt: run.attempt })
+    return false
   }
 
   /** How the hub changes a schedule, given once the schedules exist: a `decide` or `schedule` run on a schedule's record asks it. */
@@ -3480,7 +3568,7 @@ export class Actions {
   /** Puts a failed try back in the queue for its next one, due at `at`: the try's runner, start, summary, and outputs are the next try's to set. */
   private async requeue(db: { query: (text: string, params: unknown[]) => Promise<unknown> }, id: string, at: Date): Promise<void> {
     await db.query('DELETE FROM action_run_images WHERE run = $1', [id])
-    await db.query(`UPDATE action_runs SET state = 'queued', attempt = attempt + 1, final = false, retry_at = $2, claimed_by = NULL, started_at = NULL, heard_at = NULL, job_token = NULL, summary = NULL, watch_url = NULL, outputs = '{}', images = '{}', refresh = '{}', behalf_grant = NULL, suspends = false, suspend = false WHERE id = $1`, [id, at])
+    await db.query(`UPDATE action_runs SET state = 'queued', attempt = attempt + 1, final = false, retry_at = $2, claimed_by = NULL, carried_by = NULL, started_at = NULL, heard_at = NULL, job_token = NULL, summary = NULL, watch_url = NULL, outputs = '{}', images = '{}', refresh = '{}', behalf_grant = NULL, suspends = false, suspend = false WHERE id = $1`, [id, at])
   }
 
   /** Says a run is tried again: in the activity log and the hub's own log. */
@@ -3777,8 +3865,8 @@ export class Actions {
     }
     add = { ...add, outputs: plain, dropped: [...(add.dropped ?? []), ...pictures.map(([n]) => n)] }
     await db.query(
-      `UPDATE action_runs SET state = coalesce($2, state), label = coalesce($3, label), link = coalesce($4, link), summary = coalesce($5, summary), claimed_by = coalesce($6, claimed_by), started_at = coalesce($7, started_at), finished_at = coalesce($8, finished_at), decided_by = coalesce($10, decided_by), decided_at = coalesce($11, decided_at), watch_url = coalesce($12, watch_url), log = log || $9::jsonb, steps = steps || $13::jsonb, outputs = (outputs - $15::text[]) || $14::jsonb, note = coalesce($16, note), heard_at = coalesce($17, heard_at) WHERE id = $1`,
-      [id, patch.state ?? null, patch.label ?? null, patch.link ?? null, patch.summary ?? null, patch.claimed_by ?? null, patch.startedAt ?? null, patch.finishedAt ?? null, JSON.stringify(add.log), patch.decided_by ?? null, patch.decidedAt ?? null, patch.watch_url ?? null, JSON.stringify(add.steps ?? []), JSON.stringify(add.outputs ?? {}), add.dropped ?? [], patch.note ?? null, patch.heardAt ?? null],
+      `UPDATE action_runs SET state = coalesce($2, state), label = coalesce($3, label), link = coalesce($4, link), summary = coalesce($5, summary), claimed_by = coalesce($6, claimed_by), started_at = coalesce($7, started_at), finished_at = coalesce($8, finished_at), decided_by = coalesce($10, decided_by), decided_at = coalesce($11, decided_at), watch_url = coalesce($12, watch_url), log = log || $9::jsonb, steps = steps || $13::jsonb, outputs = (outputs - $15::text[]) || $14::jsonb, note = coalesce($16, note), heard_at = coalesce($17, heard_at), carried_by = coalesce($18, carried_by) WHERE id = $1`,
+      [id, patch.state ?? null, patch.label ?? null, patch.link ?? null, patch.summary ?? null, patch.claimed_by ?? null, patch.startedAt ?? null, patch.finishedAt ?? null, JSON.stringify(add.log), patch.decided_by ?? null, patch.decidedAt ?? null, patch.watch_url ?? null, JSON.stringify(add.steps ?? []), JSON.stringify(add.outputs ?? {}), add.dropped ?? [], patch.note ?? null, patch.heardAt ?? null, patch.carried_by ?? null],
     )
   }
 }

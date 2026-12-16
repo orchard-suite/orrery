@@ -80,7 +80,8 @@ export class Bridge {
   }
 
   private async connect(): Promise<void> {
-    const client = new pg.Client({ ...clientConfig(this.db.connection), keepAlive: true })
+    // Named as the hub is: the one connection it holds for as long as it runs, so the other hubs tell by it that this hub still runs.
+    const client = new pg.Client({ ...clientConfig(this.db.connection), keepAlive: true, application_name: this.db.name })
     client.on('error', (error) => this.lost(client, error))
     client.on('end', () => this.lost(client, null))
     client.on('notification', (n) => {

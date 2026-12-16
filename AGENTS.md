@@ -393,7 +393,17 @@ never restate it.
     all, and `expire` the one place a run is given up, as `unknown`. Every
     report stamps `heard_at`, and one that carries nothing does only that,
     at most once a minute (`heard`); a new backend says how it is heard
-    from in `lifeOf`, never with a clock of its own. A `job` backend is one
+    from in `lifeOf`, never with a clock of its own. A run the hub carries
+    itself behind the answer (a report's publish or preview, a webhook's
+    answer waited for past `HOLD_MS`) names that hub while it does
+    (`carried_by`, the hub's database name, which its bridge connection
+    carries for as long as it runs). `strays`, on the leader, settles at
+    once every run still under way whose hub no connection names: carried
+    again from the start where `carriesAgain` says the backend takes up
+    where a try left off (a publish keeps one edition a run, and sends it
+    once), up to `CARRY_TRIES`, and ended `unknown` where it was handed to
+    a backend outside the hub. A try ends a run, or goes on to its next
+    step, only while `stillOpen` says the run is still its own. A `job` backend is one
     container a run (ORY-4002; `claimJobs`, `heldBy`): a starter, which is a runner
     source, claims the run, is handed the credential made for that run alone
     (`job_token`, kept as a hash, gone when the run ends or is put back),
@@ -1505,9 +1515,11 @@ never restate it.
   - A hub is ready as soon as it listens: derived state is in the database,
     so there is nothing to warm. `/readyz` depends on nothing but draining.
     Never make it wait for a read.
-  - `main.ts` drains on `SIGTERM`: `/readyz` turns 503, the hub keeps
-    answering for `DRAIN_SECONDS`, ends the event streams, waits for the
-    requests it holds, stores what it noted, then lets go of the lead.
+  - `main.ts` drains on `SIGTERM`, in the order `stopHub` in `stopping.ts`
+    runs: `/readyz` turns 503, the hub stores what it noted and lets go of
+    the lead at once, so the next hub fires what is due, then keeps
+    answering for `DRAIN_SECONDS`, ends the event streams, and waits for
+    the requests it holds.
   - `hub.ts` wires it all. `main.ts` and the tests share it.
 - `src/web` is a Vite React app served by the server from `dist/web` in
   production and proxied from the Vite dev server locally. `trail.ts` is the

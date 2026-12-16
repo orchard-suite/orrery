@@ -63,14 +63,18 @@ const answering = (job: RunnerJob): string[] => (job.action === 'write_prose' ? 
 async function carried(who: ReturnType<typeof as>, action: string, entity: { blueprint: string; key: string } | null, inputs: Record<string, unknown> = {}): Promise<ActionRun> {
   const res = await who(`/v1/actions/${action}/run`, post({ ...(entity ? { entity } : {}), inputs }))
   expect(res.status, await res.clone().text()).toBeLessThan(300)
-  const asked = await json<ActionRun>(res)
+  return playedOut((await json<ActionRun>(res)).id)
+}
+
+/** Plays the runner until the run ends. */
+async function playedOut(id: string): Promise<ActionRun> {
   for (let i = 0; i < 200; i++) {
-    const run = (await hub.actions.getRun(asked.id))!
+    const run = (await hub.actions.getRun(id))!
     if (isFinished(run.state)) return run
     for (const job of await hub.actions.claim('report-runner')) await hub.actions.report(job.run, { state: 'succeeded', log: answering(job) }, { kind: 'runner', source: 'report-runner' })
     await new Promise((r) => setTimeout(r, 20))
   }
-  throw new Error(`run ${asked.id} did not end`)
+  throw new Error(`run ${id} did not end`)
 }
 
 /** One sheet of a workbook, its cells as text, row by row: the header first. */
@@ -467,6 +471,42 @@ describe('a report', () => {
     expect(lines.some((l) => /^crew: \d+ rows$/.test(l))).toBe(true)
     const fresh = await carried(ada, 'orrery_report_preview', entity, { fresh: true })
     expect(fresh.log.map((l) => l.message)).toContain('counts: 2 rows')
+  })
+
+  it('is carried again from the start, at once, when the hub carrying it stopped, and publishes one edition', async () => {
+    const carrier = async (id: string) => (await hub.db.query<{ carried_by: string | null }>('SELECT carried_by FROM action_runs WHERE id = $1', [id])).rows[0]!.carried_by
+    const editions = async () => (await hub.db.query('SELECT 1 FROM report_editions WHERE report = $1', [key])).rowCount
+    const before = await editions()
+    const asked = await json<ActionRun>(await ada('/v1/actions/publish_report/run', post({ entity: { blueprint: REPORT_BLUEPRINT, key }, inputs: {} })))
+    // Its first try is under way on this hub, waiting on its tools. A hub that still runs keeps its own.
+    for (let i = 0; i < 100 && !(await carrier(asked.id)); i++) await new Promise((r) => setTimeout(r, 20))
+    expect(await carrier(asked.id)).toBe(hub.db.name)
+    expect(await hub.actions.strays()).toBe(0)
+    // The hub stops: no connection carries its name any more.
+    await hub.db.query(`UPDATE action_runs SET carried_by = 'orrery-stopped' WHERE id = $1`, [asked.id])
+    expect(await hub.actions.strays()).toBe(1)
+    expect(await hub.actions.strays()).toBe(0)
+    const run = await playedOut(asked.id)
+    expect(run.state, run.log.map((l) => l.message).join('\n')).toBe('succeeded')
+    expect(run.attempt).toBe(2)
+    expect(run.log.map((l) => l.message)).toContain('the hub carrying it stopped before it ended; carried again from the start, try 2 of 3')
+    expect(await editions()).toBe(before! + 1)
+    expect((await hub.db.query('SELECT 1 FROM report_editions WHERE run = $1', [asked.id])).rowCount).toBe(1)
+    expect((await hub.db.query(`SELECT 1 FROM changes WHERE kind = 'report.published' AND detail->>'run' = $1`, [asked.id])).rowCount).toBe(1)
+    expect(await carrier(asked.id)).toBeNull()
+  })
+
+  it('takes up after the edition an earlier try of its run kept, and sends it once', async () => {
+    const done = await carried(ada, 'publish_report', { blueprint: REPORT_BLUEPRINT, key })
+    expect(done.state).toBe('succeeded')
+    const editions = (await hub.db.query('SELECT 1 FROM report_editions WHERE report = $1', [key])).rowCount
+    const who = hub.people().find((p) => p.name === 'ada@example.org')!
+    const lines: string[] = []
+    const again = await hub.reports.publish(done, false, who, { step: async () => undefined, line: async (m) => void lines.push(m) })
+    expect(again.link).toBe(done.link)
+    expect(lines).toContain(`edition ${(await report(key)).fields.editions} was kept by an earlier try of this run, and is not published again`)
+    expect((await hub.db.query('SELECT 1 FROM report_editions WHERE report = $1', [key])).rowCount).toBe(editions)
+    expect((await hub.db.query(`SELECT 1 FROM changes WHERE kind = 'report.published' AND detail->>'run' = $1`, [done.id])).rowCount).toBe(1)
   })
 
   it('brings its own actions, which nobody else changes or removes', async () => {

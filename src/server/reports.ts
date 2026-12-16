@@ -479,6 +479,12 @@ export class Reports {
   }
 
   private async draw(key: string, report: Entity, run: ActionRun, preview: boolean, pen: RunPen): Promise<ReportDone> {
+    // A try of a run whose earlier try kept its edition takes up from there: one run publishes one edition.
+    const had = preview ? undefined : (await this.deps.db.query<{ number: number; revision: number | null; content: EditionContent }>('SELECT number, revision, content FROM report_editions WHERE report = $1 AND run = $2', [key, run.id])).rows[0]
+    if (had) {
+      await pen.line(`edition ${had.number} was kept by an earlier try of this run, and is not published again`)
+      return this.deliver(key, report, run, had.content, had.number, had.revision ?? undefined, pen)
+    }
     const ownerName = String(report.fields.owner ?? '')
     const owner = this.deps.identityFor(ownerName)
     if (!owner) throw new ReportError(`its owner ${ownerName || '(none)'} no longer signs in, so its data cannot be read as them`)
@@ -535,18 +541,34 @@ export class Reports {
     await pen.step('Publish')
     const { number, revision: kept_ } = await this.keep(key, report, content, data, run, summary)
     await pen.line(`edition ${number} kept${period ? `: ${periodWords(period.key)}, revision ${kept_}` : ''}`)
+    return this.deliver(key, report, run, content, number, kept_, pen)
+  }
+
+  /**
+   * Sends a kept edition to the report's recipients, once a run, and reads it
+   * back. A try of a run that already sent it sends it again to nobody.
+   */
+  private async deliver(key: string, report: Entity, run: ActionRun, content: EditionContent, number: number, kept_: number | undefined, pen: RunPen): Promise<ReportDone> {
+    const summary = summaryOf(content)
+    const headline = headlineOf(content.blocks)
+    const outputs: Record<string, OutputValue> = Object.fromEntries(Object.entries(headline).flatMap(([name, value]) => (value === null ? [] : [[name, value]])))
+    const period = content.period ? { key: content.period } : null
     await pen.step('Deliver')
-    const to = await this.recipients(report)
-    const facts = content.blocks.flatMap((b) => (b.kind === 'stats' ? b.items.map((i) => ({ name: i.title, value: amountOf(i.value, i) })) : []))
-    await record(this.deps.db, 'report.published', { blueprint: REPORT_BLUEPRINT, key }, null, run.by, { report: key, edition: number, ...(period ? { period: period.key, periodWords: periodWords(period.key), revision: kept_ } : {}), title: report.title, summary, headline, facts, to: to.sent, url: this.pageUrl(key, number), body: `${this.deps.publicUrl}/v1/reports/${encodeURIComponent(key)}/editions/${number}/body?profile=email`, run: run.id, ...(run.schedule ? { schedule: run.schedule } : {}) })
-    await pen.line(to.sent.length ? `sent to ${to.sent.length} ${to.sent.length === 1 ? 'person' : 'people'} by the notification desk` : 'sent to nobody: the report names no recipient who may see it')
-    if (to.left.length) await pen.line(`not sent to ${to.left.join(', ')}: they may not see the report`)
+    const told = await this.deps.db.query(`SELECT 1 FROM changes WHERE blueprint = $1 AND key = $2 AND kind = 'report.published' AND detail->>'run' = $3 LIMIT 1`, [REPORT_BLUEPRINT, key, run.id])
+    if (told.rowCount) await pen.line(`edition ${number} was sent by an earlier try of this run, and is not sent again`)
+    else {
+      const to = await this.recipients(report)
+      const facts = content.blocks.flatMap((b) => (b.kind === 'stats' ? b.items.map((i) => ({ name: i.title, value: amountOf(i.value, i) })) : []))
+      await record(this.deps.db, 'report.published', { blueprint: REPORT_BLUEPRINT, key }, null, run.by, { report: key, edition: number, ...(period ? { period: period.key, periodWords: periodWords(period.key), revision: kept_ } : {}), title: report.title, summary, headline, facts, to: to.sent, url: this.pageUrl(key, number), body: `${this.deps.publicUrl}/v1/reports/${encodeURIComponent(key)}/editions/${number}/body?profile=email`, run: run.id, ...(run.schedule ? { schedule: run.schedule } : {}) })
+      await pen.line(to.sent.length ? `sent to ${to.sent.length} ${to.sent.length === 1 ? 'person' : 'people'} by the notification desk` : 'sent to nobody: the report names no recipient who may see it')
+      if (to.left.length) await pen.line(`not sent to ${to.left.join(', ')}: they may not see the report`)
+    }
     await pen.step('Verify')
     const kept = await this.deps.db.query('SELECT 1 FROM report_editions WHERE report = $1 AND number = $2', [key, number])
     const record_ = await this.deps.reader.get({ blueprint: EDITION_BLUEPRINT, key: editionKey(key, number) })
     if (!kept.rowCount || !record_) throw new ReportError(`edition ${number} was not found after it was written`)
     await pen.line(`edition ${number} reads back, with its record`)
-    this.deps.log.info('report published', { report: key, edition: number, period: period?.key ?? null, revision: kept_ ?? null, run: run.id, by: run.by, schedule: run.schedule ?? null, recipients: to.sent.length, left: to.left.length })
+    this.deps.log.info('report published', { report: key, edition: number, period: period?.key ?? null, revision: kept_ ?? null, run: run.id, by: run.by, schedule: run.schedule ?? null })
     return { summary: `edition ${number}${period ? ` (${periodWords(period.key)}${kept_ && kept_ > 1 ? `, revision ${kept_}` : ''})` : ''}: ${summary}`, link: this.pageUrl(key, number), outputs }
   }
 
@@ -649,7 +671,7 @@ export class Reports {
       await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`report:${key}`])
       const next = (await client.query<{ n: number }>('SELECT coalesce(max(number), 0) + 1 AS n FROM report_editions WHERE report = $1', [key])).rows[0]!.n
       const rev = content.period ? (await client.query<{ n: number }>('SELECT coalesce(max(revision), 0) + 1 AS n FROM report_editions WHERE report = $1 AND period = $2', [key, content.period])).rows[0]!.n : undefined
-      await client.query('INSERT INTO report_editions (report, number, content, data, published_at, period, revision) VALUES ($1, $2, $3, $4, $5, $6, $7)', [key, next, JSON.stringify({ ...content, number: next, ...(rev ? { revision: rev } : {}) }), JSON.stringify(data), content.publishedAt, content.period ?? null, rev ?? null])
+      await client.query('INSERT INTO report_editions (report, number, content, data, published_at, period, revision, run) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)', [key, next, JSON.stringify({ ...content, number: next, ...(rev ? { revision: rev } : {}) }), JSON.stringify(data), content.publishedAt, content.period ?? null, rev ?? null, run.id])
       return { number: next, revision: rev }
     })
     const headline = headlineOf(content.blocks)
