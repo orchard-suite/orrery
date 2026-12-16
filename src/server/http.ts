@@ -7,7 +7,7 @@ import { matchedRoutes, routePath } from 'hono/route'
 import { streamSSE } from 'hono/streaming'
 import { stringify as toYaml } from 'yaml'
 import { z } from 'zod'
-import type { ChangeSetApproval, ChangeSetRequest, ChangeSetResponse, ChangeSetSummary, ChangeSetsResponse, ActionInsights, DatasetsResponse, ReportsResponse, ActionSchedule, MyApprovals, ScheduleHistory, ScheduleRequest, SchedulesResponse, QueryAnswer, QueryResult, QuerySpec, SaveQueryRequest, SavedQueriesResponse, QueryAudiencesResponse, SavedQuery, AccessSettingsResponse, ActionBatchResponse, ActionBatchSummary, ActionBatchesResponse, BatchAgainRequest, BatchApproval, BatchPreview, BulkEditResponse, StreamHello, IconsResponse, MyPerson, PicturesResponse, ActionReport, EndRunRequest, ActionSummariesResponse, ActionSummary, ActionTriggered, ActionsTriggeredResponse, EventsTakenResponse, ActionRunsResponse, ActionTargetsResponse, ActionsLayout, ActionsResponse, ActionView, AssignedCheckView, BlueprintsResponse, ModelLayout, ModelPlacement, ChangesResponse, EntitiesResponse, LoadResponse, Budgets as BudgetSet, EntityPageResponse, FindingsResponse, GridLayout, GridLayoutPatch, MineResponse, NotGreenCounts, PinsResponse, StarResponse, StarsResponse, RolesResponse, RunActionRequest, ScorecardResults, SummaryResponse, UsersResponse, WallResponse, ProtectedResourceInfo, SignInInfo, WhoAmIResponse, MapIndexResponse, MapResponse, WalkResponse, GroundIndexResponse, GroundItemResponse, GroundResponse, PreviewsResponse, ReturnRunRequest, ToolCallRequest, ToolCallResponse, ToolCaller, ToolsResponse, StarterRunsRequest, StarterRunsResponse, BackfillResponse, ReportEditionRead } from '../shared/api.ts'
+import type { ChangeSetApproval, ChangeSetRequest, ChangeSetResponse, ChangeSetSummary, ChangeSetsResponse, ActionInsights, DatasetsResponse, ReportsResponse, ActionSchedule, MyApprovals, ScheduleHistory, ScheduleRequest, SchedulesResponse, QueryAnswer, QueryRange, QueryResult, QuerySpec, SaveQueryRequest, SavedQueriesResponse, QueryAudiencesResponse, SavedQuery, AccessSettingsResponse, ActionBatchResponse, ActionBatchSummary, ActionBatchesResponse, BatchAgainRequest, BatchApproval, BatchPreview, BulkEditResponse, StreamHello, IconsResponse, MyPerson, PicturesResponse, ActionReport, EndRunRequest, ActionSummariesResponse, ActionSummary, ActionTriggered, ActionsTriggeredResponse, EventsTakenResponse, ActionRunsResponse, ActionTargetsResponse, ActionsLayout, ActionsResponse, ActionView, AssignedCheckView, BlueprintsResponse, ModelLayout, ModelPlacement, ChangesResponse, EntitiesResponse, LoadResponse, Budgets as BudgetSet, EntityPageResponse, FindingsResponse, GridLayout, GridLayoutPatch, MineResponse, NotGreenCounts, PinsResponse, StarResponse, StarsResponse, RolesResponse, RunActionRequest, ScorecardResults, SummaryResponse, UsersResponse, WallResponse, ProtectedResourceInfo, SignInInfo, WhoAmIResponse, MapIndexResponse, MapResponse, WalkResponse, GroundIndexResponse, GroundItemResponse, GroundResponse, PreviewsResponse, ReturnRunRequest, ToolCallRequest, ToolCallResponse, ToolCaller, ToolsResponse, StarterRunsRequest, StarterRunsResponse, BackfillResponse, ReportEditionRead } from '../shared/api.ts'
 import { MONTH_DAY_MAX, WEEKDAYS } from '../shared/cadence.ts'
 import { SCHEDULE_TELLS } from '../shared/schedule.ts'
 import { CHART_TOTALS, clauseRelation, ENTITY_LINKS, QUERY_GROUPS_MAX, RELATION_MATCHES, type GridClause, QUERY_TOTALS, TARGET_PAGE_MAX, type QueryView } from '../shared/api.ts'
@@ -705,7 +705,48 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     sendBrowser(id.viewAs?.by ?? id.name, batch.session, batch.signals, c.get('address'))
     return c.body(null, 204)
   })
-  app.get('/v1/blueprints', async (c) => {
+  /** Refuses anyone but a machine access token that holds the permission: only a product, never a person, speaks for someone else. */
+  const machineHolds = async (c: Context<AppEnv>, permission: Permission) => {
+    const id = c.get('identity')
+    if (id.kind === 'token' && can(id, permission)) return
+    await record(db, 'access.refused', null, null, null, { permission, method: c.req.method, path: c.req.path, reason: id.kind === 'token' ? 'permission not held' : 'not a machine access token' }, new Date(), 'refused')
+    log.warn('refused: speaking for a person needs a machine access token that holds the permission', { actor: id.name, kind: id.kind, permission, path: c.req.path })
+    throw new ActionError(`This needs a machine access token with the "${permission}" permission: ${PERMISSIONS[permission].toLowerCase()}`, 403)
+  }
+  /**
+   * The person a product speaks for, as the hub knows them, and what they
+   * see. An admin's override stays at the hub: spoken for, an admin is judged
+   * by the rules like anyone else. With `meet`, someone the hub has never met
+   * is added with no role, so they are judged as a person from their first
+   * request; without it they are nobody here.
+   */
+  const standIn = async (given: string, meet: boolean): Promise<{ person: Identity; view: View }> => {
+    const known = access.find(given)
+    // Someone the hub has not met is judged as who they are: a person with no role, whom a rule may still name by address. Reading adds nobody.
+    const stranger = (): User => ({ email: access.address(given), admin: false, roles: [], firstSeenAt: null, lastSeenAt: null })
+    if (!known && meet) log.info('person met through a product that asks for them; added with no role', { person: given })
+    const user = known ?? (meet ? await access.addUser(given, [], { admin: false, permissions: [] }) : stranger())
+    const person = identityOf({ ...user, admin: false }, access)
+    return { person, view: await visibility.view(person) }
+  }
+  /**
+   * The person a read is answered for (ORY-5021): with `for=`, the named person to a machine access token that holds the
+   * permission, judged by the rules as `standIn` judges them, so the route reads, lists, and counts what they see; without it,
+   * the caller. Every later read of the request takes the identity this sets, so nothing on the route can fall back to the token.
+   */
+  const speaksFor = (permission: Permission): MiddlewareHandler<AppEnv> => async (c, next) => {
+    const named = c.req.query('for')?.trim()
+    if (named) {
+      await machineHolds(c, permission)
+      const { person } = await standIn(named, false)
+      log.debug('read answered as the person a product names', { person: person.name, via: c.get('identity').name, path: c.req.path })
+      c.set('identity', person)
+    }
+    await next()
+  }
+
+  // A portal lists the kinds a person may pick from as they see them (ORY-5021).
+  app.get('/v1/blueprints', speaksFor('catalog.read'), async (c) => {
     const view = await viewOf(c)
     // What is held from the reader is not counted for them (ORY-2005).
     const kept = view.all ? [] : blueprints.list().flatMap((bp) => [...(view.withheld(bp.id) ?? [])])
@@ -725,7 +766,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
       }
     return c.json({ blueprints: list, counts, held, layout: blueprints.layout(), adminOnly: visibility.adminOnlyIds().filter((id) => view.seesBlueprint(id)) } satisfies BlueprintsResponse)
   })
-  app.get('/v1/blueprints/:id', async (c) => {
+  app.get('/v1/blueprints/:id', speaksFor('catalog.read'), async (c) => {
     const view = await viewOf(c)
     const bp = blueprints.get(c.req.param('id'))
     return bp && view.seesSome(bp.id) ? c.json(shown(bp, view, visibility)) : c.json({ error: 'Unknown blueprint' }, 404)
@@ -740,11 +781,14 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   }
 
   /** What a person may ask a list for: which rows, how ordered, how grouped. Checked against what they may see before anything is read. */
-  const listQuery = async (c: Context<AppEnv>, q: { blueprint?: string; state?: string; hidden?: string; filter?: string; sort?: string; group?: string }) => {
+  const listQuery = async (c: Context<AppEnv>, q: { blueprint?: string; state?: string; hidden?: string; filter?: string; q?: string; sort?: string; group?: string }) => {
     const states = q.state ? q.state.split(',').filter((s): s is Entity['state'] => (ENTITY_STATES as readonly string[]).includes(s)) : undefined
     const view = await viewOf(c)
     if (q.blueprint) seenSome(view, q.blueprint)
-    const filter = await askedFilter(c, view, parseFilter(q.filter))
+    // `q` is a person's words for the thing, searched as a filter's `search` is, beside any filter.
+    const words = q.q?.trim()
+    const given = parseFilter(q.filter)
+    const filter = await askedFilter(c, view, words ? (given ? { and: [given, { search: words }] } : { search: words }) : given)
     refuseFilter(view, q.blueprint, filter, q.sort)
     if (q.group && q.blueprint) refuseFilter(view, q.blueprint, q.group.startsWith('r:') ? { relation: q.group.slice(2) } : undefined, q.group.startsWith('r:') ? undefined : q.group)
     if (filter) {
@@ -759,7 +803,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   /** Who a listing is kept for: what a person sees is their own, and an admin viewing as someone sees what they see. */
   const listedFor = (c: Context<AppEnv>, view: View) => (view.all ? '*' : c.get('identity').name)
 
-  app.get('/v1/entities', async (c) => {
+  app.get('/v1/entities', speaksFor('catalog.read'), async (c) => {
     const q = c.req.query()
     const limit = Math.min(Number(q.limit ?? 200) || 200, 2000)
     const offset = Math.max(0, Number(q.offset ?? 0) || 0)
@@ -848,7 +892,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
 
   /** What a person owns, worked out once per person until something it is read from moves. */
   const ownedBy = (who: string) => visibility.ownedKept(who)
-  app.get('/v1/entities/:blueprint/:key', async (c) => {
+  app.get('/v1/entities/:blueprint/:key', speaksFor('catalog.read'), async (c) => {
     const view = await viewOf(c)
     const read = await reader.get(ref(c), { includeDeleted: c.req.query('deleted') === 'true', most: ENTITY_LINKS })
     const detail = read && view.detail(read)
@@ -1614,30 +1658,6 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   // Self-service actions -----------------------------------------------------------
 
   // An action on, or picking from, a blueprint a person may not see is not there for them; its templates would read what they cannot.
-  /** Refuses anyone but a machine access token that holds the permission: only a product, never a person, speaks for someone else. */
-  const machineHolds = async (c: Context<AppEnv>, permission: Permission) => {
-    const id = c.get('identity')
-    if (id.kind === 'token' && can(id, permission)) return
-    await record(db, 'access.refused', null, null, null, { permission, method: c.req.method, path: c.req.path, reason: id.kind === 'token' ? 'permission not held' : 'not a machine access token' }, new Date(), 'refused')
-    log.warn('refused: speaking for a person needs a machine access token that holds the permission', { actor: id.name, kind: id.kind, permission, path: c.req.path })
-    throw new ActionError(`This needs a machine access token with the "${permission}" permission: ${PERMISSIONS[permission].toLowerCase()}`, 403)
-  }
-  /**
-   * The person a product speaks for, as the hub knows them, and what they
-   * see. An admin's override stays at the hub: spoken for, an admin is judged
-   * by the rules like anyone else. With `meet`, someone the hub has never met
-   * is added with no role, so they are judged as a person from their first
-   * request; without it they are nobody here.
-   */
-  const standIn = async (given: string, meet: boolean): Promise<{ person: Identity; view: View }> => {
-    const known = access.find(given)
-    // Someone the hub has not met is judged as who they are: a person with no role, whom a rule may still name by address. Reading adds nobody.
-    const stranger = (): User => ({ email: access.address(given), admin: false, roles: [], firstSeenAt: null, lastSeenAt: null })
-    if (!known && meet) log.info('person met through a product that asks for them; added with no role', { person: given })
-    const user = known ?? (meet ? await access.addUser(given, [], { admin: false, permissions: [] }) : stranger())
-    const person = identityOf({ ...user, admin: false }, access)
-    return { person, view: await visibility.view(person) }
-  }
   /** Runs `fn` as the person a product speaks for, so every row it writes is theirs; each such row names the product that carried it. */
   const spokenFor = <T>(person: Identity, fn: () => Promise<T>): Promise<T> => actingAs({ kind: 'user', name: person.name }, fn)
   const seenAction = async (c: Context<AppEnv>, id: string) => {
@@ -1896,6 +1916,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     sources: z.array(z.object({ blueprint: z.string().min(1), clauses: z.array(gridClauseSchema).max(50).default([]), search: z.string().max(200).optional(), states: z.array(z.enum(ENTITY_STATES)).optional(), hidden: z.boolean().optional() })).min(1).max(QUERY_SOURCES_MAX),
     columns: z.array(z.union([z.string().min(1).max(200), queryColumnSchema])).max(200).default([]),
     view: queryViewSchema.optional(),
+    range: z.object({ from: z.string().trim().min(1).max(64).optional(), to: z.string().trim().min(1).max(64).optional(), step: z.string().trim().min(1).max(16).optional() }).optional(),
   }) satisfies z.ZodType<QuerySpec, unknown>
   const saveQuerySchema = z.object({ title: z.string().trim().min(1).max(120), description: z.string().max(2000).nullish(), shared: z.boolean().optional(), audience: z.string().min(1).max(64).nullish(), home: z.string().min(3).max(512).nullable().optional(), homeShared: z.boolean().optional(), spec: querySchema }) satisfies z.ZodType<SaveQueryRequest, unknown>
   /** A query's sources as the hub reads them: each blueprint one the reader sees some of, and each filter one that reads nothing they may not see. */
@@ -1931,6 +1952,15 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     if (at.getTime() > Date.now()) throw new HTTPException(400, { message: 'asOf is in the future: leave it out to read the catalog as it is' })
     return { asOf: at, ...(carry === 'false' ? { carry: false } : {}), signal: c.req.raw.signal }
   }
+  // `from`, `to`, and `step` name the time a dataset that takes a range is read over (ORY-3012), over what the query itself names.
+  const ranged = (spec: QuerySpec, c: Context<AppEnv>): QuerySpec => {
+    const given: QueryRange = {}
+    for (const part of ['from', 'to', 'step'] as const) {
+      const v = c.req.query(part)?.trim()
+      if (v) given[part] = v
+    }
+    return Object.keys(given).length ? { ...spec, range: { ...spec.range, ...given } } : spec
+  }
   // `period` (a day, a week, a month, or a quarter, by its key) fills a report's period names in a query, on the reader's own clock.
   const periodAsked = async (c: Context<AppEnv>, reader: Identity): Promise<{ period?: Period }> => {
     const key = c.req.query('period')?.trim()
@@ -1940,28 +1970,30 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     if (!period) throw new HTTPException(400, { message: `period is ${PERIOD_EXAMPLES}` })
     return { period }
   }
-  const shownLimit = (c: Context<AppEnv>) => Math.min(Math.max(Math.trunc(Number(c.req.query('limit'))) || 200, 1), 2000)
-  app.post('/v1/query', async (c) => {
-    const spec = querySchema.parse(await c.req.json())
-    const view = await viewOf(c)
-    const result = await queries.run(readSources(view, spec), spec.columns, view, c.get('identity'), { ...asOfAsked(c), ...(await periodAsked(c, c.get('identity'))) })
-    if (!shapedAsked(c)) return c.json(result satisfies QueryResult)
-    const problem = queries.problem(result, spec.view)
-    return problem ? c.json({ error: problem }, 400) : c.json(queries.shown(result, spec.view, shownLimit(c)) satisfies QueryAnswer)
-  })
-  app.post('/v1/query/export', async (c) => {
-    const body = z.object({ spec: querySchema, title: z.string().max(120).optional() }).parse(await c.req.json())
-    const view = await viewOf(c)
-    const title = body.title?.trim() || 'Query'
-    return xlsx(c, await queries.export(readSources(view, body.spec), body.spec.columns, view, title, c.get('identity'), body.spec.view, asOfAsked(c)), title)
-  })
-  /** The person a saved query is read for: the caller, or, with `for=`, the named person to a machine token that holds queries.read, who sees only what they would. */
+  /** The person a query is read for: the caller, or, with `for=`, the named person to a machine token that holds queries.read, who sees only what they would. */
   const queryReader = async (c: Context<AppEnv>): Promise<{ person: Identity; view: View }> => {
     const named = c.req.query('for')?.trim()
     if (!named) return { person: c.get('identity'), view: await viewOf(c) }
     await machineHolds(c, 'queries.read')
     return standIn(named, false)
   }
+  const shownLimit = (c: Context<AppEnv>) => Math.min(Math.max(Math.trunc(Number(c.req.query('limit'))) || 200, 1), 2000)
+  // A query sent whole reads as the caller, or, with `for=`, as the person a machine token that holds queries.read names (ORY-5021).
+  app.post('/v1/query', async (c) => {
+    const { person, view } = await queryReader(c)
+    const spec = ranged(querySchema.parse(await c.req.json()), c)
+    const result = await queries.run(readSources(view, spec), spec.columns, view, person, { ...asOfAsked(c), ...(await periodAsked(c, person)) })
+    if (!shapedAsked(c)) return c.json(result satisfies QueryResult)
+    const problem = queries.problem(result, spec.view)
+    return problem ? c.json({ error: problem }, 400) : c.json(queries.shown(result, spec.view, shownLimit(c)) satisfies QueryAnswer)
+  })
+  app.post('/v1/query/export', async (c) => {
+    const { person, view } = await queryReader(c)
+    const body = z.object({ spec: querySchema, title: z.string().max(120).optional() }).parse(await c.req.json())
+    const spec = ranged(body.spec, c)
+    const title = body.title?.trim() || 'Query'
+    return xlsx(c, await queries.export(readSources(view, spec), spec.columns, view, title, person, spec.view, asOfAsked(c)), title)
+  })
   app.get('/v1/queries', async (c) => c.json({ queries: await queries.list((await queryReader(c)).person, c.req.query('home') || undefined) } satisfies SavedQueriesResponse))
   app.get('/v1/queries/audiences', async (c) => c.json({ audiences: await queries.audiences(c.get('identity')) } satisfies QueryAudiencesResponse))
   app.post('/v1/queries', async (c) => c.json((await queries.save(null, saveQuerySchema.parse(await c.req.json()), c.get('identity'))) satisfies SavedQuery, 201))
@@ -1975,13 +2007,15 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   app.get('/v1/queries/:id/run', async (c) => {
     const { person, view } = await queryReader(c)
     const saved = await queries.get(c.req.param('id'), person)
-    const result = await queries.run(readSources(view, saved.spec), saved.spec.columns, view, person, { ...asOfAsked(c), ...(await periodAsked(c, person)) })
-    return shapedAsked(c) ? c.json(queries.shown(result, saved.spec.view, shownLimit(c)) satisfies QueryAnswer) : c.json(result satisfies QueryResult)
+    const spec = ranged(saved.spec, c)
+    const result = await queries.run(readSources(view, spec), spec.columns, view, person, { ...asOfAsked(c), ...(await periodAsked(c, person)) })
+    return shapedAsked(c) ? c.json(queries.shown(result, spec.view, shownLimit(c)) satisfies QueryAnswer) : c.json(result satisfies QueryResult)
   })
   app.get('/v1/queries/:id/export', async (c) => {
-    const saved = await queries.get(c.req.param('id'), c.get('identity'))
-    const view = await viewOf(c)
-    return xlsx(c, await queries.export(readSources(view, saved.spec), saved.spec.columns, view, saved.title, c.get('identity'), saved.spec.view, asOfAsked(c)), saved.title)
+    const { person, view } = await queryReader(c)
+    const saved = await queries.get(c.req.param('id'), person)
+    const spec = ranged(saved.spec, c)
+    return xlsx(c, await queries.export(readSources(view, spec), spec.columns, view, saved.title, person, spec.view, asOfAsked(c)), saved.title)
   })
   // What self-service was used for, and what it cost each runner: who ran what is the activity log's to show, so it needs audit.view.
   app.get('/v1/action-insights', allow('audit.view'), async (c) => c.json((await actionInsights(db, actions, Math.min(Math.max(Math.trunc(Number(c.req.query('days'))) || 30, 1), 365))) satisfies ActionInsights))
@@ -2015,10 +2049,10 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     return c.json({ issues: await reports.problems(body.data.layout, c.get('identity')) })
   })
   // The datasets the caller may read in a query, and one read again from its tool whatever is kept.
-  app.get('/v1/datasets', async (c) => c.json({ datasets: await datasets.list(c.get('identity'), await viewOf(c)) } satisfies DatasetsResponse))
+  app.get('/v1/datasets', speaksFor('queries.read'), async (c) => c.json({ datasets: await datasets.list(c.get('identity'), await viewOf(c)) } satisfies DatasetsResponse))
   app.post('/v1/datasets/:id/refresh', allow(null, 'action.requested', { deep: true }), async (c) => {
-    const read = await datasets.read(c.req.param('id'), c.get('identity'), await viewOf(c), true)
-    return c.json({ fetchedAt: read.fetchedAt, rows: read.rows.length })
+    const read = await datasets.read(c.req.param('id'), c.get('identity'), await viewOf(c), true, ranged({ sources: [], columns: [] }, c).range)
+    return c.json({ fetchedAt: read.fetchedAt, rows: read.rows.length, ...(read.range ? { range: read.range } : {}) })
   })
   app.get('/v1/reports', async (c) => c.json((await reports.list(c.get('identity'), c.req.query('home') || undefined)) satisfies ReportsResponse))
   app.get('/v1/reports/:key', async (c) => c.json(await reports.page(c.req.param('key'), c.get('identity'))))

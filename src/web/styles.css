@@ -4,6 +4,7 @@
 @import '@fontsource/instrument-serif/400.css';
 @import '@fontsource/instrument-serif/400-italic.css';
 @import '@xyflow/react/dist/style.css';
+@import '@orchard-suite/ui/grid.css';
 
 /* A window wide and tall enough that a page may fill it and scroll its parts inside. `useDesk` in components/ui.tsx must match. */
 @custom-variant desk (@media (width >= 80rem) and (height >= 46rem));
@@ -597,3 +598,48 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
 .rp-flow-label { fill: var(--color-ink-200); font-size: 11px; }
 .rp-flow-value { fill: var(--color-ink-400); font-variant-numeric: tabular-nums; }
 .rp-num { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* The suite's grid (@orchard-suite/ui) in the app's own colours. Unlayered, so
+   it wins over the package's defaults, and through the tokens, so a theme or
+   zen follows. */
+:root {
+  --oui-font: var(--font-sans);
+  --oui-mono: var(--font-mono);
+  --oui-bg: var(--color-ink-950);
+  --oui-head-bg: var(--color-ink-900);
+  --oui-hover: var(--color-ink-850);
+  --oui-selected: var(--color-ink-850);
+  --oui-line: var(--color-ink-800);
+  --oui-rule: var(--color-ink-700);
+  --oui-border: var(--color-ink-800);
+  --oui-text: var(--color-ink-200);
+  --oui-text-strong: var(--color-ink-50);
+  --oui-text-head: var(--color-ink-300);
+  --oui-text-muted: var(--color-ink-400);
+  --oui-text-faint: var(--color-ink-500);
+  --oui-accent: var(--color-orbit);
+  --oui-danger: var(--color-danger);
+  --oui-shade: var(--color-shade);
+  --oui-pop-bg: var(--color-ink-850);
+  --oui-pop-border: var(--color-ink-600);
+  --oui-pop-hover: var(--color-ink-700);
+  --oui-pop-on: var(--color-ink-800);
+  --oui-chip-ink: var(--chip-ink);
+  --oui-share-none: var(--color-ink-600);
+  --oui-share-rest: var(--color-ink-400);
+  --oui-signal-red: var(--color-signal-red);
+  --oui-signal-amber: var(--color-signal-amber);
+  --oui-signal-green: var(--color-signal-green);
+  --oui-signal-grey: var(--color-grey);
+  --oui-v-blue: var(--color-v-blue);
+  --oui-v-turquoise: var(--color-v-turquoise);
+  --oui-v-green: var(--color-v-green);
+  --oui-v-lime: var(--color-v-lime);
+  --oui-v-yellow: var(--color-v-yellow);
+  --oui-v-orange: var(--color-v-orange);
+  --oui-v-red: var(--color-v-red);
+  --oui-v-pink: var(--color-v-pink);
+  --oui-v-purple: var(--color-v-purple);
+  --oui-v-brown: var(--color-v-brown);
+  --oui-v-grey: var(--color-v-grey);
+}

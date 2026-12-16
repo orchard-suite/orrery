@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { inflateRawSync } from 'node:zlib'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { QueryAnswer, QueryAudiencesResponse, QueryResult, QuerySpec, SavedQueriesResponse, SavedQuery } from '../shared/api.ts'
+import type { BlueprintsResponse, EntitiesResponse, QueryAnswer, QueryAudiencesResponse, QueryResult, QuerySpec, SavedQueriesResponse, SavedQuery } from '../shared/api.ts'
+import type { Blueprint, Permission } from '../shared/model.ts'
 import { dayOf } from '../shared/day.ts'
 import { loadConfig } from './config.ts'
 import { loadFixtureCatalog } from './fixtures/load.ts'
@@ -375,6 +376,51 @@ describe('a query read through relations', () => {
     }
   })
 
+  describe('read for a person a portal names (ORY-5021)', () => {
+    const token = async (permissions: Permission[]) => {
+      const role = `portal_${permissions.join('_').replaceAll('.', '_') || 'none'}`
+      await hub.access.saveRole(role, { title: role, permissions }, { admin: true, permissions: [] })
+      return (await hub.sources.issueToken('access', role, { role })).token
+    }
+    const read = (bearer: string) => (path: string, init?: RequestInit) => Promise.resolve(hub.app.request(path, { ...init, headers: { 'content-type': 'application/json', authorization: `Bearer ${bearer}` } }, { surface: 'machine' }))
+
+    it('lists a blueprint, reads an entity, and lists the blueprints as that person, only to a token that holds catalog.read', async () => {
+      const portal = read(await token(['catalog.read']))
+      const sites = await json<EntitiesResponse>(await portal('/v1/entities?blueprint=q_site&distribution=true&for=sam@example.org'))
+      expect(sites.entities.map((e) => [e.key, e.fields])).toEqual([['dallas', { region: 'south' }]])
+      expect(Object.keys(sites.distribution ?? {})).not.toContain('f:budget')
+      expect((await json<EntitiesResponse>(await portal('/v1/entities?blueprint=q_site&distribution=true&for=pat@example.org'))).entities[0]!.fields).toMatchObject({ budget: 100 })
+      // What the person may not see is not there for them, by the list, by its key, or among the blueprints.
+      expect((await portal('/v1/entities?blueprint=q_vault&for=sam@example.org')).status).toBe(404)
+      expect((await portal('/v1/entities/q_vault/cage-1?for=sam@example.org')).status).toBe(404)
+      expect((await portal('/v1/entities/q_vault/cage-1?for=pat@example.org')).status).toBe(200)
+      expect((await json<{ entities: { key: string }[] }>(await portal('/v1/entities?blueprint=q_server&q=srv1&fields=title&for=sam@example.org'))).entities.map((e) => e.key)).toEqual(['srv1'])
+      const theirs = await json<BlueprintsResponse>(await portal('/v1/blueprints?for=sam@example.org'))
+      expect(theirs.blueprints.map((b) => b.id)).not.toContain('q_vault')
+      expect(Object.keys((await json<Blueprint>(await portal('/v1/blueprints/q_site?for=sam@example.org'))).fields)).toEqual(['region'])
+      // A token without the scope, or a person, never names someone else.
+      const other = read(await token(['queries.read']))
+      for (const path of ['/v1/entities?blueprint=q_site', '/v1/entities/q_site/dallas', '/v1/blueprints', '/v1/blueprints/q_site']) {
+        expect((await other(`${path}${path.includes('?') ? '&' : '?'}for=pat@example.org`)).status).toBe(403)
+        expect((await sam(`${path}${path.includes('?') ? '&' : '?'}for=pat@example.org`)).status).toBe(403)
+      }
+    })
+
+    it('runs a query sent whole as that person, only to a token that holds queries.read', async () => {
+      const portal = read(await token(['queries.read']))
+      const both = { sources: [{ blueprint: 'q_server', clauses: [] }, { blueprint: 'q_vault', clauses: [] }], columns: ['title', 'r:rack.site@budget'] }
+      const theirs = await json<QueryAnswer>(await portal('/v1/query?for=sam@example.org&shaped=true', { method: 'POST', ...body(both) }))
+      expect(theirs.counts).toEqual({ q_server: 2 })
+      expect(theirs.columns.map((c) => c.id)).toEqual(['title'])
+      expect((await json<QueryResult>(await portal('/v1/query?for=pat@example.org', { method: 'POST', ...body(both) }))).counts).toEqual({ q_server: 2, q_vault: 1 })
+      expect((await portal('/v1/query/export?for=sam@example.org', { method: 'POST', ...body({ spec: both }) })).status).toBe(200)
+      const other = read(await token(['catalog.read']))
+      expect((await other('/v1/query?for=pat@example.org', { method: 'POST', ...body(both) })).status).toBe(403)
+      expect((await other('/v1/query/export?for=pat@example.org', { method: 'POST', ...body({ spec: both }) })).status).toBe(403)
+      expect((await sam('/v1/query?for=pat@example.org', { method: 'POST', ...body(both) })).status).toBe(403)
+    })
+  })
+
   it('a hop in reads who points at the row', async () => {
     const out = await json<QueryResult>(await admin('/v1/query', { method: 'POST', ...body({ sources: [{ blueprint: 'q_site', clauses: [] }], columns: ['title', 'r:<-q_rack:site', 'r:<-q_rack:site.<-q_server:rack@title'] }) }))
     expect(out.columns.map((c) => c.title)).toEqual(['Title', 'Rack', 'Rack › Server › Title'])
@@ -410,7 +456,7 @@ describe('a query’s view', () => {
     const saved = await json<SavedQuery>(await admin('/v1/queries', { method: 'POST', ...body({ title: 'Shaped', spec: big }) }))
     const out = await json<QueryAnswer>(await admin(`/v1/queries/${saved.id}/run?shaped=true`))
     expect(out.rows.map((r) => r.key).sort()).toEqual(['home/n2', 'lab/n3'])
-    expect(out.groups).toEqual([{ column: '$type', value: 'Kubernetes node', count: 2, totals: { cpu: 48 } }])
+    expect(out.groups).toEqual([{ column: '$type', value: 'Kubernetes node', count: 2, totals: { cpu: 48 }, rows: [0, 1] }])
     expect(out.totals).toEqual({ cpu: 48 })
     expect((await admin(`/v1/queries/${saved.id}`, { method: 'DELETE' })).status).toBe(204)
   })

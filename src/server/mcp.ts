@@ -8,7 +8,7 @@ import { StreamableHTTPTransport } from '@hono/mcp'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { Context } from 'hono'
 import { z } from 'zod'
-import { QUERY_GROUPS_MAX, QUERY_TOTALS, type Budgets as BudgetSet, type LoadResponse, type ReportEditionRead, type SummaryResponse, type WriteLog } from '../shared/api.ts'
+import { QUERY_GROUPS_MAX, QUERY_TOTALS, type Budgets as BudgetSet, type LoadResponse, type QueryAnswerGroup, type QueryRange, type ReportEditionRead, type SummaryResponse, type WriteLog } from '../shared/api.ts'
 import { attachedInputs, INPUT_KINDS, INPUT_RULES, withoutAttached } from '../shared/input-kinds.ts'
 import { runChanges } from '../shared/list-change.ts'
 import { ENTITY_STATES, datasetOf, FILTER_OPS, actionTargets, blueprintNamer, can, entityId, inputPicks, isFinished, parseEntityId, REPORT_BLUEPRINT, type Action, type Entity, type EntityState, type Filter, type Identity, type Permission } from '../shared/model.ts'
@@ -203,6 +203,9 @@ async function toolsCalled(req: Request): Promise<{ tool: string; args: string }
   }
 }
 
+/** A query's group, and those inside it, without where its rows stand. */
+const rowless = ({ rows: _rows, groups, ...group }: QueryAnswerGroup): QueryAnswerGroup => ({ ...group, ...(groups ? { groups: groups.map(rowless) } : {}) })
+
 function build(deps: McpDeps, identity: Identity, view: View): McpServer {
   const { blueprints, reader, findings, sources, db, scorecards, actions } = deps
   const server = new McpServer({ name: 'orrery', version: deps.version }, { instructions: AGENT_INSTRUCTIONS })
@@ -389,6 +392,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
         limit: z.number().int().min(1).max(2000).default(200),
         asOf: z.string().optional().describe('An ISO time in the past to read the catalog as it stood then, such as 2026-03-31T23:59:59Z. Leave it out to read it as it is now'),
         carry: z.boolean().default(true).describe('With asOf before the hub kept history: carry each entity\'s earliest known state back to then, marked estimated. Leave it on unless the person asks for only what the hub kept'),
+        range: z.object({ from: z.string().optional(), to: z.string().optional(), step: z.string().optional() }).optional().describe('For a dataset list_datasets says takes a range: the time it reads. from is an ISO time or a span back from to, such as 24h or 30d; to an ISO time, now when left out; step one point\'s width, such as 5m, picked for you when left out. Left out, the dataset reads its own last span'),
         view: z
           .object({
             where: z.array(z.object({ field: z.string().min(1), op: z.enum(FILTER_OPS), value: z.string().default(''), not: z.boolean().optional() })).max(50).optional(),
@@ -399,17 +403,17 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
           .optional(),
       },
     },
-    async ({ sources: given, columns, limit, view: shown, asOf: asked, carry }, extra) => {
+    async ({ sources: given, columns, limit, view: shown, asOf: asked, carry, range }, extra) => {
       const asOf = asked ? new Date(asked) : undefined
       if (asOf && (Number.isNaN(asOf.getTime()) || asOf.getTime() > Date.now())) return text({ error: 'asOf is an ISO time in the past, such as 2026-03-31T23:59:59Z; leave it out to read the catalog as it is' })
       if (!given.length) return text({ error: `sources is empty: give at least one {blueprint, filter?}. ${FIND_FIRST}` })
-      let sources: { blueprint: string; filter?: Filter; states?: (typeof given)[number]['states'] }[]
+      let sources: { blueprint: string; filter?: Filter; states?: (typeof given)[number]['states']; range?: QueryRange }[]
       try {
         sources = await Promise.all(
           given.map(async (s) => {
             const filter = await filterOf(s.filter, s.blueprint)
             // An empty list of states is a blank a caller filled in, not a wish for nothing.
-            return { blueprint: s.blueprint, ...(filter ? { filter } : {}), ...(s.states?.length ? { states: s.states } : {}) }
+            return { blueprint: s.blueprint, ...(filter ? { filter } : {}), ...(s.states?.length ? { states: s.states } : {}), ...(range && datasetOf(s.blueprint) !== null ? { range } : {}) }
           }),
         )
       } catch (error) {
@@ -438,7 +442,9 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
       }
       const problem = deps.queries.problem(result, shown)
       if (problem) return text({ error: problem })
-      const answer = deps.queries.shown(result, shown, limit)
+      const shaped = deps.queries.shown(result, shown, limit)
+      // An agent reads a group by its count and totals: where its rows stand is for a grid that draws them under it.
+      const answer = shaped.groups ? { ...shaped, groups: shaped.groups.map(rowless) } : shaped
       // A source that matched nothing says why, so the agent mends its question.
       const empty = sources.filter((s) => s.filter && !answer.counts[blueprints.resolve(s.blueprint)])
       const why = await Promise.all(empty.slice(0, 2).map(async (s) => ({ blueprint: s.blueprint, ...(await whyNone(s.blueprint, s.filter, s.states))! })))
@@ -843,12 +849,12 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
   server.registerTool(
     'list_datasets',
     {
-      description: 'The published datasets you may read: tables from a store outside the catalog, such as a warehouse view, each with its columns and their types. Read one with run_query by naming it as a source, {blueprint: "$data:<id>"}, with its column ids as the columns; filter, group, and add it up as a blueprint. Its rows are kept for a while (fresh) and read again from its tool after.',
+      description: 'The published datasets you may read: tables from a store outside the catalog, such as a warehouse view, each with its columns and their types. Read one with run_query by naming it as a source, {blueprint: "$data:<id>"}, with its column ids as the columns; filter, group, and add it up as a blueprint. Its rows are kept for a while (fresh) and read again from its tool after. One with a range answers for a time: give run_query a range, or it reads its last span.',
       inputSchema: {},
     },
     async () => {
       const all = await deps.datasets.list(identity, view)
-      return text({ total: all.length, datasets: all.slice(0, DATASETS_SHOWN).map((d) => ({ id: d.id, source: `$data:${d.id}`, title: d.title, ...(d.description ? { description: d.description } : {}), columns: d.columns.map((c) => ({ id: c.id, type: c.type ?? 'string', ...(c.title ? { title: c.title } : {}) })), fresh: d.fresh, fetchedAt: d.fetchedAt })) })
+      return text({ total: all.length, datasets: all.slice(0, DATASETS_SHOWN).map((d) => ({ id: d.id, source: `$data:${d.id}`, title: d.title, ...(d.description ? { description: d.description } : {}), columns: d.columns.map((c) => ({ id: c.id, type: c.type ?? 'string', ...(c.title ? { title: c.title } : {}) })), fresh: d.fresh, fetchedAt: d.fetchedAt, ...(d.range ? { range: d.range } : {}) })) })
     },
   )
 

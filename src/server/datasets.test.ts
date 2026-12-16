@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { DatasetsResponse, QueryAnswer, QueryResult, SavedQuery } from '../shared/api.ts'
+import type { DatasetSummary, DatasetsResponse, QueryAnswer, QueryResult, SavedQuery } from '../shared/api.ts'
 import { loadConfig } from './config.ts'
 import { createHub, type Hub } from './hub.ts'
 import { dataOfAnswer } from './reports.ts'
@@ -28,6 +28,8 @@ const NIGHTS = [
 
 /** How many times the runner was asked for the table. */
 let calls = 0
+/** The command of each job the runner was handed, newest last. */
+const commands: string[][] = []
 
 /** Waits for a request while playing the runner: a dataset's read waits on its tool. */
 async function played<T>(request: Promise<T>): Promise<T> {
@@ -36,6 +38,7 @@ async function played<T>(request: Promise<T>): Promise<T> {
   for (let i = 0; i < 300 && !done; i++) {
     for (const job of await hub.actions.claim('lake-runner')) {
       calls++
+      commands.push(job.command)
       await hub.actions.report(job.run, { state: 'succeeded', log: [JSON.stringify(NIGHTS)] }, { kind: 'runner', source: 'lake-runner' })
     }
     await new Promise((r) => setTimeout(r, 10))
@@ -128,5 +131,37 @@ describe('a dataset', () => {
     const res = await played(ada('/v1/datasets/nights/refresh', post({})))
     expect(res.status).toBe(200)
     expect(calls).toBe(before + 1)
+  })
+
+  it('takes a time range: its tool is called with the range rounded to whole steps, and each range is kept apart', async () => {
+    const ranged = (extra: Record<string, unknown> = {}) => dataset({
+      access: { everyone: true },
+      inputs: { from: { type: 'string' }, to: { type: 'string' }, step: { type: 'string' } },
+      backend: { type: 'runner', runner: 'lake-runner', command: ['nights', '{{ inputs.from }}', '{{ inputs.to }}', '{{ inputs.step }}'] },
+      dataset: { ...dataset().dataset, range: { last: '7d', step: '1h' } },
+      ...extra,
+    })
+    const unasked = await ops('/v1/actions/trend', put(ranged({ inputs: {} })))
+    expect(unasked.status).toBe(400)
+    expect(await unasked.text()).toContain('from')
+    const badStep = await ops('/v1/actions/trend', put(ranged({ dataset: { ...dataset().dataset, range: { step: 'hourly' } } })))
+    expect(badStep.status).toBe(400)
+    expect((await ops('/v1/actions/trend', put(ranged()))).status).toBe(200)
+    expect((await json<DatasetsResponse>(await ada('/v1/datasets'))).datasets.find((d: DatasetSummary) => d.id === 'trend')?.range).toEqual({ last: '7d', step: '1h' })
+
+    const week = { sources: [{ blueprint: '$data:trend', clauses: [] }], columns: [], range: { from: '2026-11-10T00:20:00Z', to: '2026-11-17T00:00:00Z', step: '1h' } }
+    const before = calls
+    const first = await json<QueryResult>(await played(ada('/v1/query', post(week))))
+    expect(commands.at(-1)).toEqual(['nights', '2026-11-10T00:00:00.000Z', '2026-11-17T00:00:00.000Z', '1h'])
+    expect(first.ranges).toEqual({ '$data:trend': { from: '2026-11-10T00:00:00.000Z', to: '2026-11-17T00:00:00.000Z', step: '1h' } })
+    // A range that rounds to the same bounds is the same answer, asked once.
+    await played(ops('/v1/query', post({ ...week, range: { ...week.range, from: '2026-11-10T00:40:00Z' } })))
+    expect(calls).toBe(before + 1)
+    // Another range is asked for its own, named on the query's address or in its body.
+    const day = await json<QueryResult>(await played(ada('/v1/query?from=2026-11-16T00:00:00Z&to=2026-11-17T00:00:00Z&step=15m', post(week))))
+    expect(calls).toBe(before + 2)
+    expect(day.ranges?.['$data:trend']).toEqual({ from: '2026-11-16T00:00:00.000Z', to: '2026-11-17T00:00:00.000Z', step: '15m' })
+    expect((await ada('/v1/query?from=2026-11-17T00:00:00Z&to=2026-11-16T00:00:00Z', post(week))).status).toBe(400)
+    expect((await ada('/v1/query?from=2026-01-01T00:00:00Z&to=2026-11-17T00:00:00Z&step=10s', post(week))).status).toBe(400)
   })
 })

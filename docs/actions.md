@@ -1785,7 +1785,8 @@ changes from admins only, so nobody adds themselves to a team.
 | `actions.ask` | ask for an action in a named person's name (Asking in a person's name, below): for a product that takes a signed-in person's request. A machine access token only |
 | `tools.lend` | call a tool in a named person's name, with the tiers their request holds (Tools, below): for a product whose agent works that person's request. A machine access token only |
 | `tools.read` | call any tool of the `read` tier: for an assistant that only looks |
-| `queries.read` | list and run the saved queries a named person may open, `GET /v1/queries?for=<email>` and `GET /v1/queries/<id>/run?for=<email>`: for a portal that shows each person their own. It reads as that person and changes nothing; an admin is read as anyone else, so a query they did not save or have shared with them is not found |
+| `queries.read` | list and run the saved queries a named person may open, `GET /v1/queries?for=<email>` and `GET /v1/queries/<id>/run?for=<email>`, run a query sent in their name, `POST /v1/query?for=<email>` and `POST /v1/query/export?for=<email>`, and list the datasets they may read, `GET /v1/datasets?for=<email>`: for a portal that shows each person their own. It reads as that person and changes nothing; an admin is read as anyone else, so a query they did not save or have shared with them is not found, and a blueprint, field, or dataset hidden from them is left out |
+| `catalog.read` | read the catalog as a named person sees it: `GET /v1/blueprints?for=<email>`, `GET /v1/blueprints/<id>?for=<email>` (the fields their view withholds left out), `GET /v1/entities?for=<email>` (with `blueprint`, `q`, `filter`, `group`, `distribution`, `fields`, and `limit` as for anyone), and `GET /v1/entities/<blueprint>/<key>?for=<email>`. A blueprint or entity they may not see is not found. A machine access token only |
 | `events.send` | send the events that start actions, `POST /v1/ingest/events` (Started by an event, below): for the broker that carries a product's events to the hub. A source gets it from the `events` grant an admin gives it |
 | `actions.list` | list the actions a named person may run, `GET /v1/actions?for=<email>`, and read one with its form as they run it, `GET /v1/actions/<id>?for=<email>` (not found when they may not run it): for a portal that shows each person their own buttons. It reads as that person, changes nothing, and answers only what a button needs: id, title, description, icon, the icon to draw (`iconShown`), group, home (`{id, title}`, when the person may see it), blueprint, approval, and the last run |
 
@@ -2953,6 +2954,9 @@ A read tool with a `dataset` block is a **dataset**: one table a saved query
 reads beside the catalog (docs/modelling.md, Datasets). It is the one tool
 with `access` of its own, which says who may read it in a query. It is
 called with no inputs, so each input takes a default or is not required.
+The one exception is a dataset that declares `range`: it is called with the
+time range a query reads, as the string inputs `from`, `to` (ISO times),
+and `step` (a duration such as `5m`), which it must declare.
 
 ```yaml
 - id: shop_app_show

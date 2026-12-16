@@ -1,8 +1,9 @@
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpDown, ChevronDown, ChevronRight, ChevronsLeftRight, ChevronsRightLeft, Columns3, Download, EyeOff, Filter, GripVertical, Group, Lock, MoreHorizontal, PanelRight, Pencil, Plus, Search, SlidersHorizontal, Star, Trash2, X } from 'lucide-react'
 import { useQueries, useQueryClient } from '@tanstack/react-query'
-import { useVirtualizer, type Virtualizer } from '@tanstack/react-virtual'
+import { useVirtualizer } from '@tanstack/react-virtual'
+import { ListingGrid, sortKeyOf } from '@orchard-suite/ui'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { clauseRelation, type ColumnDistribution, type EntitiesResponse, type EntityPatch, type EntityQuery, type GridClause, type GridGroup, type GridLayout, type GridLayoutPatch } from '../../shared/api.ts'
+import { clauseRelation, type EntitiesResponse, type EntityPatch, type EntityQuery, type GridClause, type GridGroup, type GridLayout, type GridLayoutPatch } from '../../shared/api.ts'
 import { arrange, fromLegacy, placeByHand, placeByStandard, showByHand, sizeByStandard, type ColumnFacts, type LayoutColumn } from '../../shared/columns.ts'
 import { currencyOf, formatCurrency } from '../../shared/currency.ts'
 import { matches } from '../../shared/filter.ts'
@@ -35,7 +36,6 @@ import { TypeGlyph } from './FieldType.tsx'
 import { PhoneBar } from './PhoneBar.tsx'
 import { StatusPicker, statusWords } from './StatusPicker.tsx'
 import { MenuItem, Popover, walk } from './Popover.tsx'
-import { DistributionBar } from './Distribution.tsx'
 import { Button, Chip, Empty, ErrorNote, input, Kicker, Lamp, Link, Panel, useNarrow } from './ui.tsx'
 import { isTrend, TrendCell } from './Trend.tsx'
 import { spot } from '../spots.ts'
@@ -85,8 +85,9 @@ function columnOf(field: string): string {
 
 /** The width of the column of checkboxes that leads every row for whoever may edit. */
 const LEAD = 32
-/** The width of the column of row actions pinned to the right edge; the add-property column is pinned just inside it. */
+/** The width of the row actions pinned to the right edge, and the room beside them for the plus that adds a property. */
 const ACTIONS = 32
+const ADD = 40
 /** An entity's state as a chip: present, gone quiet, gone. */
 const STATE_DEF = { type: 'enum', values: [...ENTITY_STATES], colors: { active: 'green', missing: 'yellow', deleted: 'grey' } } satisfies Pick<FieldDef, 'type' | 'values' | 'colors'>
 type OnEdit = (ref: EntityRef, patch: EntityPatch) => void
@@ -209,6 +210,9 @@ export function Grid({ bp, embedded = false }: { bp: Blueprint; embedded?: boole
   const showLevels = !zen && (levels.length > 0 || Object.entries(levelCounts).some(([l, n]) => l !== 'grey' && n > 0))
   const edit = useEditEntity()
   const onEdit: OnEdit = (ref, patch) => edit.mutate({ ref, patch })
+  const guard = useAccessGuard(bp)
+  const admin = useIsAdmin()
+  const access = (e: Entity, col: Column) => cellAccess(e, col, canEdit, admin, guard)
   const scorecards = useScorecards()
   const cards = (scorecards.data?.scorecards ?? []).filter((s) => blueprintsOf(s).includes(bp.id))
   // Every action that runs on these rows can be a column of buttons, shown on the rows the reader may run it on.
@@ -310,50 +314,29 @@ export function Grid({ bp, embedded = false }: { bp: Blueprint; embedded?: boole
   const { selection } = pick
   const chosenCount = selection.all ? total - selection.except.size : selection.ids.size
   const filterQuery = (): EntityQuery => ({ blueprint: bp.id, ...(filter ? { filter } : {}), states: state.split(',') as EntityState[], ...(hidden ? { hidden: true } : {}) })
-  const lead = ticks ? LEAD : 0
   const shown = columns
+  const shownById = useMemo(() => new Map(shown.map((c) => [c.id, c])), [shown])
+  const colOf = (c: { id: string }) => shownById.get(c.id)!
+  const titleColumn = shownById.get('title')
   // What a phone shows beside the title: the shown columns, in the grid's order.
   const glance = columns.filter((c) => c.id !== 'status' && c.id !== 'title')
-  const spreadAt = shown.findIndex((c) => !dist?.[c.id] && (c.width ?? 0) >= 120)
   const [collapsedGroups, setCollapsedGroups] = useVisit<Set<string>>(`grid.${bp.id}.folded`, () => new Set())
-  // What the grid draws, top to bottom: each group's heading and, unless it is folded, a place for each of its rows.
-  const lines = useMemo(() => layOut(total, groupBy ? rows.groups : null, collapsedGroups), [total, groupBy, rows.groups, collapsedGroups])
+  const foldGroup = (key: string) =>
+    setCollapsedGroups((cur) => {
+      const next = new Set(cur)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  // The grid and the phone's list each say which positions they draw; the blocks those sit in, and the one after, are read. A scroll inside the same blocks changes nothing.
+  const drawnAt = (first: number, last: number) =>
+    setRange((r) => {
+      const to = last + BLOCK
+      return Math.floor(first / BLOCK) !== Math.floor(r[0] / BLOCK) || Math.floor(to / BLOCK) !== Math.floor(r[1] / BLOCK) ? [first, to] : r
+    })
+  // A cell opened to change it, or, when it is not the reader's to change, to read all of it.
+  const [cell, setCell] = useState<{ e: Entity; col: Column; anchor: HTMLElement; lock: string | null } | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
-  const virtual = useVirtualizer({ count: lines.length, getScrollElement: () => scroller.current, estimateSize: () => (!narrow ? ROW_HEIGHT : look === 'cards' ? CARD_HEIGHT : LINE_HEIGHT), overscan: 20, measureElement: (el) => el.getBoundingClientRect().height })
-  const drawn = virtual.getVirtualItems()
-  // Rows drawn another way are measured again.
-  useEffect(() => virtual.measure(), [narrow, look]) // eslint-disable-line react-hooks/exhaustive-deps
-  // Ask for the blocks the drawn rows sit in, and the one after, so scrolling on finds rows waiting.
-  const firstRow = drawn.map((v) => lines[v.index]).find((l) => l?.kind === 'row')
-  const lastRow = [...drawn].reverse().map((v) => lines[v.index]).find((l) => l?.kind === 'row')
-  const from = firstRow?.kind === 'row' ? firstRow.at : 0
-  const to = lastRow?.kind === 'row' ? lastRow.at + BLOCK : BLOCK
-  // A scroll inside the same blocks changes nothing; one into another block asks for it.
-  useEffect(() => {
-    if (Math.floor(from / BLOCK) !== Math.floor(range[0] / BLOCK) || Math.floor(to / BLOCK) !== Math.floor(range[1] / BLOCK)) setRange([from, to])
-  }, [from, to]) // eslint-disable-line react-hooks/exhaustive-deps
-  const padTop = drawn[0]?.start ?? 0
-  const padBottom = drawn.length ? virtual.getTotalSize() - drawn[drawn.length - 1]!.end : 0
-  // The keyboard enters the grid once, at the cell it last stood on, or the first drawn row when that row has scrolled away.
-  const [cursor, setCursor] = useState<{ id: string; col: number } | null>(null)
-  const drawnIds = drawn.flatMap((v) => {
-    const line = lines[v.index]
-    const e = line?.kind === 'row' ? rows.at(line.at) : undefined
-    return e ? [e.id] : []
-  })
-  const home = cursor?.id === HEAD || (cursor && drawnIds.includes(cursor.id)) ? cursor.id : drawnIds[0]
-  const table = useRef<HTMLTableElement>(null)
-  // What sits inside a cell is reached through the cell, so Tab leaves the grid in one step instead of walking every row.
-  useLayoutEffect(() => {
-    table.current?.querySelectorAll<HTMLElement>(':is(td, th)[data-col] :is(a, button, input, select, textarea)').forEach((el) => (el.tabIndex = -1))
-  })
-  // A different question starts at the top; a list come back to starts where it was left.
-  const asked = useRef(params.toString())
-  useEffect(() => {
-    if (asked.current === params.toString()) return
-    asked.current = params.toString()
-    virtual.scrollToIndex(0)
-  }, [params.toString()]) // eslint-disable-line react-hooks/exhaustive-deps
   // Where the rows stand is kept on the step, on a desk's grid and a phone's list alike, so Back from a record finds the list where it was left.
   const noteScroll = useScrollBackIn(scroller, `grid.${bp.id}`)
   // What the hub keeps about every entity is asked for with a $, so a field named owner or state stays reachable.
@@ -664,9 +647,10 @@ export function Grid({ bp, embedded = false }: { bp: Blueprint; embedded?: boole
         <PhoneList
           bp={bp}
           scroller={scroller}
-          virtual={virtual}
-          lines={lines}
           rows={rows}
+          groups={groupBy ? rows.groups : null}
+          resetKey={params.toString()}
+          onDrawn={drawnAt}
           look={look}
           glance={glance}
           canEdit={canEdit}
@@ -676,88 +660,94 @@ export function Grid({ bp, embedded = false }: { bp: Blueprint; embedded?: boole
             browseFrom({ blueprint: bp.id, params: params.toString(), total, at, key: e.key })
           }}
           collapsed={collapsedGroups}
-          onToggleGroup={(key) => setCollapsedGroups((cur) => {
-            const next = new Set(cur)
-            if (next.has(key)) next.delete(key)
-            else next.add(key)
-            return next
-          })}
+          onToggleGroup={foldGroup}
         />
       ) : (
         <>
-          {/* The grid scrolls inside the page: its header, its distributions, and its row actions stay in view. Header and footer stick a pixel past the edge, so a row never shows through a half-pixel gap. */}
-          {/* A cell the keyboard moves to scrolls clear of the header, the footer, and the pinned columns. */}
-          <div ref={scroller} onScroll={noteScroll} className="min-h-0 flex-1 overflow-auto rounded-md border border-ink-700 bg-ink-900/70" style={{ scrollPadding: `40px ${ACTIONS + (canAuthor ? 120 : 0)}px 48px ${pinnedEnd(shown, lead)}px` }}>
-            <table ref={table} onKeyDown={moveInGrid} role="grid" aria-label={bpName} aria-rowcount={lines.length + 1} className="w-max min-w-full border-separate border-spacing-0 text-sm">
-              <thead>
-                <tr aria-rowindex={1}>
-                  {ticks && (
-                    <th data-col={-1} tabIndex={cursor?.id === HEAD && cursor.col === -1 ? 0 : -1} onFocus={() => setCursor({ id: HEAD, col: -1 })} className={`sticky -top-px z-30 bg-ink-900 px-2 focus-visible:-outline-offset-2 left-0 ${EDGE.below}`} style={{ width: LEAD, minWidth: LEAD }}>
+          {/* The grid scrolls inside the page: its header, its spread of values, and its row actions stay in view. */}
+          <ListingGrid<Entity>
+            label={bpName}
+            className="[--oui-bg:var(--color-ink-900)] [--oui-border:var(--color-ink-700)]"
+            columns={shown}
+            total={total}
+            at={rows.at}
+            groups={groupBy ? rows.groups : null}
+            folded={collapsedGroups}
+            onFold={foldGroup}
+            distribution={dist}
+            onPick={(c, value, not) => pickShare(colOf(c), value, not)}
+            sort={sort}
+            onHeader={(c, anchor) => setMenu({ col: colOf(c), anchor })}
+            renderHead={(c) => <HeadLabel col={colOf(c)} sort={sort} drags={canArrange} yours={!canEdit && yours.has(c.id)} />}
+            headProps={canArrange ? (c) => ({ ...headDrag.item(c.id), className: `${headDrag.dragging === c.id ? 'opacity-40' : ''} ${headDrag.mark(c.id)}` }) : undefined}
+            onResize={canArrange ? resize : undefined}
+            href={(ref) => href({ page: 'entity', blueprint: ref.blueprint, key: ref.key })}
+            renderCell={(e, c) => {
+              const col = colOf(c)
+              if (col.id === 'title') return <TitleCell e={e} canEdit={canEdit} onEdit={(patch) => onEdit(e, patch)} onPeek={() => setPeek({ blueprint: e.blueprint, key: e.key })} onRename={(anchor) => setCell({ e, col, anchor, lock: null })} />
+              return access(e, col).mine && blank(e, col) ? <ToFill col={col} /> : <Cell e={e} col={col} />
+            }}
+            pressable={(e, c) => {
+              const { lock, read } = access(e, colOf(c))
+              return lock === null || read
+            }}
+            onPress={(e, c, anchor) => {
+              const col = colOf(c)
+              setCell({ e, col, anchor, lock: access(e, col).lock })
+            }}
+            cellTitle={(e, c) => {
+              const col = colOf(c)
+              return [cellTitle(e, col), access(e, col).lock].filter(Boolean).join('\n') || undefined
+            }}
+            lead={
+              ticks
+                ? {
+                    width: LEAD,
+                    head: (
                       <input type="checkbox" title={`Select all ${total} rows that match`} aria-label={`Select all ${total} rows that match`} checked={total > 0 && chosenCount === total} ref={(el) => {
                           if (el) el.indeterminate = chosenCount > 0 && chosenCount < total
                         }} onChange={(ev) => (ev.target.checked ? pick.all() : pick.clear())} />
-                    </th>
-                  )}
-                  {shown.map((c, i) => (
-                    <Header key={c.id} col={c} index={i} cursor={cursor?.id === HEAD && cursor.col === i} onCursor={() => setCursor({ id: HEAD, col: i })} pinned={pinnedClass(shown, i, 'head')} left={stickyLeft(shown, i, lead)} sort={sort} onOpen={(anchor) => setMenu({ col: c, anchor })} onResize={canArrange ? (w) => resize(c.id, w) : undefined} drag={canArrange ? headDrag.item(c.id) : undefined} dragging={headDrag.dragging === c.id} mark={headDrag.mark(c.id)} yours={!canEdit && yours.has(c.id)} />
-                  ))}
-                  {canAuthor && (
-                    <th data-col={shown.length} tabIndex={cursor?.id === HEAD && cursor.col === shown.length ? 0 : -1} onFocus={() => setCursor({ id: HEAD, col: shown.length })} className={`sticky -top-px z-30 bg-ink-900 px-2 py-2 text-left focus-visible:-outline-offset-2 ${EDGE.below} ${EDGE.left} ${PINNED_RIGHT}`} style={{ right: ACTIONS }}>
-                      {/* A column of its own only as wide as its button: a plus that adds a property. */}
-                      <button onClick={() => setAddingProperty(true)} className="grid size-6 place-items-center rounded-md text-ink-400 hover:bg-ink-800 hover:text-ink-100" title="Add a property to this kind">
-                        <Plus className="size-4" aria-hidden />
-                        <span className="sr-only">Add a property</span>
-                      </button>
-                    </th>
-                  )}
-                  <th className={`sticky -top-px right-0 z-30 bg-ink-900 ${EDGE.below} ${canAuthor ? '' : EDGE.left}`} style={{ width: ACTIONS, minWidth: ACTIONS }}>
-                    <span className="sr-only">Row actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {padTop > 0 && <tr style={{ height: padTop }} aria-hidden />}
-                {drawn.map((v) => {
-                  const line = lines[v.index]!
-                  if (line.kind === 'group') {
-                    const g = line.group
-                    return (
-                      <GroupHeadingRow key={`g:${g.key}`} measure={virtual.measureElement} index={v.index} group={g} columns={shown.length} extra={canAuthor ? 1 : 0} ticks={ticks} collapsed={collapsedGroups.has(g.key)} onToggle={() => setCollapsedGroups((cur) => {
-                        const next = new Set(cur)
-                        if (next.has(g.key)) next.delete(g.key)
-                        else next.add(g.key)
-                        return next
-                      })} />
-                    )
+                    ),
+                    cell: (line) => {
+                      const e = line.kind === 'row' ? rows.at(line.row) : undefined
+                      return e ? <input type="checkbox" aria-label={`Select ${e.title}`} checked={pick.has(e)} onChange={(ev) => pick.set(e, ev.target.checked)} /> : null
+                    },
                   }
-                  const e = rows.at(line.at)
-                  if (!e) return <PendingRow key={`p:${line.at}`} measure={virtual.measureElement} index={v.index} columns={shown} ticks={ticks} extra={canAuthor ? 1 : 0} />
-                  return <Row key={e.id} measure={virtual.measureElement} index={v.index} e={e} columns={shown} bp={bp} canEdit={canEdit} ticks={ticks} extra={canAuthor ? 1 : 0} selected={pick.has(e)} onSelect={(on) => pick.set(e, on)} onEdit={onEdit} onPeek={setPeek} cursor={e.id === home ? (cursor?.id === e.id ? cursor.col : 0) : null} onCursor={(col) => setCursor({ id: e.id, col })} />
-                })}
-                {padBottom > 0 && <tr style={{ height: padBottom }} aria-hidden />}
-              </tbody>
-              {dist && total > 0 && (
-                <tfoot>
-                  {/* The row of bars is named in the first cell wide enough that holds no bar. */}
-                  <tr>
-                    {ticks && <td className={`sticky -bottom-px z-30 bg-ink-900 left-0 ${EDGE.above}`} />}
-                    {shown.map((c, i) => {
-                      // The status column is too narrow for a bar; its spread is the status picker's counts.
-                      const d: ColumnDistribution | undefined = c.id === 'status' ? undefined : dist[c.id]
-                      return (
-                        <td key={c.id} className={`sticky -bottom-px bg-ink-900 px-2 py-2.5 ${EDGE.above} ${pinnedClass(shown, i, 'head') || 'z-20'}`} style={{ width: c.width, maxWidth: c.width, left: stickyLeft(shown, i, lead) }}>
-                          {d ? <DistributionBar dist={d} total={total} colorOf={(value) => valueColor(c.id === 'state' ? STATE_DEF : c.def, value)} onPick={(value, not) => pickShare(c, value, not)} /> : i === spreadAt && <span className="text-[12px] whitespace-nowrap text-ink-400">Spread of values</span>}
-                        </td>
-                      )
-                    })}
-                    {canAuthor && <td className={`sticky -bottom-px z-30 bg-ink-900 ${EDGE.above} ${EDGE.left} ${PINNED_RIGHT}`} style={{ right: ACTIONS }} />}
-                    <td className={`sticky right-0 -bottom-px z-30 bg-ink-900 ${EDGE.above} ${canAuthor ? '' : EDGE.left}`} />
-                  </tr>
-                </tfoot>
-              )}
-            </table>
-            {rows.ready && total === 0 && <div className="px-4 py-10 text-center text-sm text-ink-400">Nothing matches.</div>}
-          </div>
+                : undefined
+            }
+            trail={{
+              width: ACTIONS + (canAuthor ? ADD : 0),
+              head: (
+                <span className="flex w-full items-center pl-2">
+                  {/* A plus that adds a property, where the reader may author the kind. */}
+                  {canAuthor && (
+                    <button onClick={() => setAddingProperty(true)} className="grid size-6 place-items-center rounded-md text-ink-400 hover:bg-ink-800 hover:text-ink-100" title="Add a property to this kind">
+                      <Plus className="size-4" aria-hidden />
+                      <span className="sr-only">Add a property</span>
+                    </button>
+                  )}
+                  <span className="sr-only">Row actions</span>
+                </span>
+              ),
+              cell: (line) => {
+                const e = line.kind === 'row' ? rows.at(line.row) : undefined
+                if (!e) return null
+                return (
+                  <span className="flex w-full justify-end pr-1">
+                    <RowMenu e={e} canEdit={canEdit} canRename={(canEdit || opened(e, 'field', 'title')) && e.layers?.title !== 'git' && !!titleColumn} onPeek={() => setPeek({ blueprint: e.blueprint, key: e.key })} onRename={(anchor) => titleColumn && setCell({ e, col: titleColumn, anchor, lock: null })} />
+                  </span>
+                )
+              },
+            }}
+            selected={ticks ? pick.has : undefined}
+            onSpace={ticks ? (e) => pick.set(e, !pick.has(e)) : undefined}
+            onDrawn={drawnAt}
+            scrollRef={scroller}
+            onScroll={noteScroll}
+            resetKey={params.toString()}
+            empty={rows.ready ? 'Nothing matches.' : undefined}
+          />
+          {cell && (cell.lock === null ? <CellEditor e={cell.e} bp={bp} col={cell.col} anchor={cell.anchor} onEdit={(patch) => onEdit(cell.e, patch)} onClose={() => setCell(null)} /> : <CellInspector e={cell.e} col={cell.col} anchor={cell.anchor} lock={cell.lock} onClose={() => setCell(null)} />)}
           <div className="flex flex-wrap items-center gap-3 text-[12px] text-ink-400">
             {embedded && <span>{shownCount}</span>}
             {canEdit ? <span className="ml-auto">Click a value to change it. Tick rows to change many at once.</span> : <span className="ml-auto">{yours.size > 0 ? 'A pencil marks a column you can change on the rows that are yours. ' : ''}Click a value to read all of it.{ticks && ' Tick rows, or tick the box at the top for every row that matches, to run an action on all of them.'}</span>}
@@ -832,9 +822,21 @@ function blank(e: Entity, col: Column): boolean {
  * table a tap on a value changes it. The heading of the group in view stays
  * at the top.
  */
-function PhoneList({ bp, scroller, virtual, lines, rows, look, glance, canEdit, onEdit, onOpen, onScrolled, collapsed, onToggleGroup }: { bp: Blueprint; scroller: React.RefObject<HTMLDivElement | null>; onScrolled: (event: React.UIEvent<HTMLDivElement>) => void; virtual: Virtualizer<HTMLDivElement, Element>; lines: Line[]; rows: ReturnType<typeof useRows>; look: PhoneLook; glance: Column[]; canEdit: boolean; onEdit: OnEdit; onOpen: (e: Entity, at: number) => void; collapsed: ReadonlySet<string>; onToggleGroup: (key: string) => void }) {
+function PhoneList({ bp, scroller, rows, groups, resetKey, onDrawn, look, glance, canEdit, onEdit, onOpen, onScrolled, collapsed, onToggleGroup }: { bp: Blueprint; scroller: React.RefObject<HTMLDivElement | null>; onScrolled: (event: React.UIEvent<HTMLDivElement>) => void; rows: ReturnType<typeof useRows>; groups: GridGroup[] | null; resetKey: string; onDrawn: (first: number, last: number) => void; look: PhoneLook; glance: Column[]; canEdit: boolean; onEdit: OnEdit; onOpen: (e: Entity, at: number) => void; collapsed: ReadonlySet<string>; onToggleGroup: (key: string) => void }) {
   const blueprintName = useBlueprintName()
   const table = look === 'table'
+  // What the list draws, top to bottom: each group's heading and, unless it is folded, a place for each of its rows.
+  const lines = useMemo(() => layOut(rows.total, groups, collapsed), [rows.total, groups, collapsed])
+  const virtual = useVirtualizer({ count: lines.length, getScrollElement: () => scroller.current, estimateSize: () => (table ? LINE_HEIGHT : CARD_HEIGHT), overscan: 20, measureElement: (el) => el.getBoundingClientRect().height })
+  // Rows drawn another way are measured again.
+  useEffect(() => virtual.measure(), [look]) // eslint-disable-line react-hooks/exhaustive-deps
+  // A different question starts at the top; a list come back to starts where it was left.
+  const asked = useRef(resetKey)
+  useEffect(() => {
+    if (asked.current === resetKey) return
+    asked.current = resetKey
+    virtual.scrollToIndex(0)
+  }, [resetKey]) // eslint-disable-line react-hooks/exhaustive-deps
   // The column headings sit above the rows' scroll and follow it sideways.
   const headings = useRef<HTMLDivElement>(null)
   const follow = () => {
@@ -843,6 +845,11 @@ function PhoneList({ bp, scroller, virtual, lines, rows, look, glance, canEdit, 
   useLayoutEffect(follow)
   const width = table ? TITLE_WIDTH + glance.reduce((sum, c) => sum + phoneWidth(c), 0) : undefined
   const drawn = virtual.getVirtualItems()
+  const firstRow = drawn.map((v) => lines[v.index]).find((l) => l?.kind === 'row')
+  const lastRow = drawn.map((v) => lines[v.index]).findLast((l) => l?.kind === 'row')
+  const from = firstRow?.kind === 'row' ? firstRow.at : 0
+  const to = lastRow?.kind === 'row' ? lastRow.at : 0
+  useEffect(() => onDrawn(from, to), [from, to]) // eslint-disable-line react-hooks/exhaustive-deps
   // The group the top of the list is in, once its heading has scrolled away.
   const top = drawn.find((v) => v.end > virtual.scrollOffset!)
   let heading: GridGroup | null = null
@@ -966,7 +973,6 @@ function PhoneRow({ e, bp, glance, canEdit, onEdit, onOpen }: { e: Entity; bp: B
   const [editing, setEditing] = useState<{ col: Column; anchor: HTMLElement } | null>(null)
   const [reading, setReading] = useState<{ col: Column; anchor: HTMLElement; lock: string } | null>(null)
   const admin = useIsAdmin()
-  const visible = new Set(useBlueprints().data?.blueprints.map((b) => b.id))
   const guard = useAccessGuard(bp)
   return (
     <div className="flex min-h-13 items-stretch">
@@ -976,11 +982,8 @@ function PhoneRow({ e, bp, glance, canEdit, onEdit, onOpen }: { e: Entity; bp: B
         {e.starred && <EntityStar e={e} className="size-7" />}
       </div>
       {glance.map((col) => {
-        const held = canEdit ? cellLock(e, col, admin, visible, guard) : ''
-        const mine = held !== null && cellOpened(e, col)
-        const lock = mine ? null : held
+        const { lock, mine, read } = cellAccess(e, col, canEdit, admin, guard)
         const name = words(col.title) || 'Status'
-        const read = lock !== null && readable(e, col)
         const open = (anchor: HTMLElement) => (lock === null ? setEditing({ col, anchor }) : setReading({ col, anchor, lock }))
         return (
           <div
@@ -1013,53 +1016,8 @@ function Tool({ icon, label, active, onClick }: { icon: React.ReactNode; label: 
   )
 }
 
-function sortKey(c: Column): string {
-  if (c.kind === 'field') return c.id.slice(2)
-  return c.kind === 'meta' && c.id !== 'title' ? `$${c.id}` : c.id
-}
-
-/** The values a field can only take one of, when it has such a list. */
-interface RowProps {
-  columns: Column[]
-  bp: Blueprint
-  canEdit: boolean
-  extra: number
-  onEdit: OnEdit
-  onPeek: (ref: EntityRef) => void
-}
-
-/** A group's heading in a grouped grid: its value and how many rows hold it, among all that matched. */
-function GroupHeadingRow({ measure, index, group, columns, extra, ticks, collapsed, onToggle }: Measured & { group: GridGroup; columns: number; extra: number; ticks: boolean; collapsed: boolean; onToggle: () => void }) {
-  return (
-    <tr ref={measure} data-index={index} aria-rowindex={index + 2} className={`${ROW} bg-ink-850/60`} style={{ height: ROW_HEIGHT }}>
-      {ticks && <td className="z-10 bg-ink-850 px-2 sticky left-0" />}
-      <td colSpan={columns + extra + 1} className="px-3 py-1.5">
-        <button onClick={onToggle} aria-expanded={!collapsed} className="flex items-center gap-2 font-mono text-[12px] text-ink-200">
-          {collapsed ? <ChevronRight className="size-3.5" /> : <ChevronDown className="size-3.5" />}
-          {group.key} <span className="text-ink-500">· {group.count}</span>
-        </button>
-      </td>
-    </tr>
-  )
-}
-
-/** A row the grid has not read yet: its place is held, at its height, until its block arrives. */
-function PendingRow({ measure, index, columns, ticks, extra }: Measured & { columns: Column[]; ticks: boolean; extra: number }) {
-  return (
-    <tr ref={measure} data-index={index} aria-rowindex={index + 2} className={ROW} style={{ height: ROW_HEIGHT }} aria-busy>
-      {ticks && <td />}
-      {columns.map((c) => (
-        <td key={c.id} className="px-2" style={{ width: c.width, maxWidth: c.width }}>
-          <span className="block h-2.5 w-2/3 rounded-sm bg-ink-800" />
-        </td>
-      ))}
-      <td colSpan={extra + 1} />
-    </tr>
-  )
-}
-
 /** Why a cell cannot be changed here. Null when it can; empty when it is not a value a person sets. `guard` says why access decided from it keeps it from the reader. */
-function cellLock(e: Entity, col: Column, admin: boolean, visible: ReadonlySet<string>, guard: (name: string) => string | null): string | null {
+function cellLock(e: Entity, col: Column, admin: boolean, guard: (name: string) => string | null): string | null {
   if (col.kind === 'field') return fieldLock(col.def, e.layers?.[col.id.slice(2)], admin) ?? guard(col.id.slice(2))
   if (col.kind === 'relation') {
     if (e.relationLayers?.[col.id.slice(2)] === 'git') return 'Set in git: change it there'
@@ -1078,79 +1036,40 @@ function ToFill({ col }: { col: Column }) {
   return <span className="text-ink-500">{addWords(words(col.title))}</span>
 }
 
-function Row({ measure, index, e, columns, bp, canEdit, ticks, extra, selected, onSelect, onEdit, onPeek, cursor, onCursor }: RowProps & Measured & { e: Entity; ticks: boolean; selected: boolean; onSelect: (on: boolean) => void; cursor: number | null; onCursor: (col: number) => void }) {
+/** What the reader may do with a cell: change it (`lock` null), read all of it (`read`), or nothing. `mine` when an edit rule opens it to them on this row, which lifts whatever kept the grid from them. */
+function cellAccess(e: Entity, col: Column, canEdit: boolean, admin: boolean, guard: (name: string) => string | null): { lock: string | null; mine: boolean; read: boolean } {
+  const held = canEdit ? cellLock(e, col, admin, guard) : ''
+  const mine = held !== null && cellOpened(e, col)
+  const lock = mine ? null : held
+  return { lock, mine, read: lock !== null && readable(e, col) }
+}
+
+/** A row's own menu at the grid's right edge: open it, here or beside the table, star it, rename, hide, or delete it. */
+function RowMenu({ e, canEdit, canRename, onPeek, onRename }: { e: Entity; canEdit: boolean; canRename: boolean; onPeek: () => void; onRename: (anchor: HTMLElement) => void }) {
   const actions = useEntityAction(e)
-  const guard = useAccessGuard(bp)
   const star = useSetStarred()
   const viewing = useViewingAs()
   const [menu, setMenu] = useState<HTMLElement | null>(null)
-  const [editing, setEditing] = useState<{ col: Column; anchor: HTMLElement } | null>(null)
-  const [reading, setReading] = useState<{ col: Column; anchor: HTMLElement; lock: string } | null>(null)
-  const admin = useIsAdmin()
-  const visible = new Set(useBlueprints().data?.blueprints.map((b) => b.id))
-  const edit = (patch: EntityPatch) => onEdit(e, patch)
-  const lead = ticks ? LEAD : 0
-  const bg = selected ? 'bg-ink-850' : 'bg-ink-900 group-hover:bg-ink-850'
-  const title = columns.find((c) => c.id === 'title')
   return (
-    <tr ref={measure} data-index={index} aria-rowindex={index + 2} aria-selected={ticks ? selected : undefined} className={`group ${ROW} ${selected ? 'bg-ink-850' : 'hover:bg-ink-850/70'} ${e.hidden ? 'text-ink-400' : ''}`} style={{ height: ROW_HEIGHT }}>
-      {ticks && (
-        <td data-col={-1} tabIndex={cursor === -1 ? 0 : -1} onFocus={() => onCursor(-1)} className={`z-10 px-2 focus-visible:-outline-offset-2 sticky left-0 ${bg}`}>
-          <input type="checkbox" aria-label={`Select ${e.title}`} checked={selected} onChange={(ev) => onSelect(ev.target.checked)} />
-        </td>
+    <>
+      <button className="grid size-6 place-items-center rounded-sm text-ink-500 opacity-0 hover:bg-ink-700 hover:text-ink-100 aria-expanded:opacity-100 in-[.oui-on]:opacity-100 in-[.oui-row:hover]:opacity-100" title="More" aria-label={`More for ${e.title}`} aria-haspopup="menu" aria-expanded={!!menu} onClick={(ev) => setMenu(ev.currentTarget)}>
+        <MoreHorizontal className="size-3.5" />
+      </button>
+      {menu && (
+        <Popover anchor={menu} onClose={() => setMenu(null)} width={176} menu label={e.title} className="py-1">
+          <MenuItem onClick={() => navigate({ page: 'entity', blueprint: e.blueprint, key: e.key })}>Open</MenuItem>
+          <MenuItem onClick={() => (onPeek(), setMenu(null))}>Open beside the table</MenuItem>
+          {!viewing && <MenuItem onClick={() => (star.mutate({ ref: { blueprint: e.blueprint, key: e.key }, on: !e.starred }), setMenu(null))}>{e.starred ? 'Unstar' : 'Star'}</MenuItem>}
+          {canRename && <MenuItem onClick={() => (onRename(menu), setMenu(null))}>Rename</MenuItem>}
+          {canEdit && <MenuItem onClick={() => (actions.hide.mutate(!e.hidden), setMenu(null))}>{e.hidden ? 'Unhide' : 'Hide'}</MenuItem>}
+          {canEdit && e.owner === 'ui' && (
+            <MenuItem danger onClick={() => (setMenu(null), confirm(`Delete ${e.title}?`) && actions.remove.mutate())}>
+              Delete
+            </MenuItem>
+          )}
+        </Popover>
       )}
-      {columns.map((c, i) => {
-        const held = canEdit ? cellLock(e, c, admin, visible, guard) : ''
-        // A rule that opens the value to the reader on this row lifts whatever kept the grid from them.
-        const mine = held !== null && cellOpened(e, c)
-        const lock = mine ? null : held
-        const read = lock !== null && readable(e, c)
-        const open = (anchor: HTMLElement) => (lock === null ? setEditing({ col: c, anchor }) : setReading({ col: c, anchor, lock }))
-        return (
-          <td
-            key={c.id}
-            data-col={i}
-            tabIndex={cursor === i ? 0 : -1}
-            onFocus={() => onCursor(i)}
-            className={`max-w-0 truncate px-2 py-1.5 align-middle focus-visible:-outline-offset-2 ${stickyLeft(columns, i, 0) === undefined ? '' : `${bg} ${pinnedClass(columns, i)}`} ${lock === null || read ? 'cursor-pointer hover:shadow-[inset_0_0_0_1px_var(--color-ink-500)]' : ''}`}
-            style={{ width: c.width, maxWidth: c.width, left: stickyLeft(columns, i, lead) }}
-            title={[cellTitle(e, c), lock].filter(Boolean).join('\n') || undefined}
-            onClick={lock === null || read ? (ev) => !(ev.target as HTMLElement).closest('a, button') && open(ev.currentTarget) : undefined}
-            onKeyDown={lock === null || read ? (ev) => ev.target === ev.currentTarget && (ev.key === 'Enter' || ev.key === 'F2') && (ev.preventDefault(), open(ev.currentTarget)) : undefined}
-          >
-            {c.id === 'title' ? (
-              <TitleCell e={e} canEdit={canEdit} onEdit={edit} onPeek={() => onPeek({ blueprint: e.blueprint, key: e.key })} onRename={(anchor) => setEditing({ col: c, anchor })} />
-            ) : mine && blank(e, c) ? (
-              <ToFill col={c} />
-            ) : (
-              <Cell e={e} col={c} />
-            )}
-          </td>
-        )
-      })}
-      {extra > 0 && <td className={`sticky z-10 ${bg} ${EDGE.left} ${PINNED_RIGHT}`} style={{ right: ACTIONS }} />}
-      <td data-col={columns.length} tabIndex={cursor === columns.length ? 0 : -1} onFocus={() => onCursor(columns.length)} className={`sticky right-0 z-10 px-1 focus-visible:-outline-offset-2 ${bg} ${extra > 0 ? '' : EDGE.left}`} style={{ width: ACTIONS, minWidth: ACTIONS }}>
-        <button className={`grid size-6 place-items-center rounded-sm text-ink-500 hover:bg-ink-700 hover:text-ink-100 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100`} title="More" aria-label={`More for ${e.title}`} aria-haspopup="menu" aria-expanded={!!menu} onClick={(ev) => setMenu(ev.currentTarget)}>
-          <MoreHorizontal className="size-3.5" />
-        </button>
-        {menu && (
-          <Popover anchor={menu} onClose={() => setMenu(null)} width={176} menu label={e.title} className="py-1">
-            <MenuItem onClick={() => navigate({ page: 'entity', blueprint: e.blueprint, key: e.key })}>Open</MenuItem>
-            <MenuItem onClick={() => (onPeek({ blueprint: e.blueprint, key: e.key }), setMenu(null))}>Open beside the table</MenuItem>
-            {!viewing && <MenuItem onClick={() => (star.mutate({ ref: { blueprint: e.blueprint, key: e.key }, on: !e.starred }), setMenu(null))}>{e.starred ? 'Unstar' : 'Star'}</MenuItem>}
-            {(canEdit || opened(e, 'field', 'title')) && e.layers?.title !== 'git' && title && <MenuItem onClick={() => (setEditing({ col: title, anchor: menu }), setMenu(null))}>Rename</MenuItem>}
-            {canEdit && <MenuItem onClick={() => (actions.hide.mutate(!e.hidden), setMenu(null))}>{e.hidden ? 'Unhide' : 'Hide'}</MenuItem>}
-            {canEdit && e.owner === 'ui' && (
-              <MenuItem danger onClick={() => (setMenu(null), confirm(`Delete ${e.title}?`) && actions.remove.mutate())}>
-                Delete
-              </MenuItem>
-            )}
-          </Popover>
-        )}
-        {editing && <CellEditor e={e} bp={bp} col={editing.col} anchor={editing.anchor} onEdit={edit} onClose={() => setEditing(null)} />}
-        {reading && <CellInspector e={e} col={reading.col} anchor={reading.anchor} lock={reading.lock} onClose={() => setReading(null)} />}
-      </td>
-    </tr>
+    </>
   )
 }
 
@@ -1258,9 +1177,9 @@ function TitleCell({ e, canEdit, onEdit, onPeek, onRename }: { e: Entity; canEdi
         {e.title}
       </Link>
       <EntityStar e={e} quiet className="p-1" />
-      <span className="ml-auto hidden shrink-0 items-center group-hover:flex group-focus-within:flex">
+      <span className="ml-auto hidden shrink-0 items-center in-[.oui-on]:flex in-[.oui-row:hover]:flex">
         {(canEdit || opened(e, 'field', 'title')) && e.layers?.title !== 'git' && (
-          <button className="rounded-sm p-1 text-ink-500 hover:bg-ink-700 hover:text-ink-100" title="Rename" onClick={(ev) => onRename(ev.currentTarget.closest('td')!)}>
+          <button className="rounded-sm p-1 text-ink-500 hover:bg-ink-700 hover:text-ink-100" title="Rename" onClick={(ev) => onRename(ev.currentTarget.closest<HTMLElement>('[role="gridcell"]') ?? ev.currentTarget)}>
             <Pencil className="size-3" />
           </button>
         )}
@@ -1372,14 +1291,6 @@ function BulkBar({ bp, count, target, loaded, onClear, edits, actions }: { bp: B
 }
 
 /** How tall each line of the grid is drawn: a cell's padding, its text, and its rule. Every row, heading, and placeholder is held to it, so the scrollbar is right before a row is read. */
-const ROW_HEIGHT = 37
-
-/** A drawn line tells the grid its real height, so the scrollbar stays true however tall a row turns out. */
-interface Measured {
-  measure: (el: HTMLTableRowElement | null) => void
-  index: number
-}
-
 /** One line the grid draws: a group's heading, or the row at a position among all that matched. */
 type Line = { kind: 'group'; group: GridGroup } | { kind: 'row'; at: number }
 
@@ -1476,58 +1387,6 @@ function useSelection(question: string) {
 /** How much a column's menu widens or narrows it at a time. */
 const WIDEN = 40
 
-/** The grid's cursor on the header row rather than on an entity's row. */
-const HEAD = '#head'
-
-/** Where the pinned columns end, so a cell scrolled to by the keyboard is not left under them. */
-function pinnedEnd(columns: Column[], lead: number): number {
-  return columns.reduce((end, c, i) => {
-    const left = stickyLeft(columns, i, lead)
-    return left === undefined ? end : Math.max(end, left + c.width)
-  }, lead)
-}
-
-/**
- * The keys of the grid. Arrows move between cells, Home and End go to either
- * end of the row. Enter on a cell that does not edit, or Space, uses what is
- * in it: the link first, then a button or a box to tick.
- */
-function moveInGrid(event: React.KeyboardEvent<HTMLTableElement>): void {
-  const cell = event.target as HTMLElement
-  if (event.defaultPrevented || (cell.tagName !== 'TD' && cell.tagName !== 'TH') || cell.dataset.col === undefined) return
-  const row = cell.parentElement!
-  const col = Number(cell.dataset.col)
-  const cells = [...row.querySelectorAll<HTMLElement>('[data-col]')]
-  // The rows of the header and the body, in order; a row without this column, such as a group's heading, is passed over.
-  const across = (by: number): HTMLElement | null => {
-    const rows = [...event.currentTarget.querySelectorAll('tr')]
-    for (let at = rows.indexOf(row as HTMLTableRowElement) + by; at >= 0 && at < rows.length; at += by) {
-      const found = rows[at]!.querySelector<HTMLElement>(`[data-col="${col}"]`)
-      if (found) return found
-    }
-    return null
-  }
-  const to = {
-    ArrowLeft: cells[cells.indexOf(cell) - 1],
-    ArrowRight: cells[cells.indexOf(cell) + 1],
-    Home: cells[0],
-    End: cells.at(-1),
-    ArrowUp: across(-1),
-    ArrowDown: across(1),
-  }[event.key]
-  if (to) {
-    event.preventDefault()
-    to.focus()
-    return
-  }
-  if (event.key === 'Enter' || event.key === ' ') {
-    const inside = cell.querySelector<HTMLElement>('a[href]') ?? cell.querySelector<HTMLElement>('button, input')
-    if (!inside) return
-    event.preventDefault()
-    inside.click()
-  }
-}
-
 /** One entity beside the table. It takes focus when it opens and gives it back to what opened it when it closes. */
 function Peek({ entityRef, onClose }: { entityRef: EntityRef; onClose: () => void }) {
   const ref = useRef<HTMLElement>(null)
@@ -1544,72 +1403,32 @@ function Peek({ entityRef, onClose }: { entityRef: EntityRef; onClose: () => voi
   )
 }
 
-function stickyLeft(columns: Column[], i: number, lead: number): number | undefined {
-  if (i > 1 || !['status', 'title'].includes(columns[i]!.id)) return undefined
-  return lead + (i === 1 && columns[0]!.id === 'status' ? columns[0]!.width : 0)
-}
-
-/**
- * How a column pinned to the left sits, with a rule on its right when it is
- * the last one. A body cell rides above the cells that scroll under it, and
- * a header or footer cell above the body cells.
- */
-function pinnedClass(columns: Column[], i: number, edge: 'body' | 'head' = 'body'): string {
-  return stickyLeft(columns, i, 0) === undefined ? '' : `sticky ${edge === 'body' ? 'z-10' : 'z-30'} ${columns[i]!.id === 'title' ? EDGE.right : ''}`
-}
-
-/** The rules that edge the header, the footer, and the pinned columns. The table keeps its borders apart, so each travels with its sticky cell. */
-const EDGE = { below: 'border-b border-b-ink-700', above: 'border-t border-t-ink-700', left: 'border-l border-l-ink-700', right: 'border-r border-r-ink-700' }
-/** A soft shadow on a column pinned to the right, so what scrolls under it reads as more to see, not as cut off. */
-const PINNED_RIGHT = 'shadow-[-18px_0_16px_-8px_var(--color-shade)]'
-/** The rule under every row, drawn on its cells. */
-const ROW = '[&>td]:border-b [&>td]:border-b-ink-800'
-
-function Header({ col, index, cursor, onCursor, pinned, left, sort, onOpen, onResize, drag, dragging, mark, yours }: { col: Column; yours: boolean; index: number; cursor: boolean; onCursor: () => void; pinned: string; left: number | undefined; sort: string; onOpen: (anchor: HTMLElement) => void; onResize?: (width: number) => void; drag?: DragProps; dragging: boolean; mark: string }) {
-  const ref = useRef<HTMLTableCellElement>(null)
-  const [width, setWidth] = useState(col.width)
+/** A column's heading: the glyph of what it holds, its name (the glyph alone when it is narrow), which way it is sorted, and a pencil where the reader may change it on rows of their own. */
+function HeadLabel({ col, sort, drags, yours }: { col: Column; sort: string; drags: boolean; yours: boolean }) {
   const glyph = col.def?.type === 'url' ? iconNamed(col.def.icon) : null
-  useEffect(() => setWidth(col.width), [col.width])
-  const key = sortKey(col)
+  const key = sortKeyOf(col)
   const active = sort === key || sort === `-${key}`
-  const start = (e: React.MouseEvent) => {
-    if (!onResize) return
-    e.preventDefault()
-    const x0 = e.clientX
-    const w0 = width
-    const move = (ev: MouseEvent) => setWidth(Math.max(40, w0 + ev.clientX - x0))
-    const up = (ev: MouseEvent) => {
-      removeEventListener('mousemove', move)
-      removeEventListener('mouseup', up)
-      onResize(Math.max(40, w0 + ev.clientX - x0))
-    }
-    addEventListener('mousemove', move)
-    addEventListener('mouseup', up)
-  }
+  const wide = col.width >= NARROW
   return (
-    <th ref={ref} {...drag} data-col={index} tabIndex={cursor ? 0 : -1} onFocus={onCursor} onKeyDown={(e) => e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onOpen(ref.current!))} aria-haspopup="menu" aria-sort={active ? (sort.startsWith('-') ? 'descending' : 'ascending') : undefined} style={{ width, minWidth: width, maxWidth: width, left }} className={`sticky -top-px bg-ink-900 px-2 py-2 text-left text-[12px] font-medium text-ink-400 focus-visible:-outline-offset-2 ${EDGE.below} ${pinned || 'z-20'} ${dragging ? 'opacity-40' : ''} ${mark}`}>
-      {/* Not a button: Firefox never starts a drag from inside one, and the heading is what a person drags. */}
-      {/* The heading cell is what the keyboard stands on; this is what the pointer clicks and drags. */}
-      {/* One line: a heading narrower than its name ends in an ellipsis, and the hover gives the whole name. */}
-      <span className={`block cursor-pointer truncate text-left hover:text-ink-200 ${active ? 'text-ink-100' : ''}`} onClick={() => onOpen(ref.current!)} title={[words(col.title), col.def?.description ?? (drag ? 'Drag to move this column' : undefined)].filter(Boolean).join('\n')}>
-        {/* A column as narrow as an icon, such as a link, is headed by the icon its links wear, and its name is on hover. */}
-        {width < NARROW && col.def ? (
-          glyph ? <Icon name={glyph} className="inline size-4 align-[-3px] text-ink-300" /> : <TypeGlyph def={col.def} className="inline align-[-2px]" />
-        ) : col.def && <TypeGlyph def={col.def} className="mr-1 inline align-[-2px]" />}
-        {width >= NARROW && col.def?.pivoted && <span className="mr-1 text-ink-500" title={`A property of ${col.def.pivoted.field}`}>{col.def.pivoted.field} ▸</span>}
-        {(width >= NARROW || !col.def) && words(col.title)}
-        {active && (sort.startsWith('-') ? ' ↓' : ' ↑')}
-        {/* A column the reader may change on rows of their own, though the grid is not theirs: said once, at its head. */}
-        {yours && width >= NARROW && (
-          <span title="Yours to change on the rows that are yours">
-            <Pencil aria-hidden className="ml-1 inline size-3 align-[-1px] text-ink-500" />
-            <span className="sr-only"> (yours to change on the rows that are yours)</span>
-          </span>
-        )}
-      </span>
-      {/* A drag resizes the column; its menu does the same a step at a time. */}
-      {onResize && <span aria-hidden onMouseDown={start} className="absolute top-0 right-0 h-full w-1.5 cursor-col-resize hover:bg-ink-600" />}
-    </th>
+    // One line: a heading narrower than its name ends in an ellipsis, and the hover gives the whole name.
+    <span className={`block truncate text-left text-[12px] font-medium hover:text-ink-200 ${active ? 'text-ink-100' : 'text-ink-400'}`} title={[words(col.title), col.def?.description ?? (drags ? 'Drag to move this column' : undefined)].filter(Boolean).join('\n')}>
+      {/* A column as narrow as an icon, such as a link, is headed by the icon its links wear, and its name is on hover. */}
+      {!wide && col.def ? glyph ? <Icon name={glyph} className="inline size-4 align-[-3px] text-ink-300" /> : <TypeGlyph def={col.def} className="inline align-[-2px]" /> : col.def && <TypeGlyph def={col.def} className="mr-1 inline align-[-2px]" />}
+      {wide && col.def?.pivoted && (
+        <span className="mr-1 text-ink-500" title={`A property of ${col.def.pivoted.field}`}>
+          {col.def.pivoted.field} ▸
+        </span>
+      )}
+      {(wide || !col.def) && words(col.title)}
+      {active && (sort.startsWith('-') ? ' ↓' : ' ↑')}
+      {/* A column the reader may change on rows of their own, though the grid is not theirs: said once, at its head. */}
+      {yours && wide && (
+        <span title="Yours to change on the rows that are yours">
+          <Pencil aria-hidden className="ml-1 inline size-3 align-[-1px] text-ink-500" />
+          <span className="sr-only"> (yours to change on the rows that are yours)</span>
+        </span>
+      )}
+    </span>
   )
 }
 
@@ -1617,7 +1436,6 @@ function Header({ col, index, cursor, onCursor, pinned, left, sort, onOpen, onRe
 const NARROW = 72
 
 type Drop = { id: string; side: 'before' | 'after' }
-type DragProps = ReturnType<ReturnType<typeof useReorder>['item']>
 /** Where a dragged column will land: a rule on the near edge of the one under the pointer. */
 const MARK = { before: 'shadow-[inset_2px_0_0_var(--color-orbit)]', after: 'shadow-[inset_-2px_0_0_var(--color-orbit)]' }
 
@@ -1660,7 +1478,7 @@ function useReorder(onDrop: (id: string, to: Drop) => void) {
 /** What a click on a column's heading offers: sort it, hide it, and change or delete the field behind it. */
 function ColumnMenu({ bp, col, anchor, sort, onSort, sortDefault, onSortDefault, onShareSort, onHide, onMove, onUnmove, onUnsize, onWiden, canAuthor, onEdit, onClose }: { bp: Blueprint; col: Column; anchor: HTMLElement; sort: string; onSort: (sort: string) => void; sortDefault: string; onSortDefault: () => void; onShareSort?: () => void; onHide?: () => void; onMove?: { left?: () => void; right?: () => void }; onUnmove?: () => void; onUnsize?: () => void; onWiden?: (by: number) => void; canAuthor: boolean; onEdit: (name: string) => void; onClose: () => void }) {
   const save = useSaveBlueprint()
-  const key = sortKey(col)
+  const key = sortKeyOf(col)
   const sortable = col.kind === 'meta' || col.kind === 'field'
   const name = col.kind === 'field' ? col.id.slice(2) : null
   const locked = bp.origin.kind === 'git' ? `This blueprint lives in git (${bp.origin.file}): change the field there` : bp.origin.kind === 'hub' ? "This blueprint is the hub's own: its fields cannot be changed" : undefined

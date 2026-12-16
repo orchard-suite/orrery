@@ -1641,6 +1641,8 @@ export interface DatasetSummary {
   entity: { blueprint: string; key: string; title: string } | null
   /** When its rows were last read; null before the first read. */
   fetchedAt: string | null
+  /** Whether it is read over a time range (ORY-3012), and the span and step it reads when a query names neither; null for a table read whole. */
+  range: { last: string; step: string | null } | null
 }
 
 export interface DatasetsResponse {
@@ -1674,6 +1676,32 @@ export interface QuerySpec {
   columns: (string | QueryColumnSpec)[]
   /** How the answer is narrowed, ordered, grouped, and added up once it is read. Left out, it is every row as read. */
   view?: QueryView
+  /** The time every dataset that takes a range is read over (ORY-3012). Left out, each reads its own `last`. A source that is not such a dataset passes it over. */
+  range?: QueryRange
+}
+
+/**
+ * The time a dataset that takes a range is read over (ORY-3012), as a query
+ * names it. `from` is an ISO time, or a span back from `to` such as `24h` or
+ * `30d`; `to` is an ISO time or `now`, and now when left out; `step` is the
+ * width of one point, such as `5m`, and left out the hub picks one that cuts
+ * the span into a few hundred points. The hub rounds `from` down and `to` up
+ * to whole steps, so readers who ask nearly the same span share one answer.
+ */
+export interface QueryRange {
+  from?: string
+  to?: string
+  step?: string
+}
+
+/** A range as the hub read it, rounded to whole steps: what each dataset's tool was called with. */
+export interface ReadRange {
+  /** ISO time, a whole step of the epoch. */
+  from: string
+  /** ISO time, a whole step of the epoch. */
+  to: string
+  /** Duration, such as `5m`. */
+  step: string
 }
 
 /** How a column adds up: in a group's row, and at the foot of the answer. */
@@ -1776,6 +1804,8 @@ export interface QueryResult {
   asOf?: QueryAsOf
   /** Who it was read for, as its conditions name them: `@me` is the address, and `@today` and the other day names the moments in `times`. A view shapes the answer with the same (`askedView`). */
   asked?: Asked
+  /** The range each dataset that takes one was read over, by source (`$data:<id>`). */
+  ranges?: Record<string, ReadRange>
 }
 
 /** A group of a shown answer: what it holds and adds up to, and the groups inside it, without its rows. */
@@ -1785,6 +1815,8 @@ export interface QueryAnswerGroup {
   count: number
   totals: Record<string, number | string | null>
   groups?: QueryAnswerGroup[]
+  /** For a group with no groups inside it: where its rows stand in the answer's `rows`, those of them it shows. */
+  rows?: number[]
 }
 
 /**
@@ -1807,6 +1839,8 @@ export interface QueryAnswer {
   totals?: Record<string, number | string | null>
   /** Read as of a moment, not as the catalog is now. */
   asOf?: QueryAsOf
+  /** The range each dataset that takes one was read over, by source (`$data:<id>`). */
+  ranges?: Record<string, ReadRange>
 }
 
 /**

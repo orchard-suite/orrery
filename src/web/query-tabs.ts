@@ -4,7 +4,7 @@
 // again from the address.
 
 import { useSyncExternalStore } from 'react'
-import type { QueryColumnSpec, QuerySource, QuerySpec, QueryView } from '../shared/api.ts'
+import type { QueryColumnSpec, QueryRange, QuerySource, QuerySpec, QueryView } from '../shared/api.ts'
 import { editable, START_COLUMNS } from './query.ts'
 
 /** A query as the page edits it: its name, who may open it, its home, its blueprints, its columns, and how its answer is shown. */
@@ -19,12 +19,14 @@ export interface Draft {
   sources: QuerySource[]
   columns: QueryColumnSpec[]
   view?: QueryView
+  /** The time a dataset that takes a range is read over (ORY-3012), as the query was saved with it. */
+  range?: QueryRange
 }
 
 export const blankDraft = (): Draft => ({ title: '', shared: false, audience: null, home: null, homeShared: false, sources: [], columns: editable(START_COLUMNS, []) })
-export const specOf = (d: Draft): QuerySpec => ({ sources: d.sources, columns: d.columns, ...(d.view ? { view: d.view } : {}) })
+export const specOf = (d: Draft): QuerySpec => ({ sources: d.sources, columns: d.columns, ...(d.view ? { view: d.view } : {}), ...(d.range ? { range: d.range } : {}) })
 /** What the hub reads for a draft: its sources and columns. A change to the view alone needs no new read. */
-export const readOf = (d: Pick<Draft, 'sources' | 'columns'>): string => JSON.stringify({ sources: d.sources, columns: d.columns })
+export const readOf = (d: Pick<Draft, 'sources' | 'columns' | 'range'>): string => JSON.stringify({ sources: d.sources, columns: d.columns, range: d.range })
 export const sameDraft = (a: Draft, b: Draft): boolean => JSON.stringify(a) === JSON.stringify(b)
 
 /** One open query. */

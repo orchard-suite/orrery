@@ -979,8 +979,7 @@ never restate it.
     parser reads it. What those answers mean against the blueprints the
     reader sees (the offers, a name's meaning, a name nothing the query
     reads has) is `src/web/query-complete.ts`, pure and tested alone. What the page works out of a
-    query (its columns, each blueprint's colour, the library's shelves, the
-    grid's lines, a value picked from a column, the chart's plan and bars:
+    query (its columns, each blueprint's colour, the library's shelves, a value picked from a column, the chart's plan and bars:
     `chartPlan` fills what the view's `chart` leaves out from its groups and
     totals, and `chartBars` draws it) is `src/web/query.ts`, pure
     and tested alone.
@@ -1062,9 +1061,14 @@ never restate it.
     action's own `access`, or the read tier on its entity; a source not
     open to the reader is left out, never marked. A read that calls the
     tool is a run of whoever read it (`askDataset`), and its answer is kept
-    in `dataset_answers` for the dataset's `fresh`. Never join a dataset to
-    the catalog, give it inputs from a query, or let a layout carry a
-    statement for one.
+    in `dataset_answers` for the dataset's `fresh`. A dataset that declares
+    `range` takes a time range (ORY-3012): a query's `range`, or `from`,
+    `to`, and `step` on its address, is rounded out to whole steps by
+    `readRange` in `src/shared/range.ts`, the tool is called with it as its
+    `from`, `to`, and `step` inputs, and each rounded range is its own row
+    of `dataset_answers`. That range is the only input a query gives a
+    dataset. Never join a dataset to the catalog, give it any other input
+    from a query, or let a layout carry a statement for one.
   - `writes.ts` is the write ledger: per source, the entities it wrote by
     blueprint, the blueprints it offered, and the actions it put, noted
     where each write is accepted and stored at most once a minute a source.
@@ -1522,7 +1526,13 @@ never restate it.
     the requests it holds.
   - `hub.ts` wires it all. `main.ts` and the tests share it.
 - `src/web` is a Vite React app served by the server from `dist/web` in
-  production and proxied from the Vite dev server locally. `trail.ts` is the
+  production and proxied from the Vite dev server locally. The catalog's
+  grid and a query's answer are drawn by the suite's grid,
+  `@orchard-suite/ui`, pinned to a release tag in `package.json`: how a
+  grid draws, sorts, groups, folds, and moves by keys changes there and
+  ships as a release, and Orrery keeps only what is its own (cells, editors,
+  menus, where a row's page is). `styles.css` maps the grid's `--oui-*`
+  colours to the app's tokens, so a theme or zen follows. `trail.ts` is the
   one history of a tab: every visit is a step, one for each browser entry,
   whose id rides on `history.state`, so Back, Forward, a swipe, the
   breadcrumb, and the whole trail's list all move the browser and never a
@@ -2165,6 +2175,12 @@ never restate it.
   machine port (`standIn` in `http.ts`). The hub then judges the person, never
   the product, and never as an admin: a stood-in identity carries no override.
   The row names the person as actor and the product in `detail.via`.
+  A read may speak for a person the same way (ORY-5021): `for` on a
+  blueprint, entity, or dataset read takes `catalog.read` (`queries.read`
+  for the datasets list), and on a query, its export, or a saved query's
+  run takes `queries.read`. `speaksFor` in `http.ts` swaps the request's
+  identity for the person before the route reads, so every read on it,
+  stars, `@me`, and the fields their view withholds included, is theirs.
   A product may instead ask a run as itself for a person (`requestedFor`):
   then its own access is judged, the run is the product's, and the person is
   data on it alone (`requested_for`): never a decider (`undecidable`), never

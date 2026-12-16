@@ -3,8 +3,8 @@
 // blueprint added later, the colour each blueprint is drawn in, the fields a
 // column may read, and how the library is laid out. Pure, and tested alone.
 
-import { QUERY_GROUPS_MAX, RUN_COLUMNS, RUNS_SOURCE, type ChartTotal, type GridClause, type QueryColumn, type QueryColumnSpec, type QueryRow, type QuerySpec, type QueryTotal, type QueryView, type SavedQuery } from '../shared/api.ts'
-import { cells, groupId, keyOf, labelOf, META_COLUMNS, metaIn, rowMeets, spread, totalOf, type AnswerGroup, type ColumnKind, type Shaped } from '../shared/answer.ts'
+import { RUN_COLUMNS, RUNS_SOURCE, type ChartTotal, type GridClause, type QueryColumn, type QueryColumnSpec, type QueryRow, type QuerySpec, type QueryView, type SavedQuery } from '../shared/api.ts'
+import { cells, keyOf, labelOf, META_COLUMNS, metaIn, rowMeets, spread, totalOf, type ColumnKind } from '../shared/answer.ts'
 import { opposite, sameClause, withShare } from '../shared/clauses.ts'
 import type { Blueprint, ValueColor } from '../shared/model.ts'
 
@@ -218,36 +218,6 @@ export function library(queries: readonly SavedQuery[], me: string, find = ''): 
 /** The name a person goes by in the library: the part of their address before the @. */
 export const shortName = (address: string): string => address.split('@')[0] || address
 
-/** One line the answer's grid draws: a group's heading, a row, or a row opened to show the rest of what it holds. */
-export type Line = { kind: 'group'; group: AnswerGroup; depth: number; folded: boolean } | { kind: 'row'; row: QueryRow; depth: number; open: boolean } | { kind: 'detail'; row: QueryRow; depth: number }
-
-/** A row's name among every row of an answer. */
-export const rowId = (row: Pick<QueryRow, 'blueprint' | 'key'>): string => `${row.blueprint}:${row.key}`
-
-/** The lines a shaped answer draws, top to bottom: each group's heading, then what it holds unless it is folded, and an opened row followed by its detail. */
-export function answerLines(shaped: Shaped, folded: ReadonlySet<string>, open: ReadonlySet<string>): Line[] {
-  const out: Line[] = []
-  const rows = (list: readonly QueryRow[], depth: number) => {
-    for (const row of list) {
-      const opened = open.has(rowId(row))
-      out.push({ kind: 'row', row, depth, open: opened })
-      if (opened) out.push({ kind: 'detail', row, depth })
-    }
-  }
-  const groups = (list: readonly AnswerGroup[], depth: number) => {
-    for (const group of list) {
-      const shut = folded.has(groupId(group.path))
-      out.push({ kind: 'group', group, depth, folded: shut })
-      if (shut) continue
-      if (group.groups) groups(group.groups, depth + 1)
-      else rows(group.rows, depth + 1)
-    }
-  }
-  if (shaped.groups) groups(shaped.groups, 0)
-  else rows(shaped.rows, 0)
-  return out
-}
-
 /** The rows a column's values are counted over: those that meet every condition but the column's own, so picking one of its values leaves the others to pick. */
 export function rowsBeside(rows: readonly QueryRow[], where: readonly GridClause[], column: string, columns: readonly QueryColumn[], kinds: readonly ColumnKind[], now = Date.now()): readonly QueryRow[] {
   const others = where.filter((c) => c.field !== column)
@@ -287,39 +257,6 @@ export function cellText(value: unknown): string {
   return labelOf(value)
 }
 
-/** How wide each column is drawn, unless a person set it: wide enough for its header and its longest value among the first rows, within bounds the room sets. A longer value wraps. */
-export function widthsOf(columns: readonly QueryColumn[], rows: readonly QueryRow[], room: number, set: Readonly<Record<string, number>> = {}): number[] {
-  const sample = rows.slice(0, 400)
-  return columns.map((c, i) => {
-    if (set[c.id]) return set[c.id]!
-    const longest = Math.max(c.title.length + 4, ...sample.map((r) => cellText(r.values[i]).length))
-    const most = Math.min(c.id === 'title' || isKey(c.id) ? 360 : 280, Math.round(room * (c.id === 'title' ? (room < 640 ? 0.5 : 0.4) : 0.45)))
-    return Math.min(most, Math.max(96, Math.round(longest * 7.4) + 28))
-  })
-}
-
-/** The view with one column's order set: the column alone, low to high or high to low; or none. */
-export function sortedBy(view: QueryView | undefined, column: string, desc: boolean | null): QueryView {
-  const { sort: _was, ...rest } = view ?? {}
-  return desc === null ? rest : { ...rest, sort: [{ column, desc }] }
-}
-
-/** The view grouped by one more column, or by one fewer. */
-export function groupedBy(view: QueryView | undefined, column: string, on: boolean): QueryView {
-  const was = view?.group ?? []
-  const group = on ? [...was.filter((g) => g !== column), column].slice(-QUERY_GROUPS_MAX) : was.filter((g) => g !== column)
-  const { group: _g, ...rest } = view ?? {}
-  return group.length ? { ...rest, group } : rest
-}
-
-/** The view with a column adding up one way, or not at all. */
-export function totalled(view: QueryView | undefined, column: string, total: QueryTotal | null): QueryView {
-  const { [column]: _was, ...others } = view?.totals ?? {}
-  const totals = total ? { ...others, [column]: total } : others
-  const { totals: _t, ...rest } = view ?? {}
-  return Object.keys(totals).length ? { ...rest, totals } : rest
-}
-
 /** The view once a column is gone: nothing in it names the column any more. */
 export function withoutColumn(view: QueryView | undefined, column: string): QueryView | undefined {
   if (!view) return view
@@ -336,9 +273,6 @@ export function withoutColumn(view: QueryView | undefined, column: string): Quer
   if (Object.keys(widths).length) out.widths = widths
   return Object.keys(out).length ? out : undefined
 }
-
-/** What a total is called. */
-export const TOTAL_WORDS: Readonly<Record<QueryTotal, string>> = { count: 'Rows', filled: 'Rows with a value', distinct: 'Different values', sum: 'Sum', avg: 'Average', min: 'Lowest', max: 'Highest' }
 
 /** Splitting the chart's bars by this column splits them by the blueprint each row came from, whether or not the answer shows it. */
 export const BY_BLUEPRINT = '$type'
