@@ -1891,7 +1891,10 @@ export function isFinished(state: ActionRunState): boolean {
 }
 
 /** One time an action was asked for, and what came of it. */
-/** Whose approval a run waits for: its asker's alone, or someone else's. */
+/**
+ * Whose approval a run waits for: `self`, its asker's alone; `others`, anyone the action lets decide it, its asker
+ * among them unless the action says `selfApproval: false` (a run's `askerDecides` says which).
+ */
 export type HeldFor = 'self' | 'others'
 
 /** What a run's route asks beside the action's own approval: the grants that let a decider in, and how many of them must agree. */
@@ -2014,10 +2017,17 @@ export interface ActionRun {
   note: string | null
   /**
    * Whose approval it waits for, from the moment it is asked: `self` when the rule that let its asker in holds it for
-   * their own approval alone, `others` when someone else decides it. Null for a run that never waited, or one asked
-   * before the hub kept it; a hub one release back sends none.
+   * their own approval alone, `others` when anyone the action lets decide it may, which takes in its asker unless the
+   * action says `selfApproval: false`. Null for a run that never waited, or one asked before the hub kept it; a hub
+   * one release back sends none.
    */
   heldFor?: HeldFor | null
+  /**
+   * On a run awaiting approval: whether the person who asked for it may approve or decline it themselves, signed in,
+   * as the hub judges them now. `others` in `heldFor` never means its asker is kept out: this does. A hub one release
+   * back sends none.
+   */
+  askerDecides?: boolean
   /** Who the product that asked for it named to decide it, as grants: only someone they let in decides it. Null when it named nobody. */
   approvers?: AccessGrant[] | null
   /** The person a product asked it for, when the product asked as itself: data on the run, never its asker or a decider. A hub one release back sends none. */

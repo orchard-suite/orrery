@@ -641,7 +641,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
       try {
         const run = await actions.request(action, { entity: ref ?? undefined, inputs }, identity, view)
         // A run that waits is decided by a person on its page: the agent hands them the link, and never decides it itself.
-        const waits = run.state === 'awaiting' ? { approve: actions.runUrl(run.id), next: `It waits for approval. Give the person this link to review it: ${actions.runUrl(run.id)}${madeAsPerson(a) ? '. It runs as whoever approves it, signed in on that page, and only someone who may run it here themselves can approve it' : ''}. ${goesOn(a, true)}` } : isFinished(run.state) ? {} : { next: goesOn(a, false) }
+        const waits = run.state === 'awaiting' ? { approve: actions.runUrl(run.id), next: `It waits for approval. ${(await actions.askerDecides(run)) ? 'The person you act for may approve it themselves' : 'Someone other than the person you act for approves it'}. Give the person this link to review it: ${actions.runUrl(run.id)}${madeAsPerson(a) ? '. It runs as whoever approves it, signed in on that page, and only someone who may run it here themselves can approve it' : ''}. ${goesOn(a, true)}` } : isFinished(run.state) ? {} : { next: goesOn(a, false) }
         // What the run does to each list it edits, against the list kept as it was asked for: tell the person this.
         const changed = Object.entries(runChanges(a.inputs, run.inputs, run.current))
         const lists = changed.length ? { changes: Object.fromEntries(changed.map(([name, c]) => [name, { added: c.added, removed: c.removed, unchanged: c.unchanged.length }])) } : {}

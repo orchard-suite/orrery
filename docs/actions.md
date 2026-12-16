@@ -27,7 +27,7 @@ actions:
       image: { type: enum, title: Image, required: true, values: "{{ inputs.workload.fields.images }}" }
       tag: { type: string, title: New tag, required: true, description: The tag to deploy, such as 0.9.13. }
     backend: { ... }
-    approval: false                    # true holds the run until someone else approves
+    approval: false                    # true holds the run until it is approved; its asker may approve it unless selfApproval: false
     judge: true                        # an action with a change input: the estate's judge adds people to who is asked (Approval by the judge, below)
     confirm: false                     # true shows the person what they filled in, to check, before it is sent; always on for an input that changes a list (below)
     refreshes: [allowed_origins]       # fields of the entity it runs on that a run may write back once it succeeds (Writing back what a run changed, below)
@@ -1874,9 +1874,13 @@ admin still withdraws it. A rule that says self never lets a person vouch
 for someone else's run. A run that asks for a tool tier its action does
 not carry waits for someone who holds that tier instead, as any other run.
 Each run says whose approval it waits for, from the moment it is asked:
-`heldFor` is `self` for its asker's alone, `others` for someone else's, and
-null for a run that never waited. A product that relays the decision checks
-it against `heldFor` and `decidedBy`.
+`heldFor` is `self` for its asker's alone, `others` for anyone the action
+lets decide it, its asker among them unless the action says
+`selfApproval: false`, and null for a run that never waited. `others` never
+means its asker is kept out: a run awaiting approval says that in
+`askerDecides`, whether the person who asked may decide it themselves. A
+product that relays the decision checks it against `heldFor` and
+`decidedBy`.
 
 A product that asks in a person's name may also name who decides the run
 when it waits: `approvers`, a list of grants in the shape a rule's take

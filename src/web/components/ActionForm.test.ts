@@ -349,7 +349,7 @@ describe('the review of a change to a list', () => {
       createElement(Review, {
         heading: { current: null },
         action: { ...action, origin: { kind: 'ui' }, updatedAt: '' },
-        waits: true,
+        waits: 'Someone else approves it before it runs.',
         target: null,
         names: ['origins'],
         values: {},

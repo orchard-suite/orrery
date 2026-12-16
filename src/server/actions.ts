@@ -923,7 +923,7 @@ export class Actions {
    * whether this reader may decide it.
    */
   async runsFor(identity: Identity, view: View, list: ActionRun[]): Promise<ActionRun[]> {
-    const shown = await Promise.all(view.runs(list).map(async (run) => (run.state === 'awaiting' ? { ...run, canDecide: await this.mayDecide(identity, view, run) } : run.state === 'running' && this.stoppable(run) ? { ...run, canStop: run.by === identity.name || identity.admin } : run)))
+    const shown = await Promise.all(view.runs(list).map(async (run) => (run.state === 'awaiting' ? { ...run, canDecide: await this.mayDecide(identity, view, run), askerDecides: await this.askerDecides(run) } : run.state === 'running' && this.stoppable(run) ? { ...run, canStop: run.by === identity.name || identity.admin } : run)))
     if (view.all) return this.titled(shown, view)
     const runs = new Map<string, boolean>()
     const out: ActionRun[] = []
@@ -1995,6 +1995,12 @@ export class Actions {
   }
 
   /** Whether one identity may decide a run awaiting approval. */
+  /** Whether the person who asked for a run awaiting approval may decide it themselves, signed in: judged as `undecidable` judges them when they press Approve. */
+  async askerDecides(run: ActionRun): Promise<boolean> {
+    const asker = this.deps.identityFor(run.by)
+    return !!asker && !(await this.undecidable(asker, await this.deps.seenBy(asker), run))
+  }
+
   async mayDecide(identity: Identity, view: View | undefined, run: ActionRun): Promise<boolean> {
     const why = await this.undecidable(identity, view, run)
     if (run.state === 'awaiting') this.deps.log.debug(why ? 'run not decidable by them' : 'run decidable by them', { run: run.id, action: run.action, by: identity.name, reason: why })

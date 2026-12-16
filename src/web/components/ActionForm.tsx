@@ -17,7 +17,7 @@ import { changes, editsList, heldList, listChange, type ListChange } from '../..
 import { actionTargets, entityIdFor, inputPicks, narrowingInputs, type Action, type ActionInputDef, type ActionInputType, type ActionRun, type ActionView, type Blueprint, type Entity, type Filter } from '../../shared/model.ts'
 import { render, scopeEntity, type Scope } from '../../shared/template.ts'
 import { failing, iconOf, inputShown, optionLine, usual, walkSteps, type Shown } from '../actions.ts'
-import { CallError, useActionOptions, useActions, useActionTargets, useBlueprintName, useBlueprints, useRunAction, useWhoAmI } from '../api.ts'
+import { CallError, useActionOptions, useActions, useActionTargets, useBlueprintName, useBlueprints, useCan, useRunAction, useWhoAmI } from '../api.ts'
 import { Icon } from '../icons.tsx'
 import { track } from '../telemetry.ts'
 import { ACTION_FORM_OPENED } from '../../shared/usage.ts'
@@ -51,6 +51,11 @@ interface Problem {
 }
 
 /** A sentence from what a check said: its first word gets a capital when it is a plain word, never when it is an id or a key. */
+/** Who approves a run of the action that waits, as the action and the person's own permission to approve say. */
+function whoApproves(action: Pick<Action, 'selfApproval'>, decides: boolean): string {
+  return action.selfApproval !== false && decides ? 'It waits for an approval, which you may give yourself.' : 'Someone else approves it before it runs.'
+}
+
 function sentence(text: string): string {
   return /^[a-z]+(\s|$)/.test(text) ? text[0]!.toUpperCase() + text.slice(1) : text
 }
@@ -99,6 +104,7 @@ export function ActionForm({ action, entity, start, layout = 'page', preview = f
   const blueprints = useBlueprints()
   const blueprintName = useBlueprintName()
   const me = useWhoAmI()
+  const decides = useCan('actions.approve')
   const run = useRunAction()
   const formId = useId()
   useEffect(() => {
@@ -427,7 +433,7 @@ export function ActionForm({ action, entity, start, layout = 'page', preview = f
           </div>
         )}
         {reviewing ? (
-          <Review heading={review} action={action} waits={waits} target={target} names={names.filter((n) => inPlay.has(n))} values={values} valueOf={holds} labelOf={labelOf} lists={lists} changeOf={changeOf} meant={meant} onMeant={setMeant} />
+          <Review heading={review} action={action} waits={waits ? whoApproves(action, decides) : null} target={target} names={names.filter((n) => inPlay.has(n))} values={values} valueOf={holds} labelOf={labelOf} lists={lists} changeOf={changeOf} meant={meant} onMeant={setMeant} />
         ) : step ? (
           <div role="group" aria-labelledby={stepHeadingId} className="space-y-5">
             <div>
@@ -504,7 +510,7 @@ export function ActionForm({ action, entity, start, layout = 'page', preview = f
           </Button>
         )}
         {onCancel && <Button onClick={onCancel}>Cancel</Button>}
-        {waits && <span className="text-[12px] text-ink-400">Someone else approves it before it runs.</span>}
+        {waits && <span className="text-[12px] text-ink-400">{whoApproves(action, decides)}</span>}
       </div>
       {scheduling && <ScheduleDrawer request={scheduling} onClose={() => setScheduling(null)} />}
     </form>
@@ -574,7 +580,7 @@ function TargetPick({ id, describedBy, invalid, required, action, narrow, enable
  * the entity holds shows the change against that list, and the person ticks
  * that it is what they want before it can be sent.
  */
-export function Review({ heading, action, waits, target, names, values, valueOf, labelOf, lists, changeOf, meant, onMeant }: { heading: RefObject<HTMLHeadingElement | null>; action: Action; waits: boolean; target: Entity | null; names: string[]; values: Values; valueOf: (name: string) => unknown; labelOf: (name: string) => string; lists: string[]; changeOf: (name: string) => ListChange; meant: boolean; onMeant: (meant: boolean) => void }) {
+export function Review({ heading, action, waits, target, names, values, valueOf, labelOf, lists, changeOf, meant, onMeant }: { heading: RefObject<HTMLHeadingElement | null>; action: Action; /** Who approves the run, when it waits for an approval. */ waits: string | null; target: Entity | null; names: string[]; values: Values; valueOf: (name: string) => unknown; labelOf: (name: string) => string; lists: string[]; changeOf: (name: string) => ListChange; meant: boolean; onMeant: (meant: boolean) => void }) {
   const shown = (name: string): string => {
     const def = action.inputs[name]!
     if (target && def.narrows) return narrowTitle(target, def) ?? 'Not set'
@@ -603,7 +609,7 @@ export function Review({ heading, action, waits, target, names, values, valueOf,
           ),
         )}
       </dl>
-      {waits && <p className="text-sm text-ink-300">The run waits until someone else approves it.</p>}
+      {waits && <p className="text-sm text-ink-300">{waits}</p>}
       {lists.length > 0 && (
         <label className="flex items-start gap-2 text-sm text-ink-200">
           <input type="checkbox" className="mt-0.5 size-4" checked={meant} onChange={(e) => onMeant(e.target.checked)} />

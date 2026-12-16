@@ -518,9 +518,11 @@ describe('approval', () => {
     const r = await json<ActionRun>(await session('/v1/actions/solo/run', { method: 'POST', ...body({ inputs: {} }) }))
     expect(r.canDecide).toBeFalsy()
     expect((await session(`/v1/action-runs/${r.id}/approve`, { method: 'POST' })).status).toBe(403)
+    // The run itself says whether its asker decides it: heldFor others alone never says they may not.
+    expect(await json<ActionRun>(await session(`/v1/action-runs/${r.id}`))).toMatchObject({ heldFor: 'others', askerDecides: false })
     await put(true)
     const listed = (await json<{ runs: ActionRun[] }>(await session('/v1/action-runs?action=solo&state=awaiting'))).runs
-    expect(listed.find((x) => x.id === r.id)?.canDecide).toBe(true)
+    expect(listed.find((x) => x.id === r.id)).toMatchObject({ canDecide: true, heldFor: 'others', askerDecides: true })
     const approved = await json<ActionRun>(await session(`/v1/action-runs/${r.id}/approve`, { method: 'POST' }))
     expect(approved.state).toBe('queued')
     expect(approved.decidedBy).toBe('local@example.org')
@@ -531,6 +533,7 @@ describe('approval', () => {
     await session('/v1/actions/solo', { method: 'PUT', ...body({ title: 'Solo', inputs: {}, approval: true, selfApproval: true, backend: { type: 'caller' }, access: { everyone: true } }) })
     const adas = await json<ActionRun>(await ada('/v1/actions/solo/run', { method: 'POST', ...body({ inputs: {} }) }))
     expect((await ada(`/v1/action-runs/${adas.id}/approve`, { method: 'POST' })).status).toBe(403)
+    expect((await json<ActionRun>(await session(`/v1/action-runs/${adas.id}`))).askerDecides).toBe(false)
     expect((await session('/v1/actions/solo_never', { method: 'PUT', ...body({ title: 'x', inputs: {}, selfApproval: true, backend: { type: 'caller' } }) })).status).toBe(400)
     await machine(`/v1/action-runs/${r.id}/report`, { method: 'POST', ...body({ state: 'failed' }) }, reporter)
   })
