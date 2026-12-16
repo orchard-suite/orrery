@@ -324,7 +324,6 @@ function Workbench({ tab }: { tab: Tab }) {
                   kinds={kinds}
                   formats={formats}
                   hues={hues}
-                  sourceTitle={sourceTitle}
                   fromWords={(c) => fromWords(c, Object.keys(result.counts), read, sourceTitle)}
                   onView={setView}
                   onNarrow={narrowBy}

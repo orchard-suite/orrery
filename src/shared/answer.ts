@@ -254,13 +254,6 @@ export function totalOf(values: readonly unknown[], total: QueryTotal): number |
   }
 }
 
-/** The ways a column of this kind adds up. */
-export function totalsFor(kind: ColumnKind): QueryTotal[] {
-  if (kind === 'number') return ['sum', 'avg', 'min', 'max', 'filled', 'distinct', 'count']
-  if (kind === 'datetime') return ['min', 'max', 'filled', 'distinct', 'count']
-  return ['filled', 'distinct', 'count']
-}
-
 /** One group of a grouped answer: the value it holds, how many rows, what each column adds up to, and the groups inside it or its rows. */
 export interface AnswerGroup {
   /** The keys of this group and every group round it, outermost first: names it among all the groups. */

@@ -9,7 +9,7 @@ import { Star } from 'lucide-react'
 import { useMemo } from 'react'
 import type { QueryView } from '../../shared/api.ts'
 import { askedView, columnFormat, columnKind, shape, type ColumnKind } from '../../shared/answer.ts'
-import { useBlueprintName, useQueryKinds, useStarsTable } from '../api.ts'
+import { useQueryKinds, useStarsTable } from '../api.ts'
 import { hueOf } from '../query.ts'
 import { useVisit } from '../trail.ts'
 import { QueryGrid } from './QueryGrid.tsx'
@@ -18,7 +18,6 @@ import { Empty, ErrorNote, swatch } from './ui.tsx'
 export function FavoritesPage() {
   const table = useStarsTable()
   const all = useQueryKinds()
-  const name = useBlueprintName()
   const [view, setView] = useVisit<QueryView | undefined>('favorites.view', undefined)
   const result = table.data
   const kindsRead = useMemo(() => Object.keys(result?.counts ?? {}), [result])
@@ -26,10 +25,6 @@ export function FavoritesPage() {
   const kinds = useMemo<ColumnKind[]>(() => (result ? result.columns.map((c) => columnKind(c, all ?? [])) : []), [result, all])
   const formats = useMemo(() => (result ? result.columns.map((c) => columnFormat(c, all ?? [])) : []), [result, all])
   const shaped = useMemo(() => (result ? shape(result.rows, askedView(view, result.asked), result.columns, kinds) : null), [result, view, kinds])
-  const titleOf = (bp: string) => {
-    const found = all?.find((b) => b.id === bp)
-    return found ? name(found) : bp
-  }
   const count = result?.rows.length ?? 0
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 py-3">
@@ -52,7 +47,7 @@ export function FavoritesPage() {
         </Empty>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col">
-          <QueryGrid result={result} shaped={shaped} view={view} kinds={kinds} formats={formats} hues={hues} sourceTitle={titleOf} fromWords={() => undefined} onView={setView} />
+          <QueryGrid result={result} shaped={shaped} view={view} kinds={kinds} formats={formats} hues={hues} fromWords={() => undefined} onView={setView} />
         </div>
       )}
     </div>

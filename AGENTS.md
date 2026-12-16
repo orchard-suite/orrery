@@ -979,8 +979,7 @@ never restate it.
     parser reads it. What those answers mean against the blueprints the
     reader sees (the offers, a name's meaning, a name nothing the query
     reads has) is `src/web/query-complete.ts`, pure and tested alone. What the page works out of a
-    query (its columns, each blueprint's colour, the library's shelves, the
-    grid's lines, a value picked from a column, the chart's plan and bars:
+    query (its columns, each blueprint's colour, the library's shelves, a value picked from a column, the chart's plan and bars:
     `chartPlan` fills what the view's `chart` leaves out from its groups and
     totals, and `chartBars` draws it) is `src/web/query.ts`, pure
     and tested alone.
@@ -1527,7 +1526,13 @@ never restate it.
     the requests it holds.
   - `hub.ts` wires it all. `main.ts` and the tests share it.
 - `src/web` is a Vite React app served by the server from `dist/web` in
-  production and proxied from the Vite dev server locally. `trail.ts` is the
+  production and proxied from the Vite dev server locally. The catalog's
+  grid and a query's answer are drawn by the suite's grid,
+  `@orchard-suite/ui`, pinned to a release tag in `package.json`: how a
+  grid draws, sorts, groups, folds, and moves by keys changes there and
+  ships as a release, and Orrery keeps only what is its own (cells, editors,
+  menus, where a row's page is). `styles.css` maps the grid's `--oui-*`
+  colours to the app's tokens, so a theme or zen follows. `trail.ts` is the
   one history of a tab: every visit is a step, one for each browser entry,
   whose id rides on `history.state`, so Back, Forward, a swipe, the
   breadcrumb, and the whole trail's list all move the browser and never a

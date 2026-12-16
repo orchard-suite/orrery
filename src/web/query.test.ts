@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { RUNS_SOURCE, type GridClause, type QueryColumn, type QueryRow, type SavedQuery } from '../shared/api.ts'
-import { groupId, shape, type ColumnKind } from '../shared/answer.ts'
+import type { ColumnKind } from '../shared/answer.ts'
 import type { Blueprint } from '../shared/model.ts'
-import { addable, answerLines, BY_BLUEPRINT, chartBars, chartPlan, seenSources, between, choicesIn, columnFor, editable, groupedBy, hueOf, joined, left, library, numeric, picks, pickValue, removeQuestion, rowsBeside, RUNS, sharingOf, sortedBy, START_COLUMNS, totalled, withoutColumn } from './query.ts'
+import { addable, BY_BLUEPRINT, chartBars, chartPlan, seenSources, between, choicesIn, columnFor, editable, hueOf, joined, left, library, numeric, picks, pickValue, removeQuestion, rowsBeside, RUNS, sharingOf, START_COLUMNS, withoutColumn } from './query.ts'
 
 const bp = (id: string, fields: Record<string, { type: string; title?: string }>, relations: Record<string, { target: string; title?: string }> = {}): Blueprint =>
   ({ id, title: id, fields: Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, { ...v }])), relations: Object.fromEntries(Object.entries(relations).map(([k, v]) => [k, { many: false, ...v }])) }) as unknown as Blueprint
@@ -140,13 +140,6 @@ describe('the answer the grid draws', () => {
   const row = (key: string, language: string | null, alerts: number | null): QueryRow => ({ blueprint: 'service', key, values: [key, language, alerts] })
   const rows = [row('a', 'Go', 3), row('b', 'Go', 1), row('c', 'C#', null), row('d', null, 7)]
 
-  it('draws each group, then what it holds unless it is folded, and an opened row then its detail', () => {
-    const shaped = shape(rows, { group: ['language'] }, columns, kinds)
-    const go = groupId(shaped.groups![0]!.path)
-    const lines = answerLines(shaped, new Set([go]), new Set(['service:c']))
-    expect(lines.map((l) => (l.kind === 'group' ? `g:${l.group.count}${l.folded ? ' folded' : ''}` : `${l.kind}:${l.row.key}`))).toEqual(['g:2 folded', 'g:1', 'row:c', 'detail:c', 'g:1', 'row:d'])
-  })
-
   it('counts a column over the rows every other condition keeps', () => {
     const where: GridClause[] = [{ field: 'language', op: 'eq', value: 'Go' }, { field: 'alerts', op: 'gte', value: '2' }]
     expect(rowsBeside(rows, where, 'language', columns, kinds).map((r) => r.key)).toEqual(['a', 'd'])
@@ -168,15 +161,8 @@ describe('the answer the grid draws', () => {
     expect(between(once, 'alerts', '1', '5')).toEqual([{ field: 'language', op: 'eq', value: 'Go' }, { field: 'alerts', op: 'gte', value: '1' }, { field: 'alerts', op: 'lte', value: '5' }])
   })
 
-  it('orders, groups, and adds up a view, and forgets a column that goes', () => {
-    let view = sortedBy(undefined, 'alerts', true)
-    expect(view).toEqual({ sort: [{ column: 'alerts', desc: true }] })
-    view = groupedBy(view, 'language', true)
-    view = totalled(view, 'alerts', 'sum')
-    view = { ...view, widths: { alerts: 140 }, where: [{ field: 'alerts', op: 'gt', value: '0' }] }
-    expect(groupedBy(view, 'language', false).group).toBeUndefined()
-    expect(totalled(view, 'alerts', null).totals).toBeUndefined()
-    expect(sortedBy(view, 'alerts', null).sort).toBeUndefined()
+  it('forgets a column that goes from every part of a view', () => {
+    const view = { sort: [{ column: 'alerts', desc: true }], group: ['language'], totals: { alerts: 'sum' as const }, widths: { alerts: 140 }, where: [{ field: 'alerts', op: 'gt' as const, value: '0' }] }
     expect(withoutColumn(view, 'alerts')).toEqual({ group: ['language'] })
     expect(withoutColumn({ widths: { alerts: 1 } }, 'alerts')).toBeUndefined()
   })
