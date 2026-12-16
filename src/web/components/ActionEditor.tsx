@@ -313,6 +313,7 @@ function SpecForm({ raw, fixedId, blueprints, groups, admin, people, set, change
         <Check label="Run only from its rows" hint="No tile on the Self-service page: people run it from a row, an entity's page, or a tick of several, such as approving a record in an inbox." checked={raw.listed === false} onChange={(v) => set(['listed'], v ? false : undefined)} error={issueAt(['listed'])} />
         <Check label="Only its tool starts it" hint="No form, no Run button, and nothing an agent is offered: a tool asks for runs on the machine port, such as a CLI that applies infrastructure. Its runs and approvals show as usual." checked={raw.form === false} onChange={(v) => set(['form'], v ? false : undefined)} />
         {raw.serial !== undefined && <YamlOnly what="Runs on the same entity with the same values of the serial inputs run one at a time" />}
+        {raw.on !== undefined && <YamlOnly what={`Started by ${Array.isArray(raw.on) && raw.on.length === 1 ? 'an event' : 'events'}, each run asked for the person it names`} />}
         {raw.concurrency !== undefined && <YamlOnly what={`At most ${typeof raw.concurrency === 'number' ? raw.concurrency : 'a few'} of its runs are in flight at once; the rest wait their turn, oldest first`} />}
       </Section>
 
@@ -970,6 +971,9 @@ export function Reference() {
         </li>
         <li>
           <b className="text-ink-100">Before it runs</b>: <code>approval: true</code> waits for an approval, which the person who asked may give, and <code>selfApproval: false</code> makes it someone else's; <code>judge: true</code> sends each run's change statement to the estate's judge, whose route adds people to whoever the action already asks; <code>confirm: true</code> shows the person what they filled in first; <code>form: false</code> leaves the action no form, so only its tool starts it; <code>serial: [input, …]</code> makes runs on the same entity with the same values of those inputs one line: a newer request replaces one not started yet, and only one runs at a time. <code>concurrency: n</code> lets at most <code>n</code> runs of the action be in flight at once, on any entity and across every batch: the rest wait their turn, oldest first, and nothing is replaced.
+        </li>
+        <li>
+          <b className="text-ink-100">Started by an event</b>: <code>on: [{'{ event, where, as }'}]</code> names the CloudEvents types that start a run of a global action, what each event's data must hold, and the person each run is asked for, judged as their own ask.
         </li>
         <li>
           <b className="text-ink-100">Tool</b>: <code>tool: {'{ tier: read }'}</code> makes it a command an agent calls and reads the answer of, with no form and no approval. Its tier is <code>read</code>, <code>data</code>, or <code>act</code>, its backend is a runner whose own rule serves that tier, and whoever holds the tier on the entity may call it. Only an admin, git, or a source its runner names defines one.

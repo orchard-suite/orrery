@@ -61,6 +61,7 @@ export const sourceSpecSchema = z.object({
   actions: z.boolean().default(false),
   scorecards: z.boolean().default(false),
   watches: z.boolean().default(false),
+  events: z.boolean().default(false),
   approvals: z.boolean().default(false),
   // The activity log the source reads, and how its writes resolve and match (ORC-6006). Null takes it away.
   log: logSpecSchema.nullish(),
@@ -189,7 +190,7 @@ export class Sources {
 
   /**
    * Registers or changes a source. A spec that leaves out `actsFor`,
-   * `actions`, `scorecards`, `watches`, `approvals`, `serves`, or `log` keeps what the source had, so a save that does
+   * `actions`, `scorecards`, `watches`, `events`, `approvals`, `serves`, or `log` keeps what the source had, so a save that does
    * not know of them never clears what an admin set.
    */
   async save(id: string, input: unknown, gitToken?: string | null): Promise<Source> {
@@ -197,7 +198,7 @@ export class Sources {
     const existing = this.cache.get(id)
     const was = existing && sourceSpecSchema.safeParse(existing.spec).data
     const given = input && typeof input === 'object' ? (input as Record<string, unknown>) : {}
-    const parsed = sourceSpecSchema.safeParse({ ...given, actsFor: 'actsFor' in given ? given.actsFor : (was?.actsFor ?? null), actions: 'actions' in given ? given.actions : (was?.actions ?? false), scorecards: 'scorecards' in given ? given.scorecards : (was?.scorecards ?? false), watches: 'watches' in given ? given.watches : (was?.watches ?? false), approvals: 'approvals' in given ? given.approvals : (was?.approvals ?? false), serves: 'serves' in given ? given.serves : was?.serves, log: 'log' in given ? given.log : was?.log })
+    const parsed = sourceSpecSchema.safeParse({ ...given, actsFor: 'actsFor' in given ? given.actsFor : (was?.actsFor ?? null), actions: 'actions' in given ? given.actions : (was?.actions ?? false), scorecards: 'scorecards' in given ? given.scorecards : (was?.scorecards ?? false), watches: 'watches' in given ? given.watches : (was?.watches ?? false), events: 'events' in given ? given.events : (was?.events ?? false), approvals: 'approvals' in given ? given.approvals : (was?.approvals ?? false), serves: 'serves' in given ? given.serves : was?.serves, log: 'log' in given ? given.log : was?.log })
     if (!parsed.success) throw new SourceError(`Invalid source: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`)
     const spec = parsed.data
     if (spec.serves == null) delete spec.serves
@@ -216,7 +217,7 @@ export class Sources {
     )
     const row = res.rows[0]!
     this.cache.set(id, row)
-    const grants = { ...(spec.actsFor !== (was?.actsFor ?? null) ? { actsFor: spec.actsFor } : {}), ...(spec.actions !== (was?.actions ?? false) ? { actions: spec.actions } : {}), ...(spec.scorecards !== (was?.scorecards ?? false) ? { scorecards: spec.scorecards } : {}), ...(spec.watches !== (was?.watches ?? false) ? { watches: spec.watches } : {}), ...(spec.approvals !== (was?.approvals ?? false) ? { approvals: spec.approvals } : {}), ...(stable(spec.serves ?? null) !== stable(was?.serves ?? null) ? { serves: spec.serves ?? null } : {}), ...(stable(spec.log ?? null) !== stable(was?.log ?? null) ? { log: spec.log?.kind ?? null } : {}) }
+    const grants = { ...(spec.actsFor !== (was?.actsFor ?? null) ? { actsFor: spec.actsFor } : {}), ...(spec.actions !== (was?.actions ?? false) ? { actions: spec.actions } : {}), ...(spec.scorecards !== (was?.scorecards ?? false) ? { scorecards: spec.scorecards } : {}), ...(spec.watches !== (was?.watches ?? false) ? { watches: spec.watches } : {}), ...(spec.events !== (was?.events ?? false) ? { events: spec.events } : {}), ...(spec.approvals !== (was?.approvals ?? false) ? { approvals: spec.approvals } : {}), ...(stable(spec.serves ?? null) !== stable(was?.serves ?? null) ? { serves: spec.serves ?? null } : {}), ...(stable(spec.log ?? null) !== stable(was?.log ?? null) ? { log: spec.log?.kind ?? null } : {}) }
     if (!existing || stable(was ?? existing.spec) !== stable(spec) || sealed !== existing.git_token) await record(this.db, 'source.changed', null, id, null, { created: !existing, class: spec.class, ...grants })
     this.log.info('source saved', { source: id, class: spec.class, created: !existing, ...grants })
     return this.toSource(row)
@@ -446,6 +447,7 @@ export class Sources {
       actions: row.spec.actions ?? false,
       scorecards: row.spec.scorecards ?? false,
       watches: row.spec.watches ?? false,
+      events: row.spec.events ?? false,
       approvals: row.spec.approvals ?? false,
       ...(row.spec.serves ? { serves: row.spec.serves } : {}),
       ...(row.spec.log ? { log: row.spec.log } : {}),

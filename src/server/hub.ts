@@ -22,6 +22,7 @@ import { Deriver } from './derive.ts'
 import { ensureHubBlueprints, HUB_ACTIONS, retireBuiltinCatalog } from './builtin.ts'
 import { SafePaths } from './safe-paths.ts'
 import { Verdicts } from './verdicts.ts'
+import { Triggers } from './triggers.ts'
 import { LogWrites } from './log-writes.ts'
 import { Datasets } from './datasets.ts'
 import { Checks } from './checks.ts'
@@ -292,11 +293,12 @@ export async function createHub(config: Config, version: string, opts: { reset?:
   const safePaths = new SafePaths({ db, entities, blueprints, reader, sources, events, log: createLogger('safe-paths') })
   const verdicts = new Verdicts({ db, actions, safePaths, log: createLogger('verdicts') })
   const logWrites = new LogWrites({ db, log: createLogger('log-writes') })
+  const triggers = new Triggers({ db, actions, identityFor: (email) => people().find((p) => p.name.toLowerCase() === email.toLowerCase()) ?? null, viewOf: (identity) => visibility.view(identity), log: createLogger('triggers') })
   const git = new GitSources({ db, blueprints, standards, conventions, welcome, entities, rules, runs, scorecards, alerts, actions, icons, sources, events, visibility, log: createLogger('git') }, dataDir)
   const oauth = new OAuth(db, createLogger('oauth'))
   const idTokens = opts.idTokens ?? (config.AUTH_MODE === 'proxy' && config.AUTH_ISSUER ? idTokenVerifier(config.AUTH_ISSUER, config.AUTH_AUDIENCE ?? '', undefined, config.AUTH_API_SCOPE) : undefined)
   let draining = false
-  const app = createApp({ draining: () => draining, idTokens, oauth, config, db, values, blueprints, standards, conventions, welcome, entities, reader, runs, rules, sources, writes, load, cardinality, budgets, previews, holds, vetting, access, findings, git, scorecards, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, verdicts, logWrites, events, visibility, lists, icons, pictures, presence, pins, stars, walks, preferences, askers, log: createLogger('http'), version, webDir: existsSync(webDir) ? webDir : null })
+  const app = createApp({ draining: () => draining, idTokens, oauth, config, db, values, blueprints, standards, conventions, welcome, entities, reader, runs, rules, sources, writes, load, cardinality, budgets, previews, holds, vetting, access, findings, git, scorecards, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, verdicts, logWrites, triggers, events, visibility, lists, icons, pictures, presence, pins, stars, walks, preferences, askers, log: createLogger('http'), version, webDir: existsSync(webDir) ? webDir : null })
   const tick = () => timed('lifecycle.tick', async () => {
     await runs.tick(config.TOMBSTONE_DAYS, config.RUN_DAYS, config.RELINK_MINUTES)
     await scorecards.recordHistory()

@@ -32,6 +32,8 @@ actions:
     confirm: false                     # true shows the person what they filled in, to check, before it is sent; always on for an input that changes a list (below)
     refreshes: [allowed_origins]       # fields of the entity it runs on that a run may write back once it succeeds (Writing back what a run changed, below)
     form: true                         # false: no form; only a tool starts it (An action with no form, below)
+    on:                                # the events that start a run of it, each asked for a person (Started by an event, below); a global action only
+      - { event: com.example.item.moved, where: { to: doing }, as: ada@example.com }
     access:                            # who may run it; left out, only an admin
       grants:
         - { path: teams, values: [platform] }
@@ -1784,6 +1786,7 @@ changes from admins only, so nobody adds themselves to a team.
 | `tools.lend` | call a tool in a named person's name, with the tiers their request holds (Tools, below): for a product whose agent works that person's request. A machine access token only |
 | `tools.read` | call any tool of the `read` tier: for an assistant that only looks |
 | `queries.read` | list and run the saved queries a named person may open, `GET /v1/queries?for=<email>` and `GET /v1/queries/<id>/run?for=<email>`: for a portal that shows each person their own. It reads as that person and changes nothing; an admin is read as anyone else, so a query they did not save or have shared with them is not found |
+| `events.send` | send the events that start actions, `POST /v1/ingest/events` (Started by an event, below): for the broker that carries a product's events to the hub. A source gets it from the `events` grant an admin gives it |
 | `actions.list` | list the actions a named person may run, `GET /v1/actions?for=<email>`, and read one with its form as they run it, `GET /v1/actions/<id>?for=<email>` (not found when they may not run it): for a portal that shows each person their own buttons. It reads as that person, changes nothing, and answers only what a button needs: id, title, description, icon, the icon to draw (`iconShown`), group, home (`{id, title}`, when the person may see it), blueprint, approval, and the last run |
 
 An action with `approval: true` holds every run in `awaiting` until someone
@@ -2352,6 +2355,74 @@ schedule: { min: 1d }
   that asked nothing gives its reason. The activity log holds `schedule.requested`,
   `schedule.approved`, `schedule.declined`, `schedule.changed`,
   `schedule.paused`, `schedule.removed`, and each `schedule.fired`.
+
+### Started by an event
+
+An action may be started by what happens elsewhere: an item moving on a
+board, a release made, a page closed. `on` names the events that start it,
+each a [CloudEvents](https://cloudevents.io) type, what the event's `data`
+must hold, and the person each run is asked for:
+
+```yaml
+on:
+  - event: com.example.item.moved
+    where: { kind: beacon/bug, to: doing }   # fields of the event's data, each read as text; all must equal
+    as: ada@example.com                      # the sign-in address the run is asked for
+```
+
+A run an event starts is that person's ask, as a schedule's firing is its
+owner's: their access lets it in, its approval and rules hold it as they
+would hold a run they asked for on the form, and its row names them, with
+the sender that carried the event as `via`. A person who no longer signs in
+starts nothing. An event names no entity, so such an action runs on no
+blueprint, and a tool is never started by one. `on` holds at most 50
+entries; an event that meets several entries of one action starts one run,
+for the first.
+
+The run's inputs are filled for the inputs the action declares, and no
+others: `item` from the data's `item`, else the event's `subject`; `event`
+from the event's `id`; any other from the data's field of the same name, as
+text. An input the event says nothing of takes its default, or the run is
+refused as a form missing it would be.
+
+Events reach the hub at `POST /v1/ingest/events`, from a source an admin
+gave the `events` grant (on the Sources page, or `events: true` with `PUT
+/v1/sources/{id}`) or any caller whose role holds `events.send`. The body is
+one envelope in structured mode (`application/cloudevents+json`) or a list
+of up to 100 (`application/cloudevents-batch+json`); `application/json`
+takes either. Binary mode, with the attributes in headers, is not read. A
+list with an envelope that is not CloudEvents 1.0 (`specversion`, `id`,
+`source`, `type`) is refused whole, naming its index. The hub answers `202`:
+
+```json
+{ "events": 1, "runs": [{ "event": "evt-1", "action": "triage", "run": "run_…" }], "refused": [] }
+```
+
+Each run is kept by its action and the event's id, so a broker that
+delivers an event again, after a timeout or a restart, gets the run it
+started with `"repeat": true` and starts nothing. A run an action refused
+(a person no longer signed in, an input its kind refuses) is named under
+`refused` with why, and nothing is kept for it: the event delivered again
+tries again. What an event started is remembered as long as runs are kept
+(`RUN_KEEP_DAYS`). `orrery.ingest.events` counts what the events did:
+`started`, `repeat`, `refused`, and `unmatched`, an event no action names.
+Each event writes one log line with its type, id, and the runs it started.
+
+The hub reads no broker itself: whatever carries an estate's topic to the
+hub (a subscription that pushes, a small relay) posts here with its token.
+
+`GET /v1/actions?on=<type>`, for a caller that holds `actions.list`, says
+which actions an event type starts: each with its id, title, description,
+home, only its entries of that type, and `defined`: `git`, changed in its
+catalog file, or `desk`. A product attaches an entry alone with `POST
+/v1/actions/{id}/on` and the entry as the body, and takes one away with
+`DELETE` and the same body; nothing else of the action moves. It answers
+`{action: {id, title}, on, added}` (`removed` for a `DELETE`), false when
+there was nothing to do. An action git defines keeps its `on` in its file,
+and either is refused there with `409`. A caller names only themselves in
+`as`, unless it is an admin or holds `actions.ask`, on these routes and in a
+whole save alike; the person named must have signed in and be one who may
+run the action.
 
 ### Every schedule in the catalog
 

@@ -305,6 +305,12 @@ features:
     pages: [Schedules]
     jobs: [action schedules, schedule records]
     events: [Schedule Requested, Schedule Approved, Schedule Declined, Schedule Changed, Schedule Paused, Schedule Removed]
+- id: event-triggers
+  title: Actions started by events
+  area: self-service
+  status: released
+  surfaces:
+    api: ["POST /v1/ingest/events", "POST /v1/actions/{id}/on", "DELETE /v1/actions/{id}/on"]
 - id: action-insights
   title: Action insights
   area: self-service
