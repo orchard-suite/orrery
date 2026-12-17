@@ -3,7 +3,7 @@
 // blueprint added later, the colour each blueprint is drawn in, the fields a
 // column may read, and how the library is laid out. Pure, and tested alone.
 
-import { RUN_COLUMNS, RUNS_SOURCE, type ChartTotal, type GridClause, type QueryColumn, type QueryColumnSpec, type QueryRow, type QuerySpec, type QueryView, type SavedQuery } from '../shared/api.ts'
+import { CHANGE_COLUMNS, isChangeColumn, RUN_COLUMNS, RUNS_SOURCE, type QuerySource, type ChartTotal, type GridClause, type QueryColumn, type QueryColumnSpec, type QueryRow, type QuerySpec, type QueryView, type SavedQuery } from '../shared/api.ts'
 import { cells, keyOf, labelOf, META_COLUMNS, metaIn, rowMeets, spread, totalOf, type ColumnKind } from '../shared/answer.ts'
 import { opposite, sameClause, withShare } from '../shared/clauses.ts'
 import type { Blueprint, ValueColor } from '../shared/model.ts'
@@ -13,13 +13,22 @@ import type { Blueprint, ValueColor } from '../shared/model.ts'
  * blueprint: they have no fields or relations of their own, only the columns
  * every row has and the run columns (`RUN_COLUMNS`).
  */
-export type Readable = Pick<Blueprint, 'id' | 'title' | 'icon' | 'fields' | 'relations'>
+export type Readable = Pick<Blueprint, 'id' | 'title' | 'icon' | 'fields' | 'relations'> & {
+  /** Read as its changes (ORY-3013): it has the change columns too. */
+  changes?: boolean
+}
 
 /** The action runs as a query reads them. */
 export const RUNS: Readable = { id: RUNS_SOURCE, title: 'Action runs', icon: 'history', fields: {}, relations: {} }
 
 /** What a source names, as the page reads it: the runs, or the blueprint the hub holds. */
 export const readableOf = (id: string, blueprints: readonly Blueprint[]): Readable | undefined => (id === RUNS_SOURCE ? RUNS : blueprints.find((b) => b.id === id))
+
+/** What one source of a query reads, as the page reads it: its blueprint, and the change columns where it is read as its changes. */
+export function readingOf(source: Pick<QuerySource, 'blueprint' | 'changes'>, blueprints: readonly Blueprint[]): Readable | undefined {
+  const bp = readableOf(source.blueprint, blueprints)
+  return bp && source.changes ? { ...bp, changes: true } : bp
+}
 
 /** Whether a column id is one every entity has, by its `$` name. */
 export const isMeta = (id: string): boolean => META_COLUMNS.some((m) => m.id === id)
@@ -42,12 +51,13 @@ export const hueOf = (index: number): ValueColor => SOURCE_HUES[index % SOURCE_H
 export function has(bp: Readable, id: string): boolean {
   if (metaIn(bp, id)) return true
   if (bp.id === RUNS_SOURCE) return RUN_COLUMNS.some((c) => c.id === id)
+  if (isChangeColumn(id)) return !!bp.changes
   return id.startsWith('r:') ? !!bp.relations[id.slice(2)] : !!bp.fields[id]
 }
 
 /** What a blueprint calls a column id. */
 export function titleIn(bp: Readable, id: string): string {
-  const meta = metaIn(bp, id) ?? (bp.id === RUNS_SOURCE ? RUN_COLUMNS.find((c) => c.id === id) : undefined)
+  const meta = metaIn(bp, id) ?? (bp.id === RUNS_SOURCE ? RUN_COLUMNS.find((c) => c.id === id) : bp.changes ? CHANGE_COLUMNS.find((c) => c.id === id) : undefined)
   if (meta) return meta.title
   return id.startsWith('r:') ? (bp.relations[id.slice(2)]?.title ?? id.slice(2)) : (bp.fields[id]?.title ?? id)
 }
@@ -92,6 +102,23 @@ export function joined(columns: readonly QueryColumnSpec[], bp: Readable): Query
   })
 }
 
+/** The change columns a source starts with once it is read as its changes: when, what, from, to, and by whom. */
+export const CHANGES_SHOWN: readonly string[] = ['change:at', 'change:field', 'change:from', 'change:to', 'change:by']
+
+/**
+ * The columns once a source is read as its changes (`bp.changes`) or no
+ * longer: read so, it fills every change column there is and the ones a
+ * change starts with come first; read as its entities, it fills none, and a
+ * change column no source fills goes.
+ */
+export function changesColumns(columns: readonly QueryColumnSpec[], bp: Readable): QueryColumnSpec[] {
+  if (!bp.changes) return columns.flatMap((c) => (isChangeColumn(c.from[bp.id] ?? '') ? (Object.keys(c.from).length > 1 ? [left([c], bp.id)[0]!] : []) : [c]))
+  const filled = joined(columns, bp)
+  const missing = CHANGES_SHOWN.filter((id) => !filled.some((c) => c.from[bp.id] === id))
+  const added = missing.map((id) => ({ id, title: titleIn(bp, id), from: { [bp.id]: id } }))
+  return dedupe([...added, ...filled])
+}
+
 /** The columns once a blueprint leaves: it fills none of them. */
 export function left(columns: readonly QueryColumnSpec[], blueprint: string): QueryColumnSpec[] {
   return columns.map((c) => {
@@ -116,7 +143,7 @@ export interface Choice {
   title: string
   /** What kind it is: every entity, a field's type, or a relation. */
   kind: string
-  group: 'Every entity' | 'Fields' | 'Relations' | 'Run'
+  group: 'Every entity' | 'Fields' | 'Relations' | 'Run' | 'Change'
 }
 
 /** What a column may read in a blueprint: the columns every entity has, then its fields and relations by title. */
@@ -125,6 +152,7 @@ export function choicesIn(bp: Readable): Choice[] {
   return [
     ...META_COLUMNS.map((m) => ({ id: m.id, title: m.title, kind: 'every entity', group: 'Every entity' as const })),
     ...(bp.id === RUNS_SOURCE ? RUN_COLUMNS.map((c) => ({ ...c, kind: 'run', group: 'Run' as const })) : []),
+    ...(bp.changes ? CHANGE_COLUMNS.map((c) => ({ id: c.id, title: c.title, kind: 'change', group: 'Change' as const })) : []),
     ...Object.entries(bp.fields)
       .map(([id, def]) => ({ id, title: def.title ?? id, kind: def.type, group: 'Fields' as const }))
       .sort(byTitle),

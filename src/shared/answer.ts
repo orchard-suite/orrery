@@ -4,7 +4,7 @@
 // hands one on, so an export, a batch, and a schedule take the rows the person
 // saw. What a column holds, and how its cells read, is worked out here too.
 
-import { RUN_COLUMNS, RUNS_SOURCE, type GridClause, type QueryColumn, type QueryRow, type QuerySort, type QueryTotal, type QueryView } from './api.ts'
+import { CHANGE_COLUMNS, isChangeColumn, RUN_COLUMNS, RUNS_SOURCE, type GridClause, type QueryColumn, type QueryRow, type QuerySort, type QueryTotal, type QueryView } from './api.ts'
 import { clauseValue } from './clauses.ts'
 import { askerValue, compare, holds, parsePath, stable, type Asked } from './filter.ts'
 import type { Blueprint, FieldDef, FieldFormat, FieldType } from './model.ts'
@@ -86,6 +86,7 @@ export function kindIn(bp: Readable, id: string, blueprints: readonly Readable[]
   const meta = metaIn(bp, id)
   if (meta) return meta.type
   if (bp.id === RUNS_SOURCE) return RUN_COLUMNS.find((c) => c.id === id)?.type ?? (RUN_COLUMNS.some((c) => c.id === id) ? 'string' : undefined)
+  if (isChangeColumn(id)) return CHANGE_COLUMNS.find((c) => c.id === id)?.type ?? 'string'
   const path = pathColumn(id)
   if (!path) return bp.fields[id]?.type
   if (path.field === null) return 'relation'
@@ -95,7 +96,7 @@ export function kindIn(bp: Readable, id: string, blueprints: readonly Readable[]
 
 /** The definition of the field one blueprint fills a column with, at the end of a path where the column reads through relations; undefined for a column every entity has, a relation's titles, or what nothing defines. */
 export function defIn(bp: Readable, id: string, blueprints: readonly Readable[]): FieldDef | undefined {
-  if (metaIn(bp, id) || bp.id === RUNS_SOURCE) return undefined
+  if (metaIn(bp, id) || bp.id === RUNS_SOURCE || isChangeColumn(id)) return undefined
   const path = pathColumn(id)
   if (!path) return bp.fields[id]
   if (path.field === null) return undefined

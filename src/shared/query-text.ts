@@ -5,6 +5,8 @@
 //     | where $status != "green" and days_idle > 90
 //     | where r:team none (name == "Platform")
 //     | states active, missing
+//   from Person
+//     | changes enabled, r:manager, $state
 //   from "Action runs"
 //     | search "deploy"
 //   columns title, $status as "Status", r:team.department@name,
@@ -70,7 +72,7 @@ export type QueryMark = { kind: 'blueprint'; from: number; to: number; id: strin
 const RUNS_TITLE = 'Action runs'
 
 /** The words the language keeps for itself: a field of one of these names is written in backticks. */
-const RESERVED: ReadonlySet<string> = new Set(['from', 'where', 'columns', 'col', 'as', 'sort', 'by', 'group', 'total', 'chart', 'split', 'widths', 'and', 'not', 'has', 'in', 'contains', 'startswith', 'within', 'older', 'any', 'all', 'none', 'search', 'states', 'hidden', 'asc', 'desc', 'true', 'false', 'null'])
+const RESERVED: ReadonlySet<string> = new Set(['from', 'where', 'columns', 'col', 'as', 'sort', 'by', 'group', 'total', 'chart', 'split', 'widths', 'and', 'not', 'has', 'in', 'contains', 'startswith', 'within', 'older', 'any', 'all', 'none', 'search', 'states', 'hidden', 'changes', 'asc', 'desc', 'true', 'false', 'null'])
 
 /** The words the language keeps for itself, for an editor to colour. */
 export const QUERY_KEYWORDS: readonly string[] = [...RESERVED]
@@ -108,6 +110,7 @@ export function normalizeQuery(spec: QuerySpec): QuerySpec {
     ...(s.search !== undefined ? { search: s.search } : {}),
     ...(s.states !== undefined ? { states: [...s.states] } : {}),
     ...(s.hidden ? { hidden: true } : {}),
+    ...(s.changes ? { changes: s.changes.fields?.length ? { fields: [...s.changes.fields] } : {} } : {}),
   }))
   const columns = spec.columns.map((c) => (typeof c === 'string' ? c : { id: c.id, title: c.title, from: { ...c.from } }))
   const view = normalView(spec.view)
@@ -241,6 +244,7 @@ export function printQuery(spec: QuerySpec, names: Names): string {
     if (s.search !== undefined) out.push(`  | search ${JSON.stringify(s.search)}`)
     if (s.states !== undefined) out.push(`  | states ${s.states.length ? s.states.join(', ') : '()'}`)
     if (s.hidden) out.push('  | hidden')
+    if (s.changes) out.push(s.changes.fields?.length ? `  | changes ${s.changes.fields.map(ident).join(', ')}` : '  | changes')
   }
   const sourceIds = q.sources.map((s) => s.blueprint)
   if (q.columns.length) {
@@ -573,7 +577,17 @@ export function readQuery(text: string, names: Names): QueryReading {
             while (r.symbol(','))
           source.states = states
         } else if (r.word('hidden')) source.hidden = true
-        else r.fail('where, search, states, or hidden after "|"')
+        else if (r.word('changes')) {
+          // What moved in the span rather than the entities: of every field, relation, and the state, or of those named.
+          const pick: QueryScope = { kind: 'pick', blueprints: [source.blueprint] }
+          r.hope({ kind: 'field', scope: pick })
+          const fields: string[] = []
+          const next = r.peekWord()
+          if (r.peekChar() === '`' || (next && !RESERVED.has(next)))
+            do fields.push(r.ident('a field, a relation, or $state', pick))
+            while (r.symbol(','))
+          source.changes = fields.length ? { fields } : {}
+        } else r.fail('where, search, states, hidden, or changes after "|"')
       }
       sources.push(source)
     }

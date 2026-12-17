@@ -271,7 +271,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
   // When the history began is said as the hub first starts on its database, before anything is written (ORY-3004).
   await values.since()
   const past = new Past({ db, blueprints, sources, icons, history: values, model: reader, most: config.PAST_ENTITIES_MAX, atOnce: config.PAST_READS_AT_ONCE, waiting: config.PAST_READS_WAITING, log: createLogger('past') })
-  const queries = new Queries({ db, actions, reader, blueprints, datasets, visibility, askers, past, log: createLogger('queries') })
+  const queries = new Queries({ db, actions, reader, blueprints, datasets, visibility, askers, past, history: values, log: createLogger('queries') })
   const schedules = new Schedules({ db, actions, batches, queries, reader, blueprints, identityFor: (email) => people().find((p) => p.name === email) ?? null, viewOf: (identity) => visibility.view(identity), events, log: createLogger('schedules') })
   const approvals = new Approvals({ db, blueprints, entities, reader, sources, actions, schedules, sets: changeSets, holds, held: (blueprint) => holdOn(visibility.accessPolicy(), blueprint), people, viewOf: (identity) => visibility.view(identity), person: () => visibility.personSetting(), personOf: (address) => visibility.personOf(address), publicUrl: config.PUBLIC_URL, log: createLogger('approvals') })
   actions.controlsSchedulesWith(schedules)

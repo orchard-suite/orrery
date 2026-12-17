@@ -1913,7 +1913,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   }) satisfies z.ZodType<QueryView, unknown>
   const queryColumnSchema = z.object({ id: z.string().min(1).max(200), title: z.string().trim().min(1).max(200), from: z.record(z.string().min(1), z.string().min(1).max(200)) })
   const querySchema = z.object({
-    sources: z.array(z.object({ blueprint: z.string().min(1), clauses: z.array(gridClauseSchema).max(50).default([]), search: z.string().max(200).optional(), states: z.array(z.enum(ENTITY_STATES)).optional(), hidden: z.boolean().optional() })).min(1).max(QUERY_SOURCES_MAX),
+    sources: z.array(z.object({ blueprint: z.string().min(1), clauses: z.array(gridClauseSchema).max(50).default([]), search: z.string().max(200).optional(), states: z.array(z.enum(ENTITY_STATES)).optional(), hidden: z.boolean().optional(), changes: z.object({ fields: z.array(z.string().min(1).max(200)).max(200).optional() }).optional() })).min(1).max(QUERY_SOURCES_MAX),
     columns: z.array(z.union([z.string().min(1).max(200), queryColumnSchema])).max(200).default([]),
     view: queryViewSchema.optional(),
     range: z.object({ from: z.string().trim().min(1).max(64).optional(), to: z.string().trim().min(1).max(64).optional(), step: z.string().trim().min(1).max(16).optional() }).optional(),
@@ -1952,7 +1952,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     if (at.getTime() > Date.now()) throw new HTTPException(400, { message: 'asOf is in the future: leave it out to read the catalog as it is' })
     return { asOf: at, ...(carry === 'false' ? { carry: false } : {}), signal: c.req.raw.signal }
   }
-  // `from`, `to`, and `step` name the time a dataset that takes a range is read over (ORY-3012), over what the query itself names.
+  // `from`, `to`, and `step` name the time a dataset that takes a range is read over (ORY-3012), and the span a source read as its changes reads (ORY-3013), over what the query itself names.
   const ranged = (spec: QuerySpec, c: Context<AppEnv>): QuerySpec => {
     const given: QueryRange = {}
     for (const part of ['from', 'to', 'step'] as const) {

@@ -465,7 +465,8 @@ export class Reader {
     const cold = rows.filter(stale)
     const whole = cold.filter((r): r is JoinedRow => 'pushed' in r)
     const headed = cold.filter((r) => !('pushed' in r))
-    const read = headed.length ? await this.joinedFor(headed) : []
+    // A deleted row a list asked for keeps no derived row, so it is read whole here as a live one is.
+    const read = headed.length ? await this.joinedFor(headed, headed.some((r) => r.state === 'deleted')) : []
     const derived = await this.materialize([...whole, ...read])
     const fresh = new Map(derived.map((e) => [e.id, e]))
     if (cold.length) this.onUnderived(cold.map((r) => ({ blueprint: r.blueprint, key: r.key })))
@@ -555,9 +556,9 @@ export class Reader {
   }
 
   /** Rows with their derived rows, not deleted, by reference. */
-  async joinedFor(refs: EntityRef[]): Promise<JoinedRow[]> {
+  async joinedFor(refs: EntityRef[], deleted = false): Promise<JoinedRow[]> {
     if (!refs.length) return []
-    const rows = await this.db.query<JoinedRow>(`SELECT ${JOINED} ${JOIN} WHERE (e.blueprint, e.key) IN (SELECT * FROM unnest($1::text[], $2::text[])) AND e.state <> 'deleted'`, [refs.map((r) => r.blueprint), refs.map((r) => r.key)])
+    const rows = await this.db.query<JoinedRow>(`SELECT ${JOINED} ${JOIN} WHERE (e.blueprint, e.key) IN (SELECT * FROM unnest($1::text[], $2::text[]))${deleted ? '' : ` AND e.state <> 'deleted'`}`, [refs.map((r) => r.blueprint), refs.map((r) => r.key)])
     return rows.rows
   }
 
@@ -1885,7 +1886,8 @@ export class Reader {
     return { level, reasons }
   }
 
-  private async relatedSets(filter: Filter): Promise<Map<string, Set<string>>> {
+  /** The neighbour ids of each `relatedTo` in a filter, either way and in any layer: what `matches` is given to judge one in memory. */
+  async relatedSets(filter: Filter): Promise<Map<string, Set<string>>> {
     const sets = new Map<string, Set<string>>()
     const walk = async (f: Filter): Promise<void> => {
       if ('and' in f) for (const x of f.and) await walk(x)
@@ -1999,7 +2001,8 @@ function fieldStatus(e: Entity, field: string): EntityStatus | null {
   return { level: v as StatusLevel, reasons: v !== 'green' && typeof why === 'string' ? [why] : [] }
 }
 
-function winningLayer(layers: string[]): string {
+/** The layer whose links an entity's relation holds, of those its links sit in: the highest, a layer the order does not name below every other. */
+export function winningLayer(layers: string[]): string {
   return layers.reduce((best, l) => (RELATION_LAYERS.indexOf(l as (typeof RELATION_LAYERS)[number]) > RELATION_LAYERS.indexOf(best as (typeof RELATION_LAYERS)[number]) ? l : best))
 }
 

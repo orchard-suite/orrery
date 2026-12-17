@@ -1623,9 +1623,52 @@ export interface QuerySource {
   blueprint: string
   clauses: GridClause[]
   search?: string
-  /** Left out: active and missing, as the grid shows. */
+  /** Left out: active and missing, as the grid shows; read as its changes, every state, deleted too. */
   states?: EntityState[]
   hidden?: boolean
+  /**
+   * Read as its changes (ORY-3013): one row for each time a stored field, a
+   * relation, or the state of one of its entities moved inside the query's
+   * span, the change columns (`CHANGE_COLUMNS`) beside the entity's own.
+   */
+  changes?: ChangesRead
+}
+
+/** What a source read as its changes reads: the fields by id, the relations as `r:<relation>`, and `$state`, as named, or, left out, all of them. */
+export interface ChangesRead {
+  fields?: string[]
+}
+
+/** What a change of an entity's state is named, among the fields a changes source reads. */
+export const STATE_CHANGE = '$state'
+
+/** The kinds of change: a stored field's value, a relation's targets, or the entity's state. */
+export const CHANGE_KINDS = ['value', 'link', 'state'] as const
+export type ChangeKind = (typeof CHANGE_KINDS)[number]
+
+/** The columns a source read as its changes fills beside the entity's own, by id (ORY-3013). */
+export const CHANGE_COLUMNS: readonly { id: string; title: string; type?: FieldType }[] = [
+  { id: 'change:at', title: 'Changed at', type: 'datetime' },
+  { id: 'change:field', title: 'What changed' },
+  { id: 'change:kind', title: 'Kind of change', type: 'enum' },
+  { id: 'change:from', title: 'From' },
+  { id: 'change:to', title: 'To' },
+  { id: 'change:by', title: 'Changed by' },
+]
+
+/** Whether a column id is one of the change columns. */
+export const isChangeColumn = (id: string): boolean => CHANGE_COLUMNS.some((c) => c.id === id)
+
+/** The span a source read as its changes was read over, as the hub read it. */
+export interface ChangeSpan {
+  /** ISO time, the span's start, inside it. */
+  from: string
+  /** ISO time, the span's end, outside it. */
+  to: string
+  /** ISO time: every change from here on is kept; before it, only the last of each day, so a value that moved and moved back inside one day is not seen. */
+  everyFrom: string
+  /** ISO time: when the hub began keeping history; nothing before it is a change it saw. */
+  since: string
 }
 
 /** A published dataset as one reader may read it: a table a query reads beside the catalog, as the source `$data:<id>`. */
@@ -1676,7 +1719,13 @@ export interface QuerySpec {
   columns: (string | QueryColumnSpec)[]
   /** How the answer is narrowed, ordered, grouped, and added up once it is read. Left out, it is every row as read. */
   view?: QueryView
-  /** The time every dataset that takes a range is read over (ORY-3012). Left out, each reads its own `last`. A source that is not such a dataset passes it over. */
+  /**
+   * The time every dataset that takes a range is read over (ORY-3012), and
+   * the span every source read as its changes reads (ORY-3013), unless a
+   * report's period names one. Left out, each dataset reads its own `last`,
+   * and each source read as its changes the last 30 days. Any other source
+   * passes it over.
+   */
   range?: QueryRange
 }
 
@@ -1806,6 +1855,8 @@ export interface QueryResult {
   asked?: Asked
   /** The range each dataset that takes one was read over, by source (`$data:<id>`). */
   ranges?: Record<string, ReadRange>
+  /** The span each source read as its changes was read over, by blueprint (ORY-3013). */
+  spans?: Record<string, ChangeSpan>
 }
 
 /** A group of a shown answer: what it holds and adds up to, and the groups inside it, without its rows. */
@@ -1841,6 +1892,8 @@ export interface QueryAnswer {
   asOf?: QueryAsOf
   /** The range each dataset that takes one was read over, by source (`$data:<id>`). */
   ranges?: Record<string, ReadRange>
+  /** The span each source read as its changes was read over, by blueprint (ORY-3013). */
+  spans?: Record<string, ChangeSpan>
 }
 
 /**

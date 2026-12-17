@@ -941,7 +941,17 @@ never restate it.
     answer, and so is one no blueprint has, so the two read the same
     (`sourcesOf`); only a reader who sees everything is told it is unknown.
     The page draws neither, and keeps both as they were on a save
-    (`seenSources` in `src/web/query.ts`). A query's `view` (conditions on its columns, the order, the
+    (`seenSources` in `src/web/query.ts`). A source with `changes` reads
+    what moved in its span rather than what stands (ORY-3013): `changesOf`
+    reads the history's points of the kind inside the span by its own index
+    (`changesIn` in `value-history.ts`, with the newest point of each series
+    before it), `changes.ts` plays each series forward through `resolve` and
+    `winningLayer` so a change is named only where what an entity shows
+    moved, and each row is one change of an entity the source's conditions
+    pick as it stands now, read through the view. A deleted entity keeps no
+    stored row, so its conditions are judged in memory (`judged`), with the
+    sets `matches` needs. `changeSpan` in `src/shared/range.ts` is the one
+    reading of the span. A query's `view` (conditions on its columns, the order, the
     groups, the totals) is read by `src/shared/answer.ts` alone: the page
     shapes the answer with it, and the hub with the same code wherever it
     hands an answer on, so an export, a schedule, and an agent take the rows

@@ -908,6 +908,33 @@ relation columns. A hub reads a few pasts at once (`PAST_READS_AT_ONCE`)
 and lets a few more wait (`PAST_READS_WAITING`); one more is answered 503
 with `Retry-After`. A read whose caller has gone stops.
 
+**What changed between two moments.** A query reads what moved rather than
+what stands when a source is read as its changes (ORY-3013): `changes` on a
+source of `POST /v1/query` and of `run_query`, `| changes` in the query's
+text, and **What changed** on a source of the Query page. It answers one row
+for each change inside the span: a field's value as it shows, a relation's
+targets, or the entity's state. A move under a value that does not show (a
+source's value under a person's override) is no change. The span is the
+query's `range` (`from` and `to`, an ISO time, or `from` a span back such as
+`7d`), the last 30 days when it names none; a report's period wins over it.
+The source's conditions pick the entities as they stand now, deleted ones
+too unless it names its states, so "who in Finance was disabled last week"
+is a source of people in Finance read for changes of `enabled`, and "who
+left" is the changes of `$state`. Name what to watch by field id, a relation
+as `r:<relation>`, and `$state`; with nothing named it watches every field,
+relation, and the state the reader may see. A field the hub works out keeps
+no history and is refused. Its columns read the entity as it stands now and
+add `change:at`, `change:field`, `change:kind` (value, link, or state),
+`change:from`, `change:to`, and `change:by` (the source or person whose
+value it was). The answer's `spans` says, for each such source, the span
+read, `since` (when the hub began keeping history), and `everyFrom`: before
+it, only each day's last change is kept, so two moves in one day older than
+35 days read as one. A read of more than 250,000 points of history is
+refused: name a shorter span or fewer fields. A record whose own field says
+when something happened (a sign-in, a termination date) is read as a record,
+never as changes: the history says when the catalog learned of a change, not
+when it happened in the world.
+
 **Backfill.** A source that knows what an entity held before the hub kept
 it posts dated observations to `POST /v1/ingest/history`, with its own
 token, 5,000 at a time:

@@ -102,7 +102,7 @@ function FromRow({ bp, title, hue, value, column, onChange }: { bp: Readable; ti
     for (const c of choices) seen.set(c.title, (seen.get(c.title) ?? 0) + 1)
     return new Set([...seen].filter(([, n]) => n > 1).map(([t]) => t))
   }, [choices])
-  const groups = ['Every entity', 'Run', 'Fields', 'Relations'] as const
+  const groups = ['Change', 'Every entity', 'Run', 'Fields', 'Relations'] as const
   const along = value && !choices.some((c) => c.id === value)
   return (
     <>
