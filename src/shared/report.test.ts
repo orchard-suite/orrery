@@ -858,3 +858,48 @@ describe('the drawings a layout opts into', () => {
     expect(mail).toContain('4 of 21 resolved')
   })
 })
+
+describe('the period a layout names in its words', () => {
+  const runs = set(['suite', 'passed'], [['a', 3]])
+  const layout = (covers: string) => `---\ncovers: ${covers}\ndata:\n  runs: { query: q }\nwriter: w\n---\n# {{ period.name }} at a glance\n\nWhat {{period.month}} did\nagainst {{ period.previous_month }}, {{ period.year }}.\n\n\`\`\`table\ndata: runs\ntitle: Suites in {{ period.month }}\n\`\`\`\n\`\`\`narrative\ndata: runs\ntitle: What {{ period.month }} said\ninstruction: Say it.\n\`\`\`\n`
+
+  it('fills each name in on the edition of the period it covers', () => {
+    const { layout: read, issues } = parseLayout(layout('month'))
+    expect(issues).toEqual([])
+    const blocks = buildContent(read!, { runs }, new Map([[3, { text: 'Fine.' }]]), null, { title: 'T', number: 1, publishedAt: '2026-12-01T12:00:00Z', period: '2026-11' }).blocks
+    expect(blocks[0]).toMatchObject({ kind: 'heading', text: 'November 2026 at a glance' })
+    expect(blocks[1]).toMatchObject({ kind: 'text', text: 'What November did\nagainst October, 2026.' })
+    expect(blocks[2]).toMatchObject({ kind: 'table', title: 'Suites in November' })
+    expect(blocks[3]).toMatchObject({ kind: 'narrative', title: 'What November said', text: 'Fine.' })
+  })
+
+  it('names the month a week or a quarter starts in, and January follows December', () => {
+    const { layout: read } = parseLayout(layout('week'))
+    const head = (period: string) => buildContent(read!, { runs }, new Map(), null, { title: 'T', number: 1, publishedAt: '2026-12-01T12:00:00Z', period }).blocks
+    expect(head('2026-W01')[1]).toMatchObject({ text: 'What December did\nagainst November, 2026.' })
+    expect(head('2026-W01')[0]).toMatchObject({ text: 'Week 1 of 2026 at a glance' })
+    expect(head('2026-Q1')[1]).toMatchObject({ text: 'What January did\nagainst December, 2026.' })
+  })
+
+  it('refuses a name on a layout that covers days, and a name it does not know, each on its line', () => {
+    const days = parseLayout(layout('7')).issues.map((i) => `${i.line}: ${i.message}`)
+    expect(days).toEqual(expect.arrayContaining([
+      '7: {{ period.name }} names the period an edition covers, and this layout covers none: say covers: day, week, month, quarter in the front matter',
+      '9: {{ period.month }} names the period an edition covers, and this layout covers none: say covers: day, week, month, quarter in the front matter',
+      '10: {{ period.previous_month }} names the period an edition covers, and this layout covers none: say covers: day, week, month, quarter in the front matter',
+      '14: {{ period.month }} names the period an edition covers, and this layout covers none: say covers: day, week, month, quarter in the front matter',
+      '18: {{ period.month }} names the period an edition covers, and this layout covers none: say covers: day, week, month, quarter in the front matter',
+    ]))
+    const unknown = parseLayout(layout('month').replace('{{ period.year }}', '{{ period.week }}').replace('Suites in {{ period.month }}', 'Suites for {{ team }}')).issues.map((i) => `${i.line}: ${i.message}`)
+    expect(unknown).toEqual([
+      '10: {{ period.week }} is no name a layout knows: it knows {{ period.name }}, {{ period.month }}, {{ period.previous_month }}, {{ period.year }}',
+      '14: {{ team }} is no name a layout knows: it knows {{ period.name }}, {{ period.month }}, {{ period.previous_month }}, {{ period.year }}',
+    ])
+  })
+
+  it('leaves words with no name, and an edition of no period, as written', () => {
+    const { layout: read } = parseLayout(layout('month'))
+    const blocks = buildContent(read!, { runs }, new Map(), null, { title: 'T', number: 1, publishedAt: '2026-12-01T12:00:00Z' }).blocks
+    expect(blocks[0]).toMatchObject({ text: '{{ period.name }} at a glance' })
+  })
+})

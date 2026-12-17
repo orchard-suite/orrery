@@ -163,6 +163,21 @@ export function periodWords(key: string): string {
   return key
 }
 
+/** The names a report's words may hold of the period its edition covers, as `{{ period.<name> }}` (ORY-5023). */
+export const PERIOD_WORDS = ['name', 'month', 'previous_month', 'year'] as const
+export type PeriodWord = (typeof PERIOD_WORDS)[number]
+
+/**
+ * What each of `PERIOD_WORDS` says of a period, by its key: its name as an
+ * edition's head says it, the month it starts in and the month before that,
+ * and the year its key names.
+ */
+export function periodSaid(key: string): Readonly<Record<PeriodWord, string>> {
+  const start = parsePeriod(key, 'UTC')?.start
+  const m = start ? start.getUTCMonth() : 0
+  return { name: periodWords(key), month: start ? MONTHS[m]! : '', previous_month: start ? MONTHS[(m + 11) % 12]! : '', year: key.slice(0, 4) }
+}
+
 /** The values the period names stand for: its key, and its start and end as ISO times. */
 export function periodValues(p: Period): Readonly<Record<(typeof PERIOD_NAMES)[number], string>> {
   return { '@period': p.key, '@periodStart': p.start.toISOString(), '@periodEnd': p.end.toISOString() }
