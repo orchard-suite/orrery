@@ -475,6 +475,46 @@ alerts on recent windows. Mark only the few measures someone watches: each
 marked field is a point per entity on every move and, with `metric`, a series
 per entity.
 
+### A fact its owner confirms
+
+A value that is a fact about one thing, such as how critical a workload is
+or what data it holds, is a field on that thing, never a decision record
+per thing (ORC-0079). The thing's owner, by the catalog's own ownership,
+confirms it. Only a choice that departs from the standard for that thing
+is a record, in its program's registry.
+
+Give the field an action that sets it. Its rules let the owner set it at
+once and hold anyone else's run until someone the rules let in without
+approval, the owner, says yes. A `record` backend writes the field on the
+thing itself:
+
+```yaml
+- id: set_criticality
+  title: Set how critical it is
+  description: Sets the program's criticality class. Its owner confirms it.
+  blueprint: program
+  inputs:
+    criticality:
+      type: enum
+      title: Criticality
+      values: [Critical, High, Standard, Low]
+  access:
+    rules:
+      - { owns: true }                                     # the owner sets it at once
+      - { grants: [{ path: teams, values: [platform] }], approval: true }   # anyone else asks, the owner says yes
+  backend:
+    type: record
+    source: program-facts
+    blueprint: program
+    key: "{{ entity.key }}"
+    mode: enrich
+    fields: { criticality: "{{ inputs.criticality }}" }
+```
+
+An agent that knows the value for many things asks them as one change set
+(`propose_changes`), and each owner approves theirs on one page. The
+field's description says who confirms it, not a record that sets it.
+
 ### An example: a support phone queue
 
 A support team takes calls into a phone queue.
