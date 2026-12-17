@@ -146,6 +146,39 @@ export function columnLight(column: Pick<QueryColumn, 'from'>, columns: readonly
   return of ? { of: of.id } : {}
 }
 
+/** A bound of a number's budget in an answer: the same amount on every row, or the column that holds each row's own. */
+export type AnswerBound = number | { column: string }
+
+/**
+ * The budget a number column is held to (ORC-1015), where every blueprint
+ * that fills it gives its field the same budget: each bound as one amount,
+ * or as the answer's column that holds each entity's own. A bound one of
+ * them leaves out, or reads from a field the answer does not hold, is left
+ * out; undefined where no bound is left.
+ */
+export function columnBudget(column: Pick<QueryColumn, 'from'>, columns: readonly Pick<QueryColumn, 'id' | 'from'>[], blueprints: readonly Readable[]): { max?: AnswerBound; min?: AnswerBound } | undefined {
+  const entries = Object.entries(column.from)
+  if (!entries.length) return undefined
+  const budgets = entries.map(([bp, id]) => {
+    const readable = blueprints.find((b) => b.id === bp)
+    const def = readable ? defIn(readable, id, blueprints) : undefined
+    const path = pathColumn(id)
+    return { bp, budget: def?.type === 'number' ? def.budget : undefined, at: (field: string) => (path ? `r:${path.path}@${field}` : field) }
+  })
+  if (budgets.some((b) => !b.budget)) return undefined
+  const bound = (side: 'max' | 'min'): AnswerBound | undefined => {
+    const amounts = budgets.map((b) => b.budget![side])
+    if (amounts.some((a) => a === undefined)) return undefined
+    if (amounts.every((a) => typeof a === 'number')) return new Set(amounts).size === 1 ? (amounts[0] as number) : undefined
+    if (amounts.some((a) => typeof a === 'number')) return undefined
+    const held = columns.find((c) => budgets.every((b, i) => c.from[b.bp] === b.at((amounts[i] as { field: string }).field)))
+    return held ? { column: held.id } : undefined
+  }
+  const max = bound('max')
+  const min = bound('min')
+  return max === undefined && min === undefined ? undefined : { ...(max !== undefined ? { max } : {}), ...(min !== undefined ? { min } : {}) }
+}
+
 /**
  * Whether a column's cells are links: every blueprint that fills it gives
  * it a url field. It wears the icon the first of them names; undefined for
