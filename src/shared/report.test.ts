@@ -270,6 +270,19 @@ describe('a report as a letter', () => {
     expect(card.kind === 'scorecard' && [card.columns, card.rows[0]!.cells.map((c) => c.text)]).toEqual([['Releases passed', 'Tests passing'], ['0 of 8', '35.1%']])
   })
 
+  it('writes a word unit after a space and keeps a symbol joined, in a table, a tile, the page, and the mail', () => {
+    const ages = tableOf(JSON.stringify({ columns: ['app', { id: 'age', title: 'Age', unit: 'days' }, { id: 'rate', title: 'Rate', unit: '%' }], rows: [['ui', 1141, 96]] }))
+    expect([cellOf(1141, ages.columns[1]), cellOf(96, ages.columns[2]), formatNumber(3, undefined, 'ms')]).toEqual(['1,141 days', '96%', '3 ms'])
+    const shown = parseLayout('---\ndata:\n  a: { tool: t }\n---\n```stats\ndata: a\nitems:\n  - { name: age, of: max, column: age, unit: days }\n  - { name: rate, of: max, column: rate, unit: "%" }\n```\n```table\ndata: a\n```')
+    const built = buildContent(shown.layout!, { a: ages }, new Map(), null, head)
+    for (const profile of ['web', 'email'] as const) {
+      const html = drawEdition(built, profile)
+      expect(html).toContain('1,141 days')
+      expect(html).toContain('96%')
+      expect(html).not.toContain('1,141days')
+    }
+  })
+
   it('marks a scorecard row by a column it judges and does not show', () => {
     const card = content.blocks[1]!
     expect(card.kind === 'scorecard' && card.rows.map((r) => [r.tone, r.cells.some((c) => c.tone)])).toEqual([['bad', false], ['good', false]])

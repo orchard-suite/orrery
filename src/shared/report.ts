@@ -24,7 +24,7 @@
 import { LineCounter, parseDocument, isMap, isScalar, isSeq, stringify, type YAMLMap } from 'yaml'
 import { formatCurrency } from './currency.ts'
 import { linkIcon, linksOf, siteName } from './icons.ts'
-import type { FieldFormat } from './model.ts'
+import { withUnit, type FieldFormat } from './model.ts'
 import { PERIOD_KINDS, PERIOD_WORDS, periodSaid, type PeriodKind, type PeriodWord } from './period.ts'
 
 /** An id of a data set, a stat, or a column a layout names. */
@@ -1636,7 +1636,7 @@ export function writerData(sets: readonly string[], data: Record<string, DataSet
 export function formatNumber(value: number | null, decimals?: number, unit?: string): string {
   if (value === null) return '–'
   const places = decimals ?? (Number.isInteger(value) ? 0 : 2)
-  return `${value.toLocaleString('en-US', { minimumFractionDigits: decimals ?? 0, maximumFractionDigits: places })}${unit ?? ''}`
+  return withUnit(value.toLocaleString('en-US', { minimumFractionDigits: decimals ?? 0, maximumFractionDigits: places }), unit)
 }
 
 /** A change since the edition before, said with its sign, and whether it is good, bad, or neither. */

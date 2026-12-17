@@ -739,6 +739,8 @@ values, and each column its id, or `{ id, title, unit, decimals, format }`,
 where `format` is money as a field says it: `{ kind: currency, currency: USD,
 minor: true }`. A table, a scorecard, and a flow head the column with its
 title and say each of its numbers with its format, else its unit and places.
+A unit that starts with a letter stands after a space (`1,141 days`); a
+symbol stays joined (`96%`). A stat's `unit` reads the same way.
 A saved query's columns bring their own titles, and their fields' money
 format: in each row, and in a total that is a sum, mean, least, or most of
 the column.

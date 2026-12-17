@@ -97,6 +97,12 @@ export interface TrendValue {
   link_title?: string
 }
 
+/** A number with its unit after it: a unit that starts with a letter (`days`, `ms`) stands after a space, and a symbol (`%`, `°`) stays joined. */
+export function withUnit(amount: string, unit: string | undefined): string {
+  if (!unit) return amount
+  return /^\p{L}/u.test(unit) ? `${amount} ${unit}` : `${amount}${unit}`
+}
+
 /** The most points a trend holds: a trend is a summary, and its full history belongs to the system that keeps it. */
 export const TREND_POINTS = 400
 

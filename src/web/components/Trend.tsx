@@ -1,5 +1,5 @@
 import { useState, type MouseEvent } from 'react'
-import type { TrendValue } from '../../shared/model.ts'
+import { withUnit, type TrendValue } from '../../shared/model.ts'
 import { Popover } from './Popover.tsx'
 import { External } from './ui.tsx'
 
@@ -49,7 +49,7 @@ function endOf(t: TrendValue, f: Frame, w: number, h: number, pad: number): { cx
   return { cx: pad + ((Math.max(at, f.from) - f.from) / (f.to - f.from)) * (w - 2 * pad), cy: pad + (1 - (last.value - f.min) / (f.max - f.min)) * (h - 2 * pad) }
 }
 
-const label = (t: TrendValue, v: number) => t.labels?.[String(v)] ?? `${Number.isInteger(v) ? v : v.toFixed(1)}${t.unit ?? ''}`
+const label = (t: TrendValue, v: number) => t.labels?.[String(v)] ?? withUnit(Number.isInteger(v) ? String(v) : v.toFixed(1), t.unit)
 const day = (ms: number) => new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
 
 /** What the trend says in words: where it began and where it is now, for a reader and for a screen reader. */
