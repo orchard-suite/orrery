@@ -10,7 +10,7 @@ import { formatCurrency } from './currency.ts'
 import type { FieldFormat } from './model.ts'
 import { dayOf } from './day.ts'
 import { parsePeriod, periodWords } from './period.ts'
-import { amountOf, changeOf, formatNumber, type ChartPoint, type EditionBlock, type EditionContent, type EditionIcon, type EditionLink, type EditionStat, type FlowEdge, type FlowNode, type ScoreRow, type Tone } from './report.ts'
+import { amountOf, changeOf, formatNumber, type ChartPoint, type PartColor, type EditionBlock, type EditionContent, type EditionIcon, type EditionLink, type EditionStat, type FlowEdge, type FlowNode, type ScoreRow, type Tone } from './report.ts'
 
 export type DrawProfile = 'web' | 'email'
 
@@ -92,7 +92,10 @@ function prose(text: string, style: ProseStyle, buttons = false): string {
 }
 
 /** The email profile's colours: fixed, readable on white whatever the client does. `band` is the header's ground, and `onBand` what is written on it; `lead` is the ground a lead paragraph stands on. */
-const MAIL = { ink: '#1f2328', soft: '#57606a', edge: '#d0d7de', panel: '#f6f8fa', accent: '#0969da', good: '#1a7f37', warn: '#9a6700', bad: '#cf222e', band: '#14213d', onBand: '#ffffff', onBandSoft: '#c5d0e0', lead: '#fff8e1', leadEdge: '#e6c66a' }
+/** A mail's series colours, in the order a chart's parts take them; the first is the mail's accent. */
+const MAIL_SERIES = ['#0969da', '#bc4c00', '#1a7f37', '#8250df', '#1b7c83', '#bf3989', '#9a6700', '#0550ae']
+
+const MAIL = { plain: '#8c959f', ink: '#1f2328', soft: '#57606a', edge: '#d0d7de', panel: '#f6f8fa', accent: '#0969da', good: '#1a7f37', warn: '#9a6700', bad: '#cf222e', band: '#14213d', onBand: '#ffffff', onBandSoft: '#c5d0e0', lead: '#fff8e1', leadEdge: '#e6c66a' }
 
 /** How a tone is marked: a shape of its own and a name, so it is never colour alone. */
 const MARK: Record<Tone, { shape: string; name: string }> = { good: { shape: '●', name: 'On track' }, warn: { shape: '▲', name: 'Watch' }, bad: { shape: '■', name: 'Off track' } }
@@ -465,7 +468,9 @@ function webTitle(title?: string): string {
 
 function webStat(s: EditionStat): string {
   const change = changeOf(s)
-  return `<div class="rp-stat${s.tone ? ` rp-stat-${s.tone}` : ''}"><div class="rp-stat-name">${s.tone ? `${webMark(s.tone)} ` : ''}${escapeHtml(s.title)}</div><div class="rp-stat-value">${escapeHtml(amountOf(s.value, s))}</div>${change ? `<div class="rp-change rp-${change.tone}">${escapeHtml(change.text)}</div>` : ''}</div>`
+  // A tile with a note wears its tone along its left edge, beside the note and the number.
+  const edge = s.tone ? (s.note ? ` rp-stat-edge rp-stat-edge-${s.tone}` : ` rp-stat-${s.tone}`) : ''
+  return `<div class="rp-stat${edge}"><div class="rp-stat-name">${s.tone ? `${webMark(s.tone)} ` : ''}${escapeHtml(s.title)}</div>${s.note ? `<div class="rp-stat-note">${escapeHtml(s.note)}</div>` : ''}<div class="rp-stat-value">${escapeHtml(amountOf(s.value, s))}</div>${change ? `<div class="rp-change rp-${change.tone}">${escapeHtml(change.text)}</div>` : ''}</div>`
 }
 
 /** A tone's mark on the page: its shape in its colour, named for a reader who hears it. */
@@ -493,7 +498,13 @@ function webLink(l: EditionLink, icons: Record<string, EditionIcon>): string {
  * A cell of a table on the page: its markup, already escaped, and the whole of
  * what it says as plain text, which its tooltip carries when the cell is cut.
  */
-export interface GridCell { html: string; text: string; tone?: Tone | null }
+export interface GridCell { html: string; text: string; tone?: Tone | null; blank?: boolean }
+
+/** What a table on the page draws beside its rows: headers over groups of columns, and a last row of totals. */
+export interface GridExtras {
+  groups?: readonly { title: string | null; span: number }[]
+  totals?: readonly string[]
+}
 
 /** A plain value as a cell of a table on the page. */
 export function textCell(text: string, tone?: Tone | null): GridCell {
@@ -522,20 +533,39 @@ export function gridWidth(name: string, texts: readonly string[]): number {
  * cell opens whole in place; `src/web/report-grid.ts` is what does both.
  * Every value is in the markup whole, so a printed page shows it whole.
  */
-export function webGrid(columns: readonly string[], rows: readonly (readonly GridCell[])[], label: string): string {
-  const widths = columns.map((c, k) => gridWidth(c, rows.map((r) => r[k]?.text ?? '')))
+export function webGrid(columns: readonly string[], rows: readonly (readonly GridCell[])[], label: string, extras: GridExtras = {}): string {
+  const widths = columns.map((c, k) => gridWidth(c, [...rows.map((r) => r[k]?.text ?? ''), extras.totals?.[k] ?? '']))
   const total = widths.reduce((a, b) => a + b, 0)
-  const head = columns.map((c, k) => `<th scope="col" style="width:${widths[k]}px" data-width="${widths[k]}" title="${escapeHtml(c)}"><span class="rp-cut">${escapeHtml(c)}</span><span class="rp-resize" role="separator" aria-orientation="vertical" aria-label="${escapeHtml(`Width of ${c}`)}" aria-valuemin="${GRID_DRAG_MIN}" aria-valuemax="1600" aria-valuenow="${widths[k]}" tabindex="0"></span></th>`).join('')
+  // Each group with a title starts at a column that wears a line along its left edge, from its header down.
+  const edges = groupEdges(extras.groups, columns.length)
+  const classed = (k: number, more = '') => {
+    // A tone's class leads: the page bolds a cell whose class starts with one.
+    const names = [...(more ? [more] : []), ...(edges.has(k) ? ['rp-edge'] : [])]
+    return names.length ? ` class="${names.join(' ')}"` : ''
+  }
+  const groupRow = extras.groups?.length ? `<tr class="rp-groups">${(() => {
+    let at = 0
+    return extras.groups.map((g) => {
+      const cell = `<th scope="colgroup" colspan="${g.span}"${classed(at, g.title === null ? '' : 'rp-group')}>${g.title === null ? '' : `<span class="rp-cut">${escapeHtml(g.title)}</span>`}</th>`
+      at += g.span
+      return cell
+    }).join('')
+  })()}</tr>` : ''
+  const head = columns.map((c, k) => `<th scope="col"${classed(k)} style="width:${widths[k]}px" data-width="${widths[k]}" title="${escapeHtml(c)}"><span class="rp-cut">${escapeHtml(c)}</span><span class="rp-resize" role="separator" aria-orientation="vertical" aria-label="${escapeHtml(`Width of ${c}`)}" aria-valuemin="${GRID_DRAG_MIN}" aria-valuemax="1600" aria-valuenow="${widths[k]}" tabindex="0"></span></th>`).join('')
   let first = true
   const body = rows.map((r) => `<tr>${columns.map((_c, k) => {
     const cell = r[k] ?? { html: '', text: '' }
     const focus = first ? '0' : '-1'
     first = false
-    const tone = cell.tone ? ` class="rp-tone-${cell.tone}"` : ''
+    const tone = cell.tone ? `rp-tone-${cell.tone}` : cell.blank && !cell.text ? 'rp-blank' : ''
     const said = cell.text ? ` title="${escapeHtml(cell.text)}" aria-expanded="false"` : ''
-    return `<td${tone}${said} tabindex="${focus}"><div class="rp-cut">${cell.html}</div></td>`
+    return `<td${classed(k, tone)}${said} tabindex="${focus}"><div class="rp-cut">${cell.html}</div></td>`
   }).join('')}</tr>`).join('')
-  return `<div class="rp-grid-box"><table class="rp-table rp-grid" role="grid" aria-label="${escapeHtml(label)}" style="width:${total}px"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`
+  const foot = extras.totals ? `<tfoot><tr class="rp-totals">${columns.map((_c, k) => {
+    const text = extras.totals![k] ?? ''
+    return `<td${classed(k)}${text ? ` title="${escapeHtml(text)}"` : ''}><div class="rp-cut">${escapeHtml(text)}</div></td>`
+  }).join('')}</tr></tfoot>` : ''
+  return `<div class="rp-grid-box"><table class="rp-table rp-grid${groupRow ? ' rp-grid-grouped' : ''}" role="grid" aria-label="${escapeHtml(label)}" style="width:${total}px"><thead>${groupRow}<tr>${head}</tr></thead><tbody>${body}</tbody>${foot}</table></div>`
 }
 
 /** A cell, marked and coloured where it was judged. */
@@ -543,13 +573,57 @@ function webCell(text: string, tone?: Tone | null): string {
   return tone ? `<td class="rp-tone-${tone}">${webMark(tone)} ${escapeHtml(text)}</td>` : `<td>${escapeHtml(text)}</td>`
 }
 
+/** How wide and tall a scorecard's small line stands, in pixels. */
+const SPARK_W = 90
+const SPARK_H = 22
+
+/**
+ * A row's trend as a small line, every row on one scale from zero or the
+ * least of them: broken where a point is missing, its last point a dot in
+ * that point's tone.
+ */
+function webSparkLine(row: ScoreRow, lo: number, hi: number): string {
+  const t = row.trend ?? []
+  const pad = 3
+  const x = (i: number) => pad + (t.length <= 1 ? (SPARK_W - pad * 2) / 2 : (i / (t.length - 1)) * (SPARK_W - pad * 2))
+  const y = (v: number) => pad + (1 - (v - lo) / (hi - lo || 1)) * (SPARK_H - pad * 2)
+  const path = runsOf(t.map((p) => p.value)).map((run) => run.map((i, k) => `${k ? 'L' : 'M'}${x(i).toFixed(1)},${y(t[i]!.value!).toFixed(1)}`).join('')).join('')
+  const last = t.findLastIndex((p) => p.value !== null)
+  const dot = last < 0 ? '' : `<circle cx="${x(last).toFixed(1)}" cy="${y(t[last]!.value!).toFixed(1)}" r="2.5" class="rp-spark-dot${t[last]!.tone ? ` rp-dot-${t[last]!.tone}` : ''}"/>`
+  const said = t.map((p) => `${p.label}: ${formatNumber(p.value)}`).join(', ')
+  return `<svg class="rp-spark-line" width="${SPARK_W}" height="${SPARK_H}" viewBox="0 0 ${SPARK_W} ${SPARK_H}" role="img" aria-label="${escapeHtml(said)}"><title>${escapeHtml(said)}</title>${path ? `<path d="${path}" fill="none" class="rp-spark-stroke"/>` : ''}${dot}</svg>`
+}
+
+/** The indices of each run of points that hold a value, in order: a line is drawn along each and broken between them. */
+function runsOf(values: readonly (number | null)[]): number[][] {
+  const runs: number[][] = []
+  let run: number[] = []
+  values.forEach((v, i) => {
+    if (v === null) {
+      if (run.length) runs.push(run)
+      run = []
+    } else run.push(i)
+  })
+  if (run.length) runs.push(run)
+  return runs
+}
+
+/** A row's mark as a word in a pill: the mark's shape and the word its layout gave the tone, else the mark's own name. */
+function webPill(tone: Tone | null, names: Partial<Record<Tone, string>>): string {
+  return tone ? `<span class="rp-pill rp-tone-${tone}"><span aria-hidden="true">${MARK[tone].shape}</span> ${escapeHtml(names[tone] ?? MARK[tone].name)}</span>` : ''
+}
+
 function webScorecard(b: Extract<EditionBlock, { kind: 'scorecard' }>): string {
   const bars = barShares(b.rows)
+  const values = b.rows.flatMap((r) => (r.trend ?? []).map((t) => t.value)).filter((v): v is number => v !== null)
+  const lo = Math.min(0, ...values)
+  const hi = Math.max(0, ...values) || 1
   const rows = b.rows.map((r) => {
-    const trend = b.trend ? `<td><span class="rp-spark" role="img" aria-label="${escapeHtml(bars(r).map((t) => `${t.label}: ${formatNumber(t.value)}`).join(', '))}">${bars(r).map((t) => `<span class="rp-spark-bar${t.tone ? ` rp-fill-${t.tone}` : ''}" style="height:${Math.max(t.value === null ? 0 : 8, Math.round(t.share * 100))}%" title="${escapeHtml(`${t.label}: ${formatNumber(t.value)}`)}"></span>`).join('')}</span></td>` : ''
-    return `<tr><th scope="row">${r.tone ? `${webMark(r.tone)} ` : ''}${escapeHtml(r.label)}</th>${r.cells.map((c) => webCell(c.text, c.tone)).join('')}${trend}</tr>`
+    const trend = !b.trend ? '' : b.line ? `<td>${webSparkLine(r, lo, hi)}</td>` : `<td><span class="rp-spark" role="img" aria-label="${escapeHtml(bars(r).map((t) => `${t.label}: ${formatNumber(t.value)}`).join(', '))}">${bars(r).map((t) => `<span class="rp-spark-bar${t.tone ? ` rp-fill-${t.tone}` : ''}" style="height:${Math.max(t.value === null ? 0 : 8, Math.round(t.share * 100))}%" title="${escapeHtml(`${t.label}: ${formatNumber(t.value)}`)}"></span>`).join('')}</span></td>`
+    const mark = b.mark ? `<td>${webPill(r.tone, b.mark.names)}</td>` : ''
+    return `<tr><th scope="row">${r.tone && !b.mark ? `${webMark(r.tone)} ` : ''}${escapeHtml(r.label)}</th>${r.cells.map((c) => webCell(c.text, c.tone)).join('')}${trend}${mark}</tr>`
   })
-  return `<div class="rp-scroll"><table class="rp-table rp-score"><thead><tr><th>${escapeHtml(b.label)}</th>${b.columns.map((c) => `<th>${escapeHtml(c)}</th>`).join('')}${b.trend ? `<th>${escapeHtml(b.trend)}</th>` : ''}</tr></thead><tbody>${rows.join('')}</tbody></table></div>${b.total > b.rows.length ? `<p class="rp-note">${b.rows.length} of ${b.total.toLocaleString('en-US')} rows</p>` : ''}`
+  return `<div class="rp-scroll"><table class="rp-table rp-score"><thead><tr><th>${escapeHtml(b.label)}</th>${b.columns.map((c) => `<th>${escapeHtml(c)}</th>`).join('')}${b.trend ? `<th>${escapeHtml(b.trend)}</th>` : ''}${b.mark ? `<th>${escapeHtml(b.mark.title)}</th>` : ''}</tr></thead><tbody>${rows.join('')}</tbody></table></div>${b.total > b.rows.length ? `<p class="rp-note">${b.rows.length} of ${b.total.toLocaleString('en-US')} rows</p>` : ''}`
 }
 
 /** The small icon a download wears: an arrow into a tray, in the text's colour. */
@@ -573,7 +647,7 @@ function webBlock(b: EditionBlock, zone: string | undefined, icons: Record<strin
     case 'narrative':
       return `<section class="rp-block">${webTitle(b.title)}${b.text ? `<div class="rp-prose${b.lead ? ' rp-lead' : ''}">${prose(b.text, WEB_PROSE)}</div>` : ''}${webGap(b.gap)}</section>`
     case 'table':
-      return `<section class="rp-block">${webTableHead(b.title, download)}${b.columns.length ? `${webGrid(b.columns, b.rows.map((r, i) => r.map((c, k) => { const links = b.links?.[i]?.[k]; return links ? { html: links.map((l) => webLink(l, icons)).join(' '), text: links.map((l) => l.label).join(', ') } : textCell(c, b.tones?.[i]?.[k]) })), b.title ?? 'Table')}${b.total > b.rows.length ? `<p class="rp-note">${b.rows.length} of ${b.total.toLocaleString('en-US')} rows</p>` : ''}` : ''}${webGap(b.gap)}</section>`
+      return `<section class="rp-block">${webTableHead(b.title, download)}${b.columns.length ? `${webGrid(b.columns, b.rows.map((r, i) => r.map((c, k) => { const links = b.links?.[i]?.[k]; return links ? { html: links.map((l) => webLink(l, icons)).join(' '), text: links.map((l) => l.label).join(', ') } : { ...textCell(c, b.tones?.[i]?.[k]), ...(b.dashes?.[k] && !c ? { blank: true } : {}) } })), b.title ?? 'Table', { ...(b.groups ? { groups: b.groups } : {}), ...(b.totals ? { totals: b.totals.cells } : {}) })}${b.total > b.rows.length ? `<p class="rp-note">${b.rows.length} of ${b.total.toLocaleString('en-US')} rows</p>` : ''}` : ''}${webGap(b.gap)}</section>`
     case 'scorecard':
       return `<section class="rp-block">${webTitle(b.title)}${b.rows.length ? webScorecard(b) : ''}${webGap(b.gap)}</section>`
     case 'chart':
@@ -586,42 +660,143 @@ function webBlock(b: EditionBlock, zone: string | undefined, icons: Record<strin
 /** The series' colours, by token, in the order a chart's lines take them. */
 const SERIES = ['var(--color-orbit)', 'var(--color-v-orange)', 'var(--color-v-green)', 'var(--color-v-purple)']
 
+/** The colours of a stacked chart's parts, by token, in order: the series colours a flow's bands take too. */
+const STACK = FLOW_COLOURS
+
+/** How a part of stacked bars is coloured: its series colour, a tone, or plain. */
+function partOf(color: PartColor | undefined, at: number): { tone: Tone | null; plain: boolean; series: number } {
+  const tone = color === 'good' ? 'good' : color === 'watch' ? 'warn' : color === 'bad' ? 'bad' : null
+  return { tone, plain: color === 'plain', series: at }
+}
+
+/** A part's fill on the page: a tone's or plain's class, else its series colour. */
+function webPartFill(color: PartColor | undefined, at: number): { cls: string; bg: string } {
+  const p = partOf(color, at)
+  return p.tone ? { cls: ` rp-fill-${p.tone}`, bg: '' } : p.plain ? { cls: ' rp-fill-plain', bg: '' } : { cls: '', bg: `;background:${STACK[at % STACK.length]}` }
+}
+
+/** Bars whose parts lie end to end, every row on the scale of the largest row's whole, with a key naming each part. */
+function webStacked(b: Chart): string {
+  const parts = b.series
+  const rows = parts[0]!.points.map((p, i) => ({ label: p.label, values: parts.map((s) => Math.max(0, s.points[i]?.value ?? 0)) }))
+  const top = Math.max(0, ...rows.map((r) => r.values.reduce((a, v) => a + v, 0))) || 1
+  const drawn = rows.map((r, i) => {
+    const sum = r.values.reduce((a, v) => a + v, 0)
+    const segs = r.values.map((v, k) => {
+      if (!v) return ''
+      const fill = webPartFill(b.colors?.[k], k)
+      return `<span class="rp-seg${fill.cls}" style="width:${((v / (sum || 1)) * 100).toFixed(2)}%${fill.bg}" title="${escapeHtml(`${parts[k]!.name}: ${amountOf(v, b)}`)}"></span>`
+    }).join('')
+    const said = b.notes?.[i] ?? amountOf(sum, b)
+    return `<div class="rp-bar-row"><div class="rp-bar-label">${escapeHtml(r.label)}</div><div class="rp-bar-track"><div class="rp-stack" style="width:${((sum / top) * 100).toFixed(1)}%" role="img" aria-label="${escapeHtml(`${r.label}: ${parts.map((s, k) => `${s.name} ${amountOf(r.values[k]!, b)}`).join(', ')}`)}">${segs}</div></div><div class="rp-bar-value">${escapeHtml(said)}</div></div>`
+  })
+  const key = parts.map((s, k) => {
+    const p = partOf(b.colors?.[k], k)
+    return `<span class="rp-legend-item">${p.tone ? webMark(p.tone) : `<span class="rp-key${p.plain ? ' rp-fill-plain' : ''}"${p.plain ? '' : ` style="background:${STACK[k % STACK.length]}"`}></span>`}${escapeHtml(s.name)}</span>`
+  }).join(' ')
+  return `<div class="rp-bars">${drawn.join('')}</div><p class="rp-note rp-legend">${key}</p>`
+}
+
 function webChart(b: Chart): string {
   if (b.type === 'trend') return webTrend(b)
+  if (b.stacked) return webStacked(b)
   const points = b.series[0]!.points
   const max = Math.max(0, ...points.flatMap((p) => [p.value ?? 0, p.was ?? 0]).map(Math.abs)) || 1
   const rows = points.map((p) => {
     const w = (Math.abs(p.value ?? 0) / max) * 100
     const was = b.type === 'delta' && p.was !== undefined && p.was !== null ? (Math.abs(p.was) / max) * 100 : null
     const change = b.type === 'delta' ? changeOf({ value: p.value, was: p.was ?? null, ...(b.format ? { format: b.format } : {}) }) : null
-    return `<div class="rp-bar-row"><div class="rp-bar-label">${escapeHtml(p.label)}</div><div class="rp-bar-track">${was !== null ? `<div class="rp-bar-was" style="width:${was.toFixed(1)}%"></div>` : ''}<div class="rp-bar" style="width:${w.toFixed(1)}%"></div></div><div class="rp-bar-value">${escapeHtml(amountOf(p.value, b))}${change ? ` <span class="rp-change rp-flat">${escapeHtml(change.text)}</span>` : ''}</div></div>`
+    const said = b.notes?.[points.indexOf(p)] ?? amountOf(p.value, b)
+    return `<div class="rp-bar-row"><div class="rp-bar-label">${escapeHtml(p.label)}</div><div class="rp-bar-track">${was !== null ? `<div class="rp-bar-was" style="width:${was.toFixed(1)}%"></div>` : ''}<div class="rp-bar" style="width:${w.toFixed(1)}%"></div></div><div class="rp-bar-value">${escapeHtml(said)}${change ? ` <span class="rp-change rp-flat">${escapeHtml(change.text)}</span>` : ''}</div></div>`
   })
   const key = b.type === 'delta' ? `<p class="rp-note"><span class="rp-key rp-key-now"></span>${escapeHtml(b.series[0]!.name)} now <span class="rp-key rp-key-was"></span>in the edition before</p>` : ''
   return `<div class="rp-bars">${rows.join('')}</div>${key}`
 }
 
-function webTrend({ series, x, format }: Pick<Chart, 'series' | 'x' | 'format'>): string {
+/** A step between gridlines that reads as a round number: 1, 2, 2.5, or 5 of a power of ten, at least `raw`. */
+function niceStep(raw: number): number {
+  if (!(raw > 0)) return 1
+  const power = 10 ** Math.floor(Math.log10(raw))
+  return [1, 2, 2.5, 5, 10].map((m) => m * power).find((v) => v >= raw - 1e-9)!
+}
+
+/**
+ * The axis a trend is drawn on. With none of `max`, `min`, or full axes asked,
+ * as `rangeOf` gives it. Else from `min`, or zero where no value is below it,
+ * to `max`, or a round number over the largest, in four even steps.
+ */
+function trendAxis(values: readonly number[], b: Pick<Chart, 'max' | 'min' | 'axes'>): { lo: number; hi: number; ticks: number[] } {
+  if (b.max === undefined && b.min === undefined && !b.axes) {
+    const { lo, hi } = rangeOf(values)
+    return { lo, hi, ticks: [lo, hi] }
+  }
+  const least = Math.min(...values)
+  let lo = b.min ?? (least >= 0 ? 0 : rangeOf(values).lo)
+  let hi = b.max ?? Math.max(...values)
+  if (b.max === undefined) {
+    const step = niceStep((hi - lo) / 4)
+    if (b.min === undefined) lo = Math.floor(lo / step) * step
+    hi = lo + step * Math.max(1, Math.ceil((hi - lo) / step - 1e-9))
+  }
+  if (hi <= lo) hi = lo + 1
+  return { lo, hi, ticks: [0, 1, 2, 3, 4].map((i) => lo + ((hi - lo) * i) / 4) }
+}
+
+/** The points of a trend labelled along the bottom: all of up to seven, else seven spread evenly, the first and the last among them. */
+export function labelledPoints(n: number, most = 7): number[] {
+  if (n <= most) return Array.from({ length: n }, (_v, i) => i)
+  return [...new Set(Array.from({ length: most }, (_v, i) => Math.round((i * (n - 1)) / (most - 1))))]
+}
+
+/** About how wide one character of a trend's end label stands, in the picture's units. */
+const END_CHAR = 6.4
+/** The least room between two end labels, so none lies over another. */
+const END_GAP = 13
+
+/** Where each line's end label stands: by its last point, moved apart where two would meet, and kept inside the picture. */
+export function endLabelsAt(wanted: readonly number[], top: number, bottom: number): number[] {
+  const order = wanted.map((y, i) => ({ y, i })).sort((a, b) => a.y - b.y || a.i - b.i)
+  for (let k = 0; k < order.length; k++) order[k]!.y = Math.max(order[k]!.y, k ? order[k - 1]!.y + END_GAP : top)
+  // A stack pushed past the bottom moves back up as one.
+  const over = order.length ? order[order.length - 1]!.y - bottom : 0
+  if (over > 0) for (let k = order.length - 1; k >= 0; k--) order[k]!.y = Math.max(top, k === order.length - 1 ? order[k]!.y - over : Math.min(order[k]!.y, order[k + 1]!.y - END_GAP))
+  const out = wanted.map(() => 0)
+  for (const o of order) out[o.i] = o.y
+  return out
+}
+
+function webTrend({ series, x, format, max, min, axes, ends }: Pick<Chart, 'series' | 'x' | 'format' | 'max' | 'min' | 'axes' | 'ends'>): string {
   const amount = (v: number | null) => amountOf(v, { format })
   const W = 640
   const H = 200
-  const pad = { l: 48, r: 12, t: 12, b: 28 }
   const values = series.flatMap((s) => s.points.map((p) => p.value)).filter((v): v is number => v !== null)
   if (!values.length) return '<p class="rp-gap">nothing to draw</p>'
-  const { lo, hi } = rangeOf(values)
+  const lastOf = (s: ChartSeries) => s.points.findLastIndex((p) => p.value !== null)
+  const endWords = ends ? series.map((s) => { const at = lastOf(s); return at < 0 ? '' : `${s.name} ${amount(s.points[at]!.value)}` }) : []
+  const pad = { l: 48, r: ends ? Math.max(12, Math.ceil(Math.max(...endWords.map((w) => w.length)) * END_CHAR) + 14) : 12, t: 12, b: 28 }
+  const { lo, hi, ticks } = trendAxis(values, { max, min, axes })
   const n = Math.max(...series.map((s) => s.points.length))
   const px = (i: number) => pad.l + (n <= 1 ? (W - pad.l - pad.r) / 2 : (i / (n - 1)) * (W - pad.l - pad.r))
-  const py = (v: number) => pad.t + (1 - (v - lo) / (hi - lo)) * (H - pad.t - pad.b)
+  // A value past a fixed end of the axis stands at that end.
+  const py = (v: number) => pad.t + (1 - (Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo)) * (H - pad.t - pad.b)
   const lines = series.map((s, si) => {
-    const pts = s.points.map((p, i) => (p.value === null ? null : `${px(i).toFixed(1)},${py(p.value).toFixed(1)}`)).filter(Boolean)
+    // A missing point breaks the line: nothing is drawn across what was not read.
+    const d = runsOf(s.points.map((p) => p.value)).map((run) => run.map((i, k) => `${k ? 'L' : 'M'}${px(i).toFixed(1)},${py(s.points[i]!.value!).toFixed(1)}`).join('')).join('')
     const dots = s.points.map((p, i) => (p.value === null ? '' : `<circle cx="${px(i).toFixed(1)}" cy="${py(p.value).toFixed(1)}" r="2.5" fill="${SERIES[si % SERIES.length]}"><title>${escapeHtml(`${p.label}: ${amount(p.value)}`)}</title></circle>`)).join('')
-    return `<polyline fill="none" stroke="${SERIES[si % SERIES.length]}" stroke-width="2" points="${pts.join(' ')}"/>${dots}`
+    return `${d ? `<path d="${d}" fill="none" stroke="${SERIES[si % SERIES.length]}" stroke-width="2"/>` : ''}${dots}`
   })
   const first = series[0]!.points
-  const labels = [0, n - 1].filter((i, k, all) => all.indexOf(i) === k && first[i]).map((i) => `<text x="${px(i).toFixed(1)}" y="${H - 8}" text-anchor="${i === 0 ? 'start' : 'end'}" class="rp-axis">${escapeHtml(first[i]!.label)}</text>`)
-  const ticks = [lo, hi].map((v) => `<text x="${pad.l - 6}" y="${(py(v) + 4).toFixed(1)}" text-anchor="end" class="rp-axis">${escapeHtml(amount(v))}</text><line x1="${pad.l}" x2="${W - pad.r}" y1="${py(v).toFixed(1)}" y2="${py(v).toFixed(1)}" class="rp-grid"/>`)
-  const legend = series.length > 1 ? `<p class="rp-note">${series.map((s, si) => `<span class="rp-key" style="background:${SERIES[si % SERIES.length]}"></span>${escapeHtml(s.name)}`).join(' ')}</p>` : ''
+  const along = axes ? labelledPoints(n).filter((i) => first[i]) : [0, n - 1].filter((i, k, all) => all.indexOf(i) === k && first[i])
+  const labels = along.map((i) => `<text x="${px(i).toFixed(1)}" y="${H - 8}" text-anchor="${i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'}" class="rp-axis">${escapeHtml(first[i]!.label)}</text>`)
+  const grid = ticks.map((v) => `<text x="${pad.l - 6}" y="${(py(v) + 4).toFixed(1)}" text-anchor="end" class="rp-axis">${escapeHtml(amount(v))}</text><line x1="${pad.l}" x2="${W - pad.r}" y1="${py(v).toFixed(1)}" y2="${py(v).toFixed(1)}" class="rp-grid"/>`)
+  const named = ends ? (() => {
+    const at = series.map(lastOf)
+    const ys = endLabelsAt(series.map((s, si) => (at[si]! < 0 ? pad.t : py(s.points[at[si]!]!.value!) + 4)), pad.t + 8, H - pad.b)
+    return series.map((s, si) => (at[si]! < 0 ? '' : `<text x="${(px(at[si]!) + 6).toFixed(1)}" y="${ys[si]!.toFixed(1)}" class="rp-end" fill="${SERIES[si % SERIES.length]}">${escapeHtml(endWords[si]!)}</text>`)).join('')
+  })() : ''
+  const legend = series.length > 1 && !ends ? `<p class="rp-note">${series.map((s, si) => `<span class="rp-key" style="background:${SERIES[si % SERIES.length]}"></span>${escapeHtml(s.name)}`).join(' ')}</p>` : ''
   const label = `${series.map((s) => s.name).join(', ')} by ${x}`
-  return `<svg class="rp-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${escapeHtml(label)}">${ticks.join('')}${lines.join('')}${labels.join('')}</svg>${legend}`
+  return `<svg class="rp-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${escapeHtml(label)}">${grid.join('')}${lines.join('')}${labels.join('')}${named}</svg>${legend}`
 }
 
 // Email -----------------------------------------------------------------------
@@ -658,15 +833,15 @@ const MAIL_TREND_LABELLED = 12
 const MAIL_TREND_HEIGHT = 72
 
 /** A trend in a mail: columns of table cells, one a point, over the range `rangeOf` gives, which it says when that is not from zero. */
-function mailTrend(points: readonly ChartPoint[], format?: FieldFormat): string {
+function mailTrend(points: readonly ChartPoint[], format?: FieldFormat, axis: Pick<Chart, 'max' | 'min' | 'axes'> = {}): string {
   const amount = (v: number | null) => amountOf(v, { format })
   const values = points.map((p) => p.value).filter((v): v is number => v !== null)
   if (!values.length) return mailGap('nothing to draw')
-  const { lo, hi } = rangeOf(values)
+  const { lo, hi } = trendAxis(values, axis)
   const labelled = points.length <= MAIL_TREND_LABELLED
   const pad = points.length <= 24 ? 2 : points.length <= 60 ? 1 : 0
   const columns = points.map((p) => {
-    const h = p.value === null ? 0 : Math.max(2, Math.round(((p.value - lo) / (hi - lo || 1)) * MAIL_TREND_HEIGHT))
+    const h = p.value === null ? 0 : Math.max(2, Math.round(((Math.min(hi, Math.max(lo, p.value)) - lo) / (hi - lo || 1)) * MAIL_TREND_HEIGHT))
     return `<td valign="bottom" align="center" title="${escapeHtml(`${p.label}: ${amount(p.value)}`)}" style="padding:0 ${pad}px;font-size:11px;color:${MAIL.soft}">${labelled ? escapeHtml(amount(p.value)) : ''}${h ? `<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse"><tr><td height="${h}" bgcolor="${MAIL.accent}" style="height:${h}px;background:${MAIL.accent};font-size:0;line-height:0">&nbsp;</td></tr></table>` : ''}</td>`
   })
   const under = labelled
@@ -678,7 +853,7 @@ function mailTrend(points: readonly ChartPoint[], format?: FieldFormat): string 
 
 function mailScorecard(b: Extract<EditionBlock, { kind: 'scorecard' }>): string {
   const bars = barShares(b.rows)
-  const th = [b.label, ...b.columns, ...(b.trend ? [b.trend] : [])].map((c) => `<th align="left" style="${MAIL_TH}">${escapeHtml(c)}</th>`).join('')
+  const th = [b.label, ...b.columns, ...(b.trend ? [b.trend] : []), ...(b.mark ? [b.mark.title] : [])].map((c) => `<th align="left" style="${MAIL_TH}">${escapeHtml(c)}</th>`).join('')
   const trs = b.rows.map((r) => {
     const trend = b.trend ? `<td style="${MAIL_TD}"><table role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:collapse" title="${escapeHtml(bars(r).map((t) => `${t.label}: ${formatNumber(t.value)}`).join(', '))}"><tr>${bars(r).map((t) => {
       // A zero is a value: it stands as a line on the floor, so a week at nothing is told from a week not read.
@@ -686,7 +861,8 @@ function mailScorecard(b: Extract<EditionBlock, { kind: 'scorecard' }>): string 
       const colour = t.tone ? MAIL[t.tone] : MAIL.accent
       return `<td valign="bottom" style="padding:0 1px;height:18px">${h ? `<table role="presentation" cellpadding="0" cellspacing="0" width="7" style="border-collapse:collapse"><tr><td height="${h}" bgcolor="${colour}" style="height:${h}px;width:7px;background:${colour};font-size:0;line-height:0">&nbsp;</td></tr></table>` : `<table role="presentation" cellpadding="0" cellspacing="0" width="7"><tr><td style="width:7px;font-size:0;line-height:0">&nbsp;</td></tr></table>`}</td>`
     }).join('')}</tr></table></td>` : ''
-    return `<tr><td style="${MAIL_TD};font-weight:600">${r.tone ? `${mailMark(r.tone)} ` : ''}${escapeHtml(r.label)}</td>${r.cells.map((c) => mailCell(c.text, c.tone)).join('')}${trend}</tr>`
+    const mark = b.mark ? `<td style="${MAIL_TD}">${r.tone ? `<span style="display:inline-block;padding:1px 8px;border:1px solid ${MAIL[r.tone]};border-radius:10px;color:${MAIL[r.tone]};font-size:12px;font-weight:600;white-space:nowrap">${MARK[r.tone].shape} ${escapeHtml(b.mark.names[r.tone] ?? MARK[r.tone].name)}</span>` : ''}</td>` : ''
+    return `<tr><td style="${MAIL_TD};font-weight:600">${r.tone && !b.mark ? `${mailMark(r.tone)} ` : ''}${escapeHtml(r.label)}</td>${r.cells.map((c) => mailCell(c.text, c.tone)).join('')}${trend}${mark}</tr>`
   }).join('')
   const more = b.total > b.rows.length ? `<p style="margin:4px 0;font-size:12px;color:${MAIL.soft}">${b.rows.length} of ${b.total.toLocaleString('en-US')} rows</p>` : ''
   return `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%"><tr>${th}</tr>${trs}</table>${more}`
@@ -714,6 +890,42 @@ function mailFlow(b: Flow): string {
   return `<table role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%">${out.join('')}</table>`
 }
 
+/** The columns, by place, that wear a line along their left edge: where each group with a title starts, and where one ends. */
+function groupEdges(groups: readonly { title: string | null; span: number }[] | undefined, count: number): Set<number> {
+  const edges = new Set<number>()
+  let from = 0
+  for (const g of groups ?? []) {
+    if (g.title !== null && from > 0) edges.add(from)
+    if (g.title !== null && from + g.span < count) edges.add(from + g.span)
+    from += g.span
+  }
+  return edges
+}
+
+/** A part's colour in a mail: its tone's, plain grey, or its series colour. */
+function mailPart(color: PartColor | undefined, at: number): string {
+  const p = partOf(color, at)
+  return p.tone ? MAIL[p.tone] : p.plain ? MAIL.plain : MAIL_SERIES[at % MAIL_SERIES.length]!
+}
+
+/** Stacked bars in a mail: one row a bar of table cells, each part as wide as its share, on the scale of the largest row, and a key under it. */
+function mailStacked(b: Chart): string {
+  const parts = b.series
+  const rows = parts[0]!.points.map((p, i) => ({ label: p.label, values: parts.map((s) => Math.max(0, s.points[i]?.value ?? 0)) }))
+  const top = Math.max(0, ...rows.map((r) => r.values.reduce((a, v) => a + v, 0))) || 1
+  const trs = rows.map((r, i) => {
+    const sum = r.values.reduce((a, v) => a + v, 0)
+    const w = sum ? Math.max(1, Math.round((sum / top) * 100)) : 0
+    const segs = r.values.map((v, k) => (v ? `<td width="${((v / sum) * 100).toFixed(1)}%" bgcolor="${mailPart(b.colors?.[k], k)}" title="${escapeHtml(`${parts[k]!.name}: ${amountOf(v, b)}`)}" style="background:${mailPart(b.colors?.[k], k)};height:10px;font-size:0;line-height:0">&nbsp;</td>` : '')).join('')
+    return `<tr><td style="padding:2px 8px 2px 0;font-size:12px;white-space:nowrap">${escapeHtml(r.label)}</td><td width="100%" style="padding:2px 0">${w ? `<table role="presentation" cellpadding="0" cellspacing="0" width="${w}%" style="border-collapse:collapse"><tr>${segs}</tr></table>` : ''}</td><td style="padding:2px 0 2px 8px;font-size:12px;white-space:nowrap">${escapeHtml(b.notes?.[i] ?? amountOf(sum, b))}</td></tr>`
+  }).join('')
+  const key = parts.map((s, k) => {
+    const p = partOf(b.colors?.[k], k)
+    return `${p.tone ? mailMark(p.tone) : `<span style="display:inline-block;width:10px;height:10px;background:${mailPart(b.colors?.[k], k)}"></span>`} ${escapeHtml(s.name)}`
+  }).join(' &nbsp; ')
+  return `<table role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%">${trs}</table><p style="margin:4px 0 0;font-size:12px;color:${MAIL.soft}">${key}</p>`
+}
+
 function mailEstimate(b: EditionBlock): string {
   const words = estimateWords(b)
   return words ? `<p style="margin:4px 0 12px;font-size:12px;color:${MAIL.soft}">${escapeHtml(words)}</p>` : ''
@@ -732,7 +944,9 @@ function mailBlock(b: EditionBlock, zone?: string, download: string | null = nul
       const cells = b.items.map((s) => {
         const change = changeOf(s)
         const colour = change?.tone === 'good' ? MAIL.good : change?.tone === 'bad' ? MAIL.bad : MAIL.soft
-        return `<td valign="top" style="padding:12px;border:1px solid ${MAIL.edge};border-top:3px solid ${s.tone ? MAIL[s.tone] : MAIL.edge};background:${MAIL.panel}"><div style="font-size:12px;color:${MAIL.soft}">${s.tone ? `${mailMark(s.tone)} ` : ''}${escapeHtml(s.title)}</div><div style="font-size:22px;font-weight:600">${escapeHtml(amountOf(s.value, s))}</div>${change ? `<div style="font-size:12px;color:${colour}">${escapeHtml(change.text)}</div>` : ''}</td>`
+        // A tile with a note wears its tone along its left edge, as on the page.
+        const edge = s.note && s.tone ? `border-left:3px solid ${MAIL[s.tone]}` : `border-top:3px solid ${s.tone ? MAIL[s.tone] : MAIL.edge}`
+        return `<td valign="top" style="padding:12px;border:1px solid ${MAIL.edge};${edge};background:${MAIL.panel}"><div style="font-size:12px;color:${MAIL.soft}">${s.tone ? `${mailMark(s.tone)} ` : ''}${escapeHtml(s.title)}</div>${s.note ? `<div style="font-size:12px;color:${MAIL.soft}">${escapeHtml(s.note)}</div>` : ''}<div style="font-size:22px;font-weight:600">${escapeHtml(amountOf(s.value, s))}</div>${change ? `<div style="font-size:12px;color:${colour}">${escapeHtml(change.text)}</div>` : ''}</td>`
       })
       if (!cells.length) return `${mailTitle(b.title)}${mailGap(b.gap)}`
       // Every row as wide as the mail, its tiles equal; a last row that is short is filled out with nothing.
@@ -743,13 +957,18 @@ function mailBlock(b: EditionBlock, zone?: string, download: string | null = nul
     }
     case 'table': {
       if (!b.columns.length) return `${mailTitle(b.title)}${mailGap(b.gap)}`
-      const th = b.columns.map((c) => `<th align="left" style="${MAIL_TH}">${escapeHtml(c)}</th>`).join('')
-      const trs = b.rows.map((r, i) => `<tr>${r.map((c, k) => { const links = b.links?.[i]?.[k]; return links ? `<td style="${MAIL_TD}">${links.map(mailLink).join(' ')}</td>` : mailCell(c, b.tones?.[i]?.[k]) }).join('')}</tr>`).join('')
+      const edges = groupEdges(b.groups, b.columns.length)
+      const edge = (k: number) => (edges.has(k) ? `;border-left:1px solid ${MAIL.edge}` : '')
+      let at = 0
+      const groupRow = b.groups ? `<tr>${b.groups.map((g) => { const cell = `<th align="left" colspan="${g.span}" style="${MAIL_TH}${edge(at)}">${g.title === null ? '' : escapeHtml(g.title)}</th>`; at += g.span; return cell }).join('')}</tr>` : ''
+      const th = b.columns.map((c, k) => `<th align="left" style="${MAIL_TH}${edge(k)}">${escapeHtml(c)}</th>`).join('')
+      const trs = b.rows.map((r, i) => `<tr>${r.map((c, k) => { const links = b.links?.[i]?.[k]; const cell = links ? `<td style="${MAIL_TD}">${links.map(mailLink).join(' ')}</td>` : !c && b.dashes?.[k] ? `<td style="${MAIL_TD};color:${MAIL.soft}">–</td>` : mailCell(c, b.tones?.[i]?.[k]); return edges.has(k) ? cell.replace(/^<td style="([^"]*)"/, `<td style="$1${edge(k)}"`) : cell }).join('')}</tr>`).join('')
+      const foot = b.totals ? `<tr>${b.totals.cells.map((c, k) => `<td style="${MAIL_TD};border-top:2px solid ${MAIL.edge};font-weight:600${edge(k)}">${escapeHtml(c)}</td>`).join('')}</tr>` : ''
       const more = b.total > b.rows.length ? `${b.rows.length} of ${b.total.toLocaleString('en-US')} rows` : ''
       // A mail can offer the download only as a link: it opens in the hub, signed in, for whoever may read the edition.
       const get = download ? `<a href="${escapeHtml(download)}" style="color:${MAIL.accent}">Download as Excel</a>` : ''
       const note = more || get ? `<p style="margin:4px 0;font-size:12px;color:${MAIL.soft}">${[more, get].filter(Boolean).join(' · ')}</p>` : ''
-      return `${mailTitle(b.title)}<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%"><tr>${th}</tr>${trs}</table>${note}${mailGap(b.gap)}`
+      return `${mailTitle(b.title)}<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%">${groupRow}<tr>${th}</tr>${trs}${foot}</table>${note}${mailGap(b.gap)}`
     }
     case 'scorecard':
       return `${mailTitle(b.title)}${b.rows.length ? mailScorecard(b) : ''}${mailGap(b.gap)}`
@@ -758,13 +977,15 @@ function mailBlock(b: EditionBlock, zone?: string, download: string | null = nul
       const named = (s: { name: string }) => (b.series.length > 1 ? `<p style="margin:8px 0 2px;font-size:12px;color:${MAIL.soft}">${escapeHtml(s.name)}</p>` : '')
       // A mail client draws no picture it was not sent, so every chart is table cells: a trend as columns, one a point, and the rest as bars, one row a point.
       const series = seriesSaid(b.series, zone)
-      if (b.type === 'trend') return `${mailTitle(b.title)}${series.map((s) => `${named(s)}${mailTrend(s.points, b.format)}`).join('')}${mailGap(b.gap)}`
+      if (b.type === 'trend') return `${mailTitle(b.title)}${series.map((s) => `${named(s)}${mailTrend(s.points, b.format, b)}`).join('')}${mailGap(b.gap)}`
+      if (b.stacked) return `${mailTitle(b.title)}${mailStacked({ ...b, series })}${mailGap(b.gap)}`
       const blocks = series.map((s) => {
         const max = Math.max(0, ...s.points.flatMap((p) => [p.value ?? 0, p.was ?? 0]).map(Math.abs)) || 1
         const rows = s.points.map((p) => {
           const w = p.value ? Math.max(1, Math.round((Math.abs(p.value) / max) * 100)) : 0
           const change = b.type === 'delta' ? changeOf({ value: p.value, was: p.was ?? null, ...(b.format ? { format: b.format } : {}) }) : null
-          return `<tr><td style="padding:2px 8px 2px 0;font-size:12px;white-space:nowrap">${escapeHtml(p.label)}</td><td width="100%" style="padding:2px 0">${w ? `<table role="presentation" cellpadding="0" cellspacing="0" width="${w}%"><tr><td bgcolor="${MAIL.accent}" style="background:${MAIL.accent};height:10px;font-size:0;line-height:0">&nbsp;</td></tr></table>` : ''}</td><td style="padding:2px 0 2px 8px;font-size:12px;white-space:nowrap">${escapeHtml(amountOf(p.value, b))}${change ? ` <span style="color:${MAIL.soft}">${escapeHtml(change.text)}</span>` : ''}</td></tr>`
+          const said = b.notes?.[s.points.indexOf(p)] ?? amountOf(p.value, b)
+          return `<tr><td style="padding:2px 8px 2px 0;font-size:12px;white-space:nowrap">${escapeHtml(p.label)}</td><td width="100%" style="padding:2px 0">${w ? `<table role="presentation" cellpadding="0" cellspacing="0" width="${w}%"><tr><td bgcolor="${MAIL.accent}" style="background:${MAIL.accent};height:10px;font-size:0;line-height:0">&nbsp;</td></tr></table>` : ''}</td><td style="padding:2px 0 2px 8px;font-size:12px;white-space:nowrap">${escapeHtml(said)}${change ? ` <span style="color:${MAIL.soft}">${escapeHtml(change.text)}</span>` : ''}</td></tr>`
         })
         return `${named(s)}<table role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%">${rows.join('')}</table>`
       })

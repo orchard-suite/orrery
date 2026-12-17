@@ -12,6 +12,12 @@
 // turns a layout and the data sets one run gathered into the blocks an
 // edition keeps: everything drawing needs, so an edition reads the same for
 // as long as it is kept, whatever the data does after.
+//
+// Beyond each block's plain drawing, a layout may opt into richer ones
+// (ORY-5023): stacked bars, a trend's fixed axis, gridlines, and labelled
+// ends, a scorecard's small line and its mark as a word, a table's column
+// groups, totals row, and dashes, and a stat's note. A layout that names none
+// draws as before.
 
 import { LineCounter, parseDocument, isMap, isScalar, isSeq, stringify, type YAMLMap } from 'yaml'
 import { formatCurrency } from './currency.ts'
@@ -46,6 +52,8 @@ export interface StatItem {
   /** The marks the number is judged by, so it reads as on track, to watch, or off track. Both or neither. */
   good?: number
   bad?: number
+  /** A text column whose value in the first row of its data set is written small under the title, such as `4 of 21 resolved`. Text alone: the number is unchanged. */
+  note?: string
 }
 
 export const TONES = ['good', 'warn', 'bad'] as const
@@ -78,6 +86,39 @@ export interface TrendDef {
   title?: string
   good?: number
   bad?: number
+  /** `line`: each row's trend as a small line with a dot on its last point, in place of small bars. */
+  as?: TrendShape
+}
+
+export const TREND_SHAPES = ['bars', 'line'] as const
+export type TrendShape = (typeof TREND_SHAPES)[number]
+
+/** The colour a part of stacked bars takes: its series colour, a health tone (`watch` is the tone between), or plain grey. `grey` reads as `plain`. */
+export const PART_COLORS = ['series', 'good', 'watch', 'bad', 'plain'] as const
+export type PartColor = (typeof PART_COLORS)[number]
+/** The most parts one stacked bar holds. */
+export const STACK_MAX = 8
+
+/** A header over some of a table's columns, side by side. */
+export interface TableGroup {
+  title: string
+  columns: string[]
+}
+
+export const TOTAL_OF = ['sum', 'avg', 'min', 'max'] as const
+/** How a totals row works out one column: over every row the data set kept, or one column's sum over another's, as a percentage. */
+export type TotalOf = (typeof TOTAL_OF)[number] | { ratio: { of: string; over: string } }
+
+/** A table's last row: its first cell says `title`, and each named column its total. */
+export interface TotalsDef {
+  title?: string
+  columns: Record<string, TotalOf>
+}
+
+/** A scorecard's mark as its own last column: a pill with the mark's shape and a word. Left out, the title is Health and each word the mark's own name. */
+export interface MarkDef {
+  title?: string
+  names?: Partial<Record<'good' | 'watch' | 'bad', string>>
 }
 
 export const CHART_TYPES = ['trend', 'bars', 'delta'] as const
@@ -103,13 +144,19 @@ export type LayoutBlock = { line: number } & (
   | { kind: 'stats'; data?: string; title?: string; items: StatItem[] }
   /** `trend`: a line for each `y` column along `x`, in the rows' order. `bars`: one bar a row, `x` its label. `delta`: each row's `y` beside the last edition's, matched by `x`. */
   /** What it leaves out it takes from its data set: a saved query's own chart, else bars of the first number column by the first column. */
-  | { kind: 'chart'; type?: ChartType; data: string; title?: string; x?: string; y: string[] }
+  /**
+   * `bars` with several `y`: each row's values stacked left to right on one scale, `colors` naming each part's colour and `note` a text column written after each bar in place of its amount.
+   * `trend` takes `max` and `min` to fix its axis, `axes: full` for even gridlines with their values and labels along the bottom, and `ends` to name each line at its end with its last value.
+   */
+  | { kind: 'chart'; type?: ChartType; data: string; title?: string; x?: string; y: string[]; note?: string; colors?: PartColor[]; max?: number; min?: number; axes?: 'full'; ends?: true }
   /** One graph from every list of links: nodes of one name are one node, laid out in columns by their depth from the nodes nothing flows into. */
   | { kind: 'flow'; title?: string; links: FlowLinks[] }
   /** `health` judges a column's numbers by two marks, and each is marked so. */
-  | { kind: 'table'; data: string; title?: string; columns?: string[]; limit: number; health?: Record<string, Health> }
+  /** `groups` heads columns side by side; `totals` adds a last row over every row the data set kept; `blanks: dash` writes a dash in a number column's empty cell. */
+  | { kind: 'table'; data: string; title?: string; columns?: string[]; limit: number; health?: Record<string, Health>; groups?: TableGroup[]; totals?: TotalsDef; blanks?: 'dash' }
   /** One row a thing: its name (`label`, else the first column), a mark for the worst of its judged numbers, its numbers, and its trend as small bars. */
-  | { kind: 'scorecard'; data: string; title?: string; label?: string; columns?: string[]; limit: number; health?: Record<string, Health>; trend?: TrendDef }
+  /** `mark` draws the row's mark as its own last column, a pill with a word, in place of beside its name. */
+  | { kind: 'scorecard'; data: string; title?: string; label?: string; columns?: string[]; limit: number; health?: Record<string, Health>; trend?: TrendDef; mark?: MarkDef }
   | { kind: 'narrative'; data: string[]; title?: string; instruction: string }
   /** Where the narrative before it goes on: that one then stands as its first paragraph alone, the lead, and the rest of its prose is drawn here. */
   | { kind: 'rest'; title?: string }
@@ -266,10 +313,10 @@ export function printLayout(draft: LayoutDraft): string {
     if (b.kind === 'heading') out.push(`${'#'.repeat(b.level)} ${b.text}`)
     else if (b.kind === 'text') out.push(b.text)
     else if (b.kind === 'stats') out.push(`\`\`\`stats\n${yaml({ ...(b.data ? { data: b.data } : {}), ...titled(b), ...(b.items.length ? { items: b.items } : {}) })}\n\`\`\``)
-    else if (b.kind === 'chart') out.push(`\`\`\`chart\n${yaml({ ...(b.type ? { type: b.type } : {}), data: b.data, ...titled(b), ...(b.x ? { x: b.x } : {}), ...(b.y.length ? { y: b.y.length === 1 ? b.y[0] : b.y } : {}) })}\n\`\`\``)
+    else if (b.kind === 'chart') out.push(`\`\`\`chart\n${yaml({ ...(b.type ? { type: b.type } : {}), data: b.data, ...titled(b), ...(b.x ? { x: b.x } : {}), ...(b.y.length ? { y: b.y.length === 1 ? b.y[0] : b.y } : {}), ...(b.note ? { note: b.note } : {}), ...(b.colors ? { colors: b.colors } : {}), ...(b.max !== undefined ? { max: b.max } : {}), ...(b.min !== undefined ? { min: b.min } : {}), ...(b.axes ? { axes: b.axes } : {}), ...(b.ends ? { ends: true } : {}) })}\n\`\`\``)
     else if (b.kind === 'flow') out.push(`\`\`\`flow\n${b.title ? `${yaml({ title: b.title })}\n` : ''}links:\n${b.links.map((l) => `  - { data: ${l.data}, from: ${endText(l.from)}, to: ${endText(l.to)}, value: ${columnText(l.value)} }`).join('\n')}\n\`\`\``)
-    else if (b.kind === 'table') out.push(`\`\`\`table\n${yaml({ data: b.data, ...titled(b), ...(b.columns ? { columns: b.columns } : {}), ...(b.limit !== TABLE_ROWS_DEFAULT ? { limit: b.limit } : {}), ...(b.health ? { health: b.health } : {}) })}\n\`\`\``)
-    else if (b.kind === 'scorecard') out.push(`\`\`\`scorecard\n${yaml({ data: b.data, ...titled(b), ...(b.label ? { label: b.label } : {}), ...(b.columns ? { columns: b.columns } : {}), ...(b.limit !== TABLE_ROWS_DEFAULT ? { limit: b.limit } : {}), ...(b.health ? { health: b.health } : {}), ...(b.trend ? { trend: b.trend } : {}) })}\n\`\`\``)
+    else if (b.kind === 'table') out.push(`\`\`\`table\n${yaml({ data: b.data, ...titled(b), ...(b.columns ? { columns: b.columns } : {}), ...(b.limit !== TABLE_ROWS_DEFAULT ? { limit: b.limit } : {}), ...(b.health ? { health: b.health } : {}), ...(b.groups ? { groups: b.groups } : {}), ...(b.totals ? { totals: b.totals } : {}), ...(b.blanks ? { blanks: b.blanks } : {}) })}\n\`\`\``)
+    else if (b.kind === 'scorecard') out.push(`\`\`\`scorecard\n${yaml({ data: b.data, ...titled(b), ...(b.label ? { label: b.label } : {}), ...(b.columns ? { columns: b.columns } : {}), ...(b.limit !== TABLE_ROWS_DEFAULT ? { limit: b.limit } : {}), ...(b.health ? { health: b.health } : {}), ...(b.trend ? { trend: b.trend } : {}), ...(b.mark ? { mark: b.mark } : {}) })}\n\`\`\``)
     else if (b.kind === 'rest') out.push(`\`\`\`narrative\n${yaml({ rest: true, ...titled(b) })}\n\`\`\``)
     else out.push(`\`\`\`narrative\n${yaml({ data: b.data.length === 1 ? b.data[0] : b.data, ...titled(b), instruction: b.instruction })}\n\`\`\``)
   }
@@ -423,7 +470,7 @@ function readBlock(kind: string, body: string[], line: number, layout: ReportLay
       }
       const e = entry as Record<string, unknown>
       const at = lineAt(['items', i])
-      onlyKeys(e, ['name', 'title', 'data', 'of', 'column', 'unit', 'decimals', 'better', 'good', 'bad'], what, () => at, say)
+      onlyKeys(e, ['name', 'title', 'data', 'of', 'column', 'unit', 'decimals', 'better', 'good', 'bad', 'note'], what, () => at, say)
       const own = e.data === undefined ? undefined : text(e.data)
       if (e.data !== undefined && !own) say(at, `${what}: data names the data set it counts`)
       else if (own && !Object.hasOwn(layout.data, own)) say(at, `${what} reads data set "${own}", which the front matter does not declare${Object.keys(layout.data).length ? `: it declares ${Object.keys(layout.data).join(', ')}` : ''}`)
@@ -437,14 +484,16 @@ function readBlock(kind: string, body: string[], line: number, layout: ReportLay
       if (e.decimals !== undefined && !(Number.isInteger(e.decimals) && (e.decimals as number) >= 0 && (e.decimals as number) <= 4)) say(at, `${what}: decimals is 0 to 4`)
       if (e.better !== undefined && e.better !== 'up' && e.better !== 'down') say(at, `${what}: better is up or down`)
       const marks = readMarks(e, what, at, say)
-      if (name && of) items.push({ ...(marks ?? {}), name, ...(text(e.title) ? { title: text(e.title)! } : {}), ...(own ? { data: own } : {}), of: of as StatOf, ...(column ? { column } : {}), ...(typeof e.unit === 'string' ? { unit: e.unit } : {}), ...(typeof e.decimals === 'number' ? { decimals: e.decimals } : {}), ...(e.better === 'up' || e.better === 'down' ? { better: e.better } : {}) })
+      const note = e.note === undefined ? undefined : text(e.note)
+      if (e.note !== undefined && !note) say(at, `${what}: note names a text column, whose value in the first row is written under the title`)
+      if (name && of) items.push({ ...(marks ?? {}), ...(note ? { note } : {}), name, ...(text(e.title) ? { title: text(e.title)! } : {}), ...(own ? { data: own } : {}), of: of as StatOf, ...(column ? { column } : {}), ...(typeof e.unit === 'string' ? { unit: e.unit } : {}), ...(typeof e.decimals === 'number' ? { decimals: e.decimals } : {}), ...(e.better === 'up' || e.better === 'down' ? { better: e.better } : {}) })
     }
     if (!data && raw === undefined) say(line, 'stats block: data names the data set it counts, unless every item names its own')
     if (data || items.length) layout.blocks.push({ kind: 'stats', line, ...(data ? { data } : {}), items, ...(title ? { title } : {}) })
     return
   }
   if (kind === 'chart') {
-    onlyKeys(map, ['type', 'data', 'title', 'x', 'y'], 'chart block', where, say)
+    onlyKeys(map, ['type', 'data', 'title', 'x', 'y', 'note', 'colors', 'max', 'min', 'axes', 'ends'], 'chart block', where, say)
     const type = text(map.type)
     const x = text(map.x)
     const y = Array.isArray(map.y) ? map.y.map(text).filter((v): v is string => !!v) : text(map.y) ? [text(map.y)!] : []
@@ -453,8 +502,32 @@ function readBlock(kind: string, body: string[], line: number, layout: ReportLay
     if (!data) say(line, 'chart block: data names the data set it draws')
     if (map.x !== undefined && !x) say(where('x'), 'chart block: x names the column along the bottom, or each bar\'s label')
     if (map.y !== undefined && !y.length) say(where('y'), 'chart block: y names the number column it draws')
-    else if (typed && type !== 'trend' && y.length > 1) say(where('y'), `chart block: a ${type} chart draws one column`)
-    if (data) layout.blocks.push({ kind: 'chart', line, data, y, ...(typed ? { type: type as ChartType } : {}), ...(x ? { x } : {}), ...(title ? { title } : {}) })
+    else if (type === 'delta' && y.length > 1) say(where('y'), 'chart block: a delta chart draws one column')
+    else if (type === 'bars' && y.length > STACK_MAX) say(where('y'), `chart block: a bars chart stacks at most ${STACK_MAX} columns`)
+    const stacked = type === 'bars' && y.length > 1
+    const note = map.note === undefined ? undefined : text(map.note)
+    if (map.note !== undefined && (!note || type !== 'bars')) say(where('note'), 'chart block: note goes on a bars chart and names a text column, written after each bar in place of its amount')
+    let colors: PartColor[] | undefined
+    if (map.colors !== undefined) {
+      const raw = Array.isArray(map.colors) ? map.colors.map((c) => (c === 'grey' ? 'plain' : c)) : null
+      if (!stacked) say(where('colors'), 'chart block: colors goes on a bars chart whose y names several columns, one colour a column')
+      else if (!raw || raw.length !== y.length || raw.some((c) => !(PART_COLORS as readonly unknown[]).includes(c))) say(where('colors'), `chart block: colors is a list as long as y, each one of ${PART_COLORS.join(', ')}, or grey`)
+      else colors = raw as PartColor[]
+    }
+    const axis = (key: 'max' | 'min'): number | undefined => {
+      const v = map[key]
+      if (v === undefined) return undefined
+      if (type !== 'trend') say(where(key), `chart block: ${key} goes on a trend chart, where it fixes the ${key === 'max' ? 'top' : 'bottom'} of its axis`)
+      else if (typeof v !== 'number' || !Number.isFinite(v)) say(where(key), `chart block: ${key} is a number`)
+      else return v
+      return undefined
+    }
+    const max = axis('max')
+    const min = axis('min')
+    if (max !== undefined && min !== undefined && max <= min) say(where('max'), 'chart block: max is above min')
+    if (map.axes !== undefined && (map.axes !== 'full' || type !== 'trend')) say(where('axes'), 'chart block: axes is full, on a trend chart: even gridlines with their values, and labels along the bottom')
+    if (map.ends !== undefined && (typeof map.ends !== 'boolean' || type !== 'trend')) say(where('ends'), 'chart block: ends is true or false, on a trend chart: each line named at its end with its last value')
+    if (data) layout.blocks.push({ kind: 'chart', line, data, y, ...(typed ? { type: type as ChartType } : {}), ...(x ? { x } : {}), ...(title ? { title } : {}), ...(note && type === 'bars' ? { note } : {}), ...(colors ? { colors } : {}), ...(max !== undefined ? { max } : {}), ...(min !== undefined ? { min } : {}), ...(map.axes === 'full' && type === 'trend' ? { axes: 'full' as const } : {}), ...(map.ends === true && type === 'trend' ? { ends: true as const } : {}) })
     return
   }
   if (kind === 'flow') {
@@ -463,7 +536,7 @@ function readBlock(kind: string, body: string[], line: number, layout: ReportLay
   }
   if (kind === 'table' || kind === 'scorecard') {
     const what = `${kind} block`
-    onlyKeys(map, kind === 'table' ? ['data', 'title', 'columns', 'limit', 'health'] : ['data', 'title', 'label', 'columns', 'limit', 'health', 'trend'], what, where, say)
+    onlyKeys(map, kind === 'table' ? ['data', 'title', 'columns', 'limit', 'health', 'groups', 'totals', 'blanks'] : ['data', 'title', 'label', 'columns', 'limit', 'health', 'trend', 'mark'], what, where, say)
     if (!data) say(line, `${what}: data names the data set it lists`)
     const columns = map.columns === undefined ? undefined : Array.isArray(map.columns) ? map.columns.map(text).filter((v): v is string => !!v) : null
     if (columns === null || (columns && !columns.length)) say(where('columns'), `${what}: columns is a list of column names`)
@@ -472,13 +545,17 @@ function readBlock(kind: string, body: string[], line: number, layout: ReportLay
     const health = readHealth(map.health, what, where('health'), say)
     const shared = { line, limit: limit as number, ...(columns ? { columns } : {}), ...(title ? { title } : {}), ...(health ? { health } : {}) }
     if (kind === 'table') {
-      if (data) layout.blocks.push({ kind: 'table', data, ...shared })
+      const groups = readGroups(map.groups, columns ?? undefined, where('groups'), say)
+      const totals = readTotals(map.totals, where('totals'), say)
+      if (map.blanks !== undefined && map.blanks !== 'dash') say(where('blanks'), 'table block: blanks is dash: an empty cell of a number column is written as a dash')
+      if (data) layout.blocks.push({ kind: 'table', data, ...shared, ...(groups ? { groups } : {}), ...(totals ? { totals } : {}), ...(map.blanks === 'dash' ? { blanks: 'dash' as const } : {}) })
       return
     }
     const label = text(map.label)
     if (map.label !== undefined && !label) say(where('label'), 'scorecard block: label names the column each row is named by')
     const trend = readTrend(map.trend, where('trend'), say)
-    if (data) layout.blocks.push({ kind: 'scorecard', data, ...shared, ...(label ? { label } : {}), ...(trend ? { trend } : {}) })
+    const mark = readMark(map.mark, where('mark'), say)
+    if (data) layout.blocks.push({ kind: 'scorecard', data, ...shared, ...(label ? { label } : {}), ...(trend ? { trend } : {}), ...(mark ? { mark } : {}) })
     return
   }
   if (map.rest !== undefined) {
@@ -635,13 +712,115 @@ function readTrend(raw: unknown, line: number, say: Say): TrendDef | null {
     return null
   }
   const t = raw as Record<string, unknown>
-  onlyKeys(t, ['columns', 'title', 'good', 'bad'], what, () => line, say)
+  onlyKeys(t, ['columns', 'title', 'good', 'bad', 'as'], what, () => line, say)
+  if (t.as !== undefined && !(TREND_SHAPES as readonly unknown[]).includes(t.as)) say(line, `${what}: as is ${TREND_SHAPES.join(' or ')}`)
   const columns = Array.isArray(t.columns) ? t.columns.map(text).filter((v): v is string => !!v) : []
   if (!columns.length) say(line, `${what}: columns is a list of number columns, oldest first`)
   else if (columns.length > TREND_BARS_MAX) say(line, `${what} draws at most ${TREND_BARS_MAX} bars`)
   const marks = readMarks(t, what, line, say)
   const title = text(t.title)
-  return columns.length ? { columns, ...(title ? { title } : {}), ...(marks ?? {}) } : null
+  return columns.length ? { columns, ...(title ? { title } : {}), ...(marks ?? {}), ...(t.as === 'line' || t.as === 'bars' ? { as: t.as } : {}) } : null
+}
+
+/** A table's `groups`: a list of headers, each over columns side by side, none in two. Where the block names its columns, each group's are among them, next to each other and in their order. */
+function readGroups(raw: unknown, shown: readonly string[] | undefined, line: number, say: Say): TableGroup[] | null {
+  if (raw === undefined) return null
+  const what = 'table block: groups'
+  if (!Array.isArray(raw) || !raw.length) {
+    say(line, `${what} is a list of headers, each { title, columns }`)
+    return null
+  }
+  const out: TableGroup[] = []
+  const taken = new Set<string>()
+  for (const [i, g] of raw.entries()) {
+    const about = `${what}: group ${i + 1}`
+    if (!g || typeof g !== 'object' || Array.isArray(g)) {
+      say(line, `${about} is a map: title, columns`)
+      continue
+    }
+    const e = g as Record<string, unknown>
+    onlyKeys(e, ['title', 'columns'], about, () => line, say)
+    const title = text(e.title)
+    const columns = Array.isArray(e.columns) ? e.columns.map(text).filter((v): v is string => !!v) : []
+    if (!title) say(line, `${about}: title is the words over its columns`)
+    if (!columns.length) {
+      say(line, `${about}: columns is a list of the columns under it, side by side`)
+      continue
+    }
+    const twice = columns.find((c) => taken.has(c))
+    if (twice) say(line, `${about}: column "${twice}" is under another group already`)
+    for (const c of columns) taken.add(c)
+    if (shown) {
+      const at = columns.map((c) => shown.indexOf(c))
+      const missing = columns.find((_c, k) => at[k]! < 0)
+      if (missing) say(line, `${about}: column "${missing}" is not among the columns the table shows`)
+      else if (at.some((p, k) => k > 0 && p !== at[k - 1]! + 1)) say(line, `${about}: its columns stand side by side, in the order the table shows them`)
+    }
+    if (title) out.push({ title, columns })
+  }
+  return out.length === raw.length ? out : null
+}
+
+/** A table's `totals`: the words of its first cell, and how each column it names is worked out. */
+function readTotals(raw: unknown, line: number, say: Say): TotalsDef | null {
+  if (raw === undefined) return null
+  const what = 'table block: totals'
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    say(line, `${what} is a map: title, columns`)
+    return null
+  }
+  const t = raw as Record<string, unknown>
+  onlyKeys(t, ['title', 'columns'], what, () => line, say)
+  const title = text(t.title)
+  if (t.title !== undefined && !title) say(line, `${what}: title is the words its first cell says`)
+  const cols = t.columns
+  if (!cols || typeof cols !== 'object' || Array.isArray(cols) || !Object.keys(cols).length) {
+    say(line, `${what}: columns is a map of columns, each ${TOTAL_OF.join(', ')}, or { ratio: { of, over } }`)
+    return null
+  }
+  const columns: Record<string, TotalOf> = {}
+  for (const [column, how] of Object.entries(cols as Record<string, unknown>)) {
+    if (typeof how === 'string' && (TOTAL_OF as readonly string[]).includes(how)) {
+      columns[column] = how as TotalOf
+      continue
+    }
+    const ratio = how && typeof how === 'object' && !Array.isArray(how) && Object.keys(how).length === 1 ? (how as { ratio?: unknown }).ratio : undefined
+    const r = ratio && typeof ratio === 'object' && !Array.isArray(ratio) ? (ratio as Record<string, unknown>) : null
+    const of = r ? text(r.of) : undefined
+    const over = r ? text(r.over) : undefined
+    if (r && of && over && Object.keys(r).length === 2) columns[column] = { ratio: { of, over } }
+    else say(line, `${what}: "${column}" is ${TOTAL_OF.join(', ')}, or { ratio: { of: <column>, over: <column> } }, the sum of one over the sum of the other as a percentage`)
+  }
+  return Object.keys(columns).length === Object.keys(cols).length ? { ...(title ? { title } : {}), columns } : null
+}
+
+/** A scorecard's `mark`: its column's title and the word for each mark. */
+function readMark(raw: unknown, line: number, say: Say): MarkDef | null {
+  if (raw === undefined) return null
+  const what = 'scorecard block: mark'
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    say(line, `${what} is a map: title, names`)
+    return null
+  }
+  const m = raw as Record<string, unknown>
+  onlyKeys(m, ['title', 'names'], what, () => line, say)
+  const title = text(m.title)
+  if (m.title !== undefined && !title) say(line, `${what}: title heads its column`)
+  const names: MarkDef['names'] = {}
+  if (m.names !== undefined) {
+    if (!m.names || typeof m.names !== 'object' || Array.isArray(m.names)) say(line, `${what}: names is a map of good, watch, and bad, each a word`)
+    else {
+      onlyKeys(m.names as Record<string, unknown>, ['good', 'watch', 'bad'], `${what}: names`, () => line, say)
+      for (const k of ['good', 'watch', 'bad'] as const) {
+        const v = (m.names as Record<string, unknown>)[k]
+        if (v === undefined) continue
+        const word = text(v)
+        if (!word) say(line, `${what}: names: ${k} is a word`)
+        else names[k] = word
+      }
+    }
+  }
+  return { ...(title ? { title } : {}), ...(Object.keys(names).length ? { names } : {}) }
 }
 
 // What a report run asks -----------------------------------------------------
@@ -758,7 +937,9 @@ export function chartOf(block: Extract<LayoutBlock, { kind: 'chart' }>, set: Dat
   if (x === undefined) return { gap: 'no column to draw' }
   const xi = columnIndex(set, x)
   const numbers = set.columns.filter((_c, i) => i !== xi && set.rows.some((r) => typeof r[i] === 'number')).map((c) => c.id)
-  const y = (block.y.length ? block.y : hint?.y?.length ? hint.y : numbers).slice(0, type === 'trend' ? 4 : 1)
+  // Bars stack their columns only where the layout itself asks for bars of several.
+  const most = type === 'trend' ? 4 : type === 'bars' && block.type === 'bars' && block.y.length > 1 ? STACK_MAX : 1
+  const y = (block.y.length ? block.y : hint?.y?.length ? hint.y : numbers).slice(0, most)
   return y.length ? { type, x, y } : { gap: 'no number column to draw' }
 }
 
@@ -927,6 +1108,8 @@ export interface EditionStat {
   better?: 'up' | 'down'
   /** Where the number stands against its marks, when its layout set them. */
   tone?: Tone
+  /** The words its item's `note` column held in the first row, written under its title. */
+  note?: string
 }
 
 /** One cell of a scorecard's row, and where it stands when its column is judged. */
@@ -970,15 +1153,24 @@ export type EditionBlock =
   | { kind: 'text'; text: string }
   | { kind: 'stats'; title?: string; items: EditionStat[]; gap?: string; estimated?: string }
   /** `format` is how every amount is said, where every `y` column shares one, such as money. */
-  | { kind: 'chart'; type: ChartType; title?: string; x: string; series: { name: string; points: ChartPoint[] }[]; format?: FieldFormat; gap?: string; estimated?: string }
+  /**
+   * `stacked`: bars whose series lie end to end in each row, `colors` naming each series' colour and `notes` each row's words after its bar.
+   * `max`, `min`, `axes`, and `ends` say how a trend's axis and lines are drawn, as its layout asked.
+   */
+  | { kind: 'chart'; type: ChartType; title?: string; x: string; series: { name: string; points: ChartPoint[] }[]; format?: FieldFormat; gap?: string; estimated?: string; stacked?: true; colors?: PartColor[]; notes?: string[]; max?: number; min?: number; axes?: 'full'; ends?: true }
   /** `format` is how every amount is said, where every list of links reads a column of one format; `below` counts the rows left out for flowing less than nothing. */
   | { kind: 'flow'; title?: string; nodes: FlowNode[]; links: FlowEdge[]; format?: FieldFormat; below?: number; gap?: string; estimated?: string }
   /**
    * `tones` lies over `rows`, cell for cell, when the layout judged a column; `links` does, where a column's cells are links. `marked` names the rows, by index, that hold an estimate.
    * `data` names the data set it shows and `ids` its columns there, in the order shown, so its download is the kept rows of what it shows (`tableSource`).
    */
-  | { kind: 'table'; title?: string; columns: string[]; rows: string[][]; tones?: (Tone | null)[][]; links?: (EditionLink[] | null)[][]; total: number; gap?: string; estimated?: string; marked?: number[]; data?: string; ids?: string[] }
-  | { kind: 'scorecard'; title?: string; label: string; columns: string[]; trend?: string; rows: ScoreRow[]; total: number; gap?: string; estimated?: string }
+  /**
+   * `groups` heads the columns, each header over `span` of them, a null title over columns under none. `totals` is the last row, its first cell its title, worked out over every row the data set kept (`values`, the numbers its download holds).
+   * `dashes` marks the columns whose empty cells are written as a dash.
+   */
+  | { kind: 'table'; title?: string; columns: string[]; rows: string[][]; tones?: (Tone | null)[][]; links?: (EditionLink[] | null)[][]; total: number; gap?: string; estimated?: string; marked?: number[]; data?: string; ids?: string[]; groups?: { title: string | null; span: number }[]; totals?: { cells: string[]; values: (number | null)[] }; dashes?: boolean[] }
+  /** `line` draws each row's trend as a small line; `mark` draws each row's mark as its own last column, with a word for each tone. */
+  | { kind: 'scorecard'; title?: string; label: string; columns: string[]; trend?: string; rows: ScoreRow[]; total: number; gap?: string; estimated?: string; line?: true; mark?: { title: string; names: Partial<Record<Tone, string>> } }
   /** `lead` marks the one paragraph that stands before the rest of its prose, which a later block draws. */
   | { kind: 'narrative'; title?: string; text: string | null; gap?: string; lead?: boolean }
 
@@ -1042,8 +1234,9 @@ export function buildContent(layout: ReportLayout, data: Record<string, DataSet>
       case 'stats': {
         const worked = statsOf(b, data)
         // An item's own unit says how it reads, over the format its column brings.
-        const items = worked.map(({ item, value, format }): EditionStat => ({ name: item.name, title: item.title ?? item.name, value, was: before?.headline[item.name] ?? null, ...(item.unit !== undefined ? { unit: item.unit } : shownAs(format)), ...(item.decimals !== undefined ? { decimals: item.decimals } : {}), ...(item.better ? { better: item.better } : {}), ...toned(item.good !== undefined && item.bad !== undefined ? toneOf(value, { good: item.good, bad: item.bad }) : null) }))
-        const missing = worked.map((w) => w.gap).find((g) => g)
+        const notes = worked.map(({ item }) => noteOf(item.note, data[item.data ?? b.data ?? ''], head.zone))
+        const items = worked.map(({ item, value, format }, k): EditionStat => ({ name: item.name, title: item.title ?? item.name, value, was: before?.headline[item.name] ?? null, ...(item.unit !== undefined ? { unit: item.unit } : shownAs(format)), ...(item.decimals !== undefined ? { decimals: item.decimals } : {}), ...(item.better ? { better: item.better } : {}), ...toned(item.good !== undefined && item.bad !== undefined ? toneOf(value, { good: item.good, bad: item.bad }) : null), ...(notes[k]!.text ? { note: notes[k]!.text } : {}) }))
+        const missing = [...worked.map((w) => w.gap), ...notes.map((n) => n.gap)].find((g) => g)
         return { kind: 'stats', items, ...(b.title ? { title: b.title } : {}), ...(missing ? { gap: missing } : {}) }
       }
       case 'chart': {
@@ -1053,7 +1246,7 @@ export function buildContent(layout: ReportLayout, data: Record<string, DataSet>
         const drawn = chartOf(b, set)
         if ('gap' in drawn) return { kind: 'chart', type: b.type ?? 'bars', x: b.x ?? '', series: [], gap: drawn.gap, ...title }
         const xi = columnIndex(set, drawn.x)
-        const missing = [drawn.x, ...drawn.y].find((c) => columnIndex(set, c) < 0)
+        const missing = [drawn.x, ...drawn.y, ...(b.note ? [b.note] : [])].find((c) => columnIndex(set, c) < 0)
         if (missing) return { kind: 'chart', type: drawn.type, x: drawn.x, series: [], gap: `no column "${missing}"`, ...title }
         const series = drawn.y.map((y) => {
           const yi = columnIndex(set, y)
@@ -1068,7 +1261,14 @@ export function buildContent(layout: ReportLayout, data: Record<string, DataSet>
           return { name: set.columns[yi]!.title, points }
         })
         const format = sharedFormat(drawn.y.map((y) => set.columns[columnIndex(set, y)]!.format))
-        return { kind: 'chart', type: drawn.type, x: set.columns[xi]!.title, series, ...shownAs(format), ...title }
+        const ni = b.note ? columnIndex(set, b.note) : -1
+        const drawing = {
+          ...(drawn.type === 'bars' && series.length > 1 ? { stacked: true as const } : {}),
+          ...(b.colors && series.length > 1 ? { colors: b.colors.slice(0, series.length) } : {}),
+          ...(ni >= 0 && drawn.type === 'bars' ? { notes: set.rows.slice(0, TABLE_ROWS_MAX).map((r) => cellOf(r[ni], set.columns[ni], head.zone)) } : {}),
+          ...(drawn.type === 'trend' ? { ...(b.max !== undefined ? { max: b.max } : {}), ...(b.min !== undefined ? { min: b.min } : {}), ...(b.axes ? { axes: b.axes } : {}), ...(b.ends ? { ends: b.ends } : {}) } : {}),
+        }
+        return { kind: 'chart', type: drawn.type, x: set.columns[xi]!.title, series, ...shownAs(format), ...title, ...drawing }
       }
       case 'flow':
         return { kind: 'flow', ...flowOf(b, data), ...(b.title ? { title: b.title } : {}) }
@@ -1085,7 +1285,12 @@ export function buildContent(layout: ReportLayout, data: Record<string, DataSet>
         if ('gap' in marks) return { kind: 'table', columns: [], rows: [], total: set.total, gap: marks.gap, ...title, ...source }
         const rows = set.rows.slice(0, b.limit)
         const linked = idx.some((i) => set.columns[i]!.link)
-        return { kind: 'table', columns: idx.map((i) => set.columns[i]!.title), rows: rows.map((r) => idx.map((i) => cellOf(r[i], set.columns[i], head.zone))), ...(b.health ? { tones: rows.map((r) => idx.map((i, k) => (marks.by[k] ? toneOf(numberOf(r[i]), marks.by[k]) : null))) } : {}), ...(linked ? { links: rows.map((r) => idx.map((i) => linksIn(r[i], set.columns[i]!))) } : {}), total: set.total, ...title, ...source }
+        const groups = b.groups ? groupsOf(b.groups, set, idx) : null
+        if (groups && 'gap' in groups) return { kind: 'table', columns: [], rows: [], total: set.total, gap: groups.gap, ...title, ...source }
+        const totals = b.totals ? totalsOf(b.totals, set, idx, head.zone) : null
+        if (totals && 'gap' in totals) return { kind: 'table', columns: [], rows: [], total: set.total, gap: totals.gap, ...title, ...source }
+        const dashes = b.blanks === 'dash' ? idx.map((i) => set.rows.some((r) => typeof r[i] === 'number')) : null
+        return { kind: 'table', columns: idx.map((i) => set.columns[i]!.title), rows: rows.map((r) => idx.map((i) => cellOf(r[i], set.columns[i], head.zone))), ...(b.health ? { tones: rows.map((r) => idx.map((i, k) => (marks.by[k] ? toneOf(numberOf(r[i]), marks.by[k]) : null))) } : {}), ...(linked ? { links: rows.map((r) => idx.map((i) => linksIn(r[i], set.columns[i]!))) } : {}), total: set.total, ...title, ...source, ...(groups ? { groups: groups.spans } : {}), ...(totals ? { totals } : {}), ...(dashes ? { dashes } : {}) }
       }
       case 'scorecard': {
         const set = data[b.data] ?? gap('not read')
@@ -1112,7 +1317,8 @@ export function buildContent(layout: ReportLayout, data: Record<string, DataSet>
           const trend = ti.map((i) => ({ label: set.columns[i]!.title, value: numberOf(r[i]), ...toned(judged ? toneOf(numberOf(r[i]), judged) : null) }))
           return { label: cellOf(r[li], set.columns[li], head.zone), tone: worstOf([...cells.map((c) => c.tone), ...unseen.map((u) => toneOf(numberOf(r[u.at]), u.marks))]), cells, ...(trend.length ? { trend } : {}) }
         })
-        return { kind: 'scorecard', label: set.columns[li]!.title, columns: idx.map((i) => set.columns[i]!.title), ...(ti.length ? { trend: b.trend?.title ?? 'Trend' } : {}), rows, total: set.total, ...title }
+        const mark = b.mark ? { title: b.mark.title ?? 'Health', names: { ...(b.mark.names?.good ? { good: b.mark.names.good } : {}), ...(b.mark.names?.watch ? { warn: b.mark.names.watch } : {}), ...(b.mark.names?.bad ? { bad: b.mark.names.bad } : {}) } } : null
+        return { kind: 'scorecard', label: set.columns[li]!.title, columns: idx.map((i) => set.columns[i]!.title), ...(ti.length ? { trend: b.trend?.title ?? 'Trend' } : {}), ...(ti.length && b.trend?.as === 'line' ? { line: true as const } : {}), ...(mark ? { mark } : {}), rows, total: set.total, ...title }
       }
       case 'narrative': {
         const written = prose.get(index)
@@ -1291,6 +1497,63 @@ function marksOf(health: Record<string, Health> | undefined, set: DataSet, shown
     by[at] = marks
   }
   return { by }
+}
+
+/** A stat's note: the words its column holds in the first row of its data set, or why it has none. */
+function noteOf(column: string | undefined, set: DataSet | undefined, zone: string | undefined): { text?: string; gap?: string } {
+  if (!column || !set || set.error) return {}
+  const i = columnIndex(set, column)
+  if (i < 0) return { gap: `no column "${column}"` }
+  const said = set.rows.length ? cellOf(set.rows[0]![i], set.columns[i], zone).trim() : ''
+  return said ? { text: said } : {}
+}
+
+/** The headers over a table's shown columns, each over the columns it spans, or why its groups do not fit what it shows. */
+function groupsOf(groups: readonly TableGroup[], set: DataSet, shown: readonly number[]): { spans: { title: string | null; span: number }[] } | { gap: string } {
+  const owner = shown.map((): number | null => null)
+  for (const [g, group] of groups.entries()) {
+    const at = group.columns.map((c) => shown.indexOf(columnIndex(set, c)))
+    const missing = group.columns.find((_c, k) => at[k]! < 0)
+    if (missing) return { gap: `groups names "${missing}", a column it does not show` }
+    if (at.some((p, k) => k > 0 && p !== at[k - 1]! + 1)) return { gap: `the columns under "${group.title}" do not stand side by side` }
+    for (const p of at) owner[p] = g
+  }
+  const spans: { title: string | null; span: number }[] = []
+  owner.forEach((g, k) => {
+    const last = spans[spans.length - 1]
+    if (last && k > 0 && owner[k - 1] === g) last.span++
+    else spans.push({ title: g === null ? null : groups[g]!.title, span: 1 })
+  })
+  return { spans }
+}
+
+/** A table's totals row over every row its data set kept: its title in the first cell, each named column's total said as the column says its numbers, a ratio as a percentage. */
+function totalsOf(def: TotalsDef, set: DataSet, shown: readonly number[], zone: string | undefined): { cells: string[]; values: (number | null)[] } | { gap: string } {
+  const at = (c: string) => columnIndex(set, c)
+  const column = (i: number) => set.rows.map((r) => numberOf(r[i])).filter((v): v is number => v !== null)
+  const sum = (vs: readonly number[]) => vs.reduce((a, b) => a + b, 0)
+  const values: (number | null)[] = shown.map(() => null)
+  const cells: string[] = shown.map(() => '')
+  for (const [name, how] of Object.entries(def.columns)) {
+    const k = shown.indexOf(at(name))
+    if (k < 0) return { gap: `totals names "${name}", a column it does not show` }
+    if (k === 0) return { gap: `totals names "${name}", the first column, which holds the title of the totals row` }
+    if (typeof how === 'object') {
+      const missing = [how.ratio.of, how.ratio.over].find((c) => at(c) < 0)
+      if (missing) return { gap: `no column "${missing}"` }
+      const over = sum(column(at(how.ratio.over)))
+      const value = over ? (sum(column(at(how.ratio.of))) / over) * 100 : null
+      values[k] = value
+      cells[k] = value === null ? '' : formatNumber(Math.round(value * 10) / 10, undefined, '%')
+      continue
+    }
+    const vs = column(shown[k]!)
+    const value = !vs.length ? null : how === 'sum' ? sum(vs) : how === 'avg' ? sum(vs) / vs.length : how === 'min' ? Math.min(...vs) : Math.max(...vs)
+    values[k] = value
+    cells[k] = value === null ? '' : cellOf(value, set.columns[shown[k]!], zone)
+  }
+  cells[0] = def.title ?? 'Total'
+  return { cells, values }
 }
 
 /** The most characters of data a narrative's writer is given. */

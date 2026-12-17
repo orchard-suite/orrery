@@ -181,6 +181,16 @@ describe('a data set\'s download', () => {
   })
 })
 
+describe('a table\'s totals in its download', () => {
+  it('stand as the last row: the title first, then each total as a number', () => {
+    const set = capped([{ id: 'suite', title: 'Suite' }, { id: 'passed', title: 'Passed' }, { id: 'rate', title: 'Rate' }], [['a', 8, 80], ['b', 2, 40]])
+    const bytes = keptWorkbook({ title: 'T', number: 1, publishedAt: '2026-11-18T12:00:00Z', blocks: [] }, set, 'runs', ['suite', 'passed', 'rate'], 'Runs', false, { cells: ['All suites', '10', '66.7%'], values: [null, 10, 66.67] })
+    const rows = sheetOf(bytes, 1)
+    expect(rows).toHaveLength(4)
+    expect(rows[3]).toEqual(['All suites', '10', '66.67'])
+  })
+})
+
 describe('a data set\'s moments', () => {
   const at = { title: 'Joined', number: 2, publishedAt: '2026-12-01T12:00:00Z', zone: 'America/Chicago', blocks: [] }
   const set = capped([{ id: 'title', title: 'Title' }, { id: 'joined', title: 'Joined', time: true }], [['A', '2026-11-30T15:09:57.0000000Z'], ['B', null]])

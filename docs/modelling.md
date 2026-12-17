@@ -665,17 +665,49 @@ columns: [pass_rate, nights_lost]
 health:
   pass_rate: { good: 95, bad: 90 }
   nights_lost: { good: 0, bad: 2 }
-trend: { columns: [week_1, week_2, week_3, week_4], title: Four weeks, good: 80, bad: 50 }
+trend: { columns: [week_1, week_2, week_3, week_4], title: Four weeks, good: 80, bad: 50, as: line }   # as: bars, the default, or line
+mark: { title: Health, names: { good: Healthy, watch: Watch, bad: Act } }                             # the mark as its own last column
+```
+
+```chart
+type: bars
+title: Runs by suite
+data: suites
+x: title
+y: [passed, failed, skipped]   # several columns stack, one bar a row
+colors: [good, bad, plain]     # series, good, watch, bad, or plain, one a column
+note: summary                  # a text column written after each bar
+```
+
+```chart
+type: trend
+data: by_month
+x: month
+y: [pass_rate]
+max: 100                       # the top of the axis; min the bottom
+axes: full                     # even gridlines with values, up to seven labels along the bottom
+ends: true                     # each line named at its end with its last value
+```
+
+```table
+data: suites
+columns: [title, passed, failed, runs]
+groups:
+  - { title: Results, columns: [passed, failed] }
+totals:
+  title: All suites
+  columns: { passed: sum, failed: sum, runs: { ratio: { of: passed, over: runs } } }
+blanks: dash                   # an empty number reads as a dash
 ```
 ````
 
 | Block | What it shows |
 | --- | --- |
-| `stats` | Headline numbers. Each item's `of` is `count`, `sum`, `avg`, `min`, `max`, `first`, or `last` of a `column`. Its `name` is the number every edition keeps; `title`, `unit`, `decimals` (0 to 4), and `better` (`up` or `down`) say how it reads. An item counts the block's `data` unless it names its own `data`, so one block shows numbers from several data sets side by side, as one grid; a block whose every item names its own needs no `data`. Each shows its change since the edition before. With no `items`, it shows what its data set brings: each total its saved query adds up (kept as `<data set>_<column>`), or how many rows it holds. A number over a column shown as money, or a total of one, is said as money, and so is its change; a `count` is a plain number, and an item's own `unit` wins over its column's format. |
-| `chart` | `trend`: a line for each `y` column along `x`, in the rows' order. `bars`: one bar a row. `delta`: each row's `y` beside the same `x` in the edition before. What it leaves out it takes from its data set: a grouped query's groups and the column its own chart adds up, else bars of the first number column by the first column. Where every `y` column is shown in one money format, its values, axis, and labels are said as money; columns of mixed formats are plain numbers. A time along `x` is drawn as a date, and as a month (Jan 2026) where every point is the first of a month at midnight UTC. |
+| `stats` | Headline numbers. Each item's `of` is `count`, `sum`, `avg`, `min`, `max`, `first`, or `last` of a `column`. Its `name` is the number every edition keeps; `title`, `unit`, `decimals` (0 to 4), and `better` (`up` or `down`) say how it reads. An item counts the block's `data` unless it names its own `data`, so one block shows numbers from several data sets side by side, as one grid; a block whose every item names its own needs no `data`. Each shows its change since the edition before. With no `items`, it shows what its data set brings: each total its saved query adds up (kept as `<data set>_<column>`), or how many rows it holds. A number over a column shown as money, or a total of one, is said as money, and so is its change; a `count` is a plain number, and an item's own `unit` wins over its column's format. An item's `note` names a text column (of the item's own `data`, else the block's) whose value in the first row is written small under its title, such as `4 of 21 resolved`; it is words only, and the number is unchanged. A judged tile with a note wears its mark along its left edge. |
+| `chart` | `trend`: a line for each `y` column along `x`, in the rows' order. `bars`: one bar a row. `delta`: each row's `y` beside the same `x` in the edition before. What it leaves out it takes from its data set: a grouped query's groups and the column its own chart adds up, else bars of the first number column by the first column. Where every `y` column is shown in one money format, its values, axis, and labels are said as money; columns of mixed formats are plain numbers. A time along `x` is drawn as a date, and as a month (Jan 2026) where every point is the first of a month at midnight UTC. A trend's line breaks where a point is missing. **Stacked bars**: `type: bars` with `y` a list (up to 8 columns) draws one bar a row, its parts end to end in the series colours, every row on the scale of the largest row's whole, with a key under it naming each part by its column's title; a part that is zero or empty draws nothing. `colors`, one a `y` column, names each part's colour: `series`, or a mark, `good`, `watch`, `bad`, or `plain` (`grey`), so parts read as passed, failed, and not run. `note` on any `bars` chart names a text column written after each bar in place of its amount, such as `87 of 91 passed, 96%`. **A trend's axis**: `max` fixes the top of its axis (100 for a percentage) and `min` the bottom, from 0 where no value is below it; `axes: full` draws five even gridlines with their values and up to seven labels along the bottom, spread evenly; `ends: true` names each line at its right end with its last value, the names kept apart, in place of the key. |
 | `flow` | One graph of bands, left to right, from `links`: a list of maps, each `{ data, from, to, value }`. Each row of `data` is one link from `from` to `to`, as wide as its `value`, a number column. A bare `from` or `to` is a column, whose value in the row names the node; a quoted one is a node's own name, the same for every row. A column whose name would read otherwise is spelled out as `{ column: "Team, name" }`. Nodes of one name are one node, and links between the same two nodes add up, across lists too. Each node stands in the column of its longest way from a node nothing flows into. A row whose ends or value are empty, or whose value is zero, is no link; one below zero is left out and counted under the flow. Links between quoted nodes that loop are refused with the line of the link that closes the loop; a loop only the rows make, or more than 80 nodes, is a gap. Where every list's `value` is shown as money, every amount is. A flow reads up to 24 lists. |
-| `table` | The rows of a data set, the first `limit`. `health` judges a shown column's numbers by two marks. A column of a datetime field reads as a date and time on the report's clock (`Nov 30, 2026, 9:09 AM CST`), here and in a `scorecard`. Each table downloads as an Excel workbook of every row its edition kept, in its columns, a datetime as a date-time value on the same clock. |
-| `scorecard` | One row a thing: its name, a mark for the worst of its judged numbers, its `columns`, and its `trend` as small bars, one a column, oldest first (at most 12). `health` judges a column, shown or not: one it does not show marks the row and colours no cell. `good` and `bad` on `trend` judge each bar; a zero stands as a line on the floor, and a week not read as nothing. |
+| `table` | The rows of a data set, the first `limit`. `health` judges a shown column's numbers by two marks. A column of a datetime field reads as a date and time on the report's clock (`Nov 30, 2026, 9:09 AM CST`), here and in a `scorecard`. Each table downloads as an Excel workbook of every row its edition kept, in its columns, a datetime as a date-time value on the same clock. Its first column stays put while it scrolls sideways. `groups`, a list of `{ title, columns }`, heads columns that stand side by side with a header row above theirs, each group drawn with a line at its edges. `totals: { title, columns }` adds a bold last row: its first cell says `title` (Total where left out), and each column it names shows `sum`, `avg`, `min`, or `max` over every row the data set kept, not only the first `limit`, or `{ ratio: { of: <column>, over: <column> } }`, the sum of one over the sum of the other as a percentage. The totals row is the download's last row too. `blanks: dash` writes a dash in an empty cell of a number column. |
+| `scorecard` | One row a thing: its name, a mark for the worst of its judged numbers, its `columns`, and its `trend` as small bars, one a column, oldest first (at most 12). `health` judges a column, shown or not: one it does not show marks the row and colours no cell. `good` and `bad` on `trend` judge each bar; a zero stands as a line on the floor, and a week not read as nothing. `as: line` on `trend` draws each row's trend as a small line, broken where a point is missing, its last point a dot in that point's mark; a mail draws it as bars. `mark: { title, names: { good, watch, bad } }` draws each row's mark as its own last column, a pill with the mark's shape and that word (left out, Health and the mark's own names), in place of the mark beside its name. |
 | `narrative` | Prose written by the writer from the data sets it names, and the headline numbers. The writer may use a little Markdown, which the hub draws: headings, lists, tables, bold, italic, code, and links to an http address. Everything else is shown as text. A later block that says only `rest: true` goes on from it: the narrative then stands as its first paragraph alone, set apart as the lead, and the rest of its prose is drawn where that block stands. |
 
 The shortest block names only its data: `data: cost` under `stats`,
@@ -686,7 +718,7 @@ A number is judged by two marks, `good` and `bad`, set together: on a
 `stats` item, or for a column under `health`. Higher is better where `good`
 is the larger, and lower where it is the smaller. A number at or past `good`
 is on track, one short of `bad` is off track, and one between is to watch.
-Each is drawn as a shape with a name and a colour. A layout sets no colour.
+Each is drawn as a shape with a name and a colour. A layout sets no colour of its own: a stacked bar's `colors` names a mark or plain, never a colour.
 
 A mail opens with the report's home, its title, and its date in the time
 zone of the schedule that fired it, or its owner's when a person published

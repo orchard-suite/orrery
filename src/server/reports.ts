@@ -815,16 +815,18 @@ export class Reports {
     if (!kept) throw new ReportError(`${which} kept no data set "${set}"`, 404)
     let title = set
     let ids = kept.columns.map((c) => c.id)
+    let totals: { cells: string[]; values: (number | null)[] } | undefined
     if (table !== undefined) {
       const b = read.content.blocks[table]
       if (b?.kind !== 'table' || b.data !== set) throw new ReportError(`${which} has no table ${table} over data set "${set}"`, 404)
       title = b.title ?? set
       if (b.ids) ids = b.ids
+      totals = b.totals
     }
     const preview = 'preview' in of
     const c = read.content
     const when = preview ? 'preview' : c.period ? `${periodWords(c.period)}${(c.revision ?? 1) > 1 ? ` revision ${c.revision}` : ''}` : `edition ${c.number}`
-    return { bytes: keptWorkbook(c, kept, set, ids, title, preview), name: `${c.title} - ${when} - ${title}` }
+    return { bytes: keptWorkbook(c, kept, set, ids, title, preview, totals), name: `${c.title} - ${when} - ${title}` }
   }
 
   /** The newest revision of one period's edition, as one person reads it: whoever sees the report, and its readers. */
@@ -901,7 +903,7 @@ export class Reports {
  * and a sheet that says what it is, and that it is cut where the edition kept
  * only the first rows.
  */
-export function keptWorkbook(content: EditionContent, set: DataSet, name: string, ids: readonly string[], title: string, preview: boolean): Buffer {
+export function keptWorkbook(content: EditionContent, set: DataSet, name: string, ids: readonly string[], title: string, preview: boolean, totals?: { cells: string[]; values: (number | null)[] }): Buffer {
   const idx = ids.map((id) => columnIndex(set, id)).filter((i) => i >= 0)
   const columns = idx.map((i) => set.columns[i]!)
   const money = columns.map((col) => (col.format?.kind === 'currency' ? sheetMoney(col.format) : undefined))
@@ -915,6 +917,8 @@ export function keptWorkbook(content: EditionContent, set: DataSet, name: string
     if (at) return sheetSerial(at.at, at.day ? 'UTC' : zone)
     return m && typeof v === 'number' ? m.amount(v) : cellValue(v)
   }))
+  // A table's totals row is its last, as the edition worked it out over every row it kept: its title first, then each total as a number.
+  if (totals && totals.values.length === idx.length) rows.push(totals.values.map((v, k) => (k === 0 ? totals.cells[0] : v === null ? null : money[k] ? money[k].amount(v) : v)))
   const kept = set.rows.length
   const about: unknown[][] = [
     ['Report', content.title],
