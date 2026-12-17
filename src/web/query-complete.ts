@@ -5,7 +5,7 @@
 // against the blueprints the page holds, so it offers only what the reader
 // may see. Pure, and tested alone.
 
-import { RUN_COLUMNS, RUNS_SOURCE } from '../shared/api.ts'
+import { CHANGE_COLUMNS, RUN_COLUMNS, RUNS_SOURCE } from '../shared/api.ts'
 import { defIn, META_COLUMNS, metaIn, pathColumn, pathEnd } from '../shared/answer.ts'
 import { META_FIELDS, parsePath } from '../shared/filter.ts'
 import { ENTITY_STATES, STATUS_LEVELS, type Blueprint, type FieldDef } from '../shared/model.ts'
@@ -110,6 +110,8 @@ export function fieldOffers(scope: QueryScope, typed: string, blueprints: readon
 function columnMeaning(id: string, read: readonly string[], blueprints: readonly Blueprint[]): Meaning {
   const meta = META_COLUMNS.find((m) => m.id === id)
   if (meta) return { title: meta.title, kind: meta.type, description: META_SAID[meta.id] }
+  const change = CHANGE_COLUMNS.find((c) => c.id === id)
+  if (change) return { title: change.title, kind: change.type ?? 'change', description: 'Of one change, where a source is read as its changes.' }
   for (const bpId of read) {
     const bp = readableOf(bpId, blueprints)
     if (!bp) continue

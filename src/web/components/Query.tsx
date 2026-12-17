@@ -11,19 +11,19 @@
 // only reads, so an admin viewing as someone runs it as them, and sees what
 // they would.
 
-import { BarChart3, BookMarked, Columns3, Copy, Download, FileChartColumn, Filter, Globe, House, Lock, Play, Plus, RotateCw, Save, Table2, Trash2, Users, X } from 'lucide-react'
+import { BarChart3, BookMarked, Columns3, Copy, Download, FileChartColumn, Filter, Globe, History, House, Lock, Play, Plus, RotateCw, Save, Table2, Trash2, Users, X } from 'lucide-react'
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ChartTotal, GridClause, QueryChart, QueryColumn, QueryResult, QuerySource, QuerySpec, QueryView, SavedQuery } from '../../shared/api.ts'
-import { RUN_COLUMNS, RUNS_SOURCE } from '../../shared/api.ts'
+import { RUN_COLUMNS, RUNS_SOURCE, STATE_CHANGE, type QueryRange } from '../../shared/api.ts'
 import { askedView, columnFormat, columnKind, keptRows, shape, spread, type ColumnKind } from '../../shared/answer.ts'
 import { conditionsFilter, typesIn } from '../../shared/clauses.ts'
 import { parseQuery, printQuery } from '../../shared/query-text.ts'
 import { numberText } from '../../shared/currency.ts'
-import { ACTION_RUN_STATES, datasetOf, ENTITY_STATES, STATUS_LEVELS, valueColor, type ActionView, type Blueprint, type EntityState, type FieldDef, type FieldFormat, type Home } from '../../shared/model.ts'
+import { ACTION_RUN_STATES, datasetOf, ENTITY_STATES, isDerived, STATUS_LEVELS, TITLE_FIELD, valueColor, type ActionView, type Blueprint, type EntityState, type FieldDef, type FieldFormat, type Home } from '../../shared/model.ts'
 import { exportQuery, useBlueprintName, useDatasets, useQueryKinds, useRefreshDataset, useDeleteQuery, useQueryAnswer, useQueryAudiences, useSaveQuery, useSavedQueries, useSavedQuery, useViewingAs, useWhoAmI } from '../api.ts'
 import { conditionFields, opsFor } from '../conditions.ts'
 import { BlueprintIcon } from '../icons.tsx'
-import { BY_BLUEPRINT, chartBars, chartPlan, choicesIn, seenSources, clauseText, editable, hueOf, joined, left, library, readableOf, removeQuestion, RUNS, sharingOf, shortName, withoutColumn, type Bar, type Readable, type Sharing } from '../query.ts'
+import { BY_BLUEPRINT, changesColumns, chartBars, chartPlan, choicesIn, seenSources, clauseText, editable, hueOf, joined, left, library, readableOf, readingOf, removeQuestion, RUNS, sharingOf, shortName, withoutColumn, type Bar, type Readable, type Sharing } from '../query.ts'
 import { closeQuery, closeTab, newTab, openQuery, readOf, sameDraft, showTab, specOf, updateTab, useTabs, type Draft, type Tab } from '../query-tabs.ts'
 import { navigate } from '../router.ts'
 import { useHere } from '../trail.ts'
@@ -138,7 +138,7 @@ function Workbench({ tab }: { tab: Tab }) {
   // A saved query fills its tab once, when it is opened, and runs: reading it is the first job.
   useEffect(() => {
     if (tab.loaded || !tab.id || !saved.data || !all) return
-    const read = saved.data.spec.sources.map((s) => readableOf(s.blueprint, all)).filter((b): b is Readable => !!b)
+    const read = saved.data.spec.sources.map((s) => readingOf(s, all)).filter((b): b is Readable => !!b)
     const next: Draft = { title: saved.data.title, shared: saved.data.shared, audience: saved.data.audience?.id ?? null, home: saved.data.home?.id ?? null, homeShared: saved.data.homeShared, sources: saved.data.spec.sources, columns: editable(saved.data.spec.columns, read), ...(saved.data.spec.view ? { view: saved.data.spec.view } : {}), ...(saved.data.spec.range ? { range: saved.data.spec.range } : {}) }
     updateTab(tab.key, { draft: next, kept: next, loaded: true, ran: next.sources.length ? readOf(next) : null })
   }, [tab.loaded, tab.id, saved.data, all])
@@ -153,7 +153,7 @@ function Workbench({ tab }: { tab: Tab }) {
 
   // What the reader may not see of a query shared with them is left out of what the page draws, and kept as it was on a save.
   const seen = useMemo(() => seenSources(draft, all ? (bp) => all.some((b) => b.id === bp) : null), [draft, all])
-  const read = useMemo(() => draft.sources.map((s) => readableOf(s.blueprint, all ?? [])).filter((b): b is Readable => !!b), [draft.sources, all])
+  const read = useMemo(() => draft.sources.map((s) => readingOf(s, all ?? [])).filter((b): b is Readable => !!b), [draft.sources, all])
   const hues = useMemo(() => new Map(draft.sources.map((s, i) => [s.blueprint, swatch(hueOf(i))])), [draft.sources])
   const theirs = !!saved.data && !!me && saved.data.owner !== me.name
   // An admin may change anyone's; nobody changes anything while viewing as someone.
@@ -304,6 +304,7 @@ function Workbench({ tab }: { tab: Tab }) {
               {draft.view?.group?.length ? <GroupChips view={draft.view} columns={result?.columns ?? []} onView={setView} /> : null}
               <AsOf value={tab.asOf} onChange={(asOf) => updateTab(tab.key, { asOf })} carry={tab.carry} onCarry={(carry) => updateTab(tab.key, { carry })} />
               {result && tab.ran !== reads && <span className="text-[13px] text-ink-400">Reading the change…</span>}
+              {result?.spans && <ChangeSpans spans={result.spans} />}
               {result?.asOf?.partial && (
                 <span className="text-[13px] text-ink-400">
                   The hub keeps history from {new Date(result.asOf.wholeFrom).toLocaleDateString()}: {result.asOf.carried ? 'before then each thing shows the earliest the hub knew of it, marked ≈.' : 'an empty value before then is unknown.'}
@@ -406,9 +407,9 @@ function useWidth(): number {
   return w
 }
 
-function ShowTab({ on, onClick, icon, label }: { on: boolean; onClick: () => void; icon: ReactNode; label: string }) {
+function ShowTab({ on, onClick, icon, label, role = 'tab' }: { on: boolean; onClick: () => void; icon: ReactNode; label: string; role?: 'tab' | 'radio' }) {
   return (
-    <button type="button" role="tab" aria-selected={on} onClick={onClick} className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-[13px] ${on ? 'bg-ink-800 text-ink-50' : 'text-ink-300 hover:text-ink-100'}`}>
+    <button type="button" role={role} {...(role === 'tab' ? { 'aria-selected': on } : { 'aria-checked': on })} onClick={onClick} className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-[13px] ${on ? 'bg-ink-800 text-ink-50' : 'text-ink-300 hover:text-ink-100'}`}>
       {icon} {label}
     </button>
   )
@@ -532,7 +533,7 @@ function QueryBar({ draft, read, all, hues, result, kinds, formats, mode, onMode
           </Button>
         </div>
       </div>
-      {mode === 'text' && <TextQuery draft={draft} names={names} blueprints={all} onDraft={onDraft} toColumns={(columns, sources) => editable(columns, sources.map((s) => readableOf(s.blueprint, all)).filter((b): b is Readable => !!b))} />}
+      {mode === 'text' && <TextQuery draft={draft} names={names} blueprints={all} onDraft={onDraft} toColumns={(columns, sources) => editable(columns, sources.map((s) => readingOf(s, all)).filter((b): b is Readable => !!b))} />}
       {editing && (
         <Popover anchor={editing.anchor} width={460} label={`What to read of ${editing.blueprint}`} onClose={() => setEditing(null)}>
           <SourceEditor
@@ -540,7 +541,14 @@ function QueryBar({ draft, read, all, hues, result, kinds, formats, mode, onMode
             bp={read.find((b) => b.id === editing.blueprint)}
             hue={hues.get(editing.blueprint) ?? 'var(--color-ink-600)'}
             count={counts?.[editing.blueprint] ?? null}
-            onChange={(next) => onDraft({ ...draft, sources: draft.sources.map((x) => (x.blueprint === next.blueprint ? next : x)) })}
+            range={draft.range}
+            onRange={(range) => onDraft({ ...draft, ...(range ? { range } : { range: undefined }) })}
+            onChange={(next) => {
+              const was = draft.sources.find((x) => x.blueprint === next.blueprint)
+              const turned = !!was?.changes !== !!next.changes
+              const bp = readingOf(next, all)
+              onDraft({ ...draft, sources: draft.sources.map((x) => (x.blueprint === next.blueprint ? next : x)), ...(turned && bp ? { columns: changesColumns(draft.columns, bp) } : {}) })
+            }}
             onRemove={() => {
               onDraft({ ...draft, sources: draft.sources.filter((x) => x.blueprint !== editing.blueprint), columns: left(draft.columns, editing.blueprint) })
               setEditing(null)
@@ -826,7 +834,12 @@ function SourceActions({ source, title, result, draft, kinds, saved }: { source:
   const [running, setRunning] = useState<ActionView | null>(null)
   // Conditions on the answer's columns narrow it past what the blueprint's own filter says: then the rows are named one by one.
   const where = askedView(draft.view, result.asked)?.where ?? []
-  const named = useMemo(() => (where.length ? keptRows(result.rows, { where }, result.columns, kinds).filter((r) => r.blueprint === source.blueprint) : null), [where, result, kinds, source.blueprint])
+  // A source read as its changes names its rows one by one too: its filter picks what it reads, not which changed.
+  const named = useMemo(() => {
+    if (!where.length && !source.changes) return null
+    const rows = (where.length ? keptRows(result.rows, { where }, result.columns, kinds) : result.rows).filter((r) => r.blueprint === source.blueprint)
+    return [...new Map(rows.map((r) => [r.key, r])).values()]
+  }, [where, result, kinds, source.blueprint, source.changes])
   const count = named ? named.length : (result.counts[source.blueprint] ?? 0)
   if (viewing || !actions.length || !count) return null
   if (named && named.length > NAMED_MAX) return <span className="text-[13px] text-ink-400">Narrow the {title} to {NAMED_MAX.toLocaleString('en-US')} to run an action on them</span>
@@ -851,12 +864,14 @@ function SourceActions({ source, title, result, draft, kinds, saved }: { source:
 }
 
 /** One blueprint the query reads: its conditions, a search, and which states. */
-function SourceEditor({ source, bp, hue, count, onChange, onRemove }: { source: QuerySource; bp: Readable | undefined; hue: string; count: number | null; onChange: (s: QuerySource) => void; onRemove: () => void }) {
+function SourceEditor({ source, bp, hue, count, range, onRange, onChange, onRemove }: { source: QuerySource; bp: Readable | undefined; hue: string; count: number | null; range: QueryRange | undefined; onRange: (r: QueryRange | undefined) => void; onChange: (s: QuerySource) => void; onRemove: () => void }) {
   const name = useBlueprintName()
   const runs = source.blueprint === RUNS_SOURCE
   const blueprints = useQueryKinds()
   const fields = useMemo<ConditionField[]>(() => (runs ? [...RUN_COLUMNS] : bp && blueprints ? conditionFields(bp, blueprints, name) : []), [bp, runs, blueprints, name])
-  const states = source.states ?? ['active', 'missing']
+  const changes = !!source.changes
+  // A source read as its changes reads deleted entities too, unless it names its states.
+  const states = source.states ?? (changes ? [...ENTITY_STATES] : ['active', 'missing'])
   const title = runs ? RUNS.title : bp ? name(bp) : source.blueprint
   return (
     <section aria-label={title} className="space-y-3 border-l-[3px] p-4" style={{ borderLeftColor: hue }}>
@@ -865,13 +880,20 @@ function SourceEditor({ source, bp, hue, count, onChange, onRemove }: { source: 
         <h2 className="min-w-0 flex-1 text-[15px] font-medium break-words text-ink-50">{title}</h2>
         {count !== null && <span className="text-[12px] text-ink-300 tabular-nums">{count.toLocaleString('en-US')} matched</span>}
       </div>
+      {!runs && datasetOf(source.blueprint) === null && (
+        <div role="radiogroup" aria-label={`What to read of ${title}`} className="inline-flex rounded-md border border-ink-700 p-0.5">
+          <ShowTab on={!changes} onClick={() => onChange(withoutChanges(source))} icon={<Table2 aria-hidden className="size-3.5" />} label="Each one" role="radio" />
+          <ShowTab on={changes} onClick={() => onChange({ ...source, changes: source.changes ?? {} })} icon={<History aria-hidden className="size-3.5" />} label="What changed" role="radio" />
+        </div>
+      )}
+      {changes && bp && <ChangesPicker source={source} bp={bp} range={range} onRange={onRange} onChange={onChange} />}
       {runs ? (
         <p className="text-[12px] text-ink-400">The runs you may see, newest first: your own, the ones you decide, and those of actions you may run. A time takes a date, or within and older take a span such as 7d.</p>
       ) : (
         <div className="flex flex-wrap gap-2">
           <input className={`${input} min-w-0 flex-1 basis-40 text-[13px]`} aria-label={`Search ${title}`} placeholder="Search its keys, titles, and values" value={source.search ?? ''} onChange={(e) => onChange({ ...source, search: e.target.value })} />
           <select className={`${input} text-[13px]`} aria-label={`Which ${title} to read`} value={states.join(',')} onChange={(e) => onChange({ ...source, states: e.target.value.split(',') as EntityState[] })}>
-            <option value="active,missing">Active and missing</option>
+            {!(changes && source.states === undefined) && <option value="active,missing">Active and missing</option>}
             {ENTITY_STATES.map((s) => (
               <option key={s} value={s}>
                 Only {s}
@@ -895,6 +917,88 @@ function SourceEditor({ source, bp, hue, count, onChange, onRemove }: { source: 
         </Button>
       </div>
     </section>
+  )
+}
+
+/** The source as it reads its entities again: nothing of its changes kept. */
+function withoutChanges(source: QuerySource): QuerySource {
+  const { changes: _off, ...rest } = source
+  return rest
+}
+
+/**
+ * What a source read as its changes watches, and the span it reads: the state,
+ * the title, each field a source or a person sets, and each relation, all of
+ * them until some are picked. The span is the query's own range, the last 30
+ * days until it is set.
+ */
+function ChangesPicker({ source, bp, range, onRange, onChange }: { source: QuerySource; bp: Readable; range: QueryRange | undefined; onRange: (r: QueryRange | undefined) => void; onChange: (s: QuerySource) => void }) {
+  const picked = source.changes?.fields ?? []
+  const options = useMemo(
+    () => [
+      { id: STATE_CHANGE, title: 'State' },
+      ...Object.entries(bp.fields)
+        .filter(([, def]) => !isDerived(def))
+        .map(([id, def]) => ({ id, title: def.title ?? id }))
+        .sort((a, b) => (a.id === TITLE_FIELD ? -1 : b.id === TITLE_FIELD ? 1 : a.title.localeCompare(b.title))),
+      ...Object.entries(bp.relations)
+        .map(([id, def]) => ({ id: `r:${id}`, title: def.title ?? id }))
+        .sort((a, b) => a.title.localeCompare(b.title)),
+    ],
+    [bp],
+  )
+  const toggle = (id: string, on: boolean) => {
+    const fields = on ? [...picked, id] : picked.filter((f) => f !== id)
+    onChange({ ...source, changes: fields.length ? { fields } : {} })
+  }
+  const at = (side: 'from' | 'to', value: string) => {
+    const when = value ? new Date(value) : null
+    const next: QueryRange = { ...range }
+    if (when && !Number.isNaN(when.getTime())) next[side] = when.toISOString()
+    else delete next[side]
+    onRange(next.from || next.to || next.step ? next : undefined)
+  }
+  const shown = (v: string | undefined) => (v && !Number.isNaN(Date.parse(v)) ? localOf(v) : '')
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2 text-[13px] text-ink-300">
+        <label className="flex items-center gap-1.5">
+          From
+          <input type="datetime-local" className={`${input} py-0.5 text-[13px]`} aria-label="Read the changes from" value={shown(range?.from)} onChange={(e) => at('from', e.target.value)} />
+        </label>
+        <label className="flex items-center gap-1.5">
+          to
+          <input type="datetime-local" className={`${input} py-0.5 text-[13px]`} aria-label="Read the changes until" value={shown(range?.to)} onChange={(e) => at('to', e.target.value)} />
+        </label>
+        {!range?.from && !range?.to && <span className="text-ink-400">the last 30 days</span>}
+      </div>
+      <fieldset className="space-y-1">
+        <legend className="label">Watch {picked.length ? `${picked.length} of ${options.length}` : 'everything'}</legend>
+        <div className="flex max-h-40 flex-wrap gap-x-3 gap-y-1 overflow-y-auto">
+          {options.map((o) => (
+            <label key={o.id} className="flex items-center gap-1.5 text-[13px] text-ink-200">
+              <input type="checkbox" checked={picked.includes(o.id)} onChange={(e) => toggle(o.id, e.target.checked)} />
+              {o.title}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+    </div>
+  )
+}
+
+/** What a query's changes read, as its answer says: the span, and how much of it the history holds whole. */
+function ChangeSpans({ spans }: { spans: NonNullable<QueryResult['spans']> }) {
+  const all = Object.values(spans)
+  if (!all.length) return null
+  const day = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+  const s = all[0]!
+  const before = (iso: string) => Date.parse(iso) > Date.parse(s.from)
+  return (
+    <span className="text-[13px] text-ink-400">
+      Changes from {day(s.from)} to {day(s.to)}.{before(s.since) ? ` The hub keeps history from ${day(s.since)}.` : ''}
+      {before(s.everyFrom) ? ` Before ${day(s.everyFrom)} it keeps each day's last change only.` : ''}
+    </span>
   )
 }
 

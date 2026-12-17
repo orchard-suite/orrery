@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { RUNS_SOURCE, type GridClause, type QueryColumn, type QueryRow, type SavedQuery } from '../shared/api.ts'
 import type { ColumnKind } from '../shared/answer.ts'
 import type { Blueprint } from '../shared/model.ts'
-import { addable, BY_BLUEPRINT, chartBars, chartPlan, seenSources, between, choicesIn, columnFor, editable, hueOf, joined, left, library, numeric, picks, pickValue, removeQuestion, rowsBeside, RUNS, sharingOf, START_COLUMNS, withoutColumn } from './query.ts'
+import { addable, BY_BLUEPRINT, changesColumns, chartBars, chartPlan, seenSources, between, choicesIn, columnFor, editable, hueOf, joined, left, library, numeric, picks, pickValue, removeQuestion, rowsBeside, RUNS, sharingOf, START_COLUMNS, withoutColumn } from './query.ts'
 
 const bp = (id: string, fields: Record<string, { type: string; title?: string }>, relations: Record<string, { target: string; title?: string }> = {}): Blueprint =>
   ({ id, title: id, fields: Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, { ...v }])), relations: Object.fromEntries(Object.entries(relations).map(([k, v]) => [k, { many: false, ...v }])) }) as unknown as Blueprint
@@ -73,6 +73,29 @@ describe('the columns a page edits', () => {
     expect(hues).not.toContain('red')
     expect(hues).not.toContain('green')
     expect(new Set(hues.slice(0, 8)).size).toBe(8)
+  })
+})
+
+describe('a source read as its changes', () => {
+  const read = { ...service, changes: true }
+  const start = editable(['title'], [service, repo])
+
+  it('fills the change columns, when, what, from, to, and by whom first, and offers the rest', () => {
+    const on = changesColumns(start, read)
+    expect(on.map((c) => [c.id, c.title, c.from])).toEqual([
+      ['change:at', 'Changed at', { service: 'change:at' }],
+      ['change:field', 'What changed', { service: 'change:field' }],
+      ['change:from', 'From', { service: 'change:from' }],
+      ['change:to', 'To', { service: 'change:to' }],
+      ['change:by', 'Changed by', { service: 'change:by' }],
+      ['title', 'Title', { service: 'title', repository: 'title' }],
+    ])
+    expect(choicesIn(read).filter((c) => c.group === 'Change').map((c) => c.id)).toContain('change:kind')
+    expect(choicesIn(service).some((c) => c.group === 'Change')).toBe(false)
+  })
+
+  it('lets go of the change columns no source fills once it is read as its entities again', () => {
+    expect(changesColumns(changesColumns(start, read), service)).toEqual(start)
   })
 })
 

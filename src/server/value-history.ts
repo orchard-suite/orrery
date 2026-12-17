@@ -35,6 +35,46 @@ export interface ValueHistoryDeps {
   log: Logger
 }
 
+/** One point of a value's history: a layer entry as it became (null when it left the layer), or for the state series (`field` empty) the state. `before` marks the newest point of its layer before a span. */
+export interface ValuePoint {
+  key: string
+  field: string
+  layer: string
+  at: Date
+  entry: unknown
+  before: boolean
+}
+
+/** One point of a link's history: it came (`present`) or went. `before` marks the newest point of its link before a span. */
+export interface LinkPoint {
+  key: string
+  relation: string
+  layer: string
+  source: string
+  target: EntityRef
+  at: Date
+  present: boolean
+  before: boolean
+}
+
+interface LinkRow {
+  key: string
+  relation: string
+  layer: string
+  source: string
+  target_blueprint: string
+  target_key: string
+  at: Date
+  present: boolean
+}
+
+/** A span that moved more than one read of it holds: a read is refused whole, never answered cut short. */
+export class SpanTooLarge extends Error {
+  constructor(most: number) {
+    super(`More than ${most} changes in that span: name a shorter one, or the fields to read`)
+  }
+}
+
 /** The moment `months` calendar months before `now`. */
 export function monthsBefore(now: Date, months: number): Date {
   const d = new Date(now)
@@ -62,6 +102,77 @@ export class ValueHistory {
   /** The oldest moment retention keeps. */
   horizon(now = new Date()): Date {
     return monthsBefore(now, this.deps.months)
+  }
+
+  /** From when every change is kept: before it, only the last change of each day of a series. */
+  everyFrom(now = new Date()): Date {
+    return new Date(now.getTime() - this.deps.fineDays * 86_400_000)
+  }
+
+  /**
+   * What moved in a kind inside a span (ORY-3013), as the points it holds:
+   * each point inside the span of a series it reads, and, for each series
+   * that moved, the newest point of each of its layers before the span, so a
+   * change's value before is known. Read by the span's index, then along the
+   * history's key. `fields` and `relations` narrow what is read (a field of
+   * `''` is the state), null for all; `keys` narrows the entities, null for
+   * all. More than `most` points in the span, of values or of links, is
+   * refused (`SpanTooLarge`), never cut short.
+   */
+  async changesIn(blueprint: string, from: Date, to: Date, read: { fields: readonly string[] | null; relations: readonly string[] | null; keys: readonly string[] | null }, most: number): Promise<{ values: ValuePoint[]; links: LinkPoint[] }> {
+    return timed('history.changes', async () => {
+      const values: ValuePoint[] = []
+      if (!read.fields || read.fields.length) {
+        const inside = await this.deps.db.query<{ key: string; field: string; layer: string; at: Date; entry: unknown }>(
+          `SELECT key, field, layer, at, entry FROM value_history
+           WHERE blueprint = $1 AND at >= $2 AND at < $3 AND ($4::text[] IS NULL OR field = ANY($4::text[])) AND ($5::text[] IS NULL OR key = ANY($5::text[]))
+           LIMIT $6`,
+          [blueprint, from, to, read.fields, read.keys, most + 1],
+        )
+        if (inside.rows.length > most) throw new SpanTooLarge(most)
+        const moved = [...new Map(inside.rows.map((r) => [`${r.key}\u0000${r.field}`, r])).values()]
+        const before = moved.length
+          ? await this.deps.db.query<{ key: string; field: string; layer: string; at: Date; entry: unknown }>(
+              `SELECT a.key, a.field, v.layer, v.at, v.entry FROM unnest($2::text[], $3::text[]) AS a(key, field)
+               CROSS JOIN LATERAL (
+                 SELECT DISTINCT ON (v.layer) v.layer, v.at, v.entry FROM value_history v
+                 WHERE v.blueprint = $1 AND v.key = a.key AND v.field = a.field AND v.at < $4 ORDER BY v.layer DESC, v.at DESC
+               ) v`,
+              [blueprint, moved.map((r) => r.key), moved.map((r) => r.field), from],
+            )
+          : { rows: [] }
+        for (const r of before.rows) values.push({ ...r, before: true })
+        for (const r of inside.rows) values.push({ ...r, before: false })
+      }
+      const links: LinkPoint[] = []
+      if (!read.relations || read.relations.length) {
+        const inside = await this.deps.db.query<LinkRow>(
+          `SELECT key, relation, layer, source, target_blueprint, target_key, at, present FROM relation_history
+           WHERE blueprint = $1 AND at >= $2 AND at < $3 AND target_key <> '' AND ($4::text[] IS NULL OR relation = ANY($4::text[])) AND ($5::text[] IS NULL OR key = ANY($5::text[]))
+           LIMIT $6`,
+          [blueprint, from, to, read.relations, read.keys, most + 1],
+        )
+        if (inside.rows.length > most) throw new SpanTooLarge(most)
+        const moved = [...new Map(inside.rows.map((r) => [`${r.key}\u0000${r.relation}`, r])).values()]
+        // A backfilled set's marker names no target: it is how a set is read, not a link.
+        const before = moved.length
+          ? await this.deps.db.query<LinkRow>(
+              `SELECT a.key, a.relation, h.layer, h.source, h.target_blueprint, h.target_key, h.at, h.present FROM unnest($2::text[], $3::text[]) AS a(key, relation)
+               CROSS JOIN LATERAL (
+                 SELECT DISTINCT ON (h.layer, h.source, h.target_blueprint, h.target_key) h.* FROM relation_history h
+                 WHERE h.blueprint = $1 AND h.key = a.key AND h.relation = a.relation AND h.at < $4
+                 ORDER BY h.layer DESC, h.source DESC, h.target_blueprint DESC, h.target_key DESC, h.at DESC
+               ) h WHERE h.present AND h.target_key <> ''`,
+              [blueprint, moved.map((r) => r.key), moved.map((r) => r.relation), from],
+            )
+          : { rows: [] }
+        const point = (r: LinkRow, before: boolean): LinkPoint => ({ key: r.key, relation: r.relation, layer: r.layer, source: r.source, target: { blueprint: r.target_blueprint, key: r.target_key }, at: r.at, present: r.present, before })
+        for (const r of before.rows) links.push(point(r, true))
+        for (const r of inside.rows) links.push(point(r, false))
+      }
+      this.deps.log.debug('changes read', { blueprint, from, to, values: values.length, links: links.length })
+      return { values, links }
+    })
   }
 
   /**

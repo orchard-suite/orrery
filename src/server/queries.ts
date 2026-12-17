@@ -10,11 +10,11 @@
 // more than they may see.
 
 import { randomBytes } from 'node:crypto'
-import { RUN_COLUMNS, RUNS_SOURCE, type GridClause, type QueryAnswer, type QueryAnswerGroup, type QueryAudiencesResponse, type QueryColumn, type QueryRange, type ReadRange, type QueryColumnSpec, type QueryResult, type QueryRow, type QuerySpec, type QueryView, type SaveQueryRequest, type SavedQuery } from '../shared/api.ts'
+import { CHANGE_COLUMNS, isChangeColumn, RUN_COLUMNS, RUNS_SOURCE, STATE_CHANGE, type ChangeSpan, type ChangesRead, type GridClause, type QueryAnswer, type QueryAnswerGroup, type QueryAudiencesResponse, type QueryColumn, type QueryRange, type ReadRange, type QueryColumnSpec, type QueryResult, type QueryRow, type QuerySpec, type QueryView, type SaveQueryRequest, type SavedQuery } from '../shared/api.ts'
 import { askedView, columnFormat, columnKind, columnLink, keptRows, labelOf, META_COLUMNS, metaIn, pathColumn, shape, viewProblem, type AnswerGroup } from '../shared/answer.ts'
 import { sheetMoney } from '../shared/currency.ts'
-import { askerValue, FilterError, forAsker, matches, namesAsker, parsePath, type Asker } from '../shared/filter.ts'
-import { datasetOf, entityId, isDerived, parseEntityId, type ActionRun, type Blueprint, type Entity, type EntityRef, type EntityState, type Filter, type Identity } from '../shared/model.ts'
+import { askerValue, FilterError, forAsker, matches, namesAsker, neighbourWheres, parsePath, whereSets, type Asker } from '../shared/filter.ts'
+import { datasetOf, ENTITY_STATES, entityId, isDerived, parseEntityId, TITLE_FIELD, type ActionRun, type Blueprint, type Entity, type EntityRef, type EntityState, type Filter, type Identity } from '../shared/model.ts'
 import { audienceGrants } from '../shared/policy.ts'
 import { namesPeriod, PERIOD_COLUMNS, PERIOD_EXAMPLES, periodColumnValue, withPeriod, type Period } from '../shared/period.ts'
 import type { Actions } from './actions.ts'
@@ -23,8 +23,11 @@ import type { Blueprints } from './blueprints.ts'
 import { DatasetError, type DatasetRead, type Datasets } from './datasets.ts'
 import type { Db } from './db.ts'
 import type { Logger } from './log.ts'
-import { PastTooLarge, type Carried, type Past, type PastBuilt, type PastMoment } from './past.ts'
-import type { Reader } from './read.ts'
+import { keysNamed, PastTooLarge, type Carried, type Past, type PastBuilt, type PastMoment } from './past.ts'
+import { winningLayer, type Reader } from './read.ts'
+import { inOrder, linkChanges, valueChanges, type Change } from './changes.ts'
+import { BadRange, changeSpan } from '../shared/range.ts'
+import { SpanTooLarge, type ValueHistory } from './value-history.ts'
 import type { View, Visibility } from './visibility.ts'
 import { cellValue, workbook, type Sheet } from './xlsx.ts'
 import { conditionsFilter, typesIn } from '../shared/clauses.ts'
@@ -37,6 +40,8 @@ export const QUERY_ROWS_MAX = 50_000
 const READ_PAGE = 1000
 /** How many runs are read at a time. */
 const RUN_PAGE = 2000
+/** The most points of history one source read as its changes reads, of values and of links each: past it the read is refused, never cut short. */
+export const CHANGE_POINTS_MAX = 250_000
 
 /** One source of a query as the hub reads it: its conditions already made one filter, and checked against the reader's view. */
 export interface ReadSource {
@@ -46,8 +51,10 @@ export interface ReadSource {
   filter?: Filter
   states?: EntityState[]
   hidden?: boolean
-  /** For a dataset alone: the time it is read over, when it takes one (ORY-3012). */
+  /** For a dataset, the time it is read over when it takes one (ORY-3012); for a source read as its changes, its span (ORY-3013). */
   range?: QueryRange
+  /** Read as its changes (ORY-3013), its fields already checked against the reader's view. */
+  changes?: ChangesRead
 }
 
 /**
@@ -84,7 +91,7 @@ export function sourcesOf(spec: QuerySpec, view: View, blueprints: Pick<Blueprin
     const filter = conditionsFilter(s.clauses, s.search, bp ? typesIn(bp, (id) => blueprints.get(id)) : undefined)
     const read = filter ? view.refusedQuery(s.blueprint, filter) : null
     if (read) throw new QueryError(`The filter reads "${read}", which you cannot see`, 403)
-    return [{ blueprint: s.blueprint, ...(filter ? { filter } : {}), ...(s.states ? { states: s.states } : {}), ...(s.hidden ? { hidden: true } : {}) }]
+    return [{ blueprint: s.blueprint, ...(filter ? { filter } : {}), ...(s.states ? { states: s.states } : {}), ...(s.hidden ? { hidden: true } : {}), ...(s.changes ? { changes: { ...(s.changes.fields ? { fields: [...new Set(s.changes.fields)] } : {}) }, ...(spec.range ? { range: spec.range } : {}) } : {}) }]
   })
 }
 
@@ -126,6 +133,8 @@ export interface QueriesDeps {
   askers: Pick<Askers, 'of'>
   /** The reader of the past; a hub without it reads only the catalog as it is. */
   past?: Past
+  /** The history a source read as its changes reads (ORY-3013); a hub without it reads none. */
+  history?: ValueHistory
   log: Logger
 }
 
@@ -306,19 +315,21 @@ export class Queries {
     }))
   }
 
-  /** The sources that read the catalog: neither the runs nor a dataset. */
+  /** The sources that read the catalog as of a moment: neither the runs, a dataset, nor a source read as its changes, which reads a span of the history and the catalog as it is. */
   private catalogOf(sources: readonly ReadSource[]): ReadSource[] {
-    return sources.filter((s) => s.blueprint !== RUNS_SOURCE && datasetOf(s.blueprint) === null)
+    return sources.filter((s) => s.blueprint !== RUNS_SOURCE && datasetOf(s.blueprint) === null && !s.changes)
   }
 
   /** `run` over one reader: the catalog as it is, or as it stood. */
   private async read(reader: Reader, sources: readonly ReadSource[], columns: QuerySpec['columns'], view: View, identity: Identity | undefined, at: QueryMoment): Promise<QueryResult> {
     const started = Date.now()
     const bps = sources.filter((s) => s.blueprint !== RUNS_SOURCE).map((s) => this.blueprint(s.blueprint))
-    const cols = this.columns(columns, bps, view, sources.some((s) => s.blueprint === RUNS_SOURCE), at.period)
+    const changed = sources.flatMap((s) => (s.changes ? [this.deps.blueprints.resolve(s.blueprint)] : []))
+    const cols = this.columns(columns, bps, view, sources.some((s) => s.blueprint === RUNS_SOURCE), at.period, changed)
     const rows: QueryRow[] = []
     const counts: Record<string, number> = {}
     const ranges: Record<string, ReadRange> = {}
+    const spans: Record<string, ChangeSpan> = {}
     let truncated = false
     for (const source of sources) {
       if (source.blueprint === RUNS_SOURCE) {
@@ -362,6 +373,17 @@ export class Queries {
         continue
       }
       const bp = bps.find((b) => b.id === this.deps.blueprints.resolve(source.blueprint))!
+      if (source.changes) {
+        const read = await this.changesOf(bp, source, cols, view, at, QUERY_ROWS_MAX - rows.length)
+        rows.push(...read.rows)
+        counts[bp.id] = (counts[bp.id] ?? 0) + read.matched
+        spans[bp.id] = read.span
+        if (read.truncated) {
+          truncated = true
+          break
+        }
+        continue
+      }
       let after = null
       let first = true
       for (;;) {
@@ -374,7 +396,7 @@ export class Queries {
         if (first) counts[bp.id] = (counts[bp.id] ?? 0) + page.total
         first = false
         const far = await this.reached(reader, page.entities, cols.map((c) => c.from[bp.id]).filter((id): id is string => !!id && walked(id)), view)
-        for (const e of page.entities) rows.push({ blueprint: e.blueprint, key: e.key, values: cols.map((c) => { const id = c.from[bp.id]; return id ? (walked(id) ? this.farValue(far, e, id) : at.period && periodColumnValue(id, at.period) !== undefined ? periodColumnValue(id, at.period) : valueOf(e, id, bp)) : null }) })
+        for (const e of page.entities) rows.push({ blueprint: e.blueprint, key: e.key, values: cols.map((c) => { const id = c.from[bp.id]; return id ? this.cell(e, id, bp, far, at) : null }) })
         if (!page.next || page.entities.length === 0) break
         after = page.next
       }
@@ -382,7 +404,128 @@ export class Queries {
     }
     const ms = Date.now() - started
     this.deps.log.info('query run', { sources: sources.map((s) => s.blueprint), columns: cols.length, rows: rows.length, truncated, ms })
-    return { columns: cols, rows, counts, truncated, ms, ...(Object.keys(ranges).length ? { ranges } : {}) }
+    return { columns: cols, rows, counts, truncated, ms, ...(Object.keys(ranges).length ? { ranges } : {}), ...(Object.keys(spans).length ? { spans } : {}) }
+  }
+
+  /** What one entity fills a column with: read along a path, a report's period, or its own. */
+  private cell(e: Entity, id: string, bp: Blueprint, far: Map<string, Map<string, Entity[]>>, at: QueryMoment): unknown {
+    if (walked(id)) return this.farValue(far, e, id)
+    const period = at.period ? periodColumnValue(id, at.period) : undefined
+    return period !== undefined ? period : valueOf(e, id, bp)
+  }
+
+  /**
+   * A source read as its changes (ORY-3013): one row for each change, inside
+   * the span, of an entity the source's conditions pick as it stands now,
+   * through the reader's view, deleted ones too unless the source names its
+   * states. A change of a field shows where the reader may see that field on
+   * that entity; a relation's, where they see some of what it points at, its
+   * targets they may not see left out. The entity's columns read it as it
+   * stands now; the change columns read the change.
+   */
+  private async changesOf(bp: Blueprint, source: ReadSource, cols: QueryColumn[], view: View, at: QueryMoment, room: number): Promise<{ rows: QueryRow[]; matched: number; truncated: boolean; span: ChangeSpan }> {
+    const history = this.deps.history
+    if (!history) throw new QueryError('This hub keeps no history to read changes from', 400)
+    for (const name of source.changes?.fields ?? []) changeRefused(bp, name, view)
+    let span: { from: Date; to: Date }
+    try {
+      span = changeSpan(source.range, at.period)
+    } catch (error) {
+      if (error instanceof BadRange) throw new QueryError(error.message, 400)
+      throw error
+    }
+    const named = source.changes?.fields
+    const fields = (named ?? [TITLE_FIELD, ...Object.keys(bp.fields)]).filter((f) => f === TITLE_FIELD || (!!bp.fields[f] && !isDerived(bp.fields[f]!) && fieldReadable(bp, f, view)))
+    const relations = (named ? named.filter((n) => n.startsWith('r:')).map((n) => n.slice(2)) : Object.keys(bp.relations)).filter((r) => !!bp.relations[r] && view.seesSome(bp.relations[r]!.target))
+    const state = !named || named.includes(STATE_CHANGE)
+    const keys = keysNamed(source.filter, bp)
+    let points
+    try {
+      points = await history.changesIn(bp.id, span.from, span.to, { fields: [...fields, ...(state ? [''] : [])], relations, keys: keys ? [...keys] : null }, CHANGE_POINTS_MAX)
+    } catch (error) {
+      if (error instanceof SpanTooLarge) throw new QueryError(error.message, 400)
+      throw error
+    }
+    const defOf = (f: string) => (f === TITLE_FIELD ? bp.fields[f] : bp.fields[f] && !isDerived(bp.fields[f]) ? bp.fields[f] : null)
+    const changes = inOrder([...valueChanges(points.values, defOf), ...linkChanges(points.links, winningLayer)])
+    const entities = await this.changedEntities(bp, source, changes, view)
+    const titles = await this.targetTitles(changes, view)
+    const walks = cols.map((c) => c.from[bp.id]).filter((id): id is string => !!id && walked(id))
+    const far = await this.reached(this.deps.reader, [...entities.values()], walks, view)
+    const rows: QueryRow[] = []
+    let matched = 0
+    let truncated = false
+    for (const c of changes) {
+      const e = entities.get(c.key)
+      if (!e || (c.kind === 'value' && view.hiddenOn(e).has(c.field))) continue
+      matched++
+      if (rows.length >= room) {
+        truncated = true
+        continue
+      }
+      rows.push({ blueprint: bp.id, key: e.key, values: cols.map((col) => { const id = col.from[bp.id]; return id ? (isChangeColumn(id) ? changeValue(c, id, bp, titles) : this.cell(e, id, bp, far, at)) : null }) })
+    }
+    const since = await history.since()
+    const span_ = { from: span.from.toISOString(), to: span.to.toISOString(), everyFrom: history.everyFrom().toISOString(), since: since.toISOString() }
+    this.deps.log.debug('changes source read', { blueprint: bp.id, from: span_.from, to: span_.to, changes: changes.length, entities: entities.size, rows: rows.length, matched })
+    return { rows, matched, truncated, span: span_ }
+  }
+
+  /** The entities changes are of, by key, as the source's conditions pick them now and the reader sees them. */
+  private async changedEntities(bp: Blueprint, source: ReadSource, changes: readonly Change[], view: View): Promise<Map<string, Entity>> {
+    const out = new Map<string, Entity>()
+    const states = source.states ?? [...ENTITY_STATES]
+    const live = states.filter((s) => s !== 'deleted')
+    const gone = states.includes('deleted')
+    const keys = [...new Set(changes.map((c) => c.key))]
+    for (let i = 0; i < keys.length; i += READ_PAGE) {
+      const chunk = keys.slice(i, i + READ_PAGE)
+      const named: Filter = { field: '$key', op: 'in', value: chunk }
+      const read = (filter: Filter, states: EntityState[]) => this.deps.reader.list({ blueprint: bp.id, filter, states, includeHidden: !!source.hidden, limit: chunk.length, view })
+      if (live.length) for (const e of (await read(source.filter ? { and: [source.filter, named] } : named, live)).entities) out.set(e.key, e)
+      if (!gone) continue
+      const deleted = (await read(named, ['deleted'])).entities
+      const kept = source.filter ? await this.judged(deleted, source.filter, view) : deleted
+      this.deps.log.debug('changes source: deleted entities judged on their own values', { blueprint: bp.id, read: deleted.length, kept: kept.length })
+      for (const e of kept) out.set(e.key, e)
+    }
+    return out
+  }
+
+  /**
+   * The entities among `list` a filter holds of, judged in memory. A deleted
+   * entity keeps no stored row of what the hub works out, which is what the
+   * SQL of a list reads, so it is read whole and judged here, with the sets
+   * `matches` needs: who each `relatedTo` names, and, for a relation leaf
+   * with a `where`, the entities it reaches that meet it, as the reader sees
+   * them, one hop at a time.
+   */
+  private async judged(list: Entity[], filter: Filter, view: View): Promise<Entity[]> {
+    const reader = this.deps.reader
+    const related = await reader.relatedSets(filter)
+    const reached = new Map<string, Entity>()
+    let from = list
+    let wheres = neighbourWheres(filter)
+    let leaves = relationLeaves(filter)
+    while (leaves.length && from.length) {
+      if (leaves.some((l) => l.startsWith('<-'))) await reader.attachIncoming(from)
+      const refs = new Map<string, EntityRef>()
+      for (const e of from) for (const l of leaves) for (const t of l.startsWith('<-') ? Object.values(e.incomingRefs ?? {}).flat() : (e.relations[l] ?? [])) if (!reached.has(entityId(t))) refs.set(entityId(t), t)
+      from = view.entities(await reader.hydrated([...refs.values()]))
+      for (const e of from) reached.set(e.id, e)
+      leaves = wheres.flatMap(relationLeaves)
+      wheres = wheres.flatMap(neighbourWheres)
+    }
+    if (relationLeaves(filter).some((l) => l.startsWith('<-'))) await reader.attachIncoming(list)
+    const sets = whereSets(filter, [...reached.values()], related)
+    return list.filter((e) => matches(e, filter, sets))
+  }
+
+  /** The titles of what changed links point at, by id, of those the reader sees. */
+  private async targetTitles(changes: readonly Change[], view: View): Promise<Map<string, string>> {
+    const refs = new Map<string, EntityRef>()
+    for (const c of changes) for (const t of [...(c.targets?.from ?? []), ...(c.targets?.to ?? [])]) if (view.seesEntity(t)) refs.set(entityId(t), t)
+    return refs.size ? this.deps.reader.titlesOf([...refs.values()]) : new Map()
   }
 
   /**
@@ -439,7 +582,7 @@ export class Queries {
     })
     const rows = shaped.rows.slice(0, limit)
     const at = new Map(rows.map((r, i) => [r, i]))
-    return { counts: result.counts, columns, kept: shaped.rows.length, rows, shown: rows.length, truncated: result.truncated, ...(shaped.groups ? { groups: shaped.groups.map((g) => groupSummary(g, at)) } : {}), ...(Object.keys(shaped.totals).length ? { totals: shaped.totals } : {}), ...(result.asOf ? { asOf: result.asOf } : {}), ...(result.ranges ? { ranges: result.ranges } : {}) }
+    return { counts: result.counts, columns, kept: shaped.rows.length, rows, shown: rows.length, truncated: result.truncated, ...(shaped.groups ? { groups: shaped.groups.map((g) => groupSummary(g, at)) } : {}), ...(Object.keys(shaped.totals).length ? { totals: shaped.totals } : {}), ...(result.asOf ? { asOf: result.asOf } : {}), ...(result.ranges ? { ranges: result.ranges } : {}), ...(result.spans ? { spans: result.spans } : {}) }
   }
 
   /** What in a view a caller just sent cannot be judged against the answer, said so they mend it, or null (`viewProblem`). */
@@ -460,7 +603,8 @@ export class Queries {
     const sources = this.sources(spec, view).filter((s) => blueprints.has(s.blueprint))
     if (!sources.length) return []
     const result = await this.run(sources, spec.columns, view, identity)
-    return this.kept(result, spec.view).map((r) => ({ blueprint: r.blueprint, key: r.key }))
+    // A source read as its changes holds an entity once for each change: a schedule runs on it once.
+    return [...new Map(this.kept(result, spec.view).map((r) => [`${r.blueprint}:${r.key}`, { blueprint: r.blueprint, key: r.key }])).values()]
   }
 
   /** The answer as a workbook: one sheet of every row, and a sheet for each blueprint when it reads more than one. */
@@ -492,7 +636,7 @@ export class Queries {
    * A column that names its fields keeps its own title, and reads, in each
    * blueprint, only what the reader may see.
    */
-  columns(asked: QuerySpec['columns'], bps: readonly Blueprint[], view: View, runs = false, period?: Period): QueryColumn[] {
+  columns(asked: QuerySpec['columns'], bps: readonly Blueprint[], view: View, runs = false, period?: Period, changed: readonly string[] = []): QueryColumn[] {
     const out: QueryColumn[] = []
     const ids = new Set<string>()
     for (const c of asked) {
@@ -500,12 +644,18 @@ export class Queries {
       if (ids.has(id)) continue
       ids.add(id)
       if (typeof c !== 'string') {
-        out.push(this.named(c, bps, view, runs))
+        out.push(this.named(c, bps, view, runs, changed))
         continue
       }
       const run = runs ? RUN_COLUMNS.find((r) => r.id === c) : undefined
       if (run) {
         out.push({ ...run, from: { [RUNS_SOURCE]: c } })
+        continue
+      }
+      // A change column is filled by the sources read as their changes alone.
+      const change = CHANGE_COLUMNS.find((r) => r.id === c)
+      if (change) {
+        if (changed.length) out.push({ id: change.id, title: change.title, from: Object.fromEntries(changed.map((bp) => [bp, c])) })
         continue
       }
       const named = period ? PERIOD_COLUMNS.find((p) => p.id === c) : undefined
@@ -532,11 +682,14 @@ export class Queries {
       }
       return out
     }
-    return META_COLUMNS.slice(0, 4).map((m) => ({ id: m.id, title: m.title, from: everyOne(bps, m.id, runs) }))
+    return [
+      ...META_COLUMNS.slice(0, 4).map((m) => ({ id: m.id, title: m.title, from: everyOne(bps, m.id, runs) })),
+      ...(changed.length ? CHANGE_COLUMNS.map((c) => ({ id: c.id, title: c.title, from: Object.fromEntries(changed.map((bp) => [bp, c.id])) })) : []),
+    ]
   }
 
   /** A column that names its own field in each blueprint: the blueprints by their ids today, and each only where the reader may see it. The runs take one of their own columns, or one every row has. */
-  private named(c: QueryColumnSpec, bps: readonly Blueprint[], view: View, runs: boolean): QueryColumn {
+  private named(c: QueryColumnSpec, bps: readonly Blueprint[], view: View, runs: boolean, changed: readonly string[]): QueryColumn {
     const from: Record<string, string> = {}
     for (const [named, field] of Object.entries(c.from)) {
       if (named === RUNS_SOURCE) {
@@ -544,6 +697,10 @@ export class Queries {
         continue
       }
       const bp = bps.find((b) => b.id === (datasetOf(named) === null ? this.deps.blueprints.resolve(named) : named))
+      if (bp && isChangeColumn(field)) {
+        if (changed.includes(bp.id)) from[bp.id] = field
+        continue
+      }
       if (bp && readable(bp, field, view, this.deps.blueprints.list())) from[bp.id] = field
     }
     return { id: c.id, title: c.title, from }
@@ -737,6 +894,46 @@ function hopsOf(bp: Blueprint, path: string, blueprints: readonly Blueprint[]): 
   return out
 }
 
+/**
+ * Refuses a name a source read as its changes may not read: one that is no
+ * field or relation of its blueprint (nor its title or `$state`), a field the
+ * hub works out, which keeps no history, or one the reader may not see.
+ */
+function changeRefused(bp: Blueprint, name: string, view: View): void {
+  if (name === STATE_CHANGE || name === TITLE_FIELD) return
+  const unknown = () => new QueryError(`The changes read "${name}", which is no field or relation of ${bp.title}: name a field, a relation as r:<relation>, or ${STATE_CHANGE}`, 400)
+  if (name.startsWith('r:')) {
+    const rel = bp.relations[name.slice(2)]
+    if (!rel) throw unknown()
+    if (!view.seesSome(rel.target)) throw new QueryError(`The changes read "${name}", which you cannot see`, 403)
+    return
+  }
+  const def = bp.fields[name]
+  if (!def) throw unknown()
+  if (isDerived(def)) throw new QueryError(`"${name}" is worked out by the hub, so no history of its changes is kept: name a field a source or a person sets`, 400)
+  if (!fieldReadable(bp, name, view)) throw new QueryError(`The changes read "${name}", which you cannot see`, 403)
+}
+
+/** What one change fills a change column with: a field's or relation's title for what changed, a link's targets by the titles the reader sees. */
+function changeValue(c: Change, id: string, bp: Blueprint, titles: ReadonlyMap<string, string>): unknown {
+  const shown = (v: unknown): unknown => (c.kind === 'link' && Array.isArray(v) ? v.flatMap((t) => titles.get(String(t)) ?? []) : v)
+  switch (id) {
+    case 'change:at':
+      return c.at.toISOString()
+    case 'change:field':
+      return c.field === STATE_CHANGE ? 'State' : c.field === TITLE_FIELD ? 'Title' : (bp.fields[c.field]?.title ?? bp.relations[c.field]?.title ?? c.field)
+    case 'change:kind':
+      return c.kind
+    case 'change:from':
+      return shown(c.from)
+    case 'change:to':
+      return shown(c.to)
+    case 'change:by':
+      return c.by
+  }
+  return null
+}
+
 /** Whether the reader may read a field, or a column every entity has, on a blueprint: on some of its entities, as theirs where a class opens it so. */
 function fieldReadable(bp: Blueprint, id: string, view: View): boolean {
   if (metaIn(bp, id)) return true
@@ -843,4 +1040,12 @@ function runValue(r: ActionRun, id: string, actions: Actions): unknown {
       return r.summary
   }
   return null
+}
+
+/** The relation of every relation leaf of a filter that reads what it reaches through a `where`, outermost only. */
+function relationLeaves(f: Filter): string[] {
+  if ('and' in f) return f.and.flatMap(relationLeaves)
+  if ('or' in f) return f.or.flatMap(relationLeaves)
+  if ('not' in f) return relationLeaves(f.not)
+  return 'relation' in f && f.where ? [f.relation] : []
 }

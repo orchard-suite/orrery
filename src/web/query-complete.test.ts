@@ -64,6 +64,10 @@ describe('a name in the text', () => {
     expect(got.map((m) => m.kind === 'field' && m.id)).toEqual(['nope', 'ghost', 'stars'])
   })
 
+  it('knows what a source read as its changes watches, and the change columns', () => {
+    expect(unknownMarks(marks('from Issue | changes state, r:repository, $state, nope\ncolumns title, change:at, change:to'), blueprints).map((m) => m.kind === 'field' && m.id)).toEqual(['nope'])
+  })
+
   it('is known as a column every entity has before the query reads anything', () => {
     expect(unknownMarks(marks('columns $type, title, $status'), blueprints)).toEqual([])
   })

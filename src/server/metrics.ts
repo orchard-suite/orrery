@@ -68,6 +68,7 @@ export type Task =
   | 'stars.read'
   | 'history.seed'
   | 'history.compact'
+  | 'history.changes'
   | 'history.past'
 
 interface Instruments {

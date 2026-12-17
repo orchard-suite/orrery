@@ -1,7 +1,8 @@
 // The time a dataset is read over (ORY-3012). A query names a range; the hub
 // reads it here, the one place a range becomes the bounds its tool is called
 // with: rounded out to whole steps, so readers who ask nearly the same span
-// share one answer, and named by a key that answer is kept under.
+// share one answer, and named by a key that answer is kept under. The same
+// range is the span a source read as its changes reads (ORY-3013).
 
 import { parseDuration } from './model.ts'
 import type { QueryRange, ReadRange } from './api.ts'
@@ -45,6 +46,11 @@ function moment(text: string, what: string, now: number): number {
   return at
 }
 
+/** Where a range starts: a time, or a span back from `to`. */
+function startOf(text: string, to: number, now: number): number {
+  return /^\d+(\.\d+)?\s*(ms|s|m|h|d|w)$/.test(text.trim()) ? to - duration(text, 'from') : moment(text, 'from', now)
+}
+
 /**
  * The bounds a range reads: `from` and `to` rounded out to whole steps of
  * the epoch, and the step. `from` is a time, or a span back from `to`; `to`
@@ -56,7 +62,7 @@ function moment(text: string, what: string, now: number): number {
 export function readRange(asked: QueryRange | undefined, defaults: RangeDefaults = {}, now = Date.now()): ReadRange {
   const to = asked?.to ? moment(asked.to, 'to', now) : now
   const fromText = asked?.from ?? defaults.last ?? RANGE_LAST
-  const from = /^\d+(\.\d+)?\s*(ms|s|m|h|d|w)$/.test(fromText.trim()) ? to - duration(fromText, 'from') : moment(fromText, 'from', now)
+  const from = startOf(fromText, to, now)
   if (!(from < to)) throw new BadRange('A range ends after it starts: from is before to')
   // A step left out is the first usual one that cuts the span into a few hundred points, and never finer than the dataset's own.
   const usual = parseDuration(STEPS.find((s) => (to - from) / parseDuration(s) <= RANGE_POINTS_AIM) ?? STEPS[STEPS.length - 1]!)
@@ -66,6 +72,24 @@ export function readRange(asked: QueryRange | undefined, defaults: RangeDefaults
   const end = Math.ceil(to / step) * step
   if ((end - start) / step > RANGE_POINTS_MAX) throw new BadRange(`A range is cut into ${RANGE_POINTS_MAX} steps at most: widen the step or narrow the range`)
   return { from: new Date(start).toISOString(), to: new Date(end).toISOString(), step: durationWords(step) }
+}
+
+/** The span a source read as its changes reads when neither a period nor a range names one (ORY-3013). */
+export const CHANGES_LAST = '30d'
+
+/**
+ * The span a source read as its changes reads (ORY-3013): a report's period
+ * when it is read for one, else the range a query names, `from` a time or a
+ * span back from `to`, `to` a time or now; else the last `CHANGES_LAST`. Not
+ * rounded: a change is read where it happened. A range's step is passed over.
+ */
+export function changeSpan(asked: QueryRange | undefined, period: { start: Date; end: Date } | undefined, now = Date.now()): { from: Date; to: Date } {
+  if (period) return { from: period.start, to: period.end }
+  const to = asked?.to ? moment(asked.to, 'to', now) : now
+  const fromText = asked?.from ?? CHANGES_LAST
+  const from = startOf(fromText, to, now)
+  if (!(from < to)) throw new BadRange('A span ends after it starts: from is before to')
+  return { from: new Date(from), to: new Date(to) }
 }
 
 /** The name a range's answer is kept under. */

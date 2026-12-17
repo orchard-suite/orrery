@@ -40,7 +40,8 @@ const rich: QuerySpec = {
       states: ['active', 'missing', 'deleted'],
       hidden: true,
     },
-    { blueprint: 'sw_service', clauses: [], search: 'beacon "admin"' },
+    { blueprint: 'sw_service', clauses: [], search: 'beacon "admin"', changes: { fields: ['r:team', '$state', 'odd field'] } },
+    { blueprint: 'team', clauses: [], changes: {} },
     { blueprint: 'k8s_service', clauses: [], states: [] },
     { blueprint: 'sw_container_image', clauses: [{ field: 'odd field', op: 'eq', value: 'x' }, { field: 'from', op: 'eq', value: 'a`b\\c' }] },
     { blueprint: RUNS_SOURCE, clauses: [{ field: 'run:state', op: 'eq', value: 'failed' }] },
@@ -166,8 +167,14 @@ describe('parseQuery errors', () => {
     expect(error('from Repository\n  | where days_idle ~ 3')).toMatchObject({ message: expect.stringMatching(/^Expected a test: ==/), line: 2, column: 21 })
   })
 
+  it('read a source as its changes, of every part or of those named, up to what comes next', () => {
+    expect(read('from Team | changes\ncolumns title').sources[0]).toEqual({ blueprint: 'team', clauses: [], changes: {} })
+    expect(read('from Team | changes name, $state | states deleted').sources[0]).toEqual({ blueprint: 'team', clauses: [], changes: { fields: ['name', '$state'] }, states: ['deleted'] })
+    expect(error('from Team | changes name,')).toMatchObject({ message: expect.stringMatching(/^Expected a field, a relation, or \$state/) })
+  })
+
   it('say what was expected after a bar', () => {
-    expect(error('from Repository | sort title')).toMatchObject({ message: 'Expected where, search, states, or hidden after "|", found "sort"', line: 1, column: 19 })
+    expect(error('from Repository | sort title')).toMatchObject({ message: 'Expected where, search, states, hidden, or changes after "|", found "sort"', line: 1, column: 19 })
   })
 
   it('find a text that never ends', () => {

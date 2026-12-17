@@ -69,6 +69,8 @@ export interface View {
   hiddenFields(blueprint: string): ReadonlySet<string>
   /** Of those, the ones a class opens on the entities the reader owns: shown there, and blank everywhere else. */
   ownerOpened(blueprint: string): ReadonlySet<string>
+  /** The fields this reader may not see on one entity: what its blueprint withholds, less what a class opens to them on it. */
+  hiddenOn(e: Entity): ReadonlySet<string>
   /** The fields of a blueprint the reader is shown only as a summary: an aggregation marked `summary` that reads what they may not see. Its number is theirs, and nothing of what it reads. */
   summaries(blueprint: string): ReadonlySet<string>
   /** Each opened field with how an entity is the reader's for it: the ids they own in a role the class counts, and the relations through which owning a target counts too. What a query tests per row in SQL. */
@@ -1869,6 +1871,9 @@ class Everything implements View {
     return new Set()
   }
   ownerOpened(): ReadonlySet<string> {
+    return NONE
+  }
+  hiddenOn(): ReadonlySet<string> {
     return NONE
   }
   summaries(): ReadonlySet<string> {
