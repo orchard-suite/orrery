@@ -41,7 +41,7 @@ function setWidth(th: HTMLTableCellElement, width: number): void {
   th.querySelector('.rp-resize')?.setAttribute('aria-valuenow', String(w))
   const table = th.closest('table')
   if (!table) return
-  const sum = [...table.querySelectorAll<HTMLTableCellElement>('thead th')].reduce((a, h) => a + (parseFloat(h.style.width) || h.offsetWidth), 0)
+  const sum = [...table.querySelectorAll<HTMLTableCellElement>('thead th[data-width]')].reduce((a, h) => a + (parseFloat(h.style.width) || h.offsetWidth), 0)
   table.style.width = `${sum}px`
 }
 
@@ -151,7 +151,7 @@ export function fitted(widths: readonly number[], room: number): number[] {
 
 function fit(root: HTMLElement): void {
   for (const box of root.querySelectorAll<HTMLElement>('.rp-grid-box')) {
-    const heads = [...box.querySelectorAll<HTMLTableCellElement>('thead th')]
+    const heads = [...box.querySelectorAll<HTMLTableCellElement>('thead th[data-width]')]
     const widths = fitted(heads.map((th) => Number(th.dataset.width)), box.clientWidth - 2)
     heads.forEach((th, k) => setWidth(th, widths[k]!))
   }

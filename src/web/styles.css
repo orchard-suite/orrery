@@ -598,6 +598,38 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
 .rp-flow-label { fill: var(--color-ink-200); font-size: 11px; }
 .rp-flow-value { fill: var(--color-ink-400); font-variant-numeric: tabular-nums; }
 .rp-num { text-align: right; font-variant-numeric: tabular-nums; }
+/* A grid's first column stays put while it scrolls sideways. */
+.rp-grid tr > :first-child { position: sticky; left: 0; z-index: 1; background: var(--color-ink-950); }
+.rp-grid thead tr > :first-child { z-index: 3; background: var(--color-ink-900); }
+.rp-grid tbody tr:hover > :first-child { background: var(--color-ink-850); }
+/* Headers over groups of columns: their row stands above the column heads, both held at the top. */
+.rp-grid .rp-groups th { height: 30px; box-sizing: border-box; padding: 0 8px; color: var(--color-ink-200); font-weight: 600; }
+.rp-grid-grouped thead tr:not(.rp-groups) th { top: 30px; }
+.rp-grid .rp-edge { border-left: 1px solid var(--color-edge); }
+/* A totals row closes the grid, its numbers bold. */
+.rp-grid tfoot td { font-weight: 600; border-top: 2px solid var(--color-edge); border-bottom: 0; cursor: default; }
+/* An empty cell of a number column, where the layout asks, says so with a dash. */
+.rp-grid td.rp-blank .rp-cut::before { content: '–'; color: var(--color-ink-400); }
+.rp-stat-note { color: var(--color-ink-300); font-size: 12px; margin-top: 2px; }
+.rp-stat-edge-good { border-left: 3px solid var(--color-green); }
+.rp-stat-edge-warn { border-left: 3px solid var(--color-amber); }
+.rp-stat-edge-bad { border-left: 3px solid var(--color-red); }
+.rp-fill-plain { background: var(--color-ink-500); }
+.rp-stack { display: flex; height: 8px; margin-top: 2px; border-radius: 2px; overflow: hidden; }
+.rp-seg { display: block; height: 100%; }
+.rp-legend-item { display: inline-flex; align-items: center; gap: 4px; margin-right: 10px; }
+.rp-legend .rp-key { margin: 0; }
+.rp-end { font-size: 11px; font-variant-numeric: tabular-nums; }
+.rp-spark-line { display: inline-block; vertical-align: middle; }
+.rp-spark-stroke { stroke: var(--color-orbit); stroke-width: 1.5; }
+.rp-spark-dot { fill: var(--color-orbit); }
+.rp-dot-good { fill: var(--color-green); }
+.rp-dot-warn { fill: var(--color-amber); }
+.rp-dot-bad { fill: var(--color-red); }
+.rp-pill { display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; border: 1px solid currentColor; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+@media print {
+  .rp-grid tr > :first-child { position: static; }
+}
 
 /* The suite's grid (@orchard-suite/ui) in the app's own colours. Unlayered, so
    it wins over the package's defaults, and through the tokens, so a theme or

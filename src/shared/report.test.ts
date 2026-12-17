@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { buildContent, cellOf, timeText, withTableSources, changeOf, draftOf, leadOf, formatNumber, gap, headlineOf, iconsOf, parseLayout, printLayout, tableOf, toneOf, writerData, WRITER_DATA_MAX, type DataSet, type EditionBlock } from './report.ts'
-import { axisLabels, coversOf, drawEdition, GRID_OPEN_MAX, GRID_OPEN_MIN, gridWidth, periodHead, whenOf } from './report-draw.ts'
+import { axisLabels, coversOf, drawEdition, endLabelsAt, GRID_OPEN_MAX, GRID_OPEN_MIN, gridWidth, labelledPoints, periodHead, whenOf } from './report-draw.ts'
 
 const front = '---\nwriter: write_prose\ndata:\n  runs: { query: q1 }\n  flaky: { tool: flaky_tests, entity: repo:api, inputs: { days: 7 } }\n---\n'
 
@@ -709,5 +709,152 @@ describe('a moment in a report', () => {
       expect(html).toContain('Nov 30, 2026, 9:09 AM CST')
       expect(html).not.toContain('2026-11-30T15:09:57')
     }
+  })
+})
+
+describe('the drawings a layout opts into', () => {
+  const head = { title: 'Monthly', number: 1, publishedAt: '2026-11-18T12:00:00Z' }
+  const build = (layout: string, data: Record<string, DataSet>) => {
+    const read = parseLayout(layout)
+    expect(read.issues).toEqual([])
+    return buildContent(read.layout!, data, new Map(), null, head)
+  }
+  const fronted = (body: string) => `---\ndata:\n  runs: { query: q }\n---\n${body}`
+
+  it('reads every new key and writes it back the same', () => {
+    const text = fronted('```stats\ndata: runs\nitems:\n  - { name: passed, of: sum, column: passed, note: said, good: 90, bad: 50 }\n```\n```chart\ntype: bars\ndata: runs\nx: suite\ny: [passed, failed, skipped]\nnote: said\ncolors: [good, bad, grey]\n```\n```chart\ntype: trend\ndata: runs\nx: month\ny: [rate]\nmax: 100\nmin: 0\naxes: full\nends: true\n```\n```table\ndata: runs\ncolumns: [suite, passed, failed, rate]\ngroups:\n  - { title: Runs, columns: [passed, failed] }\ntotals:\n  title: All suites\n  columns: { passed: sum, failed: max, rate: { ratio: { of: passed, over: runs } } }\nblanks: dash\n```\n```scorecard\ndata: runs\ntrend: { columns: [m1, m2], as: line }\nmark: { title: Health, names: { good: Healthy, watch: Watch, bad: Act } }\n```\n')
+    const first = parseLayout(text)
+    expect(first.issues).toEqual([])
+    expect(first.layout!.blocks[1]).toMatchObject({ kind: 'chart', y: ['passed', 'failed', 'skipped'], note: 'said', colors: ['good', 'bad', 'plain'] })
+    expect(first.layout!.blocks[2]).toMatchObject({ max: 100, min: 0, axes: 'full', ends: true })
+    expect(first.layout!.blocks[4]).toMatchObject({ trend: { as: 'line' }, mark: { title: 'Health', names: { good: 'Healthy', watch: 'Watch', bad: 'Act' } } })
+    const again = parseLayout(printLayout(draftOf(first.layout!)))
+    expect(again.issues).toEqual([])
+    expect(draftOf(again.layout!)).toEqual(draftOf(first.layout!))
+  })
+
+  it('refuses each new key said wrongly, on its own line', () => {
+    const said = parseLayout(fronted('```chart\ntype: delta\ndata: runs\ny: [a, b]\nnote: n\ncolors: [good]\nmax: 1\naxes: some\nends: yes\n```\n```chart\ntype: bars\ndata: runs\ny: [a, b]\ncolors: [good, pink]\n```\n```table\ndata: runs\ncolumns: [a, b, c]\ngroups:\n  - { title: G, columns: [a, c] }\ntotals: { columns: { b: median } }\nblanks: zero\n```\n```scorecard\ndata: runs\ntrend: { columns: [m1], as: area }\nmark: { names: { fine: ok } }\n```\n```stats\ndata: runs\nitems:\n  - { name: n, of: count, note: "" }\n```\n')).issues.map((i) => `${i.line}: ${i.message}`)
+    expect(said).toEqual(expect.arrayContaining([
+      '8: chart block: a delta chart draws one column',
+      '9: chart block: note goes on a bars chart and names a text column, written after each bar in place of its amount',
+      '10: chart block: colors goes on a bars chart whose y names several columns, one colour a column',
+      '11: chart block: max goes on a trend chart, where it fixes the top of its axis',
+      '12: chart block: axes is full, on a trend chart: even gridlines with their values, and labels along the bottom',
+      '13: chart block: ends is true or false, on a trend chart: each line named at its end with its last value',
+      '19: chart block: colors is a list as long as y, each one of series, good, watch, bad, plain, or grey',
+      '24: table block: groups: group 1: its columns stand side by side, in the order the table shows them',
+      '26: table block: totals: "b" is sum, avg, min, max, or { ratio: { of: <column>, over: <column> } }, the sum of one over the sum of the other as a percentage',
+      '27: table block: blanks is dash: an empty cell of a number column is written as a dash',
+      '31: scorecard block: trend: as is bars or line',
+      '32: scorecard block: mark: names: unknown "fine"; it takes good, watch, bad',
+      '37: stats item 1: note names a text column, whose value in the first row is written under the title',
+    ]))
+  })
+
+  it('stacks bars on one scale, coloured as asked, with a key and each row\'s note, and draws nothing for an empty part', () => {
+    const c = build(fronted('```chart\ntype: bars\ndata: runs\nx: suite\ny: [passed, failed, skipped]\nnote: said\ncolors: [good, bad, plain]\n```'), { runs: set(['suite', 'passed', 'failed', 'skipped', 'said'], [['api', 87, 4, 0, '87 of 91 passed, 96%'], ['web', 20, null, 2, '20 of 22']]) })
+    const b = c.blocks[0]!
+    expect(b).toMatchObject({ kind: 'chart', stacked: true, colors: ['good', 'bad', 'plain'], notes: ['87 of 91 passed, 96%', '20 of 22'] })
+    expect((b as Extract<EditionBlock, { kind: 'chart' }>).series.map((s) => s.name)).toEqual(['passed', 'failed', 'skipped'])
+    const web = drawEdition(c, 'web')
+    expect(web.match(/class="rp-stack" style="width:(\d+(?:\.\d)?)%"/g)).toEqual(['class="rp-stack" style="width:100.0%"', 'class="rp-stack" style="width:24.2%"'])
+    expect(web.match(/class="rp-seg/g)).toHaveLength(4)
+    expect(web).toContain('rp-seg rp-fill-good')
+    expect(web).toContain('rp-seg rp-fill-plain')
+    expect(web).toContain('87 of 91 passed, 96%')
+    expect(web).toContain('<p class="rp-note rp-legend">')
+    expect(web).toContain('aria-label="On track"')
+    const mail = drawEdition(c, 'email')
+    expect(mail).toContain('87 of 91 passed, 96%')
+    expect(mail).toContain('bgcolor="#1a7f37"')
+    expect(mail).toContain('bgcolor="#8c959f"')
+    expect(mail).not.toContain('<svg')
+  })
+
+  it('leaves bars of one column as they were', () => {
+    const c = build(fronted('```chart\ntype: bars\ndata: runs\nx: suite\ny: passed\n```'), { runs: set(['suite', 'passed', 'failed'], [['api', 3, 1]]) })
+    expect(c.blocks[0]).not.toHaveProperty('stacked')
+    expect(drawEdition(c, 'web')).toContain('<div class="rp-bar" style="width:100.0%"></div>')
+  })
+
+  it('draws a trend broken where a point is missing, on a fixed axis, with gridlines, labels along the bottom, and each line named at its end', () => {
+    const months = Array.from({ length: 12 }, (_v, i) => `m${i + 1}`)
+    const rows = months.map((m, i) => [m, i === 4 ? null : 80 + i, 50 + i])
+    const c = build(fronted('```chart\ntype: trend\ndata: runs\nx: month\ny: [rate, other]\nmax: 100\naxes: full\nends: true\n```'), { runs: set(['month', 'rate', 'other'], rows) })
+    const web = drawEdition(c, 'web')
+    const paths = [...web.matchAll(/<path d="([^"]+)"/g)].map((m) => m[1]!)
+    expect(paths[0]!.match(/M/g)).toHaveLength(2)
+    expect(paths[1]!.match(/M/g)).toHaveLength(1)
+    expect(web.match(/class="rp-grid"/g)).toHaveLength(5)
+    for (const v of ['0', '25', '50', '75', '100']) expect(web).toContain(`class="rp-axis">${v}</text>`)
+    expect(web.match(/y="192" text-anchor="(start|middle|end)" class="rp-axis"/g)).toHaveLength(7)
+    expect(web).toContain('class="rp-end"')
+    expect(web).toContain('>rate 91</text>')
+    expect(web).toContain('>other 61</text>')
+    expect(drawEdition(c, 'email')).not.toContain('<svg')
+  })
+
+  it('keeps a trend that asks for none of it as it was: its two ends labelled, two gridlines', () => {
+    const c = build(fronted('```chart\ntype: trend\ndata: runs\nx: day\ny: n\n```'), { runs: set(['day', 'n'], [['a', 1], ['b', 2], ['c', 3]]) })
+    const web = drawEdition(c, 'web')
+    expect(web.match(/class="rp-grid"/g)).toHaveLength(2)
+    expect(web.match(/class="rp-axis">[abc]</g)).toHaveLength(2)
+    expect(web).not.toContain('rp-end')
+  })
+
+  it('spreads labels along the bottom and keeps end labels apart', () => {
+    expect(labelledPoints(5)).toEqual([0, 1, 2, 3, 4])
+    expect(labelledPoints(13)).toEqual([0, 2, 4, 6, 8, 10, 12])
+    expect(endLabelsAt([50, 52, 51], 10, 190)).toEqual([50, 76, 63])
+    expect(endLabelsAt([189, 190], 10, 190)).toEqual([177, 190])
+  })
+
+  it('heads a table\'s columns in groups, adds its totals over every row kept, and dashes an empty number', () => {
+    const rows = [['api', 8, 2, 10], ['web', 1, null, 2], ['cli', 3, 0, 4]]
+    const c = build(fronted('```table\ndata: runs\nlimit: 2\ncolumns: [suite, passed, failed, runs]\ngroups:\n  - { title: Results, columns: [passed, failed] }\ntotals:\n  title: All suites\n  columns: { passed: sum, failed: max, runs: { ratio: { of: passed, over: runs } } }\nblanks: dash\n```'), { runs: set(['suite', 'passed', 'failed', 'runs'], rows) })
+    expect(c.blocks[0]).toMatchObject({ rows: [['api', '8', '2', '10'], ['web', '1', '', '2']], groups: [{ title: null, span: 1 }, { title: 'Results', span: 2 }, { title: null, span: 1 }], totals: { cells: ['All suites', '12', '2', '75%'], values: [null, 12, 2, 75] }, dashes: [false, true, true, true] })
+    const web = drawEdition(c, 'web')
+    expect(web).toContain('<tr class="rp-groups">')
+    expect(web).toContain('colspan="2" class="rp-group rp-edge"')
+    expect(web).toContain('rp-grid-grouped')
+    expect(web).toContain('<tfoot><tr class="rp-totals">')
+    expect(web).toContain('<td class="rp-blank" tabindex="-1">')
+    const mail = drawEdition(c, 'email')
+    expect(mail).toContain('colspan="2"')
+    expect(mail).toContain('>All suites</td>')
+    expect(mail).toContain('>–</td>')
+  })
+
+  it('says why its groups or totals do not fit what it shows', () => {
+    const data = { runs: set(['suite', 'passed'], [['api', 1]]) }
+    expect(build(fronted('```table\ndata: runs\ngroups:\n  - { title: G, columns: [gone] }\n```'), data).blocks[0]).toMatchObject({ gap: 'groups names "gone", a column it does not show' })
+    expect(build(fronted('```table\ndata: runs\ntotals: { columns: { suite: sum } }\n```'), data).blocks[0]).toMatchObject({ gap: 'totals names "suite", the first column, which holds the title of the totals row' })
+  })
+
+  it('draws a scorecard\'s trend as a line with its last dot in its tone, and its mark as a word in its own column', () => {
+    const c = build(fronted('```scorecard\ndata: runs\ncolumns: [rate]\nhealth:\n  rate: { good: 90, bad: 50 }\ntrend: { columns: [m1, m2, m3], as: line, good: 90, bad: 50 }\nmark: { title: Health, names: { good: Healthy, watch: Watch, bad: Act } }\n```'), { runs: set(['team', 'rate', 'm1', 'm2', 'm3'], [['north', 95, 80, null, 95], ['south', 40, 60, 50, 40]]) })
+    expect(c.blocks[0]).toMatchObject({ line: true, mark: { title: 'Health', names: { good: 'Healthy', warn: 'Watch', bad: 'Act' } } })
+    const web = drawEdition(c, 'web')
+    expect(web.match(/<svg class="rp-spark-line" width="90" height="22"/g)).toHaveLength(2)
+    expect(web).toContain('rp-spark-dot rp-dot-good')
+    expect(web).toContain('rp-spark-dot rp-dot-bad')
+    expect(web).toContain('<th>Health</th>')
+    expect(web).toContain('<span class="rp-pill rp-tone-good"><span aria-hidden="true">●</span> Healthy</span>')
+    expect(web).toContain('<th scope="row">north</th>')
+    const mail = drawEdition(c, 'email')
+    expect(mail).toContain('■ Act</span>')
+    expect(mail).not.toContain('<svg')
+  })
+
+  it('writes a stat\'s note under its title, and a judged tile with a note wears its tone on its left edge', () => {
+    const c = build('---\ndata:\n  runs: { query: q }\n  said: { query: q2 }\n---\n```stats\ndata: runs\nitems:\n  - { name: resolved, of: sum, column: n, good: 10, bad: 2, note: words, data: said }\n  - { name: plain, of: sum, column: n }\n```', { runs: set(['n'], [[3]]), said: set(['n', 'words'], [[5, '4 of 21 resolved'], [1, 'later']]) })
+    expect((c.blocks[0] as Extract<EditionBlock, { kind: 'stats' }>).items).toMatchObject([{ name: 'resolved', value: 6, note: '4 of 21 resolved', tone: 'warn' }, { name: 'plain', value: 3 }])
+    const web = drawEdition(c, 'web')
+    expect(web).toContain('rp-stat rp-stat-edge rp-stat-edge-warn')
+    expect(web).toContain('<div class="rp-stat-note">4 of 21 resolved</div>')
+    const mail = drawEdition(c, 'email')
+    expect(mail).toContain('border-left:3px solid #9a6700')
+    expect(mail).toContain('4 of 21 resolved')
   })
 })
