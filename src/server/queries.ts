@@ -11,7 +11,7 @@
 
 import { randomBytes } from 'node:crypto'
 import { CHANGE_COLUMNS, isChangeColumn, RUN_COLUMNS, RUNS_SOURCE, STATE_CHANGE, type ChangeSpan, type ChangesRead, type GridClause, type QueryAnswer, type QueryAnswerGroup, type QueryAudiencesResponse, type QueryColumn, type QueryRange, type ReadRange, type QueryColumnSpec, type QueryResult, type QueryRow, type QuerySpec, type QueryView, type SaveQueryRequest, type SavedQuery } from '../shared/api.ts'
-import { askedView, columnFormat, columnKind, columnLight, columnLink, keptRows, labelOf, META_COLUMNS, metaIn, pathColumn, shape, viewProblem, type AnswerGroup } from '../shared/answer.ts'
+import { askedView, columnBudget, columnFormat, columnKind, columnLight, columnLink, keptRows, labelOf, META_COLUMNS, metaIn, pathColumn, shape, viewProblem, type AnswerGroup } from '../shared/answer.ts'
 import { sheetMoney } from '../shared/currency.ts'
 import { askerValue, FilterError, forAsker, matches, namesAsker, neighbourWheres, parsePath, whereSets, type Asker } from '../shared/filter.ts'
 import { datasetOf, ENTITY_STATES, entityId, isDerived, parseEntityId, TITLE_FIELD, type ActionRun, type Blueprint, type Entity, type EntityRef, type EntityState, type Filter, type Identity } from '../shared/model.ts'
@@ -578,8 +578,9 @@ export class Queries {
       const format = columnFormat(c, bps)
       const link = columnLink(c, bps)
       const light = columnLight(c, result.columns, bps)
+      const budget = columnBudget(c, result.columns, bps)
       const kind = kinds[i]
-      return { ...c, ...(kind ? { kind } : {}), ...(format ? { format } : {}), ...(link ? { link } : {}), ...(light ? { light } : {}) }
+      return { ...c, ...(kind ? { kind } : {}), ...(format ? { format } : {}), ...(link ? { link } : {}), ...(light ? { light } : {}), ...(budget ? { budget } : {}) }
     })
     const rows = shaped.rows.slice(0, limit)
     const at = new Map(rows.map((r, i) => [r, i]))

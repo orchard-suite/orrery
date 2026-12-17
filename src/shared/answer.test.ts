@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { QueryColumn, QueryRow } from './api.ts'
-import { cellMeets, columnFormat, columnKind, columnLight, columnLink, kindIn, keptRows, metaIn, pathColumn, pathEnd, shape, spread, viewProblem, type ColumnKind, type Readable } from './answer.ts'
+import { cellMeets, columnBudget, columnFormat, columnKind, columnLight, columnLink, kindIn, keptRows, metaIn, pathColumn, pathEnd, shape, spread, viewProblem, type ColumnKind, type Readable } from './answer.ts'
 
 const team: Readable = { id: 'team', fields: { name: { type: 'string' } }, relations: { department: { target: 'department', many: false } } }
 const department: Readable = { id: 'department', fields: { cost: { type: 'number' } }, relations: {} }
@@ -170,6 +170,25 @@ describe('a column that holds a light', () => {
     expect(columnLight(columns[1]!, [columns[1]!], blueprints)).toEqual({})
     expect(columnLight({ from: { app: 'cost_light', db: 'spend' } }, columns, blueprints)).toBeUndefined()
     expect(columnLight({ from: { app: 'tier' } }, columns, blueprints)).toBeUndefined()
+  })
+})
+
+describe('a number held to a budget', () => {
+  const app: Readable = { id: 'app', fields: { cost: { type: 'number', budget: { max: { field: 'cap' } } }, cap: { type: 'number' }, flat: { type: 'number', budget: { max: 500, min: 10 } }, plain: { type: 'number' } }, relations: {} }
+  const db: Readable = { id: 'db', fields: { spend: { type: 'number', budget: { max: { field: 'limit' } } }, limit: { type: 'number' }, flat: { type: 'number', budget: { max: 500 } } }, relations: {} }
+  const blueprints = [app, db]
+  const columns: { id: string; from: Record<string, string> }[] = [{ id: 'c', from: { app: 'cost', db: 'spend' } }, { id: 'b', from: { app: 'cap', db: 'limit' } }]
+
+  it("names the column that holds each row's own bound, and the one amount every blueprint shares", () => {
+    expect(columnBudget(columns[0]!, columns, blueprints)).toEqual({ max: { column: 'b' } })
+    expect(columnBudget({ from: { app: 'flat' } }, columns, blueprints)).toEqual({ max: 500, min: 10 })
+    // The min only one of them sets is left out.
+    expect(columnBudget({ from: { app: 'flat', db: 'flat' } }, columns, blueprints)).toEqual({ max: 500 })
+  })
+
+  it('is none where a blueprint gives no budget, or the answer leaves out the field a bound reads', () => {
+    expect(columnBudget({ from: { app: 'plain' } }, columns, blueprints)).toBeUndefined()
+    expect(columnBudget(columns[0]!, [columns[0]!], blueprints)).toBeUndefined()
   })
 })
 
