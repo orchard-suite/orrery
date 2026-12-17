@@ -89,6 +89,8 @@ describe('acting as a person through another app', () => {
     expect(res.status).toBe(200)
     const { identity } = (await res.json()) as WhoAmIResponse
     expect(identity).toMatchObject({ kind: 'user', name: 'dev@example.com', admin: false })
+    // A token traded on the person's behalf names the audience by its application ID URI.
+    expect((await machine({ authorization: `Bearer ${await sign({ preferred_username: 'dev@example.com', roles: ['User'], scp: SCOPE }, { audience: `api://${AUDIENCE}` })}` })).status).toBe(200)
   })
 
   it('refuses an ID token, a token without the scope, and one from another key or audience', async () => {
