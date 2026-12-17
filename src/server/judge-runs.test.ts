@@ -86,6 +86,13 @@ describe('an action that opts in to the judge', () => {
     expect(r.routed).toEqual({ judge: JUDGE, route: { to: 'no_one' }, reasons: [{ effect: 0, rule: 'stops-in-place', proof: 'measured' }] })
     expect(r.routeAsks).toBeNull()
   })
+
+  it('writes the verdict on the run in words, a pass with the rules it met', async () => {
+    reply = () => Response.json({ judge: JUDGE, route: { to: 'no_one' }, reasons: [{ rule: 'effect.family-not-alone', says: 'Every effect is of a kind this place sends to no one' }] })
+    const r = await ask('open', statement)
+    expect(r.state).toBe('queued')
+    expect(r.log.map((l: { message: string }) => l.message)).toContain(`${JUDGE.name} ${JUDGE.version} passed it alone: Every effect is of a kind this place sends to no one (rule effect.family-not-alone)`)
+  })
 })
 
 describe('the judge only adds', () => {

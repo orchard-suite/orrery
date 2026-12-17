@@ -121,7 +121,7 @@ export function RouteView({ routing, statement }: { routing: ChangeRouting; stat
   return (
     <Panel>
       <h2 className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-ink-800 px-4 py-2">
-        <Kicker>Why it is asked</Kicker>
+        <Kicker>{route.to === 'no_one' ? 'Why it passed' : 'Why it is asked'}</Kicker>
         <span className="text-[12px] text-ink-300">{routing.judge ? `judged by ${routing.judge.name} ${routing.judge.version}, pack ${routing.judge.pack}` : 'the judge did not answer'}</span>
       </h2>
       <dl className="grid grid-cols-[minmax(0,1fr)] gap-x-6 gap-y-2 px-4 py-3 text-sm sm:grid-cols-[auto_minmax(0,1fr)]">

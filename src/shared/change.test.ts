@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { checkAction } from './action-spec.ts'
-import { canonical, kindFamily, readJudged, readObserved, readStatement, reasonText, routingLines, statementIssue, statementLines, type ChangeObserved, type ChangeStatement } from './change.ts'
+import { canonical, kindFamily, readJudged, readObserved, readStatement, reasonText, routingLines, verdictText, statementIssue, statementLines, type ChangeObserved, type ChangeStatement } from './change.ts'
 import { changeInput, INPUT_KINDS, inputText } from './input-kinds.ts'
 
 const EXAMPLES = join(import.meta.dirname, 'change', 'examples')
@@ -200,6 +200,8 @@ describe("the judge's answer, held to the platform kit's route rules", () => {
       [{ route: people, reasons: [{ effect: 2 }] }, 'reasons[0].effect names effect 2, and the statement has 2'],
       [{ route: people, reasons: [{ part: 1 }] }, 'reasons[0].part names part 1, and the statement has 1'],
       [{ route: { to: 'no_one' }, reasons: [{ fence: 'unknown' }] }, 'route: a fence sends the change to people, never to no one'],
+      [{ route: people, reasons: [{ rule: 'a', says: 'sets env=prod' }] }, 'reasons[0].says must match ^[^=\\n\\r\\x00]*$'],
+      [{ route: people, reasons: [{ rule: 'a', says: 'user@example.com gains access' }] }, 'reasons[0].says holds an email address; a person is named only as the actor'],
       [{ route: people, extra: 1, reasons: [{ rule: 'a', note: 'x' }] }, 'reasons[0].note is not part of a change event'],
       [{ route: people, drafts: [{ route: { to: 'no_one' } }] }, 'drafts[0].pack is required'],
       [{ route: people, drafts: [{ pack: 'p', route: { to: 'no_one' }, reasons: [{ fence: 'asker' }] }] }, 'drafts[0].route: a fence sends the change to people, never to no one'],
@@ -210,7 +212,24 @@ describe("the judge's answer, held to the platform kit's route rules", () => {
     expect(readJudged(null, stated)).toEqual({ ok: false, error: 'the answer must be an object' })
   })
 
+  it('takes a pass that names the rules it met, in plain words', () => {
+    const reasons = [{ rule: 'effect.family-not-alone', says: 'Every effect is of a kind this place sends to no one' }]
+    expect(read({ route: { to: 'no_one' }, reasons })).toEqual({ ok: true, routing: { judge, route: { to: 'no_one' }, reasons } })
+  })
+
+  it('writes the verdict on a run in one line, a pass with why', () => {
+    const passed = { judge, route: { to: 'no_one' as const }, reasons: [{ rule: 'change.inert-not-alone', says: 'The change touches nothing live, which this place sends to no one' }] }
+    expect(verdictText(passed, [], false, stated)).toBe('trellis 7.0.0 passed it alone: The change touches nothing live, which this place sends to no one (rule change.inert-not-alone)')
+    expect(verdictText(passed, [], true, stated)).toBe("trellis 7.0.0 passed it alone, and the action's own approval still holds it: The change touches nothing live, which this place sends to no one (rule change.inert-not-alone)")
+    expect(verdictText(passed, [{ fence: 'asker' }], false, stated)).toBe('trellis 7.0.0 sent it to people: fence asker: it is applied on the machine that asked, so no one may pass it alone')
+    const held = { judge, route: { to: 'people' as const, grants: [{ values: ['sec'] }], quorum: 1 }, reasons: [{ effect: 0, proof: 'claimed' as const, rule: 'effect.deletes', says: 'acme-api-prod is reached by a delete, which always waits for the platform owner' }] }
+    expect(verdictText(held, [], false, stated)).toBe('trellis 7.0.0 sent it to people: acme-api-prod is reached by a delete, which always waits for the platform owner (stops workload acme-api-prod, in-place; proof claimed; rule effect.deletes)')
+    expect(verdictText(null, [{ fence: 'judge_down' }], false, stated)).toBe('the judge did not answer, so people look')
+  })
+
   it('says each reason, and each draft as one, in words', () => {
+    expect(reasonText({ part: 0, fence: 'unknown', says: 'The writer could not name what this part does, so people look' }, stated)).toBe('The writer could not name what this part does, so people look (workload acme-api-prod: site_config.cors, which the writer could not name; fence unknown)')
+    expect(routingLines({ judge, route: { to: 'no_one' }, reasons: [{ rule: 'r', says: 'Only tags move' }] }, stated)).toEqual(['Judged by trellis 7.0.0, pack gate.', 'Why it passes:', '- Only tags move (rule r)'])
     expect(reasonText({ effect: 0, proof: 'measured', rule: 'stops-in-place' }, stated)).toBe('stops workload acme-api-prod, in-place; proof measured; rule stops-in-place')
     expect(reasonText({ part: 0, fence: 'unknown' }, stated)).toBe('workload acme-api-prod: site_config.cors, which the writer could not name; fence unknown: nobody has proof of what it does')
     expect(routingLines({ route: { to: 'people', grants: [{ values: ['sec'] }], quorum: 1 }, reasons: [{ fence: 'judge_down' }], drafts: [{ pack: 'next', route: { to: 'no_one' } }] }, stated)).toEqual([
