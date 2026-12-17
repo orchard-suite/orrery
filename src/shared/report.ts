@@ -32,6 +32,8 @@ export type StatOf = (typeof STAT_OF)[number]
 export interface StatItem {
   name: string
   title?: string
+  /** The data set it counts, where it is not its block's. */
+  data?: string
   /** How the rows become one number: how many there are, or the sum, mean, least, most, first, or last of a column. */
   of: StatOf
   column?: string
@@ -97,7 +99,8 @@ export type LayoutBlock = { line: number } & (
   | { kind: 'heading'; level: 1 | 2 | 3; text: string }
   | { kind: 'text'; text: string }
   /** With no `items`, it shows the numbers its data set brings: a saved query's own totals, or how many rows it holds. */
-  | { kind: 'stats'; data: string; title?: string; items: StatItem[] }
+  /** `data` is the data set its items count, unless an item names its own: a block whose every item does names none. */
+  | { kind: 'stats'; data?: string; title?: string; items: StatItem[] }
   /** `trend`: a line for each `y` column along `x`, in the rows' order. `bars`: one bar a row, `x` its label. `delta`: each row's `y` beside the last edition's, matched by `x`. */
   /** What it leaves out it takes from its data set: a saved query's own chart, else bars of the first number column by the first column. */
   | { kind: 'chart'; type?: ChartType; data: string; title?: string; x?: string; y: string[] }
@@ -216,9 +219,10 @@ export function parseLayout(text: string): { layout: ReportLayout | null; issues
       open = false
     }
     if (b.kind === 'narrative') open = true
-    const reads = b.kind === 'narrative' ? b.data : b.kind === 'flow' ? [...new Set(b.links.map((l) => l.data))] : b.kind === 'stats' || b.kind === 'chart' || b.kind === 'table' || b.kind === 'scorecard' ? [b.data] : []
+    // A stats item names its own data set on its own line, so the block answers only for its own.
+    const reads = b.kind === 'narrative' ? b.data : b.kind === 'flow' ? [...new Set(b.links.map((l) => l.data))] : b.kind === 'stats' ? (b.data ? [b.data] : []) : b.kind === 'chart' || b.kind === 'table' || b.kind === 'scorecard' ? [b.data] : []
     for (const d of reads) if (!names.has(d)) say(b.line, `${b.kind} reads data set "${d}", which the front matter does not declare${names.size ? `: it declares ${[...names].join(', ')}` : ''}`)
-    if (b.kind === 'stats' && !b.items.length) {
+    if (b.kind === 'stats' && !b.items.length && b.data) {
       // Its numbers are named after its data set, so two of them on one data set would name each twice.
       if (stats.has(`${b.data}_`)) say(b.line, `two stats blocks show the numbers of data set "${b.data}": the other is on line ${stats.get(`${b.data}_`)}`)
       else stats.set(`${b.data}_`, b.line)
@@ -261,7 +265,7 @@ export function printLayout(draft: LayoutDraft): string {
   for (const b of draft.blocks) {
     if (b.kind === 'heading') out.push(`${'#'.repeat(b.level)} ${b.text}`)
     else if (b.kind === 'text') out.push(b.text)
-    else if (b.kind === 'stats') out.push(`\`\`\`stats\n${yaml({ data: b.data, ...titled(b), ...(b.items.length ? { items: b.items } : {}) })}\n\`\`\``)
+    else if (b.kind === 'stats') out.push(`\`\`\`stats\n${yaml({ ...(b.data ? { data: b.data } : {}), ...titled(b), ...(b.items.length ? { items: b.items } : {}) })}\n\`\`\``)
     else if (b.kind === 'chart') out.push(`\`\`\`chart\n${yaml({ ...(b.type ? { type: b.type } : {}), data: b.data, ...titled(b), ...(b.x ? { x: b.x } : {}), ...(b.y.length ? { y: b.y.length === 1 ? b.y[0] : b.y } : {}) })}\n\`\`\``)
     else if (b.kind === 'flow') out.push(`\`\`\`flow\n${b.title ? `${yaml({ title: b.title })}\n` : ''}links:\n${b.links.map((l) => `  - { data: ${l.data}, from: ${endText(l.from)}, to: ${endText(l.to)}, value: ${columnText(l.value)} }`).join('\n')}\n\`\`\``)
     else if (b.kind === 'table') out.push(`\`\`\`table\n${yaml({ data: b.data, ...titled(b), ...(b.columns ? { columns: b.columns } : {}), ...(b.limit !== TABLE_ROWS_DEFAULT ? { limit: b.limit } : {}), ...(b.health ? { health: b.health } : {}) })}\n\`\`\``)
@@ -395,7 +399,7 @@ function readBlock(kind: string, body: string[], line: number, layout: ReportLay
   }
   const read = yamlMap(body, line + 1, `${kind} block`, say)
   if (!read) return
-  const { map, lineOf } = read
+  const { map, lineOf, lineAt } = read
   const title = text(map.title)
   if (kind === 'chart' && map.type === 'flow') {
     say(lineOf('type'), 'chart block: a flow is a block of its own, ```flow, with links in place of data, x, and y')
@@ -405,7 +409,6 @@ function readBlock(kind: string, body: string[], line: number, layout: ReportLay
   const where = (key: string) => lineOf(key)
   if (kind === 'stats') {
     onlyKeys(map, ['data', 'title', 'items'], 'stats block', where, say)
-    if (!data) say(line, 'stats block: data names the data set it counts')
     const raw = map.items
     if (raw !== undefined && (!Array.isArray(raw) || !raw.length)) {
       say(where('items'), 'stats block: items is a list of the numbers it shows; leave it out to show the numbers its data set brings')
@@ -419,19 +422,25 @@ function readBlock(kind: string, body: string[], line: number, layout: ReportLay
         continue
       }
       const e = entry as Record<string, unknown>
-      onlyKeys(e, ['name', 'title', 'of', 'column', 'unit', 'decimals', 'better', 'good', 'bad'], what, () => where('items'), say)
+      const at = lineAt(['items', i])
+      onlyKeys(e, ['name', 'title', 'data', 'of', 'column', 'unit', 'decimals', 'better', 'good', 'bad'], what, () => at, say)
+      const own = e.data === undefined ? undefined : text(e.data)
+      if (e.data !== undefined && !own) say(at, `${what}: data names the data set it counts`)
+      else if (own && !Object.hasOwn(layout.data, own)) say(at, `${what} reads data set "${own}", which the front matter does not declare${Object.keys(layout.data).length ? `: it declares ${Object.keys(layout.data).join(', ')}` : ''}`)
+      else if (!own && !data) say(at, `${what}: name its data set, as data on the item or on the block`)
       const name = text(e.name)
       const of = text(e.of)
       const column = text(e.column)
-      if (!name || !NAME.test(name)) say(where('items'), `${what}: name is lowercase letters, digits, and _, the headline number's id`)
-      if (!of || !(STAT_OF as readonly string[]).includes(of)) say(where('items'), `${what}: of is one of ${STAT_OF.join(', ')}`)
-      else if (of !== 'count' && !column) say(where('items'), `${what}: ${of} reads a column; name it`)
-      if (e.decimals !== undefined && !(Number.isInteger(e.decimals) && (e.decimals as number) >= 0 && (e.decimals as number) <= 4)) say(where('items'), `${what}: decimals is 0 to 4`)
-      if (e.better !== undefined && e.better !== 'up' && e.better !== 'down') say(where('items'), `${what}: better is up or down`)
-      const marks = readMarks(e, what, where('items'), say)
-      if (name && of) items.push({ ...(marks ?? {}), name, of: of as StatOf, ...(text(e.title) ? { title: text(e.title)! } : {}), ...(column ? { column } : {}), ...(typeof e.unit === 'string' ? { unit: e.unit } : {}), ...(typeof e.decimals === 'number' ? { decimals: e.decimals } : {}), ...(e.better === 'up' || e.better === 'down' ? { better: e.better } : {}) })
+      if (!name || !NAME.test(name)) say(at, `${what}: name is lowercase letters, digits, and _, the headline number's id`)
+      if (!of || !(STAT_OF as readonly string[]).includes(of)) say(at, `${what}: of is one of ${STAT_OF.join(', ')}`)
+      else if (of !== 'count' && !column) say(at, `${what}: ${of} reads a column; name it`)
+      if (e.decimals !== undefined && !(Number.isInteger(e.decimals) && (e.decimals as number) >= 0 && (e.decimals as number) <= 4)) say(at, `${what}: decimals is 0 to 4`)
+      if (e.better !== undefined && e.better !== 'up' && e.better !== 'down') say(at, `${what}: better is up or down`)
+      const marks = readMarks(e, what, at, say)
+      if (name && of) items.push({ ...(marks ?? {}), name, ...(text(e.title) ? { title: text(e.title)! } : {}), ...(own ? { data: own } : {}), of: of as StatOf, ...(column ? { column } : {}), ...(typeof e.unit === 'string' ? { unit: e.unit } : {}), ...(typeof e.decimals === 'number' ? { decimals: e.decimals } : {}), ...(e.better === 'up' || e.better === 'down' ? { better: e.better } : {}) })
     }
-    if (data) layout.blocks.push({ kind: 'stats', line, data, items, ...(title ? { title } : {}) })
+    if (!data && raw === undefined) say(line, 'stats block: data names the data set it counts, unless every item names its own')
+    if (data || items.length) layout.blocks.push({ kind: 'stats', line, ...(data ? { data } : {}), items, ...(title ? { title } : {}) })
     return
   }
   if (kind === 'chart') {
@@ -675,6 +684,8 @@ export interface DataColumn {
   format?: FieldFormat
   /** Its cells are links: a saved query's column of a url field brings this, with the field's own `icon`. */
   link?: { icon?: string | false }
+  /** Its cells are moments in time: a saved query's column of a datetime field brings this, so each is said in the report's clock. */
+  time?: true
 }
 
 /** The rows of one data set as one run read them: what an edition keeps of it. */
@@ -706,13 +717,26 @@ export function nameOf(text: string): string {
   return /^[a-z]/.test(name) ? name : `n_${name}`
 }
 
+/** The data sets a stats block reads: its own, and each its items name, once each. */
+export function statsReads(block: Pick<Extract<LayoutBlock, { kind: 'stats' }>, 'data' | 'items'>): string[] {
+  const own = block.items.length ? block.items.map((i) => i.data ?? block.data) : [block.data]
+  return [...new Set(own.filter((d): d is string => !!d))]
+}
+
 /**
- * The numbers a stats block shows: its own items, or what its data set
- * brings, else how many rows it holds. Each brings the format its column or
- * total is shown with, such as money; a count is a count whatever it counts.
+ * The numbers a stats block shows: its own items, each over its own data set
+ * or else the block's, or what the block's data set brings, else how many
+ * rows it holds. Each brings the format its column or total is shown with,
+ * such as money; a count is a count whatever it counts.
  */
-export function statsOf(block: Extract<LayoutBlock, { kind: 'stats' }>, set: DataSet): { item: StatItem; value: number | null; gap?: string; format?: FieldFormat }[] {
-  if (block.items.length) return block.items.map((item) => ({ item, ...statOf(item, set), ...shownAs(item.of === 'count' ? undefined : set.columns[columnIndex(set, item.column!)]?.format) }))
+export function statsOf(block: Extract<LayoutBlock, { kind: 'stats' }>, data: Record<string, DataSet>): { item: StatItem; value: number | null; gap?: string; format?: FieldFormat }[] {
+  const setOf = (name: string | undefined) => (name && data[name]) || gap('not read')
+  if (block.items.length)
+    return block.items.map((item) => {
+      const set = setOf(item.data ?? block.data)
+      return { item, ...statOf(item, set), ...shownAs(item.of === 'count' ? undefined : set.columns[columnIndex(set, item.column!)]?.format) }
+    })
+  const set = setOf(block.data)
   if (set.error) return [{ item: { name: `${block.data}_rows`, title: 'Rows', of: 'count' }, value: null, gap: set.error }]
   const totals = set.shape?.totals ?? []
   if (!totals.length) return [{ item: { name: `${block.data}_rows`, title: 'Rows', of: 'count' }, value: set.total }]
@@ -791,9 +815,31 @@ export function amountOf(value: number | null, column: Pick<DataColumn, 'unit' |
   return formatNumber(value, column?.decimals, column?.unit)
 }
 
-/** A cell as its column says a number: as its format, unit, or places say where it names any, else as `cellText` says any value. */
-export function cellOf(v: unknown, column: DataColumn | undefined): string {
+/**
+ * A cell as its column says it: a moment in the report's clock (`zone`) where
+ * the column holds times, a number as its format, unit, or places say where it
+ * names any, else as `cellText` says any value.
+ */
+export function cellOf(v: unknown, column: DataColumn | undefined, zone?: string): string {
+  if (column?.time) return Array.isArray(v) ? v.map((x) => timeText(x, zone)).join(', ') : timeText(v, zone)
   return typeof v === 'number' && Number.isFinite(v) && column && (column.format || column.unit !== undefined || column.decimals !== undefined) ? amountOf(v, column) : cellText(v)
+}
+
+/** A day alone, such as `2026-11-30`: it names no moment, so it is said as that day in every clock. */
+const DAY = /^\d{4}-\d{2}-\d{2}$/
+
+/** A moment as an ISO time names it, or null where the value names none. */
+export function momentOf(v: unknown): { at: Date; day: boolean } | null {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}/.test(v)) return null
+  const at = DAY.test(v) ? new Date(`${v}T00:00:00Z`) : new Date(v)
+  return Number.isFinite(at.getTime()) ? { at, day: DAY.test(v) } : null
+}
+
+/** A moment as a person reads it in `zone` (UTC where none is given), such as `Nov 30, 2026, 9:09 AM CST`; a day alone as `Nov 30, 2026`. Anything else as `cellText` says it. */
+export function timeText(v: unknown, zone?: string): string {
+  const m = momentOf(v)
+  if (!m) return cellText(v)
+  return new Intl.DateTimeFormat('en-US', m.day ? { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' } : { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short', timeZone: zone ?? 'UTC' }).format(m.at)
 }
 
 /** A data set of these rows, the first `DATA_ROWS_MAX` kept. */
@@ -994,8 +1040,7 @@ export function buildContent(layout: ReportLayout, data: Record<string, DataSet>
       case 'text':
         return { kind: 'text', text: b.text }
       case 'stats': {
-        const set = data[b.data] ?? gap('not read')
-        const worked = statsOf(b, set)
+        const worked = statsOf(b, data)
         // An item's own unit says how it reads, over the format its column brings.
         const items = worked.map(({ item, value, format }): EditionStat => ({ name: item.name, title: item.title ?? item.name, value, was: before?.headline[item.name] ?? null, ...(item.unit !== undefined ? { unit: item.unit } : shownAs(format)), ...(item.decimals !== undefined ? { decimals: item.decimals } : {}), ...(item.better ? { better: item.better } : {}), ...toned(item.good !== undefined && item.bad !== undefined ? toneOf(value, { good: item.good, bad: item.bad }) : null) }))
         const missing = worked.map((w) => w.gap).find((g) => g)
@@ -1040,7 +1085,7 @@ export function buildContent(layout: ReportLayout, data: Record<string, DataSet>
         if ('gap' in marks) return { kind: 'table', columns: [], rows: [], total: set.total, gap: marks.gap, ...title, ...source }
         const rows = set.rows.slice(0, b.limit)
         const linked = idx.some((i) => set.columns[i]!.link)
-        return { kind: 'table', columns: idx.map((i) => set.columns[i]!.title), rows: rows.map((r) => idx.map((i) => cellOf(r[i], set.columns[i]))), ...(b.health ? { tones: rows.map((r) => idx.map((i, k) => (marks.by[k] ? toneOf(numberOf(r[i]), marks.by[k]) : null))) } : {}), ...(linked ? { links: rows.map((r) => idx.map((i) => linksIn(r[i], set.columns[i]!))) } : {}), total: set.total, ...title, ...source }
+        return { kind: 'table', columns: idx.map((i) => set.columns[i]!.title), rows: rows.map((r) => idx.map((i) => cellOf(r[i], set.columns[i], head.zone))), ...(b.health ? { tones: rows.map((r) => idx.map((i, k) => (marks.by[k] ? toneOf(numberOf(r[i]), marks.by[k]) : null))) } : {}), ...(linked ? { links: rows.map((r) => idx.map((i) => linksIn(r[i], set.columns[i]!))) } : {}), total: set.total, ...title, ...source }
       }
       case 'scorecard': {
         const set = data[b.data] ?? gap('not read')
@@ -1063,9 +1108,9 @@ export function buildContent(layout: ReportLayout, data: Record<string, DataSet>
         if ('gap' in marks) return empty(marks.gap)
         const judged = b.trend && b.trend.good !== undefined && b.trend.bad !== undefined ? { good: b.trend.good, bad: b.trend.bad } : null
         const rows = set.rows.slice(0, b.limit).map((r): ScoreRow => {
-          const cells = idx.map((i, k): ScoreCell => ({ text: cellOf(r[i], set.columns[i]), ...toned(marks.by[k] ? toneOf(numberOf(r[i]), marks.by[k]) : null) }))
+          const cells = idx.map((i, k): ScoreCell => ({ text: cellOf(r[i], set.columns[i], head.zone), ...toned(marks.by[k] ? toneOf(numberOf(r[i]), marks.by[k]) : null) }))
           const trend = ti.map((i) => ({ label: set.columns[i]!.title, value: numberOf(r[i]), ...toned(judged ? toneOf(numberOf(r[i]), judged) : null) }))
-          return { label: cellText(r[li]), tone: worstOf([...cells.map((c) => c.tone), ...unseen.map((u) => toneOf(numberOf(r[u.at]), u.marks))]), cells, ...(trend.length ? { trend } : {}) }
+          return { label: cellOf(r[li], set.columns[li], head.zone), tone: worstOf([...cells.map((c) => c.tone), ...unseen.map((u) => toneOf(numberOf(r[u.at]), u.marks))]), cells, ...(trend.length ? { trend } : {}) }
         })
         return { kind: 'scorecard', label: set.columns[li]!.title, columns: idx.map((i) => set.columns[i]!.title), ...(ti.length ? { trend: b.trend?.title ?? 'Trend' } : {}), rows, total: set.total, ...title }
       }
@@ -1124,7 +1169,7 @@ export function estimateNote(set: DataSet): string | null {
 /** A block with the estimate its data set holds said on it, and, for a table, the rows it shows that hold one. */
 function estimatedIn(b: EditionBlock, def: LayoutBlock, data: Record<string, DataSet>): EditionBlock {
   if (b.kind === 'heading' || b.kind === 'text' || b.kind === 'narrative') return b
-  const names = def.kind === 'flow' ? def.links.map((l) => l.data) : 'data' in def && typeof def.data === 'string' ? [def.data] : []
+  const names = def.kind === 'flow' ? def.links.map((l) => l.data) : def.kind === 'stats' ? statsReads(def) : 'data' in def && typeof def.data === 'string' ? [def.data] : []
   const sets = names.map((n) => data[n]).filter((s): s is DataSet => !!s?.estimated)
   if (!sets.length) return b
   const note = sets.map((s) => estimateNote(s)!).join(' ')

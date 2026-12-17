@@ -114,6 +114,20 @@ export function text(value: unknown): string {
   return t.length > 32_767 ? t.slice(0, 32_767) : t
 }
 
+/** The number format a column of moments is shown with: the day and the time, as the sheet's serial holds them. */
+export const SHEET_TIME = 'mmm d, yyyy h:mm AM/PM'
+
+/**
+ * A moment as Excel's date-time serial (days since its epoch, 1899-12-30), on
+ * the wall clock of `zone`: a sheet holds no time zone, so it holds the time a
+ * person in that zone reads.
+ */
+export function sheetSerial(at: Date, zone = 'UTC'): number {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(at).map((x) => [x.type, Number(x.value)]))
+  const wall = Date.UTC(p.year!, p.month! - 1, p.day!, p.hour!, p.minute!, p.second!, at.getUTCMilliseconds())
+  return wall / 86_400_000 + 25_569
+}
+
 /** A value as a workbook cell holds it: numbers and booleans as they are, lists joined, anything else as text. */
 export function cellValue(v: unknown): unknown {
   return typeof v === 'number' || typeof v === 'boolean' || v === null || v === undefined ? v : text(v)

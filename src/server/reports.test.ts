@@ -95,6 +95,22 @@ function sheetOf(bytes: Buffer, n: number): string[][] {
   throw new Error(`no sheet ${n}`)
 }
 
+/** One file of a workbook, as its text. */
+function partOf(bytes: Buffer, file: string): string {
+  const end = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]))
+  let at = bytes.readUInt32LE(end + 16)
+  for (let i = 0; i < bytes.readUInt16LE(end + 10); i++) {
+    const nameLength = bytes.readUInt16LE(at + 28)
+    if (bytes.subarray(at + 46, at + 46 + nameLength).toString() === file) {
+      const local = bytes.readUInt32LE(at + 42)
+      const data = local + 30 + bytes.readUInt16LE(local + 26) + bytes.readUInt16LE(local + 28)
+      return inflateRawSync(bytes.subarray(data, data + bytes.readUInt32LE(at + 20))).toString()
+    }
+    at += 46 + nameLength + bytes.readUInt16LE(at + 30) + bytes.readUInt16LE(at + 32)
+  }
+  throw new Error(`no ${file}`)
+}
+
 const report = async (key: string): Promise<Entity> => (await hub.reader.get({ blueprint: REPORT_BLUEPRINT, key }, { includeDeleted: true }))!
 
 beforeAll(async () => {
@@ -162,6 +178,30 @@ describe('a data set\'s download', () => {
     const bytes = keptWorkbook({ title: 'Big', number: 4, publishedAt: '2026-11-18T12:00:00Z', blocks: [] }, set, 'big', ['n'], 'Big rows', false)
     expect(sheetOf(bytes, 1)).toHaveLength(5001)
     expect(sheetOf(bytes, 2)).toEqual(expect.arrayContaining([['Rows', '5000'], ['Truncated', 'The edition kept the first 5,000 of 6,000 rows. The rest were not kept, so this sheet cannot hold them.']]))
+  })
+})
+
+describe('a data set\'s moments', () => {
+  const at = { title: 'Joined', number: 2, publishedAt: '2026-12-01T12:00:00Z', zone: 'America/Chicago', blocks: [] }
+  const set = capped([{ id: 'title', title: 'Title' }, { id: 'joined', title: 'Joined', time: true }], [['A', '2026-11-30T15:09:57.0000000Z'], ['B', null]])
+
+  it('keeps a datetime column of a query as moments, in its rows and where rows are grouped by it', () => {
+    const answer: QueryAnswer = { counts: {}, columns: [{ id: 'title', title: 'Title', from: {} }, { id: 'joined', title: 'Joined', from: {}, kind: 'datetime' }], kept: 1, rows: [{ blueprint: 'crew', key: 'a', values: ['A', '2026-11-30T15:09:57Z'] }], shown: 1, truncated: false }
+    expect(dataOfAnswer(answer, undefined).columns).toEqual([{ id: 'title', title: 'Title' }, { id: 'joined', title: 'Joined', time: true }])
+    const grouped = dataOfAnswer({ ...answer, groups: [{ column: 'joined', value: '2026-11-30T15:09:57Z', count: 1, totals: {} }] }, { group: ['joined'] })
+    expect(grouped.columns[0]).toEqual({ id: 'joined', title: 'Joined', time: true })
+  })
+
+  it('writes a moment as a date-time on the report\'s clock, and says which clock', () => {
+    const bytes = keptWorkbook(at, set, 'joined', ['title', 'joined'], 'Joined', false)
+    // 9:09:57 AM in Chicago on Nov 30, 2026: day 46,356 of Excel's count, and that share of the day.
+    const serial = Number(sheetOf(bytes, 1)[1]![1])
+    expect(Math.floor(serial)).toBe(46356)
+    expect(Math.round((serial % 1) * 86_400)).toBe(9 * 3600 + 9 * 60 + 57)
+    expect(sheetOf(bytes, 1)[2]).toEqual(['B'])
+    expect(sheetOf(bytes, 2)).toEqual(expect.arrayContaining([['Times', 'on the clock of America/Chicago, as the edition says them']]))
+    const styles = partOf(bytes, 'xl/styles.xml')
+    expect(styles).toContain('formatCode="mmm d, yyyy h:mm AM/PM"')
   })
 })
 

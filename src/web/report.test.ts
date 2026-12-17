@@ -69,6 +69,13 @@ describe('the report form', () => {
     expect(left.blocks[2]).toMatchObject({ data: ['runs'] })
   })
 
+  it('takes out a stats item with the data set it counts, and keeps the block while an item counts another', () => {
+    const draft = draftOf(parseLayout('---\ndata:\n  a: { query: q1 }\n  b: { query: q2 }\n---\n```stats\ndata: a\nitems:\n  - { name: x, of: count }\n  - { name: y, data: b, of: count }\n```\n```stats\nitems:\n  - { name: z, data: a, of: count }\n```').layout!)
+    const left = withoutData(draft, 'a')
+    expect(left.blocks).toEqual([{ kind: 'stats', items: [{ name: 'y', data: 'b', of: 'count' }] }])
+    expect(withoutData(draft, 'b').blocks).toEqual([{ kind: 'stats', data: 'a', items: [{ name: 'x', of: 'count' }] }, { kind: 'stats', items: [{ name: 'z', data: 'a', of: 'count' }] }])
+  })
+
   it('says each block in a line, for the outline on a report\'s record', () => {
     const { layout } = parseLayout('---\nwriter: w\ndata:\n  cost: { query: q1 }\n---\n```stats\ndata: cost\n```\n```chart\ndata: cost\ntitle: By team\n```\n```table\ndata: cost\nlimit: 5\n```\n```narrative\ndata: cost\ninstruction: Say   what\n  changed.\n```')
     expect(layout!.blocks.map(blockLine)).toEqual([

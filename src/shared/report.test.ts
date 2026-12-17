@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildContent, cellOf, withTableSources, changeOf, draftOf, leadOf, formatNumber, gap, headlineOf, iconsOf, parseLayout, printLayout, tableOf, toneOf, writerData, WRITER_DATA_MAX, type DataSet, type EditionBlock } from './report.ts'
+import { buildContent, cellOf, timeText, withTableSources, changeOf, draftOf, leadOf, formatNumber, gap, headlineOf, iconsOf, parseLayout, printLayout, tableOf, toneOf, writerData, WRITER_DATA_MAX, type DataSet, type EditionBlock } from './report.ts'
 import { axisLabels, coversOf, drawEdition, GRID_OPEN_MAX, GRID_OPEN_MIN, gridWidth, periodHead, whenOf } from './report-draw.ts'
 
 const front = '---\nwriter: write_prose\ndata:\n  runs: { query: q1 }\n  flaky: { tool: flaky_tests, entity: repo:api, inputs: { days: 7 } }\n---\n'
@@ -23,7 +23,7 @@ describe('a layout', () => {
       '3: data set "runs" names one query or one tool',
       '4: data set "Bad": a name is lowercase letters, digits, and _',
       '8: stats block: unknown "colour"; it takes data, title, items',
-      '9: stats item 1: of is one of count, sum, avg, min, max, first, last',
+      '10: stats item 1: of is one of count, sum, avg, min, max, first, last',
       '13: chart block: type is one of trend, bars, delta',
       '22: a block names its kind after the fence: stats, chart, flow, table, scorecard, narrative',
     ]))
@@ -613,5 +613,101 @@ describe('a table of rows on the page', () => {
     expect(mail).not.toContain('class=')
     expect(mail).not.toContain('ellipsis')
     expect(mail).not.toContain(`title="${groups}"`)
+  })
+})
+
+describe('a stats block over several data sets', () => {
+  const head = '---\ndata:\n  staff: { query: q1 }\n  contractors: { query: q2 }\n  disabled: { query: q3 }\n  spend: { query: q4 }\n---\n'
+  const text = `${head}\`\`\`stats\ntitle: This month\nitems:\n  - { name: new_staff, title: New staff, data: staff, of: count, better: up }\n  - { name: new_contractors, title: New contractors, data: contractors, of: count }\n  - { name: disabled, title: Disabled, data: disabled, of: count, good: 0, bad: 5 }\n  - { name: spend, title: Spend, data: spend, of: sum, column: cost }\n\`\`\`\n`
+
+  it('reads an item that names its own data set, with no data on the block, and writes it back the same', () => {
+    const first = parseLayout(text)
+    expect(first.issues).toEqual([])
+    expect(first.layout!.blocks[0]).toMatchObject({ kind: 'stats', title: 'This month', items: [{ name: 'new_staff', data: 'staff' }, { name: 'new_contractors', data: 'contractors' }, { name: 'disabled', data: 'disabled' }, { name: 'spend', data: 'spend' }] })
+    expect(first.layout!.blocks[0]).not.toHaveProperty('data')
+    const again = parseLayout(printLayout(draftOf(first.layout!)))
+    expect(again.issues).toEqual([])
+    expect(draftOf(again.layout!)).toEqual(draftOf(first.layout!))
+  })
+
+  it('lets an item fall back to the block\'s data set', () => {
+    const { layout, issues } = parseLayout(`${head}\`\`\`stats\ndata: staff\nitems:\n  - { name: a, of: count }\n  - { name: b, data: contractors, of: count }\n\`\`\`\n`)
+    expect(issues).toEqual([])
+    expect(layout!.blocks[0]).toMatchObject({ data: 'staff', items: [{ name: 'a' }, { name: 'b', data: 'contractors' }] })
+    expect((layout!.blocks[0] as { items: { data?: string }[] }).items[0]).not.toHaveProperty('data')
+  })
+
+  it('refuses an item\'s data set the front matter does not declare, and an item with no data set, each on its own line', () => {
+    const said = parseLayout(`${head}\`\`\`stats\nitems:\n  - { name: a, data: staff, of: count }\n  - { name: b, data: gone, of: count }\n  - { name: c, of: count }\n\`\`\`\n`).issues.map((i) => `${i.line}: ${i.message}`)
+    expect(said).toEqual([
+      '11: stats item 2 reads data set "gone", which the front matter does not declare: it declares staff, contractors, disabled, spend',
+      '12: stats item 3: name its data set, as data on the item or on the block',
+    ])
+    expect(parseLayout(`${head}\`\`\`stats\ntitle: Nothing\n\`\`\`\n`).issues.map((i) => i.message)).toContain('stats block: data names the data set it counts, unless every item names its own')
+  })
+
+  const data = {
+    staff: set(['name'], [['a'], ['b'], ['c']]),
+    contractors: set(['name'], [['d']]),
+    disabled: set(['name'], [['e'], ['f']]),
+    spend: { ...set(['cost'], [[1250], [300]]), columns: [{ id: 'cost', title: 'Cost', format: { kind: 'currency' as const, currency: 'USD', minor: true } }] },
+  }
+  const built = (before: Parameters<typeof buildContent>[3]) => buildContent(parseLayout(text).layout!, data, new Map(), before, { title: 'Accounts', number: 2, publishedAt: '2026-12-01T12:00:00Z' })
+
+  it('keeps each number under its name from its own data set, with its change, its marks, and its format', () => {
+    const content = built({ headline: { new_staff: 1, new_contractors: 1, disabled: 0, spend: 1000 }, data: {} })
+    expect(headlineOf(content.blocks)).toEqual({ new_staff: 3, new_contractors: 1, disabled: 2, spend: 1550 })
+    expect(content.blocks[0]).toMatchObject({ kind: 'stats', title: 'This month', items: [
+      { name: 'new_staff', title: 'New staff', value: 3, was: 1, better: 'up' },
+      { name: 'new_contractors', value: 1, was: 1 },
+      { name: 'disabled', value: 2, was: 0, tone: 'warn' },
+      { name: 'spend', value: 1550, was: 1000, format: { kind: 'currency', currency: 'USD', minor: true } },
+    ] })
+    expect(content.blocks[0]).not.toHaveProperty('gap')
+  })
+
+  it('says an item\'s own data set\'s gap and estimate on the block', () => {
+    const content = buildContent(parseLayout(text).layout!, { ...data, contractors: gap('the query is gone'), disabled: { ...data.disabled, estimated: { columns: [], rows: [], why: 'carried back' } } }, new Map(), null, { title: 'Accounts', number: 1, publishedAt: '2026-12-01T12:00:00Z' })
+    expect(content.blocks[0]).toMatchObject({ gap: 'the query is gone', estimated: 'Estimated: carried back', items: [{ value: 3 }, { value: null }, { value: 2 }, { value: 1550 }] })
+  })
+
+  it('draws every number in one grid, on the page and in the mail', () => {
+    const content = built(null)
+    const web = drawEdition(content, 'web')
+    expect(web.match(/class="rp-stats"/g)).toHaveLength(1)
+    expect(web.match(/class="rp-stat[ "]/g)).toHaveLength(4)
+    for (const said of ['New staff', 'New contractors', 'Disabled', 'Spend', '$15.50']) expect(web).toContain(said)
+    const mail = drawEdition(content, 'email')
+    const grid = mail.slice(mail.indexOf('table-layout:fixed;width:100%'), mail.indexOf('</table>', mail.indexOf('table-layout:fixed;width:100%')))
+    // Four tiles: one row of four, in one table.
+    expect(mail.match(/table-layout:fixed;width:100%/g)).toHaveLength(1)
+    expect(grid.split('<tr>').length - 1).toBe(1)
+    for (const said of ['New staff', 'New contractors', 'Disabled', '$15.50']) expect(grid).toContain(said)
+  })
+})
+
+describe('a moment in a report', () => {
+  const at = '2026-11-30T15:09:57.0000000Z'
+  const times = (rows: unknown[][]): DataSet => ({ columns: [{ id: 'who', title: 'Who' }, { id: 'joined', title: 'Joined', time: true }, { id: 'n', title: 'N' }], rows, total: rows.length, truncated: false })
+
+  it('is said in the report\'s clock, a day alone as that day, and anything else as it is', () => {
+    expect(timeText(at, 'America/Chicago')).toBe('Nov 30, 2026, 9:09 AM CST')
+    expect(timeText(at)).toBe('Nov 30, 2026, 3:09 PM UTC')
+    expect(timeText('2026-11-30', 'America/Chicago')).toBe('Nov 30, 2026')
+    expect(timeText('soon', 'America/Chicago')).toBe('soon')
+    expect(cellOf([at, '2026-12-01T00:00:00Z'], { id: 'j', title: 'J', time: true }, 'America/Chicago')).toBe('Nov 30, 2026, 9:09 AM CST, Nov 30, 2026, 6:00 PM CST')
+    expect(cellOf(at, { id: 'j', title: 'J' }, 'America/Chicago')).toBe(at)
+  })
+
+  it('is drawn readable in a table and a scorecard, on the page and in the mail', () => {
+    const layout = parseLayout('---\ndata:\n  d: { query: q }\n---\n```table\ndata: d\n```\n```scorecard\ndata: d\nlabel: who\n```\n').layout!
+    const content = buildContent(layout, { d: times([['a', at, 1]]) }, new Map(), null, { title: 'T', number: 1, publishedAt: '2026-12-01T12:00:00Z', zone: 'America/Chicago' })
+    expect(content.blocks[0]).toMatchObject({ kind: 'table', rows: [['a', 'Nov 30, 2026, 9:09 AM CST', '1']] })
+    expect(content.blocks[1]).toMatchObject({ kind: 'scorecard', rows: [{ label: 'a', cells: [{ text: 'Nov 30, 2026, 9:09 AM CST' }, { text: '1' }] }] })
+    for (const profile of ['web', 'email'] as const) {
+      const html = drawEdition(content, profile, 'https://hub.example.org/x')
+      expect(html).toContain('Nov 30, 2026, 9:09 AM CST')
+      expect(html).not.toContain('2026-11-30T15:09:57')
+    }
   })
 })

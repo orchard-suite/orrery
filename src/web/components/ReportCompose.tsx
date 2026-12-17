@@ -9,7 +9,7 @@ import { ArrowDown, ArrowUp, Pencil, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { REPORT_BLUEPRINT } from '../../shared/model.ts'
 import { PERIOD_KINDS, type PeriodKind } from '../../shared/period.ts'
-import { CHART_TYPES, draftOf, parseLayout, printLayout, TABLE_ROWS_DEFAULT, TABLE_ROWS_MAX, type ChartType, type DraftBlock, type LayoutDraft, type LayoutIssue } from '../../shared/report.ts'
+import { CHART_TYPES, draftOf, parseLayout, printLayout, statsReads, TABLE_ROWS_DEFAULT, TABLE_ROWS_MAX, type ChartType, type DraftBlock, type LayoutDraft, type LayoutIssue } from '../../shared/report.ts'
 import { CallError, checkLayout, useActions, useBlueprints, useRunAction, useSavedQueries } from '../api.ts'
 import { freeName, withoutData } from '../report.ts'
 import { navigate } from '../router.ts'
@@ -319,9 +319,9 @@ function BlockForm({ block: b, names, onChange }: { block: DraftBlock; names: re
   if (b.kind === 'stats')
     return (
       <div className="grid gap-2 sm:grid-cols-2">
-        <DataPick value={b.data} names={names} onChange={(data) => onChange({ ...b, data })} />
+        {b.data !== undefined && <DataPick value={b.data} names={names} onChange={(data) => onChange({ ...b, data })} />}
         <Titled value={b.title} onChange={(t) => onChange(retitled(b, t))} />
-        <p className="text-[12px] text-ink-400 sm:col-span-2">{b.items.length ? `Shows ${b.items.length === 1 ? 'one number' : `${b.items.length} numbers`} set in the Markdown.` : 'Shows the totals its query adds up, or how many rows it holds.'}</p>
+        <p className="text-[12px] text-ink-400 sm:col-span-2">{b.items.length ? `Shows ${b.items.length === 1 ? 'one number' : `${b.items.length} numbers`}${b.items.some((i) => i.data && i.data !== b.data) ? ` from ${statsReads(b).join(', ')}` : ''}, set in the Markdown.` : 'Shows the totals its query adds up, or how many rows it holds.'}</p>
       </div>
     )
   if (b.kind === 'flow') {

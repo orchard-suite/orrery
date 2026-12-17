@@ -25,7 +25,7 @@
 // a preview, its schedules, or its home, and nothing an edition links to
 // opens for them: those keep the reader's own view.
 
-import { type ReportVerb, buildContent, capped, columnIndex, DATA_ROWS_MAX, amountOf, gap, headlineOf, iconsOf, parseLayout, tableOf, withTableSources, writerData, type Before, type DataSet, type EditionContent, type EditionIcon, type LayoutIssue, type Prose, type ReportLayout } from '../shared/report.ts'
+import { type ReportVerb, buildContent, capped, columnIndex, DATA_ROWS_MAX, amountOf, gap, headlineOf, iconsOf, momentOf, parseLayout, tableOf, withTableSources, writerData, type Before, type DataSet, type EditionContent, type EditionIcon, type LayoutIssue, type Prose, type ReportLayout } from '../shared/report.ts'
 import { sheetMoney } from '../shared/currency.ts'
 import { drawEdition, type ExportOf } from '../shared/report-draw.ts'
 import { cadenceWords, type Cadence } from '../shared/cadence.ts'
@@ -47,7 +47,7 @@ import type { Reader } from './read.ts'
 import type { Schedules } from './schedules.ts'
 import type { Sources } from './sources.ts'
 import type { View } from './visibility.ts'
-import { cellValue, workbook } from './xlsx.ts'
+import { cellValue, SHEET_TIME, sheetSerial, workbook } from './xlsx.ts'
 
 /** The most people one report is sent to: what one event to the notification desk addresses. A wider audience subscribes to the report on the desk. */
 export const RECIPIENTS_MAX = 20
@@ -905,9 +905,14 @@ export function keptWorkbook(content: EditionContent, set: DataSet, name: string
   const idx = ids.map((id) => columnIndex(set, id)).filter((i) => i >= 0)
   const columns = idx.map((i) => set.columns[i]!)
   const money = columns.map((col) => (col.format?.kind === 'currency' ? sheetMoney(col.format) : undefined))
+  // A moment is a date-time the sheet can sort and add to, on the report's clock, as the edition says it.
+  const zone = content.zone ?? 'UTC'
+  const formats = columns.map((col, k) => (col.time ? SHEET_TIME : money[k]?.code))
   const rows = set.rows.map((r) => idx.map((i, k) => {
     const v = r[i]
     const m = money[k]
+    const at = columns[k]!.time ? momentOf(v) : null
+    if (at) return sheetSerial(at.at, at.day ? 'UTC' : zone)
     return m && typeof v === 'number' ? m.amount(v) : cellValue(v)
   }))
   const kept = set.rows.length
@@ -918,13 +923,14 @@ export function keptWorkbook(content: EditionContent, set: DataSet, name: string
     [preview ? 'Drawn (UTC)' : 'Published (UTC)', content.publishedAt],
     ['Data set', name],
     ['Rows', kept],
+    ...(columns.some((col) => col.time) ? [['Times', `on the clock of ${zone}, as the ${preview ? 'preview' : 'edition'} says them`]] : []),
     ...(set.truncated ? [['Truncated', `The ${preview ? 'preview' : 'edition'} kept the first ${kept.toLocaleString('en-US')} of ${set.total.toLocaleString('en-US')} rows. The rest were not kept, so this sheet cannot hold them.`]] : []),
     ...(set.error ? [['Not read', set.error]] : []),
     ...(set.estimated ? [['Estimated', `${set.estimated.why}. ${set.estimated.rows.length.toLocaleString('en-US')} rows hold an estimate.`]] : []),
     ['Read from', `the rows the ${preview ? 'preview' : 'edition'} kept when it was drawn, never read again`],
   ]
   return workbook([
-    { name: title, columns: columns.map((col) => col.title), formats: money.map((m) => m?.code), rows },
+    { name: title, columns: columns.map((col) => col.title), formats, rows },
     { name: 'About', columns: ['About this download', ''], rows: about },
   ])
 }
@@ -1014,6 +1020,8 @@ export function dataOfAnswer(answer: QueryAnswer, view: QueryView | undefined): 
     const link = answer.columns.find((c) => c.id === id)?.link
     return link ? { link } : {}
   }
+  // A column of moments stays moments in its own rows and where rows are grouped by it, so each is said in the report's clock.
+  const timeOf = (id: string): { time?: true } => (answer.columns.find((c) => c.id === id)?.kind === 'datetime' ? { time: true } : {})
   // In the answer's own column order: the order a view's totals were kept in is the database's, not the author's.
   const placeOf = (id: string) => answer.columns.findIndex((c) => c.id === id)
   const added = Object.entries(view?.totals ?? {}).filter(([id]) => placeOf(id) >= 0).sort(([a], [b]) => placeOf(a) - placeOf(b))
@@ -1022,7 +1030,7 @@ export function dataOfAnswer(answer: QueryAnswer, view: QueryView | undefined): 
   const shape = totals.length ? { totals } : {}
   const estimated = estimateOf(answer)
   if (!answer.groups) {
-    const set = capped(answer.columns.map((c) => ({ id: c.id, title: c.title, ...formatOf(c.id), ...linkOf(c.id) })), answer.rows.map((r) => r.values), answer.kept)
+    const set = capped(answer.columns.map((c) => ({ id: c.id, title: c.title, ...formatOf(c.id), ...linkOf(c.id), ...timeOf(c.id) })), answer.rows.map((r) => r.values), answer.kept)
     return { ...set, ...(totals.length ? { shape } : {}), ...(estimated ? { estimated } : {}) }
   }
   const by: string[] = []
@@ -1036,7 +1044,7 @@ export function dataOfAnswer(answer: QueryAnswer, view: QueryView | undefined): 
     }
   }
   walk(answer.groups, [], 0)
-  const columns = [...by.map((id) => ({ id, title: titleOf(id), ...formatOf(id), ...linkOf(id) })), { id: 'rows', title: 'Rows' }, ...added.map(([id, how]) => ({ id: `${id}_${how}`, title: totalTitle(id, how), ...formatOf(id, how) }))]
+  const columns = [...by.map((id) => ({ id, title: titleOf(id), ...formatOf(id), ...linkOf(id), ...timeOf(id) })), { id: 'rows', title: 'Rows' }, ...added.map(([id, how]) => ({ id: `${id}_${how}`, title: totalTitle(id, how), ...formatOf(id, how) }))]
   // The chart draws the column the query's own chart draws, when it adds one up; else the first it adds up, else how many rows.
   const picked = added.find(([id]) => id === view?.chart?.column) ?? added[0]
   const y = picked ? `${picked[0]}_${picked[1]}` : 'rows'

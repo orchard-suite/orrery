@@ -6,7 +6,7 @@
 import type { ReportEditionLine, ReportEditionRead, ReportLine, ReportStat } from '../shared/api.ts'
 import { STATUS_LEVELS, type StatusLevel, type TrendValue } from '../shared/model.ts'
 import { parsePeriod, periodWords } from '../shared/period.ts'
-import { amountOf, cellText, changeOf, headlineOf, nameOf, type DraftBlock, type EditionStat, type LayoutBlock, type LayoutDraft } from '../shared/report.ts'
+import { amountOf, cellOf, cellText, changeOf, headlineOf, nameOf, type DraftBlock, type EditionStat, type LayoutBlock, type LayoutDraft } from '../shared/report.ts'
 
 /** An edition's name: the period it covers, with its revision past the first, or its number where it covers none. */
 export function editionName(e: { number: number; period?: string; revision?: number }): string {
@@ -79,12 +79,12 @@ export function compareEditions(a: ReportEditionRead, b: ReportEditionRead): { o
     const o = older.data[name]
     const n = newer.data[name]
     const columns = [...new Set([...(o?.columns ?? []), ...(n?.columns ?? [])].map((c) => c.title))]
-    const side = (set: typeof o) => {
+    const side = (set: typeof o, zone: string | undefined) => {
       if (!set) return null
       const at = columns.map((title) => set.columns.findIndex((c) => c.title === title))
-      return { rows: set.rows.slice(0, COMPARED_ROWS).map((r) => at.map((i) => (i < 0 ? '' : cellText(r[i])))), total: set.total, ...(set.error ? { error: set.error } : {}) }
+      return { rows: set.rows.slice(0, COMPARED_ROWS).map((r) => at.map((i) => (i < 0 ? '' : cellOf(r[i], set.columns[i], zone)))), total: set.total, ...(set.error ? { error: set.error } : {}) }
     }
-    return { name, columns, older: side(o), newer: side(n) }
+    return { name, columns, older: side(o, older.content.zone), newer: side(n, newer.content.zone) }
   })
   return { older: editionName(older.content), newer: editionName(newer.content), stats, data }
 }
@@ -143,6 +143,14 @@ export function withoutData(draft: LayoutDraft, name: string): LayoutDraft {
       return links.length === b.links.length ? [b] : links.length ? [{ ...b, links }] : []
     }
     if (b.kind === 'narrative') return b.data.includes(name) ? (b.data.length > 1 ? [{ ...b, data: b.data.filter((d) => d !== name) }] : []) : [b]
+    if (b.kind === 'stats') {
+      // An item goes with the data set it counts; the block stays while an item counts another.
+      if (!b.items.length) return b.data === name ? [] : [b]
+      const items = b.items.filter((i) => (i.data ?? b.data) !== name)
+      if (!items.length) return []
+      const { data: own, ...rest } = b
+      return [own === name ? { ...rest, items } : { ...b, items }]
+    }
     return 'data' in b && b.data === name ? [] : [b]
   })
   return { ...draft, data, blocks }
