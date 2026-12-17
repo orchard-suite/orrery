@@ -442,6 +442,17 @@ describe('a report', () => {
     const list = await json<ReportsResponse>(await kim('/v1/reports'))
     expect(list.reports).toEqual([expect.objectContaining({ key, reader: true, yours: false, home: null, schedules: [], latest: expect.objectContaining({ number: 2 }) })])
 
+    // A product reads it for them with a token that holds queries.read, and for someone it is not shared with, reads nothing.
+    await hub.access.saveRole('portal-reports', { title: 'Portal', permissions: ['queries.read'] }, { admin: true, permissions: [] })
+    const portal = (await hub.sources.issueToken('access', 'portal-reports', { role: 'portal-reports' })).token
+    const forOne = (path: string) => Promise.resolve(hub.app.request(path, { headers: { authorization: `Bearer ${portal}` } }, { surface: 'machine' }))
+    expect(await json<ReportPage>(await forOne(`/v1/reports/${key}?for=kim@example.org`))).toMatchObject({ reader: true, editions: [{ number: 2 }, { number: 1 }] })
+    expect((await forOne(`/v1/reports/${key}/editions/1?for=kim@example.org`)).status).toBe(200)
+    expect((await json<ReportsResponse>(await forOne('/v1/reports?for=kim@example.org'))).reports.map((r) => r.key)).toEqual([key])
+    expect((await forOne(`/v1/reports/${key}?for=lee@example.org`)).status).toBe(404)
+    expect((await forOne(`/v1/reports/${key}/editions/1?for=lee@example.org`)).status).toBe(404)
+    expect((await json<ReportsResponse>(await forOne('/v1/reports?for=lee@example.org'))).reports).toEqual([])
+
     // Their agent reads the same: the editions alone.
     const agent = (await json<TokenIssued>(await kim('/v1/me/tokens', post({ name: 'agent' })))).token
     const tool = async (name: string, args: Record<string, unknown>) => {
