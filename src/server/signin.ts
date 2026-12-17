@@ -32,10 +32,15 @@ export interface IdTokenVerifier {
  * cached by `jose`. With `scope`, it also takes access tokens that carry it.
  */
 export function idTokenVerifier(issuer: string, audience: string, keys?: JWTVerifyGetKey, scope?: string): IdTokenVerifier {
+  // Entra writes an app's access token in its version 1 form unless the app asks for version 2: the audience is then its
+  // application ID URI and the issuer its tenant's sts address. A token Graft trades for the person (on-behalf-of) is one.
+  const audiences = [...new Set([audience, `api://${audience}`, ...(audience.startsWith('api://') ? [audience.slice(6)] : [])])]
+  const tenant = /^https:\/\/login\.microsoftonline\.com\/([^/]+)\/v2\.0\/?$/.exec(issuer)?.[1]
+  const issuers = tenant ? [issuer, `https://sts.windows.net/${tenant}/`] : [issuer]
   let resolved: Promise<JWTVerifyGetKey> | undefined
   const keySet = () => (resolved ??= keys ? Promise.resolve(keys) : discover(issuer))
   const read = async (token: string, what: string): Promise<{ payload: JWTPayload; person: SignedIn }> => {
-    const { payload } = await jwtVerify(token, await keySet(), { issuer, audience }).catch((error: Error) => {
+    const { payload } = await jwtVerify(token, await keySet(), { issuer: issuers, audience: audiences }).catch((error: Error) => {
       throw new SignInError(`${what} refused: ${error.message}`)
     })
     const email = emailOf(payload)
