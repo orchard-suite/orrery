@@ -118,11 +118,13 @@ describe('a source read as its changes', () => {
   it('lists each value, link, and state that moved inside the span, by when', async () => {
     const r = await query(changes(t1, t3))
     expect(r.columns.map((c) => c.id)).toEqual(['key', 'change:field', 'change:from', 'change:to', 'change:by'])
-    expect(r.rows.map((row) => row.values)).toEqual([
+    // One write's value and link are stamped by the hub's clock and the database's, so either may come first.
+    const rows = r.rows.map((row) => row.values)
+    expect(rows.slice(0, 2)).toEqual(expect.arrayContaining([
       ['home/n1', 'Cluster', ['home'], ['lab'], 'k8s@home'],
       ['home/n1', 'CPU cores', 4, 8, 'k8s@home'],
-      ['home/n2', 'State', 'active', 'deleted', null],
-    ])
+    ]))
+    expect(rows.slice(2)).toEqual([['home/n2', 'State', 'active', 'deleted', null]])
     expect(r.spans?.k8s_node).toMatchObject({ from: t1.toISOString(), to: t3.toISOString() })
   })
 
