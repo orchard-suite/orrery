@@ -29,6 +29,12 @@ describe('a layout', () => {
     ]))
   })
 
+  it('reads up to 24 data sets, and names one more', () => {
+    const sets = (n: number) => `---\ndata:\n${Array.from({ length: n }, (_, i) => `  s${i}: { query: q${i} }\n`).join('')}---\n\`\`\`table\ndata: s0\n\`\`\`\n`
+    expect(parseLayout(sets(24)).issues).toEqual([])
+    expect(parseLayout(sets(25)).issues.map((i) => i.message)).toContain('a report reads at most 24 data sets')
+  })
+
   it('refuses a stat named twice, a block of nothing, and a block left open', () => {
     expect(parseLayout('```stats\ndata: a\nitems: [{ name: n, of: count }, { name: n, of: count }]\n```').issues.map((i) => i.message)).toContain('stat "n" is named twice: once on line 1')
     expect(parseLayout('# Only a heading').issues.map((i) => i.message)).toEqual(['a layout holds at least one block: stats, chart, flow, table, scorecard, narrative'])

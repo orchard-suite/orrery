@@ -201,7 +201,7 @@ export const COVERS_MAX = 3660
 /** The longest layout the hub keeps. */
 export const LAYOUT_MAX = 50_000
 /** The most data sets one report reads. */
-export const DATA_SETS_MAX = 12
+export const DATA_SETS_MAX = 24
 /** The most lists of links one flow reads. */
 export const FLOW_LINKS_MAX = 24
 /** The most nodes one flow draws. */

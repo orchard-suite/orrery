@@ -771,7 +771,8 @@ grouped by, `rows` (how many it holds), and each total it adds up, as
 totals over every row ride along for a `stats` block. A **tool** data set is a
 runner tool that prints a table as JSON: a list of objects, or
 `{ columns, rows }`. It runs on `entity`, or on the report when it is a
-tool on `orrery_report` and names none. A data set keeps at most 5,000 rows.
+tool on `orrery_report` and names none. A report reads at most 24 data
+sets, and a data set keeps at most 5,000 rows.
 
 A saved query's conditions, and its view's, may say `@me` and the day names
 (`@today`, `@yesterday`, `@tomorrow`, `@now`), as an agent's filter does: the
