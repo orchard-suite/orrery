@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { QueryColumn, QueryRow } from './api.ts'
-import { cellMeets, columnFormat, columnKind, columnLink, kindIn, keptRows, metaIn, pathColumn, pathEnd, shape, spread, viewProblem, type ColumnKind, type Readable } from './answer.ts'
+import { cellMeets, columnFormat, columnKind, columnLight, columnLink, kindIn, keptRows, metaIn, pathColumn, pathEnd, shape, spread, viewProblem, type ColumnKind, type Readable } from './answer.ts'
 
 const team: Readable = { id: 'team', fields: { name: { type: 'string' } }, relations: { department: { target: 'department', many: false } } }
 const department: Readable = { id: 'department', fields: { cost: { type: 'number' } }, relations: {} }
@@ -151,6 +151,25 @@ describe('a spread', () => {
     expect(s.range!.bins[0]).toBe(1)
     expect(s.range!.bins.at(-1)).toBe(1)
     expect(spread(rows, 0, 'string').range).toBeNull()
+  })
+})
+
+describe('a column that holds a light', () => {
+  const app: Readable = { id: 'app', fields: { cost: { type: 'number' }, cost_light: { type: 'enum', light: 'cost' }, tier: { type: 'enum' } }, relations: { team: { target: 'team', many: false } } }
+  const db: Readable = { id: 'db', fields: { spend: { type: 'number' }, spend_light: { type: 'enum', light: 'spend' } }, relations: {} }
+  const team: Readable = { id: 'team', fields: { budget: { type: 'number' }, budget_light: { type: 'enum', light: 'budget' } }, relations: {} }
+  const blueprints = [app, db, team]
+  const columns: { id: string; from: Record<string, string> }[] = [{ id: 'c', from: { app: 'cost', db: 'spend' } }, { id: 'l', from: { app: 'cost_light', db: 'spend_light' } }, { id: 'tb', from: { app: 'r:team@budget' } }, { id: 'tl', from: { app: 'r:team@budget_light' } }]
+
+  it('names the column of the number it judges, for every blueprint that fills it, and through a path', () => {
+    expect(columnLight(columns[1]!, columns, blueprints)).toEqual({ of: 'c' })
+    expect(columnLight(columns[3]!, columns, blueprints)).toEqual({ of: 'tb' })
+  })
+
+  it('is a light with no number where the answer leaves its number out, and none where one blueprint fills it with a plain field', () => {
+    expect(columnLight(columns[1]!, [columns[1]!], blueprints)).toEqual({})
+    expect(columnLight({ from: { app: 'cost_light', db: 'spend' } }, columns, blueprints)).toBeUndefined()
+    expect(columnLight({ from: { app: 'tier' } }, columns, blueprints)).toBeUndefined()
   })
 })
 

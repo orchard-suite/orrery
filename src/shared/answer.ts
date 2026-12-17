@@ -126,6 +126,27 @@ export function columnFormat(column: Pick<QueryColumn, 'from'>, blueprints: read
 }
 
 /**
+ * Whether a column holds the light of a number's budget (ORC-1015): every
+ * blueprint that fills it gives it a light field. `of` names the column of
+ * the number it judges, where the answer holds that number for every one of
+ * them, so a caller draws the light beside its number. Undefined for any
+ * other column.
+ */
+export function columnLight(column: Pick<QueryColumn, 'from'>, columns: readonly Pick<QueryColumn, 'id' | 'from'>[], blueprints: readonly Readable[]): { of?: string } | undefined {
+  const lit: [string, string][] = []
+  for (const [bp, id] of Object.entries(column.from)) {
+    const readable = blueprints.find((b) => b.id === bp)
+    const def = readable ? defIn(readable, id, blueprints) : undefined
+    if (!def?.light) return undefined
+    const path = pathColumn(id)
+    lit.push([bp, path ? `r:${path.path}@${def.light}` : def.light])
+  }
+  if (!lit.length) return undefined
+  const of = columns.find((c) => lit.every(([bp, id]) => c.from[bp] === id))
+  return of ? { of: of.id } : {}
+}
+
+/**
  * Whether a column's cells are links: every blueprint that fills it gives
  * it a url field. It wears the icon the first of them names; undefined for
  * any other column.

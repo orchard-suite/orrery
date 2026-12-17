@@ -1879,7 +1879,8 @@ export interface QueryAnswer {
   /** How many each source matched, by blueprint, as read, before the view. */
   counts: Record<string, number>
   /** Each column, with what its cells hold and how its numbers are shown where every blueprint that fills it agrees, and whether its cells are links. */
-  columns: (QueryColumn & { kind?: FieldType | 'relation'; format?: FieldFormat; link?: { icon?: string | false } })[]
+  /** A light says so, and names the column of the number it judges where the answer holds it (`columnLight`). */
+  columns: (QueryColumn & { kind?: FieldType | 'relation'; format?: FieldFormat; link?: { icon?: string | false }; light?: { of?: string } })[]
   /** How many rows the view keeps. */
   kept: number
   rows: QueryRow[]
