@@ -17,13 +17,15 @@
 // (ORY-5023): stacked bars, a trend's fixed axis, gridlines, and labelled
 // ends, a scorecard's small line and its mark as a word, a table's column
 // groups, totals row, and dashes, and a stat's note. A layout that names none
-// draws as before.
+// draws as before. A layout that covers a period may name it in its words,
+// `{{ period.month }}` and the rest of `PERIOD_WORDS`, filled in on each
+// edition (`fillPeriod`).
 
 import { LineCounter, parseDocument, isMap, isScalar, isSeq, stringify, type YAMLMap } from 'yaml'
 import { formatCurrency } from './currency.ts'
 import { linkIcon, linksOf, siteName } from './icons.ts'
 import type { FieldFormat } from './model.ts'
-import { PERIOD_KINDS, type PeriodKind } from './period.ts'
+import { PERIOD_KINDS, PERIOD_WORDS, periodSaid, type PeriodKind, type PeriodWord } from './period.ts'
 
 /** An id of a data set, a stat, or a column a layout names. */
 const NAME = /^[a-z][a-z0-9_]*$/
@@ -206,6 +208,46 @@ export const FLOW_LINKS_MAX = 24
 export const FLOW_NODES_MAX = 80
 
 /** Reads a layout, naming every problem with its line. The layout is null when there is any. */
+/** A name in a layout's words, `{{ period.month }}`, filled in on each edition (ORY-5023). */
+const PLACE = /\{\{\s*(.*?)\s*\}\}/g
+
+/** The word a name stands for, or null where it is no name a layout knows. */
+function wordOf(name: string): PeriodWord | null {
+  const word = name.startsWith('period.') ? name.slice('period.'.length) : ''
+  return (PERIOD_WORDS as readonly string[]).includes(word) ? (word as PeriodWord) : null
+}
+
+/** What is wrong with the names in one line of a layout's words. */
+function placesIn(text: string, covers: boolean): string[] {
+  const out: string[] = []
+  for (const [, name] of text.matchAll(PLACE)) {
+    if (!wordOf(name!)) out.push(`{{ ${name} }} is no name a layout knows: it knows ${PERIOD_WORDS.map((w) => `{{ period.${w} }}`).join(', ')}`)
+    else if (!covers) out.push(`{{ ${name} }} names the period an edition covers, and this layout covers none: say covers: ${PERIOD_KINDS.join(', ')} in the front matter`)
+  }
+  return out
+}
+
+/** The line of a block's own `title:`, else the line its fence opens on. */
+function titleLine(lines: readonly string[], fence: number): number {
+  for (let i = fence; i < lines.length && !/^(`{3,}|~{3,})\s*$/.test(lines[i]!); i++) if (/^title\s*:/.test(lines[i]!)) return i + 1
+  return fence
+}
+
+/** Words with the period's names filled in, for the period an edition covers; as written where it covers none. */
+export function fillPeriod(text: string, period: string | undefined): string {
+  if (!period) return text
+  const said = periodSaid(period)
+  return text.replace(PLACE, (whole, name: string) => {
+    const word = wordOf(name)
+    return word ? said[word] : whole
+  })
+}
+
+/** A block with the period's names filled in its title. */
+function titled<B extends EditionBlock>(b: B, period: string | undefined): B {
+  return 'title' in b && typeof b.title === 'string' ? { ...b, title: fillPeriod(b.title, period) } : b
+}
+
 export function parseLayout(text: string): { layout: ReportLayout | null; issues: LayoutIssue[] } {
   const issues: LayoutIssue[] = []
   const say = (line: number, message: string) => issues.push({ line, message })
@@ -280,6 +322,12 @@ export function parseLayout(text: string): { layout: ReportLayout | null; issues
         else stats.set(item.name, b.line)
       }
     if (b.kind === 'narrative') narrative = true
+  }
+  // Words that name the period are filled in on each edition, so only a layout that covers one may hold them.
+  const covers = typeof layout.covers === 'string'
+  for (const b of layout.blocks) {
+    const said = b.kind === 'heading' ? [{ line: b.line, text: b.text }] : b.kind === 'text' ? b.text.split('\n').map((text, i) => ({ line: b.line + i, text })) : 'title' in b && typeof b.title === 'string' ? [{ line: titleLine(lines, b.line), text: b.title }] : []
+    for (const { line, text } of said) for (const issue of placesIn(text, covers)) say(line, issue)
   }
   if (narrative && !layout.writer) say(1, 'a narrative block needs a writer: name the runner tool that writes prose in the front matter, as writer')
   if (!layout.blocks.some((b) => b.kind !== 'heading' && b.kind !== 'text' && b.kind !== 'rest')) say(1, `a layout holds at least one block: ${BLOCK_KINDS.join(', ')}`)
@@ -1228,9 +1276,9 @@ export function buildContent(layout: ReportLayout, data: Record<string, DataSet>
   const blocks = layout.blocks.map((b, index): EditionBlock => {
     switch (b.kind) {
       case 'heading':
-        return { kind: 'heading', level: b.level, text: b.text }
+        return { kind: 'heading', level: b.level, text: fillPeriod(b.text, head.period) }
       case 'text':
-        return { kind: 'text', text: b.text }
+        return { kind: 'text', text: fillPeriod(b.text, head.period) }
       case 'stats': {
         const worked = statsOf(b, data)
         // An item's own unit says how it reads, over the format its column brings.
@@ -1335,7 +1383,7 @@ export function buildContent(layout: ReportLayout, data: Record<string, DataSet>
       }
     }
   })
-  return { ...head, ...(layout.covers ? { covers: layout.covers } : {}), blocks: blocks.map((b, i) => estimatedIn(b, layout.blocks[i]!, data)) }
+  return { ...head, ...(layout.covers ? { covers: layout.covers } : {}), blocks: blocks.map((b, i) => estimatedIn(titled(b, head.period), layout.blocks[i]!, data)) }
 }
 
 /**

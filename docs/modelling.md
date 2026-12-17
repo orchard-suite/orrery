@@ -869,6 +869,13 @@ publish, else of its owner.
   period, or, for one read before the period ended, marked so far with the
   moment it reaches and the days still to come; and when it was read, with
   its revision, or that it is a preview.
+- **Its words.** A heading, a plain paragraph, and any block's `title` may
+  name the period, filled in on each edition and preview:
+  `{{ period.name }}` as the head says it ("November 2026"),
+  `{{ period.month }}` ("November"), `{{ period.previous_month }}`
+  ("October"), and `{{ period.year }}` ("2026"). A week or a quarter names
+  the month it starts in. A layout that covers a number of days holds none
+  of them, and the check refuses any other name with its line.
 - **Again.** Publishing a period again keeps the edition before as an older
   revision and shows the newest. A backfill reruns cleanly this way.
 - **Before.** An edition's change since the one before reads the newest
