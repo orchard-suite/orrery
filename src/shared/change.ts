@@ -97,6 +97,8 @@ export interface ChangeReason {
   fence?: ChangeFence
   rule?: string
   proof?: ChangeProof
+  /** The reason in plain words, as the judge said it: what a rule found, why a fence holds, or, on a route of no one, the rule met. */
+  says?: string
 }
 
 /** What a pack that does not count yet would have answered. It is kept and shown, and never changes who is asked. */
@@ -501,7 +503,7 @@ function routeIssue(at: string, route: ChangeRoute, reasons: ChangeReason[], s: 
       }
     }
   for (const [i, r] of reasons.entries()) {
-    const wrong = plainIssue(`reasons[${i}].rule`, r.rule)
+    const wrong = plainIssue(`reasons[${i}].rule`, r.rule) ?? plainIssue(`reasons[${i}].says`, r.says)
     if (wrong) return wrong
     if (r.effect !== undefined && r.effect >= (s.effects ?? []).length) return `reasons[${i}].effect names effect ${r.effect}, and the statement has ${(s.effects ?? []).length}`
     if (r.part !== undefined && r.part >= (s.unknown ?? []).length) return `reasons[${i}].part names part ${r.part}, and the statement has ${(s.unknown ?? []).length}`
@@ -616,12 +618,28 @@ export function unknownText(u: ChangeUnknown): string {
 
 const FENCE_TEXT: Record<ChangeFence, string> = { unknown: 'nobody has proof of what it does', asker: 'it is applied on the machine that asked, so no one may pass it alone', judge_down: 'the judge did not answer' }
 
-/** Why a route came, in words: the effect or the part it is about, the proof the judge held, the fence, and the rule. */
+/** Why a route came, in words: what the judge said, then the effect or the part it is about, the proof the judge held, the fence, and the rule. */
 export function reasonText(r: ChangeReason, s: ChangeStatement): string {
   const effect = r.effect !== undefined ? s.effects?.[r.effect] : undefined
   const part = r.part !== undefined ? s.unknown?.[r.part] : undefined
   const about = effect ? `${effect.kind} ${refText(effect.subject)}, ${effect.path}` : part ? `${part.thing ? `${refText(part.thing)}: ` : ''}${part.part}, which the writer could not name` : null
-  return [about, r.proof && `proof ${r.proof}`, r.fence && `fence ${r.fence}: ${FENCE_TEXT[r.fence]}`, r.rule && `rule ${r.rule}`].filter(Boolean).join('; ')
+  const fence = r.fence && (r.says ? `fence ${r.fence}` : `fence ${r.fence}: ${FENCE_TEXT[r.fence]}`)
+  const tail = [about, r.proof && `proof ${r.proof}`, fence, r.rule && `rule ${r.rule}`].filter(Boolean).join('; ')
+  return r.says ? (tail ? `${r.says} (${tail})` : r.says) : tail
+}
+
+/**
+ * The judge's verdict on a run, in one line for its log: who judged, whether
+ * it passed alone or waits for people, and each reason. `fences` are the
+ * hub's own, which send a route of no one to people; `own` says the action's
+ * own approval still holds a run the judge passed.
+ */
+export function verdictText(answer: (ChangeRouting & { judge: ChangeJudge }) | null, fences: ChangeReason[], own: boolean, s: ChangeStatement): string {
+  if (!answer) return 'the judge did not answer, so people look'
+  const passes = answer.route.to === 'no_one' && !fences.length
+  const reasons = fences.length ? fences : (answer.reasons ?? [])
+  const what = passes ? (own ? "passed it alone, and the action's own approval still holds it" : 'passed it alone') : 'sent it to people'
+  return `${answer.judge.name} ${answer.judge.version} ${what}${reasons.length ? `: ${reasons.map((r) => reasonText(r, s)).join('; ')}` : ''}`
 }
 
 /** A route in words: to no one, or to the people it names, how many, by when, and from when. */
@@ -635,7 +653,7 @@ export function routeText(route: ChangeRoute): string {
 export function routingLines(r: ChangeRouting, s: ChangeStatement): string[] {
   const lines = [r.judge ? `Judged by ${r.judge.name} ${r.judge.version}, pack ${r.judge.pack}.` : 'The judge did not answer, so it goes to people.']
   const reasons = r.reasons ?? []
-  if (reasons.length) lines.push('Why it is asked:', ...reasons.map((x) => `- ${reasonText(x, s)}`))
+  if (reasons.length) lines.push(r.route.to === 'no_one' ? 'Why it passes:' : 'Why it is asked:', ...reasons.map((x) => `- ${reasonText(x, s)}`))
   if (r.route.to === 'people' && r.route.by) lines.push(`Decide by ${r.route.by}.`)
   if (r.route.to === 'people' && r.route.start) lines.push(`It starts no earlier than ${r.route.start}.`)
   for (const d of r.drafts ?? []) lines.push(`Draft, not counting yet: pack ${d.pack} would route it to ${d.route.to === 'no_one' ? 'no one' : 'people'}. It changes nobody who is asked.`)

@@ -502,7 +502,10 @@ never restate it.
     run), and no answer, a change applied where it was asked, or a part with
     no proof sends the run to people as `approval: true` would, each a fence
     on its route. Never let a route remove an approval the action or its
-    rules ask, and never ask the judge anywhere else. `routingOf` in
+    rules ask, and never ask the judge anywhere else. A judged run's log says
+    the verdict in words as it is asked (`verdictText` in
+    `src/shared/change.ts`): a pass names the rules it met, in the `says`
+    each reason carries, as much as a hold names why it waits. `routingOf` in
     `change-events.ts` is the one reading of the route a run takes, kept on
     the run (`routed`) and sent as its `change.routed` event; a draft is
     kept and shown and never asks anyone. A yes counts for the action's own
