@@ -1213,7 +1213,7 @@ export const PERMISSIONS = {
   'events.send': 'Send the events that start actions, for the broker that carries a product\'s events to the hub',
   'tools.lend': 'Call a tool in a named person\'s name, with the tiers one of their runs was granted, for a product whose agent works that person\'s request',
   'tools.read': 'Call any tool of the read tier, for an assistant that only looks',
-  'queries.read': 'List and run the saved queries a named person may open, and run a query sent in their name, as they see them, for a portal that shows each person their own',
+  'queries.read': 'List and run the saved queries a named person may open, run a query sent in their name, and list and read the reports and editions they may read, as they see them, for a portal that shows each person their own',
   'catalog.read': 'List a blueprint and read one entity as a named person sees them, for a portal that shows each person their own',
 } as const
 export type Permission = keyof typeof PERMISSIONS

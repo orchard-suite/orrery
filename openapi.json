@@ -4392,6 +4392,14 @@
               "type": "string"
             },
             "description": "blueprint:key"
+          },
+          {
+            "name": "for",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "A person, by email: answers as that person sees it, for a machine token that holds queries.read; an admin is read as anyone else"
           }
         ],
         "operationId": "getReports",
@@ -4510,6 +4518,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "for",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "A person, by email: answers as that person sees it, for a machine token that holds queries.read; an admin is read as anyone else"
           }
         ],
         "operationId": "getReportsByKey",
@@ -4578,6 +4594,14 @@
             "schema": {
               "type": "integer"
             }
+          },
+          {
+            "name": "for",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "A person, by email: answers as that person sees it, for a machine token that holds queries.read; an admin is read as anyone else"
           }
         ],
         "operationId": "getReportsEditionsByKeyNumber",
@@ -4613,6 +4637,14 @@
               "type": "string",
               "pattern": "^\\d{4}-(\\d{2}-\\d{2}|\\d{2}|Q[1-4]|W\\d{2})$"
             }
+          },
+          {
+            "name": "for",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "A person, by email: answers as that person sees it, for a machine token that holds queries.read; an admin is read as anyone else"
           }
         ],
         "operationId": "getReportsPeriodsByKeyPeriod",

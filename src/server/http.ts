@@ -2054,10 +2054,10 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const read = await datasets.read(c.req.param('id'), c.get('identity'), await viewOf(c), true, ranged({ sources: [], columns: [] }, c).range)
     return c.json({ fetchedAt: read.fetchedAt, rows: read.rows.length, ...(read.range ? { range: read.range } : {}) })
   })
-  app.get('/v1/reports', async (c) => c.json((await reports.list(c.get('identity'), c.req.query('home') || undefined)) satisfies ReportsResponse))
-  app.get('/v1/reports/:key', async (c) => c.json(await reports.page(c.req.param('key'), c.get('identity'))))
+  app.get('/v1/reports', speaksFor('queries.read'), async (c) => c.json((await reports.list(c.get('identity'), c.req.query('home') || undefined)) satisfies ReportsResponse))
+  app.get('/v1/reports/:key', speaksFor('queries.read'), async (c) => c.json(await reports.page(c.req.param('key'), c.get('identity'))))
   app.get('/v1/reports/:key/versions/:version', async (c) => c.json({ layout: await reports.version(c.req.param('key'), Number(c.req.param('version')), c.get('identity')) }))
-  app.get('/v1/reports/:key/editions/:number', async (c) => c.json(await reports.edition(c.req.param('key'), editionNumber(c), c.get('identity'))))
+  app.get('/v1/reports/:key/editions/:number', speaksFor('queries.read'), async (c) => c.json(await reports.edition(c.req.param('key'), editionNumber(c), c.get('identity'))))
   app.get('/v1/reports/:key/editions/:number/body', async (c) => {
     const key = c.req.param('key')
     const number = editionNumber(c)
@@ -2089,7 +2089,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     return xlsx(c, bytes, name)
   })
   // A period's edition is found by its key (ORY-5012): the newest revision of it, with its number.
-  app.get('/v1/reports/:key/periods/:period', async (c) => c.json((await reports.periodEdition(c.req.param('key'), c.req.param('period'), c.get('identity'))) satisfies ReportEditionRead))
+  app.get('/v1/reports/:key/periods/:period', speaksFor('queries.read'), async (c) => c.json((await reports.periodEdition(c.req.param('key'), c.req.param('period'), c.get('identity'))) satisfies ReportEditionRead))
   app.get('/v1/reports/:key/previews/:run', async (c) => c.json(await reports.preview(c.req.param('key'), c.req.param('run'), c.get('identity'))))
   app.get('/v1/schedules', async (c) => c.json({ schedules: await schedules.list(c.get('identity')) } satisfies SchedulesResponse))
   app.post('/v1/schedules', async (c) => c.json((await schedules.request(scheduleSchema.parse(await c.req.json()), c.get('identity'))) satisfies ActionSchedule, 201))
