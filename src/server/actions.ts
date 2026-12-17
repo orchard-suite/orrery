@@ -3235,13 +3235,14 @@ export class Actions {
     let carried = false
     const fail = async (reason: string) => {
       if (carried && !(await this.stillOpen(run))) return
-      await this.update(run.id, { state: 'failed', finishedAt: new Date() }, reason)
+      // An ended run is carried by no hub, in the same write that ends it, so nobody reads it ended and still carried.
+      await this.update(run.id, { state: 'failed', finishedAt: new Date(), carried_by: null }, reason)
       await this.finished(run, null, null, { action: run.action, run: run.id, state: 'failed', reason }, 'failed')
       this.deps.log.warn('action run failed: report not changed', { run: run.id, action: run.action, verb: backend.verb, reason })
     }
     const succeed = async (done: ReportDone, started = false) => {
       if (carried && !(await this.stillOpen(run))) return
-      await this.write(this.deps.db, run.id, { state: 'succeeded', ...(started ? { startedAt: new Date() } : {}), finishedAt: new Date(), summary: done.summary, link: done.link }, { log: [{ at: new Date().toISOString(), message: `succeeded: ${done.summary}` }], outputs: done.outputs ?? {} })
+      await this.write(this.deps.db, run.id, { state: 'succeeded', ...(started ? { startedAt: new Date() } : {}), finishedAt: new Date(), summary: done.summary, link: done.link, carried_by: null }, { log: [{ at: new Date().toISOString(), message: `succeeded: ${done.summary}` }], outputs: done.outputs ?? {} })
       this.deps.events.emit({ type: 'action_run', id: run.id })
       await this.finished(run, null, null, { action: run.action, run: run.id, state: 'succeeded', summary: done.summary })
       this.deps.log.info('action run carried out a report', { run: run.id, action: run.action, verb: backend.verb, by: run.by })
