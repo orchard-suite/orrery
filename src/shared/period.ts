@@ -2,7 +2,8 @@
 // (`2026-12-05`), a week (`2026-W10`, ISO weeks, Monday first), a month
 // (`2026-03`), or a quarter (`2026-Q1`), on the clock of one time zone. This is the one reading of a
 // period: its key, where it starts and ends, the one before it, the one that
-// last closed, and its words. Both sides use it.
+// last closed, the one a report's run asks for (`asked`), and its words. Both
+// sides use it.
 
 import { dayOf } from './day.ts'
 
@@ -24,6 +25,12 @@ export const PERIOD_KEY = /^\d{4}-(\d{2}-\d{2}|\d{2}|Q[1-4]|W\d{2})$/
 
 /** How a person writes each kind of period's key, for the words that ask for one. */
 export const PERIOD_EXAMPLES = 'a day as 2026-03-05, a week as 2026-W10, a month as 2026-03, or a quarter as 2026-Q1'
+
+/** The word a report's run names the period under way by: the one its clock falls in when it was asked, read so far. */
+export const CURRENT_PERIOD = 'current'
+
+/** What a report's publish or preview takes as its period: a key, or the word for the one under way. */
+export const PERIOD_ASKED = new RegExp(`^(?:${CURRENT_PERIOD}|${PERIOD_KEY.source.slice(1, -1)})$`)
 
 /** The names a query uses for the period a report is published for, in a condition's value. */
 export const PERIOD_NAMES = ['@period', '@periodStart', '@periodEnd'] as const
@@ -125,6 +132,20 @@ export function previousPeriod(p: Period, zone: string): Period {
 /** The last period of a kind to close by `now`: the one before the period `now` falls in. */
 export function lastClosed(kind: PeriodKind, now: Date, zone: string): Period {
   return previousPeriod(periodOf(kind, now, zone), zone)
+}
+
+/**
+ * The period a report's run covers (ORY-5022), worked out on the clock of the moment it
+ * was asked (`at`) in `zone`: a key names itself; the word `current` names the
+ * period of the layout's kind that `at` falls in; nothing names the one of that
+ * kind that last closed by `at`. Null where nothing is asked and the layout
+ * covers no kind of period, so it reads today. A string is why it names none.
+ */
+export function asked(value: string, covers: PeriodKind | null, at: Date, zone: string): Period | null | string {
+  const word = value.trim()
+  if (word === CURRENT_PERIOD) return covers ? periodOf(covers, at, zone) : `"${CURRENT_PERIOD}" names the period under way, and this layout covers no kind of period: say covers: day, week, month, or quarter`
+  if (word) return parsePeriod(word, zone) ?? `"${word}" names no period: write ${PERIOD_EXAMPLES}, or ${CURRENT_PERIOD} for the one under way`
+  return covers ? lastClosed(covers, at, zone) : null
 }
 
 /** Whether a period has ended by `now`. */

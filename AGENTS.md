@@ -1005,8 +1005,10 @@ never restate it.
     in `report_editions`, let go once its record expires; a preview's in
     `report_previews`, with its run. An edition may cover a period
     (ORY-5012; `src/shared/period.ts` is the one reading of a period's key,
-    bounds, the one before, and the one that last closed): `periodOf` there
-    picks it from the run's `period` or the layout's `covers`, a query that
+    bounds, the one before, and the one that last closed): `asked` there
+    picks it from the run's `period` (a key, or `current` for the one under
+    way) or the layout's `covers`, on the clock of the moment the run was
+    asked (`createdAt`, ORY-5022), a query that
     names the period (`namesPeriod`) reads live with it filled in
     (`withPeriod`), any other reads as of the period's end through
     `past.ts`, and publishing a period again keeps the next `revision`, the

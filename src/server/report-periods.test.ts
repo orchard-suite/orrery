@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { ReportEditionRead, ReportPage, QueryResult, SavedQuery } from '../shared/api.ts'
 import { REPORT_BLUEPRINT, isFinished, type ActionRun } from '../shared/model.ts'
 import { dayOf } from '../shared/day.ts'
-import { lastClosed } from '../shared/period.ts'
+import { lastClosed, periodOf } from '../shared/period.ts'
 import { draftOf, parseLayout, printLayout, type EditionBlock } from '../shared/report.ts'
 import { loadConfig } from './config.ts'
 import { createHub, type Hub } from './hub.ts'
@@ -174,6 +174,29 @@ describe('publishing a period', () => {
     const page = await json<ReportPage>(await ops(`/v1/reports/${reportKey}`))
     const zone = (await json<ReportEditionRead>(await ops(`/v1/reports/${reportKey}/editions/${page.editions[0]!.number}`))).content.zone ?? 'UTC'
     expect(page.editions[0]!.period).toBe(lastClosed('month', new Date(), zone).key)
+  })
+
+  it('publishes the period under way when asked for current, so far, each time its next revision', async () => {
+    const first = await run('orrery_report_publish', { period: 'current' })
+    expect(first.state, JSON.stringify(first.log)).toBe('succeeded')
+    const zone = (await json<ReportEditionRead>(await ops(`/v1/reports/${reportKey}/editions/${(await json<ReportPage>(await ops(`/v1/reports/${reportKey}`))).editions[0]!.number}`))).content.zone ?? 'UTC'
+    const now = periodOf('month', new Date(first.createdAt), zone).key
+    expect(JSON.stringify(first.log)).toContain('not yet over')
+    expect((await run('orrery_report_publish', { period: 'current' })).state).toBe('succeeded')
+    const page = await json<ReportPage>(await ops(`/v1/reports/${reportKey}`))
+    expect(page.editions.filter((e) => e.period === now).map((e) => [e.revision, !!e.replaced])).toEqual([[2, false], [1, true]])
+    const read = await json<ReportEditionRead>(await ops(`/v1/reports/${reportKey}/periods/${now}`))
+    // The month so far reads the catalog as it is: today ada holds 10, eve 20, and cy 1.
+    expect(statOf(read.content.blocks, 'total')?.value).toBe(31)
+  })
+
+  it('refuses current on a layout that covers no kind of period', async () => {
+    const days = layoutText.replace('covers: month\n', 'covers: 7\n')
+    expect((await run('orrery_report_edit', { layout: days })).state).toBe('succeeded')
+    const res = await ops('/v1/actions/orrery_report_publish/run', post({ entity: { blueprint: REPORT_BLUEPRINT, key: reportKey }, inputs: { period: 'current' } }))
+    expect(res.status).toBe(400)
+    expect(await res.text()).toContain('covers no kind of period')
+    expect((await run('orrery_report_edit', { layout: layoutText })).state).toBe('succeeded')
   })
 
   it('refuses a period that names none, and answers a period with no edition as not found', async () => {

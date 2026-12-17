@@ -2,7 +2,7 @@
 // one-time move away from the catalog directory earlier versions loaded as a
 // git source. A new hub holds nothing else; the estate brings its own model.
 
-import { PERIOD_KEY } from '../shared/period.ts'
+import { PERIOD_ASKED } from '../shared/period.ts'
 import type { ModelLayout } from '../shared/api.ts'
 import { hasRule } from '../shared/policy.ts'
 import { actionTargets, parseDuration, EDITION_BLUEPRINT, REPORT_BLUEPRINT, RUNNER_BLUEPRINT, SAFE_PATH_BLUEPRINT, SAFE_PATH_OF, SCHEDULE_BLUEPRINT, SOURCE_BLUEPRINT, type AccessRule, type Action, type Blueprint, type RelationDef } from '../shared/model.ts'
@@ -337,8 +337,8 @@ export async function retireBuiltinCatalog(db: Db, log: Logger): Promise<void> {
  * everyone and refuse there whoever may not change the report. The reports
  * page and a report's own page offer them. An estate that wants one behind an approval defines its own beside it.
  */
-/** The period a report's publish or preview covers (ORY-5012): its key, or empty for the one that last closed. */
-const PERIOD_INPUT = { type: 'string', title: 'Period', description: 'The period to cover, such as 2026-03-05 for a day, 2026-W10 for a week, 2026-03 for a month, or 2026-Q1 for a quarter. Leave it empty for the period that last closed, where the layout covers a kind of period; a layout that covers days reads today.', pattern: PERIOD_KEY.source }
+/** The period a report's publish or preview covers (ORY-5012): its key, `current` for the one under way, or empty for the one that last closed. */
+const PERIOD_INPUT = { type: 'string', title: 'Period', description: 'The period to cover, such as 2026-03-05 for a day, 2026-W10 for a week, 2026-03 for a month, or 2026-Q1 for a quarter. Say current for the period under way when the run is asked, read so far: a weekly schedule on a monthly report publishes the month so far, each firing its next revision. Leave it empty for the period that last closed, where the layout covers a kind of period; a layout that covers days reads today.', pattern: PERIOD_ASKED.source }
 
 export const HUB_ACTIONS: Record<string, unknown>[] = [
   {

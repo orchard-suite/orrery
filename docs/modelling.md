@@ -811,7 +811,11 @@ publish, else of its owner.
 - **Which period.** The publish and preview actions take `period`. Left
   empty, they cover the period that last closed: a monthly report published
   on April 3rd covers March, and a daily report published on a morning
-  covers the day before, midnight to midnight.
+  covers the day before, midnight to midnight. `current` covers the period
+  under way (ORY-5022): a monthly report published on April 13th with `current` covers
+  April so far. Either is worked out on the clock of the moment the run was
+  asked, in the zone below, so a run that waits for approval still covers
+  the period it was asked in.
 - **What it reads.** Every saved query is read as the catalog stood at the
   period's end, from the history the hub keeps (History, below): values,
   links, what existed, and every mirror, aggregation, and calculation worked
@@ -851,6 +855,15 @@ publish, else of its owner.
   and `covers: day`: each morning's edition covers the day before. Its
   queries say `@periodStart` and `@periodEnd` for that day, never `@today`,
   so publishing a day again reads the same day.
+  A report that shows the period so far is the publish action with
+  `period: current` and a cadence that fires inside the period: a monthly
+  report published every Monday is
+  `{ every: week, days: [mon], at: "07:00", tz: <zone> }` with
+  `inputs: { period: current }`. Each Monday's edition is the next revision
+  of the month under way, marked so far. To publish the closed month once
+  more when it ends, add a second schedule with its period left empty, on
+  `{ every: month, day: 1, at: "07:00", tz: <zone> }`, or a later day once
+  its sources settle: that edition is the month's last revision, read whole.
 
 The report's page names each edition by its period, marks one a later
 revision replaced, and lays two periods side by side. Its address takes

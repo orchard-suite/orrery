@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { closed, lastClosed, parsePeriod, periodKindOf, periodOf, periodValues, periodWords, previousPeriod } from './period.ts'
+import { asked, closed, lastClosed, PERIOD_ASKED, parsePeriod, periodKindOf, periodOf, periodValues, periodWords, previousPeriod } from './period.ts'
 
 const CHI = 'America/Chicago'
 
@@ -68,5 +68,24 @@ describe('a period', () => {
     expect(periodWords('2026-Q1')).toBe('Q1 2026')
     expect(periodWords('2026-W10')).toBe('Week 10 of 2026')
     expect(periodValues(parsePeriod('2026-03', 'UTC')!)).toEqual({ '@period': '2026-03', '@periodStart': '2026-03-01T00:00:00.000Z', '@periodEnd': '2026-04-01T00:00:00.000Z' })
+  })
+
+  it('reads what a report\'s run asks for on the clock of the moment it was asked', () => {
+    // A Monday morning in Chicago that is still Sunday night nowhere, and a Sunday night that is Monday in UTC.
+    const monday = new Date('2026-12-14T13:00:00Z')
+    expect((asked('current', 'month', monday, CHI) as { key: string }).key).toBe('2026-12')
+    expect((asked(' current ', 'week', monday, CHI) as { key: string }).key).toBe('2026-W51')
+    expect((asked('', 'month', monday, CHI) as { key: string }).key).toBe('2026-11')
+    expect((asked('2026-03', 'month', monday, CHI) as { key: string }).key).toBe('2026-03')
+    const lateLastDay = new Date('2027-01-01T03:00:00Z')
+    expect((asked('current', 'month', lateLastDay, CHI) as { key: string }).key).toBe('2026-12')
+    expect((asked('current', 'month', lateLastDay, 'UTC') as { key: string }).key).toBe('2027-01')
+    expect(asked('', null, monday, CHI)).toBeNull()
+    expect(asked('current', null, monday, CHI)).toContain('covers no kind of period')
+    expect(asked('2026-13', 'month', monday, CHI)).toContain('names no period')
+    expect(PERIOD_ASKED.test('current')).toBe(true)
+    expect(PERIOD_ASKED.test('2026-W10')).toBe(true)
+    expect(PERIOD_ASKED.test('currently')).toBe(false)
+    expect(PERIOD_ASKED.test('last')).toBe(false)
   })
 })

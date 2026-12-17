@@ -29,7 +29,7 @@ import { type ReportVerb, buildContent, capped, columnIndex, DATA_ROWS_MAX, amou
 import { sheetMoney } from '../shared/currency.ts'
 import { drawEdition, type ExportOf } from '../shared/report-draw.ts'
 import { cadenceWords, type Cadence } from '../shared/cadence.ts'
-import { closed, lastClosed, PERIOD_EXAMPLES, namesPeriod, parsePeriod, periodWords, previousPeriod, withPeriod, type Period } from '../shared/period.ts'
+import { asked as askedPeriod, closed, CURRENT_PERIOD, namesPeriod, periodWords, previousPeriod, withPeriod, type Period } from '../shared/period.ts'
 import { EDITION_BLUEPRINT, entityId, isFinished, parseEntityId, REPORT_BLUEPRINT, type ActionRun, type Entity, type EntityRef, type Identity } from '../shared/model.ts'
 import type { OutputValue } from '../shared/run-marks.ts'
 import type { QueryAnswer, QueryAnswerGroup, QuerySpec, QueryView, ReportLine, ReportSchedule, ReportsResponse, ReportPage, ReportEditionRead, ReportPreviewRead, ReportVersion, ReportEditionLine } from '../shared/api.ts'
@@ -179,9 +179,10 @@ export class Reports {
       if (listOf(inputs.recipients).length > RECIPIENTS_MAX) return { input: 'recipients', message: `a report is sent to at most ${RECIPIENTS_MAX} people` }
     }
     if ((verb === 'publish' || verb === 'preview') && typeof inputs.period === 'string' && inputs.period.trim()) {
-      const period = parsePeriod(inputs.period.trim(), 'UTC')
-      if (!period) return { input: 'period', message: `"${inputs.period}" names no period: write ${PERIOD_EXAMPLES}` }
-      if (period.start.getTime() > Date.now()) return { input: 'period', message: `${periodWords(period.key)} has not begun` }
+      const covers = inputs.period.trim() === CURRENT_PERIOD ? parseLayout(String(entity?.fields.layout ?? '')).layout?.covers : undefined
+      const period = askedPeriod(inputs.period, typeof covers === 'string' ? covers : null, new Date(), 'UTC')
+      if (typeof period === 'string') return { input: 'period', message: period }
+      if (period && period.start.getTime() > Date.now()) return { input: 'period', message: `${periodWords(period.key)} has not begun` }
     }
     if (verb === 'readers') {
       const wrong = listOf(inputs.readers).find((a) => !ADDRESS.test(a))
@@ -840,18 +841,16 @@ export class Reports {
   }
 
   /**
-   * The period a publish or preview covers: the one its run names, else, where
-   * the layout covers a kind of period, the one that last closed; null where it
-   * covers days, so it reads today.
+   * The period a publish or preview covers, on the clock of the moment the run
+   * was asked, so a schedule's firing covers the period it fired in however
+   * long it waits: the one its run names, the one under way where it says
+   * `current`, else, where the layout covers a kind of period, the one that
+   * last closed; null where it covers days, so it reads today.
    */
   private periodOf(run: ActionRun, layout: ReportLayout, zone: string): Period | null {
-    const asked = typeof run.inputs.period === 'string' ? run.inputs.period.trim() : ''
-    if (asked) {
-      const period = parsePeriod(asked, zone)
-      if (!period) throw new ReportError(`"${asked}" names no period: write ${PERIOD_EXAMPLES}`, 400, 'period')
-      return period
-    }
-    return typeof layout.covers === 'string' ? lastClosed(layout.covers, new Date(), zone) : null
+    const period = askedPeriod(typeof run.inputs.period === 'string' ? run.inputs.period : '', typeof layout.covers === 'string' ? layout.covers : null, new Date(run.createdAt), zone)
+    if (typeof period === 'string') throw new ReportError(period, 400, 'period')
+    return period
   }
 
   /** An edition drawn as a mail, for the desk to send to the recipients the publish named; null when it is gone. */
