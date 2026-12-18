@@ -202,6 +202,13 @@ All notable changes to this project will be documented in this file. See [standa
 * hide a column on a grid with no saved layout ([bf0b005](https://github.com/orchard-suite/orrery/commit/bf0b005b3df3da0a23aeab19002eefe03cf68a9c))
 * keep blueprint fields in the order written ([4606692](https://github.com/orchard-suite/orrery/commit/460669295d0c49554ce15b4d3a42a6f1b8c648f0))
 
+## [3.55.2](https://github.com/orchard-suite/orrery/compare/v3.55.1...v3.55.2) (2026-12-18)
+
+### Bug Fixes
+
+* **orrery:** fill the period in every report title ([8f8f876](https://github.com/orchard-suite/orrery/commit/8f8f876c53b019f89ae452dccd0bda7acd69ce18))
+* **orrery:** say a total as its column says cells ([3c1ae93](https://github.com/orchard-suite/orrery/commit/3c1ae937fd4ff5dfe6e9576a37b1ca81a65774d6))
+
 ## [3.55.1](https://github.com/orchard-suite/orrery/compare/v3.55.0...v3.55.1) (2026-12-17)
 
 ### Bug Fixes
