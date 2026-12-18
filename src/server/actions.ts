@@ -3856,7 +3856,7 @@ export class Actions {
     this.deps.events.emit({ type: 'action_run', id })
   }
 
-  /** The one statement that changes a run after it is asked for: what is in `patch` replaces, and everything in `add` is added to what the row holds. */
+  /** The one statement that changes a run after it is asked for: what is in `patch` replaces (a null keeps what the row holds, but `carried_by` named as null lets the carrier go), and everything in `add` is added to what the row holds. */
   private async write(db: { query: (text: string, params: unknown[]) => Promise<unknown> }, id: string, patch: RunPatch, add: { log: RunLine[]; steps?: RunStep[]; outputs?: Record<string, OutputValue>; dropped?: string[] }): Promise<void> {
     // A picture is kept apart from the run's outputs, so what lists runs never reads it; the run keeps its name.
     const pictures = Object.entries(add.outputs ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string' && isImageOutput(e[1]))
@@ -3870,8 +3870,8 @@ export class Actions {
     }
     add = { ...add, outputs: plain, dropped: [...(add.dropped ?? []), ...pictures.map(([n]) => n)] }
     await db.query(
-      `UPDATE action_runs SET state = coalesce($2, state), label = coalesce($3, label), link = coalesce($4, link), summary = coalesce($5, summary), claimed_by = coalesce($6, claimed_by), started_at = coalesce($7, started_at), finished_at = coalesce($8, finished_at), decided_by = coalesce($10, decided_by), decided_at = coalesce($11, decided_at), watch_url = coalesce($12, watch_url), log = log || $9::jsonb, steps = steps || $13::jsonb, outputs = (outputs - $15::text[]) || $14::jsonb, note = coalesce($16, note), heard_at = coalesce($17, heard_at), carried_by = coalesce($18, carried_by) WHERE id = $1`,
-      [id, patch.state ?? null, patch.label ?? null, patch.link ?? null, patch.summary ?? null, patch.claimed_by ?? null, patch.startedAt ?? null, patch.finishedAt ?? null, JSON.stringify(add.log), patch.decided_by ?? null, patch.decidedAt ?? null, patch.watch_url ?? null, JSON.stringify(add.steps ?? []), JSON.stringify(add.outputs ?? {}), add.dropped ?? [], patch.note ?? null, patch.heardAt ?? null, patch.carried_by ?? null],
+      `UPDATE action_runs SET state = coalesce($2, state), label = coalesce($3, label), link = coalesce($4, link), summary = coalesce($5, summary), claimed_by = coalesce($6, claimed_by), started_at = coalesce($7, started_at), finished_at = coalesce($8, finished_at), decided_by = coalesce($10, decided_by), decided_at = coalesce($11, decided_at), watch_url = coalesce($12, watch_url), log = log || $9::jsonb, steps = steps || $13::jsonb, outputs = (outputs - $15::text[]) || $14::jsonb, note = coalesce($16, note), heard_at = coalesce($17, heard_at), carried_by = CASE WHEN $19 THEN $18 ELSE carried_by END WHERE id = $1`,
+      [id, patch.state ?? null, patch.label ?? null, patch.link ?? null, patch.summary ?? null, patch.claimed_by ?? null, patch.startedAt ?? null, patch.finishedAt ?? null, JSON.stringify(add.log), patch.decided_by ?? null, patch.decidedAt ?? null, patch.watch_url ?? null, JSON.stringify(add.steps ?? []), JSON.stringify(add.outputs ?? {}), add.dropped ?? [], patch.note ?? null, patch.heardAt ?? null, patch.carried_by ?? null, 'carried_by' in patch],
     )
   }
 }
