@@ -610,6 +610,7 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
 .rp-split-seg { display: block; flex-basis: 0; min-width: 2px; height: 100%; }
 .rp-code { font-family: var(--font-mono); font-size: 11px; white-space: nowrap; padding: 1px 4px; border-radius: 3px; background: var(--color-ink-800); color: var(--color-ink-100); }
 .rp-drawn { white-space: nowrap; }
+.rp-grid td.rp-drawn { text-align: left; }
 .rp-flow { display: block; width: 100%; min-width: 520px; height: auto; }
 .rp-flow-label { fill: var(--color-ink-200); font-size: 11px; }
 .rp-flow-value { fill: var(--color-ink-400); font-variant-numeric: tabular-nums; }
