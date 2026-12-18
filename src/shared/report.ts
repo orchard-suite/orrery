@@ -1288,6 +1288,32 @@ export interface EditionContent {
   icons?: Record<string, EditionIcon>
 }
 
+/** A name of a section as a person or an address writes it: its words, any case, spaces or hyphens alike. */
+const sectionKey = (name: string): string => name.trim().toLowerCase().replace(/[\s_-]+/g, '-')
+
+/** The names a section of these blocks answers to: every heading's words, and every titled block's title, in order. */
+export function sectionNames(blocks: readonly EditionBlock[]): string[] {
+  return [...new Set(blocks.flatMap((b) => (b.kind === 'heading' ? [b.text] : 'title' in b && b.title ? [b.title] : [])))]
+}
+
+/**
+ * One section of an edition, by name: a heading and every block under it
+ * until the next heading as high or higher, or one block by its title. A
+ * heading wins a name a block's title shares. The heading itself is left out:
+ * whoever shows the section names it. Null when nothing answers to the name.
+ */
+export function sectionOf(blocks: readonly EditionBlock[], name: string): { title: string; blocks: EditionBlock[] } | null {
+  const key = sectionKey(name)
+  const at = blocks.findIndex((b) => b.kind === 'heading' && sectionKey(b.text) === key)
+  const head = blocks[at]
+  if (head?.kind === 'heading') {
+    const end = blocks.findIndex((b, i) => i > at && b.kind === 'heading' && b.level <= head.level)
+    return { title: head.text, blocks: blocks.slice(at + 1, end < 0 ? undefined : end) }
+  }
+  const one = blocks.find((b) => b.kind !== 'heading' && 'title' in b && b.title && sectionKey(b.title) === key)
+  return one && 'title' in one && one.title ? { title: one.title, blocks: [{ ...one, title: undefined } as EditionBlock] } : null
+}
+
 /** What the edition before this one kept, for a change since then. */
 export interface Before {
   headline: Record<string, number | null>

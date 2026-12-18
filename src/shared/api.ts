@@ -2217,6 +2217,20 @@ export interface ReportEditionRead {
   number?: number
 }
 
+/**
+ * One section of a report's newest edition, drawn as Markdown, for a page
+ * that shows part of a report in its own place. `markdown` is null when the
+ * edition has no section by that name, and `sections` names those it has.
+ */
+export interface ReportSectionRead {
+  report: { key: string; title: string }
+  edition: { number: number; publishedAt: string; period?: string }
+  /** The section's own name, as its heading or its block's title writes it. */
+  section: string
+  markdown: string | null
+  sections: string[]
+}
+
 /** A preview a run drew: the same as an edition, kept with the run alone. */
 export type ReportPreviewRead = ReportEditionRead
 
