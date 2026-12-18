@@ -1034,7 +1034,11 @@ never restate it.
     names every problem with its line; `buildContent` takes every number from
     data); `src/shared/report-draw.ts` is the one drawer, `web` on the
     theme's tokens and `email` inline, escaping everything it draws, a
-    writer's little Markdown included. A table of rows on the page is
+    writer's little Markdown included; `drawMarkdown` there draws one
+    section (`sectionOf` in `src/shared/report.ts`: a heading and what lies
+    under it, or one block by its title) of the newest edition as Markdown
+    for another product's page, `section` in `reports.ts`, read through
+    `readable` like the edition. A table of rows on the page is
     `webGrid` there, the one table every report table and the comparison of
     two editions draw: one line a cell, the whole value in the markup and its
     tooltip, in a box that scrolls under a sticky header, and whole again in

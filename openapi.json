@@ -4612,6 +4612,48 @@
         }
       }
     },
+    "/v1/reports/{key}/section": {
+      "get": {
+        "summary": "One section of the report's newest edition, drawn as Markdown, as the reader reads the report: {report, edition: {number, publishedAt, period}, section, markdown, sections}. A section is a heading of the layout and every block under it until the next heading as high, or one block by its title; the name matches in any case, with spaces or hyphens alike. markdown is null where the edition has no such section, and sections names those it has",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "for",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "A person, by email: answers as that person sees it, for a machine token that holds queries.read; an admin is read as anyone else"
+          }
+        ],
+        "operationId": "getReportsSectionByKey",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/v1/reports/{key}/periods/{period}": {
       "get": {
         "summary": "The newest revision of the edition that covers a period (ORY-5012), whole, as an edition is, with its number: {content, data, number}. A period is 2026-03-05 for a day, 2026-W10 for a week, 2026-03 for a month, or 2026-Q1 for a quarter",

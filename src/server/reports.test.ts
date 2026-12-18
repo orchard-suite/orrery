@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { inflateRawSync } from 'node:zlib'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { QueryAnswer, ReportEditionRead, ReportPage, ReportsResponse, RunnerJob, SavedQuery, TokenIssued } from '../shared/api.ts'
+import type { QueryAnswer, ReportEditionRead, ReportPage, ReportSectionRead, ReportsResponse, RunnerJob, SavedQuery, TokenIssued } from '../shared/api.ts'
 import { EDITION_BLUEPRINT, REPORT_BLUEPRINT, isFinished, type ActionRun, type Entity } from '../shared/model.ts'
 import { loadConfig } from './config.ts'
 import { createHub, type Hub } from './hub.ts'
@@ -463,6 +463,14 @@ describe('a report', () => {
     expect((await forOne(`/v1/reports/${key}?for=lee@example.org`)).status).toBe(404)
     expect((await forOne(`/v1/reports/${key}/editions/1?for=lee@example.org`)).status).toBe(404)
     expect((await json<ReportsResponse>(await forOne('/v1/reports?for=lee@example.org'))).reports).toEqual([])
+    // One section of the newest edition, as Markdown, for a page that shows it in its own place.
+    const section = await json<ReportSectionRead>(await forOne(`/v1/reports/${key}/section?name=weekly-crew&for=kim@example.org`))
+    expect(section).toMatchObject({ report: { key }, edition: { number: 2 }, section: 'Weekly crew', sections: ['Weekly crew'] })
+    expect(section.markdown).toContain('A note that is always here.')
+    expect(section.markdown).toMatch(/- \*\*Members\*\*: \d/)
+    expect(section.markdown).toContain('The crew grew. Nothing broke.')
+    expect(await json<ReportSectionRead>(await forOne(`/v1/reports/${key}/section?name=Elsewhere&for=kim@example.org`))).toMatchObject({ section: 'Elsewhere', markdown: null, sections: ['Weekly crew'] })
+    expect((await forOne(`/v1/reports/${key}/section?name=weekly-crew&for=lee@example.org`)).status).toBe(404)
 
     // Their agent reads the same: the editions alone.
     const agent = (await json<TokenIssued>(await kim('/v1/me/tokens', post({ name: 'agent' })))).token

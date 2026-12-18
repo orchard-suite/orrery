@@ -25,14 +25,14 @@
 // a preview, its schedules, or its home, and nothing an edition links to
 // opens for them: those keep the reader's own view.
 
-import { type ReportVerb, buildContent, capped, columnIndex, DATA_ROWS_MAX, amountOf, gap, headlineOf, iconsOf, momentOf, parseLayout, tableOf, withTableSources, writerData, type Before, type DataSet, type EditionContent, type EditionIcon, type LayoutIssue, type Prose, type ReportLayout } from '../shared/report.ts'
+import { type ReportVerb, buildContent, capped, columnIndex, DATA_ROWS_MAX, amountOf, gap, headlineOf, iconsOf, momentOf, parseLayout, sectionNames, sectionOf, tableOf, withTableSources, writerData, type Before, type DataSet, type EditionContent, type EditionIcon, type LayoutIssue, type Prose, type ReportLayout } from '../shared/report.ts'
 import { sheetMoney } from '../shared/currency.ts'
-import { drawEdition, type ExportOf } from '../shared/report-draw.ts'
+import { drawEdition, drawMarkdown, type ExportOf } from '../shared/report-draw.ts'
 import { cadenceWords, type Cadence } from '../shared/cadence.ts'
 import { asked as askedPeriod, closed, CURRENT_PERIOD, namesPeriod, periodWords, previousPeriod, withPeriod, type Period } from '../shared/period.ts'
 import { EDITION_BLUEPRINT, entityId, isFinished, parseEntityId, REPORT_BLUEPRINT, type ActionRun, type Entity, type EntityRef, type Identity } from '../shared/model.ts'
 import type { OutputValue } from '../shared/run-marks.ts'
-import type { QueryAnswer, QueryAnswerGroup, QuerySpec, QueryView, ReportLine, ReportSchedule, ReportsResponse, ReportPage, ReportEditionRead, ReportPreviewRead, ReportVersion, ReportEditionLine } from '../shared/api.ts'
+import type { QueryAnswer, QueryAnswerGroup, QuerySpec, QueryView, ReportLine, ReportSchedule, ReportsResponse, ReportPage, ReportEditionRead, ReportPreviewRead, ReportSectionRead, ReportVersion, ReportEditionLine } from '../shared/api.ts'
 import { record } from './activity.ts'
 import type { Actions } from './actions.ts'
 import type { Blueprints } from './blueprints.ts'
@@ -780,6 +780,29 @@ export class Reports {
     const row = (await this.deps.db.query<{ content: EditionContent; data: Record<string, DataSet> }>('SELECT content, data FROM report_editions WHERE report = $1 AND number = $2', [key, number])).rows[0]
     if (!row) throw new ReportError(`Report "${key}" has no edition ${number}`, 404)
     return { content: await this.sourced(key, number, row.content, row.data), data: row.data }
+  }
+
+  /**
+   * One section of the report's newest edition, as Markdown, as one person
+   * reads it: whoever sees the report, and its readers. The newest is the last
+   * published, but for a revision of a period older than the newest period
+   * another edition covers: a report that covers periods is read at the newest.
+   */
+  async section(key: string, name: string, who: Identity): Promise<ReportSectionRead> {
+    const { report } = await this.readable(key, who)
+    const rows = (await this.deps.db.query<{ number: number; published_at: Date; content: EditionContent; period: string | null }>('SELECT number, published_at, content, period FROM report_editions WHERE report = $1 ORDER BY number DESC', [key])).rows
+    const newest = rows.reduce<string | null>((m, r) => (r.period && (!m || r.period > m) ? r.period : m), null)
+    const row = rows.find((r) => !r.period || r.period === newest)
+    if (!row) throw new ReportError(`Report "${key}" has no edition yet`, 404)
+    const found = sectionOf(row.content.blocks, name)
+    this.deps.log.debug(found ? 'report section read' : 'report section not in its edition', { report: key, edition: row.number, section: name })
+    return {
+      report: { key, title: report.title ?? key },
+      edition: { number: row.number, publishedAt: row.published_at.toISOString(), ...(row.period ? { period: row.period } : {}) },
+      section: found?.title ?? name,
+      markdown: found ? drawMarkdown(found.blocks, row.content.zone) : null,
+      sections: sectionNames(row.content.blocks),
+    }
   }
 
   /**

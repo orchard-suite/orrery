@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { buildContent, cellOf, timeText, withTableSources, changeOf, draftOf, leadOf, formatNumber, gap, headlineOf, iconsOf, parseLayout, printLayout, tableOf, toneOf, writerData, WRITER_DATA_MAX, type DataSet, type EditionBlock } from './report.ts'
-import { axisLabels, coversOf, drawEdition, endLabelsAt, GRID_OPEN_MAX, GRID_OPEN_MIN, gridWidth, labelledPoints, periodHead, whenOf } from './report-draw.ts'
+import { buildContent, cellOf, timeText, withTableSources, changeOf, draftOf, leadOf, formatNumber, gap, headlineOf, iconsOf, parseLayout, printLayout, sectionOf, tableOf, toneOf, writerData, WRITER_DATA_MAX, type DataSet, type EditionBlock } from './report.ts'
+import { axisLabels, coversOf, drawEdition, drawMarkdown, endLabelsAt, GRID_OPEN_MAX, GRID_OPEN_MIN, gridWidth, labelledPoints, periodHead, whenOf } from './report-draw.ts'
 
 const front = '---\nwriter: write_prose\ndata:\n  runs: { query: q1 }\n  flaky: { tool: flaky_tests, entity: repo:api, inputs: { days: 7 } }\n---\n'
 
@@ -975,5 +975,29 @@ describe('the period a layout names in its words', () => {
     const { layout: read } = parseLayout(layout('month'))
     const blocks = buildContent(read!, { runs }, new Map(), null, { title: 'T', number: 1, publishedAt: '2026-12-01T12:00:00Z' }).blocks
     expect(blocks[0]).toMatchObject({ text: '{{ period.name }} at a glance' })
+  })
+})
+
+describe('a section of an edition', () => {
+  const blocks: EditionBlock[] = [
+    { kind: 'heading', level: 1, text: 'Quality' },
+    { kind: 'heading', level: 2, text: 'Open defects' },
+    { kind: 'table', title: 'By owner', columns: ['Owner', 'Open'], rows: [['a | b', '3']], tones: [[null, 'bad']], links: [[[{ url: 'https://tracker.example.org/1', label: 'a | b' }], null]], total: 4 },
+    { kind: 'heading', level: 3, text: 'Notes' },
+    { kind: 'text', text: 'Watch the backlog.' },
+    { kind: 'heading', level: 2, text: 'Releases' },
+    { kind: 'text', text: 'Two shipped.' },
+  ]
+
+  it('is a heading and what lies under it until one as high, or one block by its title, in any case', () => {
+    const open = sectionOf(blocks, 'open-defects')
+    expect(open?.title).toBe('Open defects')
+    expect(open?.blocks.map((b) => b.kind)).toEqual(['table', 'heading', 'text'])
+    expect(sectionOf(blocks, 'by owner')?.blocks).toEqual([expect.objectContaining({ kind: 'table', title: undefined })])
+    expect(sectionOf(blocks, 'Shipping')).toBeNull()
+  })
+
+  it('draws as Markdown: a cell kept to its cell, its link followable, its mark as a shape, and the rows left out said', () => {
+    expect(drawMarkdown(sectionOf(blocks, 'Open defects')!.blocks)).toBe('**By owner**\n\n| Owner | Open |\n| --- | --- |\n| [a \\| b](https://tracker.example.org/1) | ■ 3 |\n\n_1 of 4 rows_\n\n### Notes\n\nWatch the backlog.')
   })
 })

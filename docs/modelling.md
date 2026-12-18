@@ -929,6 +929,16 @@ revision replaced, and lays two periods side by side. Its address takes
 `get_report` takes `period` and `comparePeriod`, and
 `GET /v1/reports/<key>/periods/<period>` answers the newest revision.
 
+Another product may show one part of a report in its own place.
+`GET /v1/reports/<key>/section?name=<section>` answers one section of the
+newest edition as Markdown, with the edition's number and date. A section is
+a heading of the layout and every block under it until the next heading as
+high, or one block by its title. The name matches in any case, with spaces or
+hyphens alike, so `open-defects` finds `## Open defects`. Where the edition
+has no such section, `markdown` is null and `sections` names those it has. So
+name a section once and keep its heading: a product that shows it reads it by
+those words.
+
 ### What a report is not
 
 Reports are catalog data and frozen snapshots for people. A live series from

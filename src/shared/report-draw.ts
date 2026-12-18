@@ -4,7 +4,9 @@
 // `styles.css`), so both themes and zen apply; `email` is a whole document
 // whose every style is inline and whose charts are tables, so a mail client
 // that strips styles and pictures still shows it. Everything a data set or a
-// model wrote is escaped: the only markup is the drawer's own.
+// model wrote is escaped: the only markup is the drawer's own. A section of an
+// edition may also be drawn as Markdown (`drawMarkdown`), for another product's
+// page, which draws and escapes Markdown itself.
 
 import { formatCurrency } from './currency.ts'
 import type { FieldFormat } from './model.ts'
@@ -994,4 +996,75 @@ function mailBlock(b: EditionBlock, zone?: string, download: string | null = nul
     case 'flow':
       return `${mailTitle(b.title)}${b.links.length ? mailFlow(b) : ''}${mailGap(b.gap)}${b.below ? `<p style="margin:4px 0;font-size:12px;color:${MAIL.soft}">${b.below === 1 ? 'One row flows' : `${b.below.toLocaleString('en-US')} rows flow`} less than nothing and ${b.below === 1 ? 'is' : 'are'} not shown.</p>` : ''}`
   }
+}
+
+// Markdown -------------------------------------------------------------------
+
+/** A value inside a Markdown table's cell: one line, and no bar that would end the cell. */
+function mdCell(text: string): string {
+  return text.replace(/\s*\n\s*/g, ' ').replace(/\|/g, '\\|')
+}
+
+/** A tone said in Markdown: its shape and its name, never colour alone. */
+function mdMark(tone: Tone | null | undefined): string {
+  return tone ? `${MARK[tone].shape} ${MARK[tone].name}` : ''
+}
+
+/** A link in Markdown, said by the place it points into; a link that may not be followed is its label alone. */
+function mdLink(l: EditionLink): string {
+  return followable(l.url) ? `[${l.label.replace(/[[\]]/g, '\\$&')}](${l.url.replace(/[()\s]/g, encodeURIComponent)})` : l.label
+}
+
+function mdTable(columns: readonly string[], rows: readonly (readonly string[])[]): string {
+  return [`| ${columns.map(mdCell).join(' | ')} |`, `| ${columns.map(() => '---').join(' | ')} |`, ...rows.map((r) => `| ${columns.map((_, i) => mdCell(r[i] ?? '')).join(' | ')} |`)].join('\n')
+}
+
+function mdRows(shown: number, total: number): string {
+  return total > shown ? `\n\n_${shown} of ${total.toLocaleString('en-US')} rows_` : ''
+}
+
+function mdBlock(b: EditionBlock, zone: string | undefined, top: number): string {
+  const title = 'title' in b && b.title ? `**${b.title}**\n\n` : ''
+  const gap = 'gap' in b && b.gap ? `\n\n_${b.gap}_` : ''
+  switch (b.kind) {
+    case 'heading':
+      return `${'#'.repeat(Math.min(6, b.level - top + 3))} ${b.text}`
+    case 'text':
+      return b.text
+    case 'narrative':
+      return `${title}${b.text ?? ''}${gap}`.trim()
+    case 'stats':
+      return `${title}${b.items.map((s) => { const change = changeOf(s); return `- ${s.tone ? `${mdMark(s.tone)}: ` : ''}**${s.title}**: ${amountOf(s.value, s)}${change ? ` (${change.text})` : ''}${s.note ? `, ${s.note}` : ''}` }).join('\n')}${gap}`
+    case 'table': {
+      if (!b.columns.length) return `${title}${gap}`.trim()
+      const rows = b.rows.map((r, i) => r.map((c, k) => { const links = b.links?.[i]?.[k]; const tone = b.tones?.[i]?.[k]; return links ? links.map(mdLink).join(', ') : tone ? `${MARK[tone].shape} ${c}` : c }))
+      return `${title}${mdTable(b.columns, b.totals ? [...rows, b.totals.cells] : rows)}${mdRows(b.rows.length, b.total)}${gap}`
+    }
+    case 'scorecard':
+      if (!b.rows.length) return `${title}${gap}`.trim()
+      return `${title}${mdTable([b.label, ...b.columns, ...(b.trend ? [b.trend] : []), b.mark?.title ?? 'Mark'], b.rows.map((r) => [r.label, ...r.cells.map((c) => (c.tone ? `${MARK[c.tone].shape} ${c.text}` : c.text)), ...(b.trend ? [(r.trend ?? []).map((t) => `${t.label} ${formatNumber(t.value)}`).join(', ')] : []), r.tone ? (b.mark?.names[r.tone] ?? MARK[r.tone].name) : '']))}${mdRows(b.rows.length, b.total)}${gap}`
+    case 'chart': {
+      if (!b.series.length) return `${title}${gap}`.trim()
+      const series = seriesSaid(b.series, zone)
+      const labels = [...new Set(series.flatMap((s) => s.points.map((p) => p.label)))]
+      const say = (v: number | null | undefined) => (v === undefined ? '' : b.format?.kind === 'currency' && v !== null ? formatCurrency(v, b.format, 'en-US') : formatNumber(v))
+      const cols = b.type === 'delta' ? [b.x, ...series.flatMap((s) => [s.name, `${s.name} before`])] : [b.x, ...series.map((s) => s.name)]
+      return `${title}${mdTable(cols, labels.map((l) => [l, ...series.flatMap((s) => { const p = s.points.find((q) => q.label === l); return b.type === 'delta' ? [say(p?.value), say(p?.was)] : [say(p?.value)] })]))}${gap}`
+    }
+    case 'flow':
+      if (!b.links.length) return `${title}${gap}`.trim()
+      return `${title}${mdTable(['From', 'To', 'Amount'], flowRows(b).map((r) => [r.from, r.to, flowAmount(r.value, b.format)]))}${gap}`
+  }
+}
+
+/**
+ * Blocks of an edition as Markdown, for a page that draws Markdown itself:
+ * a heading under the first one drawn steps down to `###`, a number says its
+ * change and its mark in words, and a chart or a flow is the table of what
+ * it draws. What a data set or a model wrote is carried as it was written:
+ * the drawer that shows it escapes it.
+ */
+export function drawMarkdown(blocks: readonly EditionBlock[], zone?: string): string {
+  const top = Math.min(3, ...blocks.flatMap((b) => (b.kind === 'heading' ? [b.level] : [])))
+  return blocks.map((b) => { const words = estimateWords(b); return `${mdBlock(withMarks(b), zone, top)}${words ? `\n\n_${words}_` : ''}` }).filter((s) => s.trim()).join('\n\n')
 }
