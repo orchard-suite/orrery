@@ -2,18 +2,18 @@
 // ended with, and the log as it grows, and the list of runs the Self-service
 // pages show.
 
-import { Check, ChevronRight, CircleDot, Circle, CircleHelp, Hourglass, Minus, RotateCcw, Square, Undo2, X } from 'lucide-react'
+import { Check, ChevronRight, Flag, Hand, KeyRound, CircleDot, Circle, CircleHelp, Hourglass, Minus, RotateCcw, Square, Undo2, X } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { changeInput, kindOf, plannedInput } from '../../shared/input-kinds.ts'
 import type { Planned } from '../../shared/planned.ts'
-import { PlannedChips, PlannedView } from './Planned.tsx'
-import type { ChangeStatement } from '../../shared/change.ts'
+import { PlannedBar, PlannedChips, PlannedGroups, PlannedHeadline, WhereChip } from './Planned.tsx'
+import { reasonText, type ChangeReason, type ChangeStatement } from '../../shared/change.ts'
 import { ChangeStatementView, RouteView } from './ChangeStatement.tsx'
 import { runChanges } from '../../shared/list-change.ts'
 import { entityId, isFinished, owedOf, owedWords, type Action, type ActionView, type ActionInputDef, type ActionRun, type ActionRunState } from '../../shared/model.ts'
 import { happened, iconOf, pickedUp, inputShown, named, outputsOf, ranInputs, targetOf, trackOf, waits, wroteBackOf } from '../actions.ts'
 import { decidable, RUNS_PAGE, runImageUrl, useActionRun, useActionRuns, useActions, useApprovals, useCan, useDecideRun, useScheduleApprovals, useSetApprovals, useViewingAs, useWhoAmI } from '../api.ts'
-import { ago, day, duration, when } from '../format.ts'
+import { ago, day, duration, stamp, when } from '../format.ts'
 import { Icon } from '../icons.tsx'
 import { RUN_STATE, RunDrawer } from './ActionForm.tsx'
 import { ListChangeView } from './ListChange.tsx'
@@ -143,7 +143,7 @@ export function ActionRunPage({ id }: { id: string }) {
   const stated = !!planned || changed.length > 0 || !!statement || prose.length > 0
   const changes = (
     <>
-      {planned && <PlannedView planned={planned} />}
+      {planned && <PlannedGroups planned={planned} />}
       {changed.length > 0 && (
         <Panel>
           <h3 className="border-b border-ink-800 px-4 py-2">
@@ -162,8 +162,8 @@ export function ActionRunPage({ id }: { id: string }) {
           </div>
         </Panel>
       )}
-      {statement && <ChangeStatementView statement={statement} digest={r.statementDigest} waiting={deciding} />}
-      {statement && r.routed && <RouteView routing={r.routed} statement={statement} />}
+      {!planned && statement && <ChangeStatementView statement={statement} digest={r.statementDigest} waiting={deciding} />}
+      {!planned && statement && r.routed && <RouteView routing={r.routed} statement={statement} />}
       {prose.map(([k, v]) => (
         <Panel key={k}>
           <h3 className="border-b border-ink-800 px-4 py-2">
@@ -177,10 +177,59 @@ export function ActionRunPage({ id }: { id: string }) {
   const plans = (first: boolean) => attached.map(([k, v]) => <Attached key={k} run={r.id} name={k} title={action?.inputs[k]?.title ?? k} text={v} first={first} />)
   // What the changes hold, named on the fold where no plan counts them, so the reader knows what opening it shows.
   const holds = [...changed.map(([k]) => action?.inputs[k]?.title ?? k), ...(statement ? ['The change it states'] : []), ...prose.map(([k]) => action?.inputs[k]?.title ?? k)]
-  const record = (plain.length > 0 || statement) && <Record plain={plain} action={action} titles={r.inputTitles} statement={statement} />
+  const inputs = (plain.length > 0 || statement) && <Record plain={plain} action={action} titles={r.inputTitles} statement={statement} />
+  // A plan is read as its sentences: what proves it (the statement, its route, the whole plan, the inputs) folds into one record under them.
+  const record = planned ? (
+    <TheRecord>
+      {statement && <ChangeStatementView statement={statement} digest={r.statementDigest} waiting={deciding} />}
+      {statement && r.routed && <RouteView routing={r.routed} statement={statement} />}
+      {plans(false)}
+      {inputs}
+    </TheRecord>
+  ) : (
+    inputs
+  )
   const approver = r.decidedBy && r.decidedAt && !['awaiting', 'declined', 'returned'].includes(r.state) ? { by: r.decidedBy, at: r.decidedAt } : null
+  const asked = (
+    <span>
+      {r.agent ? (
+        <>
+          Asked by the agent <span className="text-ink-100">{r.agent}</span> for <span className="text-ink-100">{r.by}</span>
+        </>
+      ) : (
+        <>
+          Asked by <span className="text-ink-100">{r.by}</span>
+        </>
+      )}
+      {r.requestedFor && (
+        <>
+          {' '}
+          for <span className="text-ink-100">{r.requestedFor}</span>
+          {r.requesterDecides && ', who may decide it'}
+        </>
+      )}{' '}
+      <span title={when(r.createdAt)}>{ago(r.createdAt, now)}</span>
+    </span>
+  )
+  const controls = (
+    <div className="flex flex-wrap items-center gap-2">
+      {r.state === 'running' && r.canStop && <Stop run={r} />}
+      {action?.canRun && (
+        <Button kind="ghost" onClick={() => setAgain(true)}>
+          <span className="flex items-center gap-1.5">
+            <RotateCcw aria-hidden className="size-3.5" /> Run again
+          </span>
+        </Button>
+      )}
+      {r.link && (
+        <External href={r.link} className="btn btn-ghost">
+          Watch it there
+        </External>
+      )}
+    </div>
+  )
   return (
-    <div className="space-y-6 py-6">
+    <div className={`space-y-6 py-6 ${planned ? 'max-w-[920px]' : ''}`}>
       <nav aria-label="Breadcrumb">
         <Kicker>
           <Link to={{ page: 'desk' }} className="hover:text-ink-200">
@@ -193,73 +242,71 @@ export function ActionRunPage({ id }: { id: string }) {
           / run <span className="font-mono normal-case tracking-normal">{r.id}</span>
         </Kicker>
       </nav>
-      <header className="flex flex-wrap items-start gap-x-4 gap-y-3">
-        <span className="grid size-11 shrink-0 place-items-center rounded-xl border border-ink-800 bg-ink-850">
-          <Icon name={iconOf(action ?? {})} className="size-6" />
-        </span>
-        <div className="min-w-0 flex-1 basis-64">
-          <h1 className="page-title">
-            {title}
-            {r.entity && (
-              <>
-                <span className="text-ink-400"> on </span>
-                <Link to={{ page: 'entity', ...r.entity }} className="hover:underline">
-                  {targetOf(r)}
-                </Link>
-              </>
-            )}
-          </h1>
-          {r.entity && targetOf(r) !== r.entity.key && <p className="mt-1.5 font-mono text-[12px] wrap-anywhere text-ink-400">{r.entity.key}</p>}
-          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[13px] text-ink-300">
-            <StatePill run={r} now={now} />
-            <span>
-              {r.agent ? (
+      {planned ? (
+        <header className="flex flex-wrap items-start gap-x-4 gap-y-3">
+          <div className="min-w-0 flex-1 basis-72 space-y-3">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px] text-ink-300">
+              <WhereChip planned={planned} />
+              <span>
+                {title}
+                {r.entity && (
+                  <>
+                    {' on '}
+                    <Link to={{ page: 'entity', ...r.entity }} className="text-ink-100 hover:underline">
+                      {targetOf(r)}
+                    </Link>
+                  </>
+                )}
+              </span>
+              {asked}
+              {!deciding && <StatePill run={r} now={now} />}
+              {r.label && <span className="font-mono text-[12px] wrap-anywhere text-ink-400">{r.label}</span>}
+            </div>
+            <PlannedHeadline planned={planned} as="h1" />
+            {deciding && <PlannedBar planned={planned} />}
+            <div className="sr-only" aria-live="polite">
+              {`Run ${STATE_WORD[r.state]}`}
+            </div>
+          </div>
+          {controls}
+        </header>
+      ) : (
+        <header className="flex flex-wrap items-start gap-x-4 gap-y-3">
+          <span className="grid size-11 shrink-0 place-items-center rounded-xl border border-ink-800 bg-ink-850">
+            <Icon name={iconOf(action ?? {})} className="size-6" />
+          </span>
+          <div className="min-w-0 flex-1 basis-64">
+            <h1 className="page-title">
+              {title}
+              {r.entity && (
                 <>
-                  Asked by the agent <span className="text-ink-100">{r.agent}</span> for <span className="text-ink-100">{r.by}</span>
-                </>
-              ) : (
-                <>
-                  Asked by <span className="text-ink-100">{r.by}</span>
+                  <span className="text-ink-400"> on </span>
+                  <Link to={{ page: 'entity', ...r.entity }} className="hover:underline">
+                    {targetOf(r)}
+                  </Link>
                 </>
               )}
-              {r.requestedFor && (
-                <>
-                  {' '}
-                  for <span className="text-ink-100">{r.requestedFor}</span>
-                  {r.requesterDecides && ', who may decide it'}
-                </>
-              )}{' '}
-              <span title={when(r.createdAt)}>{ago(r.createdAt, now)}</span>
-            </span>
-            {approver && (
-              <span>
-                Approved by <span className="text-ink-100">{approver.by}</span> <span title={when(approver.at)}>{ago(approver.at, now)}</span>
-              </span>
-            )}
-            {pickedUp(r, action) && <span>{pickedUp(r, action)}</span>}
-            {r.label && <span className="font-mono text-[12px] wrap-anywhere text-ink-400">{r.label}</span>}
+            </h1>
+            {r.entity && targetOf(r) !== r.entity.key && <p className="mt-1.5 font-mono text-[12px] wrap-anywhere text-ink-400">{r.entity.key}</p>}
+            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[13px] text-ink-300">
+              <StatePill run={r} now={now} />
+              {asked}
+              {approver && (
+                <span>
+                  Approved by <span className="text-ink-100">{approver.by}</span> <span title={when(approver.at)}>{ago(approver.at, now)}</span>
+                </span>
+              )}
+              {pickedUp(r, action) && <span>{pickedUp(r, action)}</span>}
+              {r.label && <span className="font-mono text-[12px] wrap-anywhere text-ink-400">{r.label}</span>}
+            </div>
+            {/* Announces each new state while the page is open. */}
+            <div className="sr-only" aria-live="polite">
+              {`Run ${STATE_WORD[r.state]}`}
+            </div>
           </div>
-          {/* Announces each new state while the page is open. */}
-          <div className="sr-only" aria-live="polite">
-            {`Run ${STATE_WORD[r.state]}`}
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {r.state === 'running' && r.canStop && <Stop run={r} />}
-          {action?.canRun && (
-            <Button kind="ghost" onClick={() => setAgain(true)}>
-              <span className="flex items-center gap-1.5">
-                <RotateCcw aria-hidden className="size-3.5" /> Run again
-              </span>
-            </Button>
-          )}
-          {r.link && (
-            <External href={r.link} className="btn btn-ghost">
-              Watch it there
-            </External>
-          )}
-        </div>
-      </header>
+          {controls}
+        </header>
+      )}
       {r.changeSet && (
         <p className="text-sm text-ink-300">
           This run is one of a change set, decided as one.{' '}
@@ -272,7 +319,9 @@ export function ActionRunPage({ id }: { id: string }) {
       <Asks run={r} />
       {deciding ? (
         <>
-          {stated && (
+          {planned && r.routed?.reasons?.length ? <Why reasons={r.routed.reasons} statement={statement} /> : null}
+          {planned && changes}
+          {!planned && stated && (
             <section aria-labelledby="asked-to-approve" className="space-y-4 rounded-xl border border-amber/35 bg-linear-to-b from-amber/6 to-ink-900 to-60% px-4 py-5 md:px-6">
               <h2 id="asked-to-approve">
                 <Kicker>What you are asked to approve</Kicker>
@@ -280,7 +329,7 @@ export function ActionRunPage({ id }: { id: string }) {
               {changes}
             </section>
           )}
-          {plans(false)}
+          {!planned && plans(false)}
           {r.decidedBy && r.note && <DecisionNote run={r} />}
           {!r.changeSet && (
             <div className="md:sticky md:bottom-4 md:z-10">
@@ -291,7 +340,8 @@ export function ActionRunPage({ id }: { id: string }) {
         </>
       ) : (
         <>
-          {(stated || attached.length > 0) && (
+          {planned && <Folded planned={planned} approver={approver} changes={changes} open={!r.startedAt} />}
+          {!planned && (stated || attached.length > 0) && (
             <Approved approved={!!approver} planned={planned} holds={holds} changes={stated ? changes : null} plans={attached.length > 0 ? plans(true) : null} open={!r.startedAt} />
           )}
           {r.decidedBy && (r.state === 'returned' || r.note) && <DecisionNote run={r} />}
@@ -343,6 +393,69 @@ function Approved({ approved, planned, holds, changes, plans, open: first }: { a
       {open && changes}
       {whole && plans}
     </section>
+  )
+}
+
+/** Why a run that states a change came to the reader, one line a reason, as the judge said it. */
+function Why({ reasons, statement }: { reasons: ChangeReason[]; statement: ChangeStatement | null }) {
+  return (
+    <ul aria-label="Why it came to you" className="grid gap-1.5 border-l-[3px] border-amber py-1 pl-3.5">
+      {reasons.map((x, i) => {
+        const Mark = x.fence ? Hand : x.effect !== undefined ? KeyRound : Flag
+        return (
+          <li key={i} className="flex items-start gap-2 text-[13px] text-ink-200">
+            <Mark aria-hidden className="mt-0.5 size-4 shrink-0 text-amber" />
+            <span className="min-w-0">{x.says ?? (statement ? reasonText(x, statement) : x.rule)}</span>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+/**
+ * A decided plan, as one bar under its sentence: who approved it and when, and
+ * a chip a kind of change; it opens to what it changed, since the reader came
+ * for how it runs now. Open at first while it has not started.
+ */
+function Folded({ planned, approver, changes, open }: { planned: Planned; approver: { by: string; at: string } | null; changes: ReactNode; open: boolean }) {
+  return (
+    <details open={open} className="group rounded-xl border border-ink-700 bg-ink-900">
+      <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-3.5 gap-y-2 px-3.5 py-3 text-[14px] text-ink-200 [&::-webkit-details-marker]:hidden">
+        <h2 className="min-w-0">
+          {approver ? (
+            <>
+              <Check aria-hidden className="mr-1.5 inline size-4 align-[-3px] text-green" />
+              <span className="font-medium text-ink-50">Approved</span> by {approver.by}, {stamp(approver.at)}
+            </>
+          ) : (
+            <span className="font-medium text-ink-50">What it changes</span>
+          )}
+        </h2>
+        <span className="text-[12px] text-ink-300 group-open:hidden">Show what it changed</span>
+        <span className="hidden text-[12px] text-ink-300 group-open:inline">Hide what it changed</span>
+        <span className="ml-auto">
+          <PlannedChips planned={planned} />
+        </span>
+      </summary>
+      <div className="space-y-5 px-3.5 pt-1.5 pb-3.5">{changes}</div>
+    </details>
+  )
+}
+
+/** What proves a plan, folded under it: its statement, its route, the whole plan, and its inputs. */
+function TheRecord({ children }: { children: ReactNode }) {
+  return (
+    <details className="group border-t border-ink-800 pt-3.5">
+      <summary className="flex cursor-pointer list-none items-baseline gap-3 [&::-webkit-details-marker]:hidden">
+        <ChevronRight aria-hidden className="size-3.5 self-center text-ink-300 group-open:rotate-90" />
+        <h2>
+          <Kicker>The record</Kicker>
+        </h2>
+        <span className="text-[12px] text-ink-400">Whole plan, statement, inputs, digests</span>
+      </summary>
+      <div className="mt-4 space-y-4">{children}</div>
+    </details>
   )
 }
 
@@ -569,35 +682,41 @@ function Decide({ run }: { run: ActionRun }) {
   const need = run.approvalsNeeded ?? 1
   const given = run.approvedBy ?? []
   const busy = decide.approve.isPending || decide.decline.isPending || decide.sendBack.isPending
+  const route = run.routed?.route.to === 'people' ? run.routed.route : null
+  // Who decides, in a few words: the people the route names and how many must agree, or the approvals the action asks.
+  const who = route ? `${route.grants.flatMap((g) => g.values).join(', ')} · ${route.quorum} must agree` : need > 1 ? `${given.length} of ${need} approvals` : null
+  const so = given.length > 0 && `Approved so far by ${given.map((g) => g.by).join(', ')}`
   return (
-    <section aria-label="Your decision" className="space-y-2 rounded-xl border border-ink-700 bg-ink-850/95 px-4 py-3 shadow-[0_20px_40px_-20px_rgb(0_0_0/0.8)] backdrop-blur">
-      {need > 1 && !run.routeAsks && (
-        <p className="text-sm font-medium text-ink-50" aria-live="polite">
-          {given.length} of {need} approvals{given.length ? `: ${given.map((g) => g.by).join(', ')}` : ''}. It starts when {need} different people have approved; a decline from anyone ends it.
-        </p>
-      )}
-      {run.routeAsks && (
-        <p className="text-sm font-medium text-ink-50" aria-live="polite">
-          {need > 0 ? `Its action asks ${need} approval${need > 1 ? 's' : ''}, and its route asks ${run.routeAsks.need} more from the people it names.` : `Its route asks ${run.routeAsks.need} approval${run.routeAsks.need > 1 ? 's' : ''} from the people it names.`} It waits for {owedWords(owedOf(run))}
-          {given.length ? `; approved so far by ${given.map((g) => g.by).join(', ')}` : ''}. A decline from anyone ends it.
-        </p>
-      )}
+    <section aria-label="Your decision" className="grid grid-cols-[minmax(0,1fr)] gap-2.5 rounded-xl border border-ink-700 bg-ink-850/95 px-4 py-3.5 shadow-[0_20px_40px_-20px_rgb(0_0_0/0.8)] backdrop-blur">
+      <p className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[13px] text-ink-300" aria-live="polite">
+        <b className="font-medium text-ink-50">{canApprove ? 'Your call' : waitsWords(run, own, canApprove)}</b>
+        <span>
+          {who ? `${who} · ` : ''}a decline from anyone ends it
+        </span>
+        {route?.by && (
+          <span>
+            Due {stamp(route.by)}
+          </span>
+        )}
+        {run.routeAsks && <span>{`It waits for ${owedWords(owedOf(run))}`}</span>}
+        {so && <span>{so}</span>}
+      </p>
       {canApprove && (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-col gap-2 md:flex-row md:flex-wrap md:items-center">
           <input
             aria-label="A note on your decision: why you approve or decline it, or what to change to send it back"
             placeholder="A note with your decision, or what to change to send it back"
-            className={`${input} min-w-48 flex-1 basis-64`}
+            className={`${input} min-h-11 min-w-0 flex-1 md:min-h-0 md:basis-64`}
             value={note}
             onChange={(e) => setNote(e.target.value)}
           />
-          <Button kind="danger" onClick={() => decide.decline.mutate(note.trim())} disabled={busy}>
+          <Button kind="danger" className="min-h-11 justify-center md:min-h-0" onClick={() => decide.decline.mutate(note.trim())} disabled={busy}>
             Decline
           </Button>
-          <Button onClick={() => decide.sendBack.mutate(note.trim())} disabled={busy || !note.trim()} title={note.trim() ? undefined : 'Write what to change first'}>
+          <Button className="min-h-11 justify-center md:min-h-0" onClick={() => decide.sendBack.mutate(note.trim())} disabled={busy || !note.trim()} title={note.trim() ? undefined : 'Write what to change first'}>
             Send back
           </Button>
-          <Button kind="solid" onClick={() => decide.approve.mutate(note.trim() || undefined)} disabled={busy}>
+          <Button kind="solid" className="min-h-11 justify-center md:min-h-0" onClick={() => decide.approve.mutate(note.trim() || undefined)} disabled={busy}>
             <span className="flex items-center gap-1.5">
               <Check aria-hidden className="size-3.5" />
               Approve
@@ -605,24 +724,21 @@ function Decide({ run }: { run: ActionRun }) {
           </Button>
         </div>
       )}
-      <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-ink-300">
-        <span>{waitsWords(run, own, canApprove)}</span>
-        {run.statementDigest && (
-          <span>
-            Statement <span className="font-mono">{run.statementDigest.slice(0, 13)}…</span>
-          </span>
-        )}
-        {run.batch && (
-          <Link to={{ page: 'action-batch', id: run.batch }} className="text-ink-100 underline hover:text-ink-50">
-            {canApprove ? 'One of a batch: approve every run that waits on its page' : 'One of a batch: open it'}
-          </Link>
-        )}
-        {own && !viewing && (
-          <Button kind="ghost" onClick={() => decide.withdraw.mutate()} disabled={decide.withdraw.isPending}>
-            Withdraw it
-          </Button>
-        )}
-      </p>
+      {((canApprove && own) || run.batch || (own && !viewing)) && (
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-ink-300">
+          {canApprove && own && <span>{waitsWords(run, own, canApprove)}</span>}
+          {run.batch && (
+            <Link to={{ page: 'action-batch', id: run.batch }} className="text-ink-100 underline hover:text-ink-50">
+              {canApprove ? 'One of a batch: approve every run that waits on its page' : 'One of a batch: open it'}
+            </Link>
+          )}
+          {own && !viewing && (
+            <Button kind="ghost" className="min-h-11 md:min-h-0" onClick={() => decide.withdraw.mutate()} disabled={decide.withdraw.isPending}>
+              Withdraw it
+            </Button>
+          )}
+        </p>
+      )}
       <ErrorNote error={decide.approve.error ?? decide.sendBack.error ?? decide.decline.error ?? decide.withdraw.error} />
     </section>
   )

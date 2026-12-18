@@ -319,7 +319,7 @@ describe("a run's page", () => {
 
   it('offers whoever may decide it three answers, and sending it back needs a note', () => {
     const html = page({ ...awaiting('r1', 'deploy'), by: 'user@example.com', tiers: ['act'] })
-    expect(html).toContain('This run waits for your approval.')
+    expect(html).toMatch(/<b[^>]*>Your call<\/b><span>a decline from anyone ends it<\/span>/)
     expect(html).toMatch(/Approving it grants its tools.*?>act</s)
     const buttons = [...html.matchAll(/<button\b[^>]*>(?:<[^>]+>)*([^<]+)/g)].map((m) => [m[1], / disabled=""/.test(m[0])])
     expect(buttons).toEqual(expect.arrayContaining([['Approve', false], ['Send back', true], ['Decline', false]]))
@@ -347,23 +347,24 @@ describe("a run's page", () => {
   const things = { items: [{ act: 'add', kind: 'blob_container', name: 'reports' }, { act: 'remove', kind: 'app_registration', name: 'legacy-portal' }, { act: 'replace', kind: 'federated_credential', name: 'deploy', parts: [{ name: 'issuer', how: 'replaces' }] }] }
   const planInputs = { things: { type: 'planned' as const, title: 'Things' }, whole: { type: 'attachment' as const, title: 'Whole plan' } }
 
-  it('asks its decider about the plan it counts, riskiest first, with the whole plan folded', () => {
+  it('heads the page its decider reads with what the plan does, its changes in groups riskiest first, and what proves it folded', () => {
     const html = page({ ...awaiting('r1', 'deploy'), inputs: { things, whole: 'plan text' } }, planInputs)
-    expect(html).toMatch(/What you are asked to approve.*Removes <span class="[^"]*text-red">1<\/span>, replaces <span class="[^"]*text-amber">1<\/span>, and adds <span class="[^"]*text-green">1<\/span>\./s)
-    const cards = [...html.matchAll(/text-ink-50">([^<]+)<\/div>/g)].map((m) => m[1])
-    expect(cards).toEqual(['legacy-portal', 'deploy', 'reports'])
+    expect(html).toMatch(/<h1[^>]*>Removes 1, replaces 1, and adds 1\.<\/h1>/)
+    const groups = [...html.matchAll(/<h2 id="planned-[a-z]+"[^>]*>([^<]+)</g)].map((m) => m[1]!.trim())
+    expect(groups).toEqual(['Removed', 'Destroyed and made again', 'New things'])
+    const chips = [...html.matchAll(/<span class="wrap-anywhere">([^<]+)<\/span>/g)].map((m) => m[1])
+    expect(chips).toEqual(['legacy-portal', 'deploy', 'reports'])
     expect(html).toMatch(/issuer<span[^>]*>forces replacement</)
-    expect(html).toContain('Whole plan')
+    expect(html).toMatch(/The record.*Whole plan/s)
     expect(html).not.toContain('plan text')
     expect(html).not.toMatch(/<dt[^>]*>Things</)
   })
 
-  it('folds what an approved run changes to one bar that counts its plan', () => {
-    const html = page(mine('r2', { state: 'running', finishedAt: null, decidedBy: 'approver@example.com', decidedAt: '2026-01-05T15:00:00Z', inputs: { things, whole: 'plan text' } }), planInputs)
-    expect(html).toMatch(/<h2 id="what-it-changes"[^>]*>.*Approved plan<\/h2>/s)
+  it('folds what an approved run changes to one bar under its sentence: who approved it, when, and its counts', () => {
+    const html = page(mine('r2', { state: 'running', startedAt: '2026-01-05T15:01:00Z', finishedAt: null, decidedBy: 'approver@example.com', decidedAt: '2026-01-05T15:00:00Z', inputs: { things, whole: 'plan text' } }), planInputs)
+    expect(html).toMatch(/<h1[^>]*>Removes 1, replaces 1, and adds 1\.<\/h1>/)
+    expect(html).toMatch(/<details class="group rounded-xl[^"]*">.*Approved<\/span> by approver@example\.com, Jan 5 at /s)
     expect(html).toContain('aria-label="Removes 1, replaces 1, and adds 1."')
-    expect(html).toContain('Approved by <span class="text-ink-100">approver@example.com</span>')
-    expect(html).not.toContain('legacy-portal')
     expect(html).not.toContain('plan text')
   })
 

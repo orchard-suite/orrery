@@ -72,7 +72,7 @@ page shows and what an agent reads to decide when to run the action.
 | `markdown` | a text area; the run's page shows it formatted, above everything else | the text | `narrows` | `minLength`, `maxLength` |
 | `attachment` | a text area in a fixed-width font; the run's page shows it folded under its title, to open, copy, or download | the text exactly as sent, at most 1,000,000 characters | | `maxLength` |
 | `change` | a text area for a change statement as JSON; the run's page shows the change it states, above the decision | the statement, checked against the change statement contract | | |
-| `planned` | a text area for a plan as JSON; the run's page counts it and draws a card a thing, above the decision, and folds it to its counts once decided | the plan, each thing checked: at most 2,000 things | | |
+| `planned` | a text area for a plan as JSON; the run's page says it as the heading, draws a sentence a change in groups above the decision, and folds it to who approved it and its counts once decided | the plan, each thing checked: at most 2,000 things | | |
 | `number` | a number box | the number | `many`, `narrows`, `unique`, `current` | `min`, `max` |
 | `boolean` | a checkbox | true or false | `narrows` | |
 | `date` | a calendar | the day, as `YYYY-MM-DD` | `narrows` | `min`, `max` |
@@ -236,11 +236,41 @@ one (`name`), and the parts of it that move (`parts`, each a `name` and how:
 ] } } }
 ```
 
-The run's page says the plan in one sentence ("Replaces 1 and adds 1."),
-draws a bar of how it splits and a card a thing, riskiest first, and once the
-run is decided folds it to one bar with its counts. A list of runs, the
-activity log, and a notice carry only the sentence. A plan of no things
-changes nothing; send `{ "items": [] }`.
+A backend may also say each thing in plain words, and the page then reads
+as sentences rather than names. On an item: `title` (the thing as people
+call it), `icon` (a name from the icon set, such as `azure_key_vaults`),
+`about` (what kind of thing it is, in a person's words), and `code` (the
+backend's own text of this change, at most 4,000 characters, folded under its
+line). A grant says who it lets in as `access`: `who` and `on`, each a thing
+(`title`, and `icon` and `about` if it has them), `can` (what they may do,
+worded to read after "can" and before what it is on: `read the secret in`,
+`sign in as`), and `role` and `wide` if it has them (the backend's name for
+the grant, and how far it reaches where that is wider than one thing). A
+part may carry `title`, `was`, and `now`. The plan may say where it lands as
+`where`: a `name`, and `live` when people use what it changes.
+
+```json
+{ "where": { "name": "prod", "live": true }, "items": [
+  { "act": "add", "kind": "role_assignment", "name": "grant.reader",
+    "access": { "who": { "title": "reader-app", "icon": "azure_managed_identities" },
+                "can": "read the secret in", "on": { "title": "app-token", "icon": "azure_key_vaults", "about": "secret" },
+                "role": "Key Vault Secrets User" } },
+  { "act": "replace", "name": "insights", "title": "insights", "icon": "azure_application_insights",
+    "parts": [{ "name": "location", "title": "region", "how": "replaces", "was": "centralus", "now": "eastus2" }] }
+] }
+```
+
+The run's page says the plan in one sentence as its heading: by its counts
+("Replaces 1 and adds 1."), or, where it is said in plain words, by what it
+does ("reader-app gets 2 permissions on Directory.", "Makes 1 managed
+identity, gives 2 accesses, and takes 1 away."). Under it are a bar of how it
+splits, why it came to the reader, and its changes in groups, riskiest first
+(removed, destroyed and made again, access taken away, access given, changed
+in place, new things, taken in), one sentence a change. The statement, its
+route, the whole plan, and the inputs fold into one record under them. Once
+the run is decided the changes fold to one bar: who approved it, when, and
+its counts. A list of runs, the activity log, and a notice carry only the
+sentence. A plan of no things changes nothing; send `{ "items": [] }`.
 
 ### A change statement
 

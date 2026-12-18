@@ -1,18 +1,24 @@
-// A plan a run was asked with, drawn: the sentence that counts it, a bar of
-// how it splits, and one card a thing, riskiest first. Folded, it is a chip a
-// kind of change. Each act is a sign and a word, never its colour alone.
+// A plan a run was asked with, drawn: the sentence that says it, a bar of how
+// it splits, and its changes in groups, riskiest first, one sentence each with
+// the things it touches as pictures. A change folds open to the backend's own
+// text of it. Folded, the plan is a chip a kind of change. Each act is a sign
+// and a word, never its colour alone.
 
-import { Fragment, useState } from 'react'
-import { PLANNED_VERB, plannedCounts, plannedOrder, plannedText, type PartHow, type Planned, type PlannedAct } from '../../shared/planned.ts'
+import { useState } from 'react'
+import { plannedCounts, plannedGroups, plannedText, type PartHow, type Planned, type PlannedAct, type PlannedGroup, type PlannedItem, type PlannedThing } from '../../shared/planned.ts'
+import { Icon } from '../icons.tsx'
 
-/** Each act as a sign, a word, and its token colours: the text, the fill, and a tinted ground. Whole class names, so the stylesheet keeps each one. */
-export const ACT: Record<PlannedAct, { sign: string; word: string; text: string; fill: string; ground: string }> = {
-  remove: { sign: '−', word: 'remove', text: 'text-red', fill: 'bg-red', ground: 'bg-red/12 border-red/35' },
-  replace: { sign: '±', word: 'replace', text: 'text-amber', fill: 'bg-amber', ground: 'bg-amber/12 border-amber/35' },
-  change: { sign: '~', word: 'change', text: 'text-orbit', fill: 'bg-orbit', ground: 'bg-orbit/12 border-orbit/35' },
-  add: { sign: '+', word: 'add', text: 'text-green', fill: 'bg-green', ground: 'bg-green/12 border-green/35' },
-  import: { sign: '⇣', word: 'take in', text: 'text-ink-200', fill: 'bg-ink-400', ground: 'bg-ink-800 border-ink-600' },
+/** Each act as a sign, a word, and its token colours: the text, the fill, a tinted ground, and a border. Whole class names, so the stylesheet keeps each one. */
+export const ACT: Record<PlannedAct, { sign: string; word: string; text: string; fill: string; ground: string; edge: string }> = {
+  remove: { sign: '−', word: 'remove', text: 'text-red', fill: 'bg-red', ground: 'bg-red/12 border-red/35', edge: 'border-red' },
+  replace: { sign: '±', word: 'replace', text: 'text-amber', fill: 'bg-amber', ground: 'bg-amber/12 border-amber/35', edge: 'border-amber' },
+  change: { sign: '~', word: 'change', text: 'text-orbit', fill: 'bg-orbit', ground: 'bg-orbit/12 border-orbit/35', edge: 'border-orbit' },
+  add: { sign: '+', word: 'add', text: 'text-green', fill: 'bg-green', ground: 'bg-green/12 border-green/35', edge: 'border-green' },
+  import: { sign: '⇣', word: 'take in', text: 'text-ink-200', fill: 'bg-ink-400', ground: 'bg-ink-800 border-ink-600', edge: 'border-ink-400' },
 }
+
+/** Each group's heading. */
+const GROUP: Record<PlannedGroup, string> = { removed: 'Removed', replaced: 'Destroyed and made again', lost: 'Access taken away', given: 'Access given', changed: 'Changed in place', made: 'New things', taken: 'Taken in' }
 
 const HOW: Record<PartHow, string> = { added: 'added', removed: 'removed', changed: 'changed', later: 'known after it runs', replaces: 'forces replacement' }
 
@@ -32,76 +38,217 @@ export function PlannedChips({ planned }: { planned: Planned }) {
   )
 }
 
-/** How many cards show before the reader asks for the rest: a plan of hundreds stays light. */
-const FIRST = 25
-
-/** The plan whole: the sentence, the bar, and each thing as a card. */
-export function PlannedView({ planned }: { planned: Planned }) {
-  const [all, setAll] = useState(false)
-  const counts = plannedCounts(planned)
-  const items = plannedOrder(planned)
-  const total = items.length
-  const shown = all ? items : items.slice(0, FIRST)
+/** Where the plan lands, as a chip: a place people use is marked, never by colour alone. */
+export function WhereChip({ planned }: { planned: Planned }) {
+  const w = planned.where
+  if (!w) return null
   return (
-    <div className="space-y-4">
-      <p className="font-serif text-[26px] leading-tight text-ink-50 md:text-[30px]">
-        {counts.length === 0
-          ? 'It changes nothing.'
-          : counts.map(([act, n], i) => (
-              <Fragment key={act}>
-                {i === 0 ? cap(PLANNED_VERB[act]) : PLANNED_VERB[act]} <span className={`font-sans text-[0.85em] font-medium ${ACT[act].text}`}>{n.toLocaleString('en-US')}</span>
-                {i < counts.length - 2 ? ', ' : i === counts.length - 2 ? (counts.length > 2 ? ', and ' : ' and ') : '.'}
-              </Fragment>
-            ))}
-      </p>
-      {counts.length > 0 && (
-        <div className="max-w-xl space-y-1.5">
-          <div aria-hidden className="flex h-2 gap-[3px] overflow-hidden rounded-full">
-            {counts.map(([act, n]) => (
-              <span key={act} className={ACT[act].fill} style={{ flexGrow: n, flexBasis: 0, minWidth: '0.5rem' }} />
-            ))}
-          </div>
-          <div aria-hidden className="flex flex-wrap gap-x-4 text-[12px] text-ink-300">
-            {counts.map(([act, n]) => (
-              <span key={act}>
-                {n.toLocaleString('en-US')} {ACT[act].word}
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
-      {total > 0 && (
-        <ul aria-label="What it plans to change" className="grid gap-2">
-          {shown.map((item, i) => (
-            <li key={i} className="grid grid-cols-1 items-start gap-x-4 gap-y-2 rounded-lg border border-ink-800 bg-ink-900 px-4 py-3 sm:grid-cols-[6.5rem_minmax(0,1fr)]">
-              <span className={`justify-self-start rounded-md border px-2 py-0.5 text-[12px] font-medium sm:justify-self-stretch sm:text-center ${ACT[item.act].ground} ${ACT[item.act].text}`}>
-                {ACT[item.act].sign} {ACT[item.act].word}
-              </span>
-              <div className="min-w-0">
-                {item.kind && <div className="font-mono text-[12px] wrap-anywhere text-ink-400">{item.kind}</div>}
-                <div className="font-mono text-[14px] font-medium wrap-anywhere text-ink-50">{item.name}</div>
-                {item.parts && (
-                  <ul aria-label="Parts that move" className="mt-2 flex flex-wrap gap-1.5">
-                    {item.parts.map((p, j) => (
-                      <li key={j} className={`rounded-md border px-1.5 py-px font-mono text-[12px] ${p.how === 'replaces' ? 'border-red/40 text-red' : 'border-ink-700 text-ink-200'}`}>
-                        {p.name}
-                        {p.how && <span className="ml-1.5 font-sans text-ink-400">{HOW[p.how]}</span>}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-      {total > FIRST && (
-        <button type="button" onClick={() => setAll((a) => !a)} className="btn btn-ghost">
-          {all ? `Show the first ${FIRST}` : `Show all ${total.toLocaleString('en-US')}`}
-        </button>
-      )}
+    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-px text-[12px] font-semibold ${w.live ? 'border-amber/45 text-amber' : 'border-ink-600 text-ink-300'}`} title={w.live ? 'People use what this changes' : undefined}>
+      {w.live && <span aria-hidden>◆</span>}
+      {w.name}
+      {w.live && <span className="sr-only">, in use</span>}
+    </span>
+  )
+}
+
+/** The sentence that says the plan, as the page's heading. */
+export function PlannedHeadline({ planned, as: Tag = 'p' }: { planned: Planned; as?: 'h1' | 'p' }) {
+  return <Tag className="font-serif text-[24px] leading-tight font-normal text-ink-50 md:text-[30px]">{plannedText(planned)}</Tag>
+}
+
+/** How the plan splits, as a bar and its key: a sign, a count, and a word each. */
+export function PlannedBar({ planned }: { planned: Planned }) {
+  const counts = plannedCounts(planned)
+  if (!counts.length) return null
+  return (
+    <div className="max-w-[420px] space-y-1.5">
+      <div aria-hidden className="flex h-2 gap-[3px] overflow-hidden rounded-full">
+        {counts.map(([act, n]) => (
+          <span key={act} className={ACT[act].fill} style={{ flexGrow: n, flexBasis: 0, minWidth: '0.5rem' }} />
+        ))}
+      </div>
+      <div className="flex flex-wrap gap-x-3.5 text-[12px] text-ink-300">
+        {counts.map(([act, n]) => (
+          <span key={act}>
+            <span aria-hidden>{ACT[act].sign}</span> {n.toLocaleString('en-US')} {ACT[act].word}
+          </span>
+        ))}
+      </div>
     </div>
   )
 }
 
-const cap = (s: string) => s[0]!.toUpperCase() + s.slice(1)
+/** How many lines a group shows before the reader asks for the rest: a plan of hundreds stays light. */
+const FIRST = 25
+
+/** The plan's changes in their groups, riskiest first. */
+export function PlannedGroups({ planned }: { planned: Planned }) {
+  return (
+    <div className="space-y-5">
+      {plannedGroups(planned).map(([g, items]) => (
+        <Group key={g} group={g} items={items} />
+      ))}
+    </div>
+  )
+}
+
+function Group({ group, items }: { group: PlannedGroup; items: PlannedItem[] }) {
+  const [all, setAll] = useState(false)
+  const shown = all ? items : items.slice(0, FIRST)
+  const id = `planned-${group}`
+  return (
+    <section aria-labelledby={id}>
+      <h2 id={id} className="mb-2 flex items-center gap-2 text-[13px] font-medium text-ink-300">
+        {GROUP[group]} <span className="text-ink-400">{items.length.toLocaleString('en-US')}</span>
+      </h2>
+      <ul className="divide-y divide-ink-800 overflow-hidden rounded-xl border border-ink-800 bg-ink-900">
+        {shown.map((item, i) => (
+          <li key={i}>
+            <Line item={item} />
+          </li>
+        ))}
+      </ul>
+      {items.length > FIRST && (
+        <button type="button" onClick={() => setAll((a) => !a)} className="btn btn-ghost mt-2">
+          {all ? `Show the first ${FIRST}` : `Show all ${items.length.toLocaleString('en-US')}`}
+        </button>
+      )}
+    </section>
+  )
+}
+
+/** One change as a sentence, its sign before it and its name for the backend after; it opens to the backend's own text, or its parts. */
+function Line({ item }: { item: PlannedItem }) {
+  const a = ACT[item.act]
+  const tag = tagOf(item)
+  const more = item.code || (!item.code && item.parts?.length && !said(item))
+  const head = (
+    <>
+      <span aria-label={a.word} className={`mt-[5px] grid size-6 place-items-center rounded-[7px] border-[1.5px] font-bold ${a.edge} ${a.text}`}>
+        <span aria-hidden>{a.sign}</span>
+      </span>
+      <span className="min-w-0 text-[14px] leading-[2.2] text-ink-200 md:text-[15px]">
+        <Sentence item={item} />
+      </span>
+      {tag && <span className="mt-2 hidden font-mono text-[12px] whitespace-nowrap text-ink-400 md:block">{tag}</span>}
+    </>
+  )
+  const row = 'grid grid-cols-[24px_minmax(0,1fr)] items-start gap-3 px-3.5 py-3 md:grid-cols-[28px_minmax(0,1fr)_auto]'
+  if (!more) return <div className={row}>{head}</div>
+  return (
+    <details className="group">
+      <summary className={`${row} cursor-pointer list-none hover:bg-ink-850 [&::-webkit-details-marker]:hidden`}>{head}</summary>
+      {item.code ? (
+        <pre className="mx-3.5 mb-3.5 overflow-auto rounded-lg border border-ink-800 bg-ink-950 px-3.5 py-3 font-mono text-[12px] leading-relaxed text-ink-200">
+          <Code text={item.code} />
+        </pre>
+      ) : (
+        <ul aria-label="Parts that move" className="mx-3.5 mb-3.5 flex flex-wrap gap-1.5">
+          {item.parts!.map((p, j) => (
+            <li key={j} className={`rounded-md border px-1.5 py-px font-mono text-[12px] ${p.how === 'replaces' ? 'border-red/40 text-red' : 'border-ink-700 text-ink-200'}`}>
+              {p.name}
+              {p.how && <span className="ml-1.5 font-sans text-ink-400">{HOW[p.how]}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </details>
+  )
+}
+
+/** The name for the backend shown after a line: the grant's role, or what happens to the thing. */
+function tagOf(i: PlannedItem): string | undefined {
+  if (i.access) return i.access.role ?? i.kind
+  if (i.act === 'replace') return 'replaced'
+  if (i.act === 'remove') return 'removed'
+  if (i.act === 'change') return 'in place'
+  return i.kind
+}
+
+/** Whether the line's sentence already says every part with a value, so its parts need no fold of their own. */
+const said = (i: PlannedItem) => !!i.parts?.every((p) => p.was !== undefined || p.now !== undefined)
+
+/** A thing as a chip: its picture and its title, kept whole. */
+function Thing({ thing }: { thing: PlannedThing }) {
+  return (
+    <span className="my-0.5 inline-block max-w-full rounded-[7px] bg-ink-800 py-px pr-2 pl-1 align-middle leading-normal font-medium text-ink-50" title={thing.about}>
+      <Icon name={thing.icon ?? 'box'} className="mr-1.5 inline-block size-[18px] align-[-4px]" />
+      <span className="wrap-anywhere">{thing.title}</span>
+    </span>
+  )
+}
+
+const thingOf = (i: PlannedItem): PlannedThing => ({ title: i.title ?? i.name, icon: i.icon, about: i.about ?? i.kind })
+const valued = (i: PlannedItem) => (i.parts ?? []).filter((p) => p.was !== undefined || p.now !== undefined)
+const partName = (p: { name: string; title?: string }) => p.title ?? p.name
+
+/** One change in words, with the things it touches as chips. */
+function Sentence({ item }: { item: PlannedItem }) {
+  const a = item.access
+  if (a) {
+    const gone = item.act === 'remove'
+    return (
+      <>
+        <Thing thing={a.who} /> <span className={gone ? 'text-red' : 'text-ink-50'}>{gone ? 'can no longer' : 'can'} {a.can}</span> <Thing thing={a.on} />
+        {a.wide && <span className="ml-1.5 text-[12px] whitespace-nowrap text-amber">⚠ {a.wide}</span>}
+      </>
+    )
+  }
+  const thing = <Thing thing={thingOf(item)} />
+  const quiet = 'text-[13px] text-ink-400'
+  if (item.act === 'replace') {
+    const why = (item.parts ?? []).filter((p) => p.how === 'replaces')
+    const one = why.length === 1 ? why[0]! : null
+    return (
+      <>
+        {thing} <span className="text-amber">is destroyed and made again</span>{' '}
+        {one && (one.was !== undefined || one.now !== undefined) ? (
+          <span className={quiet}>
+            because its {partName(one)} goes from {one.was ?? 'nothing'} to {one.now ?? 'nothing'}
+          </span>
+        ) : (
+          why.length > 0 && <span className={quiet}>because {why.map(partName).join(', ')} change{why.length === 1 ? 's' : ''}</span>
+        )}
+      </>
+    )
+  }
+  if (item.act === 'change') {
+    const parts = valued(item)
+    if (!parts.length) return <>{thing} <span className="text-ink-50">is changed</span>{item.parts?.length ? <span className={quiet}> {item.parts.map(partName).join(', ')}</span> : null}</>
+    return (
+      <>
+        {thing}{' '}
+        {parts.map((p, i) => (
+          <span key={i}>
+            {i > 0 && ', '}
+            <span className="text-ink-50">{partName(p)}</span> <s className="font-mono text-ink-400">{p.was ?? 'nothing'}</s> → {p.now ?? 'nothing'}
+          </span>
+        ))}
+      </>
+    )
+  }
+  const verb = { add: 'is made', remove: 'is removed', import: 'is taken in' }[item.act]
+  return (
+    <>
+      {thing} <span className="text-ink-50">{verb}</span> {(item.about ?? item.kind) && <span className={quiet}>{item.about ?? item.kind}</span>}
+    </>
+  )
+}
+
+/** A plan's own text, each line coloured by the sign it starts with. */
+function Code({ text }: { text: string }) {
+  return (
+    <>
+      {text.split('\n').map((line, i) => {
+        const t = line.trimStart()
+        const tone = t.startsWith('+') ? 'text-green' : t.startsWith('-') ? 'text-red' : t.startsWith('~') ? 'text-orbit' : t.startsWith('#') ? 'text-ink-400' : ''
+        return (
+          <span key={i} className={tone}>
+            {line}
+            {'\n'}
+          </span>
+        )
+      })}
+    </>
+  )
+}

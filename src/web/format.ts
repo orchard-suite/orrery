@@ -32,6 +32,12 @@ export function when(iso: string | null | undefined): string {
   return `${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`
 }
 
+/** A moment as a sentence says it, in the reader's own time and zone: "Dec 17 at 9:10 PM CST". */
+export function stamp(iso: string): string {
+  const d = new Date(iso)
+  return `${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} at ${d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })}`
+}
+
 /** A moment in full, in the reader's own time: the date, and the time to the second. */
 export function exact(iso: string): string {
   return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' })

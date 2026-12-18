@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { INPUT_KINDS, withoutAttached } from './input-kinds.ts'
-import { plannedCounts, plannedOrder, plannedText, readPlanned, type Planned } from './planned.ts'
+import { plannedCounts, plannedGroups, plannedOrder, plannedText, readPlanned, type Planned, type PlannedThing } from './planned.ts'
 
 const plan: Planned = {
   items: [
@@ -35,5 +35,48 @@ describe('a plan of changes', () => {
   it('is an input kind whose value a list of runs says in one sentence', () => {
     expect(INPUT_KINDS.planned.check({}, plan, { today: '2026-12-04' })).toEqual({ ok: true, value: plan })
     expect(withoutAttached({ planned: { type: 'planned' } }, { planned: plan })).toEqual({ planned: 'Removes 1, replaces 1, and adds 2.' })
+  })
+})
+
+describe('a plan said in plain words', () => {
+  const graph = { title: 'Directory', icon: 'microsoft', about: 'directory' }
+  const reader = { title: 'reader-app', icon: 'azure_managed_identities', about: 'managed identity' }
+  const grant = (can: string, role: string, act: 'add' | 'remove' = 'add', on: PlannedThing = graph) => ({ act, kind: 'app_role_assignment', name: `grant.${role}`, access: { who: reader, can, on, role, wide: 'whole directory' } })
+
+  it('keeps the plain words, the access, the code, and where it lands', () => {
+    const read = readPlanned({ where: { name: 'prod', live: true }, items: [{ ...grant('read every profile in', 'User.Read.All'), code: '+ resource "x" {}' }, { act: 'replace', name: 'insights', title: 'insights', parts: [{ name: 'location', title: 'region', how: 'replaces', was: 'centralus', now: 'eastus2' }] }] })
+    expect(read).toEqual({
+      ok: true,
+      planned: {
+        where: { name: 'prod', live: true },
+        items: [
+          { act: 'add', kind: 'app_role_assignment', name: 'grant.User.Read.All', access: { who: reader, can: 'read every profile in', on: graph, role: 'User.Read.All', wide: 'whole directory' }, code: '+ resource "x" {}' },
+          { act: 'replace', name: 'insights', title: 'insights', parts: [{ name: 'location', title: 'region', how: 'replaces', was: 'centralus', now: 'eastus2' }] },
+        ],
+      },
+    })
+  })
+
+  it('refuses plain words that break the rules, naming the item', () => {
+    expect(readPlanned({ items: [{ act: 'add', name: 'a', icon: 'photo:abc' }] })).toMatchObject({ ok: false, error: expect.stringContaining('item 1: an icon') })
+    expect(readPlanned({ items: [{ act: 'add', name: 'a', access: { who: reader, on: graph } }] })).toMatchObject({ ok: false, error: expect.stringContaining('item 1: access needs') })
+    expect(readPlanned({ items: [{ act: 'add', name: 'a', code: 'x'.repeat(4001) }] })).toMatchObject({ ok: false, error: expect.stringContaining('code') })
+    expect(readPlanned({ items: [], where: { live: true } })).toMatchObject({ ok: false, error: expect.stringContaining('where') })
+  })
+
+  it('says one thing gaining or losing access as that', () => {
+    expect(plannedText({ items: [grant('read every profile in', 'User.Read.All'), grant('read every group in', 'GroupMember.Read.All')] })).toBe('reader-app gets 2 permissions on Directory.')
+    const secret = (t: string) => ({ title: t, about: 'secret' })
+    expect(plannedText({ items: [grant('read', 'r', 'remove', secret('a')), grant('read', 'r', 'remove', secret('b'))] })).toBe('reader-app loses access to 2 secrets.')
+  })
+
+  it('says any other plan by what it does, riskiest first', () => {
+    expect(plannedText({ items: [{ act: 'add', name: 'id', title: 'reader-app', about: 'Managed identity' }, grant('read', 'a'), grant('sign in as', 'b'), { ...grant('read', 'c'), act: 'remove' }] })).toBe('Makes 1 managed identity, gives 2 accesses, and takes 1 away.')
+    expect(plannedText({ items: [{ act: 'change', name: 'dns', title: 'dns' }, { act: 'remove', name: 'web', title: 'web' }, { act: 'replace', name: 'ins', title: 'ins' }] })).toBe('Replaces 1, removes 1, and changes 1.')
+  })
+
+  it('groups a plan riskiest first, grants apart from things', () => {
+    const p: Planned = { items: [{ act: 'add', name: 'id' }, grant('read', 'a'), { act: 'remove', name: 'old' }, { ...grant('read', 'b'), act: 'remove' }, { act: 'replace', name: 'r' }, { act: 'change', name: 'c' }] }
+    expect(plannedGroups(p).map(([g, l]) => [g, l.length])).toEqual([['removed', 1], ['replaced', 1], ['lost', 1], ['given', 1], ['changed', 1], ['made', 1]])
   })
 })
