@@ -1039,6 +1039,8 @@ export function tableOf(answer: string): DataSet {
   if (!list) return gap('the tool answered JSON that is not a list of rows')
   if (named) {
     if (named.some((c) => c === null) || list.some((r) => !Array.isArray(r))) return gap('the tool named columns, so each row is a list of values')
+    const twice = named.find((c, i) => named.findIndex((d) => d!.id === c!.id) !== i)
+    if (twice) return gap(`the tool named column "${twice.id}" twice: each column's id names it alone, and only its title may repeat`)
     return capped(named as DataColumn[], list as unknown[][])
   }
   if (list.some((r) => !r || typeof r !== 'object' || Array.isArray(r))) return gap('each row the tool answered is an object of column values')
@@ -1646,9 +1648,12 @@ const WRITER_ROWS = 200
 
 /**
  * What a narrative's writer is given as its data: each data set it names, as
- * a list of rows by column title, the first rows of each while the whole
- * stays within `WRITER_DATA_MAX`. The headline numbers ride along, so the
- * prose can say them without working them out again.
+ * its columns (each id with its title, the label a chart or a table shows)
+ * and a list of rows keyed by column id, the first rows of each while the
+ * whole stays within `WRITER_DATA_MAX`. A row is keyed by id, never by title:
+ * several columns may share a title, and each must reach the writer with its
+ * own value. The headline numbers ride along, so the prose can say them
+ * without working them out again.
  */
 export function writerData(sets: readonly string[], data: Record<string, DataSet>, headline: Record<string, number | null>): string {
   let rows = WRITER_ROWS
@@ -1658,7 +1663,7 @@ export function writerData(sets: readonly string[], data: Record<string, DataSet
       data: Object.fromEntries(sets.map((name) => {
         const set = data[name]
         if (!set || set.error) return [name, { error: set?.error ?? 'not read' }]
-        return [name, { total: set.total, rows: set.rows.slice(0, rows).map((r) => Object.fromEntries(set.columns.map((c, i) => [c.title, r[i] ?? null]))) }]
+        return [name, { total: set.total, columns: set.columns.map((c) => ({ id: c.id, title: c.title })), rows: set.rows.slice(0, rows).map((r) => Object.fromEntries(set.columns.map((c, i) => [c.id, r[i] ?? null]))) }]
       })),
     }
     const text = JSON.stringify(out)

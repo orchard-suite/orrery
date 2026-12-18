@@ -146,6 +146,23 @@ describe('what a tool answers', () => {
     expect(text.length).toBeLessThanOrEqual(WRITER_DATA_MAX)
     expect(JSON.parse(text)).toMatchObject({ headline: { n: 1 }, data: { big: { total: 2000 } } })
   })
+
+  it('gives a writer every column by its id, though several share a title', () => {
+    const bugs: DataSet = {
+      columns: [{ id: 'app', title: 'App' }, { id: 'testing_not_recorded', title: 'Not recorded' }, { id: 'category_not_recorded', title: 'Not recorded' }, { id: 'env_prod', title: 'Production' }],
+      rows: [['shop', 4, 0, 2]],
+      total: 1,
+      truncated: false,
+    }
+    const given = JSON.parse(writerData(['bugs'], { bugs }, {})) as { data: { bugs: { columns: { id: string; title: string }[]; rows: Record<string, unknown>[] } } }
+    expect(given.data.bugs.rows).toEqual([{ app: 'shop', testing_not_recorded: 4, category_not_recorded: 0, env_prod: 2 }])
+    expect(given.data.bugs.columns).toEqual(bugs.columns.map(({ id, title }) => ({ id, title })))
+  })
+
+  it('refuses a tool that names one column id twice, and keeps a title shared', () => {
+    expect(tableOf(JSON.stringify({ columns: ['a', 'a'], rows: [[1, 2]] })).error).toContain('named column "a" twice')
+    expect(tableOf(JSON.stringify({ columns: [{ id: 'a', title: 'Other' }, { id: 'b', title: 'Other' }], rows: [[1, 2]] })).columns.map((c) => c.title)).toEqual(['Other', 'Other'])
+  })
 })
 
 describe('drawing an edition', () => {

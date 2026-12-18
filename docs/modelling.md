@@ -739,7 +739,9 @@ values, and each column its id, or `{ id, title, unit, decimals, format }`,
 where `format` is money as a field says it: `{ kind: currency, currency: USD,
 minor: true }`. A table, a scorecard, and a flow head the column with its
 title and say each of its numbers with its format, else its unit and places.
-A unit that starts with a letter stands after a space (`1,141 days`); a
+A column's id names it alone; its title may repeat, as when several charts
+each show a column titled `Other` in their legends. A tool that names one id
+twice reads as a gap. A unit that starts with a letter stands after a space (`1,141 days`); a
 symbol stays joined (`96%`). A stat's `unit` reads the same way.
 A saved query's columns bring their own titles, and their fields' money
 format: in each row, and in a total that is a sum, mean, least, or most of
@@ -788,6 +790,16 @@ instead, so an edition published again reads the same days.
 The **writer** is a runner tool on `orrery_report` with two inputs,
 `instruction` and `data`. Its command calls whatever model the estate uses
 and prints the prose. The hub never calls a model.
+
+`data` is JSON: `headline`, the edition's headline numbers by name, and
+`data`, each data set the narrative names. A set is `{ total, columns, rows }`:
+`total` is how many rows it holds, `columns` lists each column as
+`{ id, title }` in order, and each row is an object keyed by column **id**.
+The title is only the column's label, as a chart or a table shows it: two
+columns may share a title, and each still reaches the writer under its own
+id with its own value. An instruction names a column by its id. A set that
+could not be read is `{ error }`. The writer is given the first rows of each
+set while the whole stays within 60,000 characters.
 
 ```yaml
 id: write_prose
