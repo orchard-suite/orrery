@@ -532,6 +532,25 @@ describe('a report', () => {
     expect((await carried(ada, 'orrery_report_hand', entity, { owner: 'ada@example.org' })).state).toBe('succeeded')
   })
 
+  it('is read whole by its owner, though they are not of its home and not among its readers', async () => {
+    const entity = { blueprint: REPORT_BLUEPRINT, key }
+    // Bob is of no crew, so he owns no home; given the report, and then closed out of its home, only owning it lets him read it.
+    expect((await carried(ada, 'orrery_report_hand', entity, { owner: 'bob@example.org' })).state).toBe('succeeded')
+    expect((await ops('/v1/blueprints/crew', put({ title: 'Crew', fields: {}, relations: {}, access: { grants: [{ values: ['ada@example.org', 'eve@example.org'] }] } }))).status).toBe(200)
+    await hub.access.saveRole('portal-reports', { title: 'Portal', permissions: ['queries.read'] }, { admin: true, permissions: [] })
+    const portal = (await hub.sources.issueToken('access', 'portal-reports', { role: 'portal-reports' })).token
+    const forOne = (path: string) => Promise.resolve(hub.app.request(path, { headers: { authorization: `Bearer ${portal}` } }, { surface: 'machine' }))
+    const section = await json<ReportSectionRead>(await forOne(`/v1/reports/${key}/section?name=weekly-crew&for=bob@example.org`))
+    expect(section).toMatchObject({ report: { key }, section: 'Weekly crew' })
+    expect((await forOne(`/v1/reports/${key}/editions/1?for=bob@example.org`)).status).toBe(200)
+    expect(await json<ReportPage>(await forOne(`/v1/reports/${key}?for=bob@example.org`))).toMatchObject({ canChange: true, versions: expect.arrayContaining([expect.objectContaining({ version: 1 })]) })
+    expect((await forOne(`/v1/reports/${key}/section?name=weekly-crew&for=lee@example.org`)).status).toBe(404)
+    expect((await forOne(`/v1/reports/${key}/editions/1?for=lee@example.org`)).status).toBe(404)
+    // Its home opens to them again, and Ada, who owns its home, takes it back.
+    expect((await ops('/v1/blueprints/crew', put({ title: 'Crew', fields: {}, relations: {}, access: { grants: [{ values: ['ada@example.org', 'bob@example.org', 'eve@example.org', 'zed@example.org'] }] } }))).status).toBe(200)
+    expect((await carried(ada, 'orrery_report_hand', entity, { owner: 'ada@example.org' })).state).toBe('succeeded')
+  })
+
   it('previews with a tool\'s rows as the newest edition read them, and afresh when asked', async () => {
     const entity = { blueprint: REPORT_BLUEPRINT, key }
     const kept = await carried(ada, 'orrery_report_preview', entity)

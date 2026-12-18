@@ -213,14 +213,19 @@ export class Reports {
   }
 
   /**
-   * A report as this person reads it: whole when their view sees it, else, when
-   * the report names them as a reader, cut to what its editions already say.
+   * A report as this person reads it: whole when their view sees it or they may
+   * change it (its owner, or someone who owns its home), else, when the report
+   * names them as a reader, cut to what its editions already say.
    */
   private async readable(key: string, who: Identity): Promise<{ report: Entity; reader: boolean }> {
     const e = await this.deps.reader.get({ blueprint: REPORT_BLUEPRINT, key })
     if (!e || e.state === 'deleted') throw new ReportError(`Unknown report "${key}"`, 404)
     const shown = (await this.deps.viewOf(who)).entity(e)
     if (shown) return { report: shown, reader: false }
+    if (await this.mayChange(e, who)) {
+      this.deps.log.debug('report read by who may change it, though their view does not show it', { report: key, by: who.name })
+      return { report: e, reader: false }
+    }
     if (namesReader(e, who.kind === 'user' ? who.name : null)) {
       this.deps.log.debug('report read by a named reader: editions alone', { report: key, by: who.name })
       return { report: asReader(e), reader: true }
