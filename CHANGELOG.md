@@ -202,6 +202,12 @@ All notable changes to this project will be documented in this file. See [standa
 * hide a column on a grid with no saved layout ([bf0b005](https://github.com/orchard-suite/orrery/commit/bf0b005b3df3da0a23aeab19002eefe03cf68a9c))
 * keep blueprint fields in the order written ([4606692](https://github.com/orchard-suite/orrery/commit/460669295d0c49554ce15b4d3a42a6f1b8c648f0))
 
+## [3.58.1](https://github.com/orchard-suite/orrery/compare/v3.58.0...v3.58.1) (2026-12-18)
+
+### Bug Fixes
+
+* **orrery:** let a report's owner read it ([8ca3b91](https://github.com/orchard-suite/orrery/commit/8ca3b918cedcc30cdbe853c4ac1a1da9baebc152))
+
 ## [3.58.0](https://github.com/orchard-suite/orrery/compare/v3.57.0...v3.58.0) (2026-12-18)
 
 ### Features
