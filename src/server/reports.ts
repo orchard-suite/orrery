@@ -47,7 +47,7 @@ import type { Reader } from './read.ts'
 import type { Schedules } from './schedules.ts'
 import type { Sources } from './sources.ts'
 import type { View } from './visibility.ts'
-import { cellValue, SHEET_TIME, sheetSerial, workbook } from './xlsx.ts'
+import { cellValue, SHEET_TIME, sheetNumber, sheetSerial, workbook } from './xlsx.ts'
 
 /** The most people one report is sent to: what one event to the notification desk addresses. A wider audience subscribes to the report on the desk. */
 export const RECIPIENTS_MAX = 20
@@ -909,7 +909,7 @@ export function keptWorkbook(content: EditionContent, set: DataSet, name: string
   const money = columns.map((col) => (col.format?.kind === 'currency' ? sheetMoney(col.format) : undefined))
   // A moment is a date-time the sheet can sort and add to, on the report's clock, as the edition says it.
   const zone = content.zone ?? 'UTC'
-  const formats = columns.map((col, k) => (col.time ? SHEET_TIME : money[k]?.code))
+  const formats = columns.map((col, k) => (col.time ? SHEET_TIME : (money[k]?.code ?? sheetNumber(col.decimals, col.unit))))
   const rows = set.rows.map((r) => idx.map((i, k) => {
     const v = r[i]
     const m = money[k]

@@ -114,6 +114,18 @@ export function text(value: unknown): string {
   return t.length > 32_767 ? t.slice(0, 32_767) : t
 }
 
+/**
+ * The number format of a column whose source names its places or a unit, so
+ * a sheet reads as the report does (`96%`, `1,250 ms`) and keeps the number
+ * whole; none where it names neither.
+ */
+export function sheetNumber(decimals: number | undefined, unit: string | undefined): string | undefined {
+  if (decimals === undefined && unit === undefined) return undefined
+  const digits = decimals === undefined ? 'General' : `#,##0${decimals ? `.${'0'.repeat(decimals)}` : ''}`
+  const said = unit?.replace(/"/g, '')
+  return said ? `${digits}"${said}"` : digits
+}
+
 /** The number format a column of moments is shown with: the day and the time, as the sheet's serial holds them. */
 export const SHEET_TIME = 'mmm d, yyyy h:mm AM/PM'
 

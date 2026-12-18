@@ -845,6 +845,19 @@ describe('the drawings a layout opts into', () => {
     expect(mail).toContain('>–</td>')
   })
 
+  it('says a ratio or a mean in its totals as the cells above it where its column names a unit or places, else as a percentage to one place', () => {
+    const rows = [['api', 17, 24, 96], ['web', 0, 0, 45]]
+    const layout = fronted('```table\ndata: runs\ncolumns: [suite, passed, runs, rate]\ntotals:\n  columns: { passed: { ratio: { of: passed, over: runs } }, rate: avg, runs: { ratio: { of: passed, over: runs } } }\n```')
+    const plain = build(layout, { runs: set(['suite', 'passed', 'runs', 'rate'], rows) })
+    expect(plain.blocks[0]).toMatchObject({ totals: { cells: ['Total', '70.8%', '70.8%', '70.5'] } })
+    const headed: DataSet = { ...set(['suite', 'passed', 'runs', 'rate'], rows), columns: [{ id: 'suite', title: 'suite' }, { id: 'passed', title: 'passed', decimals: 0 }, { id: 'runs', title: 'runs', unit: ' pct' }, { id: 'rate', title: 'rate', unit: '%', decimals: 0 }] }
+    const c = build(layout, { runs: headed })
+    expect(c.blocks[0]).toMatchObject({ rows: [['api', '17', '24 pct', '96%'], ['web', '0', '0 pct', '45%']], totals: { cells: ['Total', '71%', '70.8 pct', '71%'] } })
+    expect(drawEdition(c, 'web')).toContain('>71%<')
+    expect(drawEdition(c, 'email')).toContain('>71%</td>')
+    expect(drawEdition(c, 'email')).not.toContain('70.8%')
+  })
+
   it('says why its groups or totals do not fit what it shows', () => {
     const data = { runs: set(['suite', 'passed'], [['api', 1]]) }
     expect(build(fronted('```table\ndata: runs\ngroups:\n  - { title: G, columns: [gone] }\n```'), data).blocks[0]).toMatchObject({ gap: 'groups names "gone", a column it does not show' })

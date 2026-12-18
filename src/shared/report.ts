@@ -1625,7 +1625,9 @@ function totalsOf(def: TotalsDef, set: DataSet, shown: readonly number[], zone: 
       const over = sum(column(at(how.ratio.over)))
       const value = over ? (sum(column(at(how.ratio.of))) / over) * 100 : null
       values[k] = value
-      cells[k] = value === null ? '' : formatNumber(Math.round(value * 10) / 10, undefined, '%')
+      // Said as the cells above it where its column names a unit or places, else to one place as a percentage.
+      const col = set.columns[shown[k]!]
+      cells[k] = value === null ? '' : formatNumber(col?.decimals !== undefined ? value : Math.round(value * 10) / 10, col?.decimals, col?.unit ?? '%')
       continue
     }
     const vs = column(shown[k]!)

@@ -79,20 +79,8 @@ async function playedOut(id: string): Promise<ActionRun> {
 
 /** One sheet of a workbook, its cells as text, row by row: the header first. */
 function sheetOf(bytes: Buffer, n: number): string[][] {
-  const end = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]))
-  let at = bytes.readUInt32LE(end + 16)
-  for (let i = 0; i < bytes.readUInt16LE(end + 10); i++) {
-    const nameLength = bytes.readUInt16LE(at + 28)
-    const name = bytes.subarray(at + 46, at + 46 + nameLength).toString()
-    if (name === `xl/worksheets/sheet${n}.xml`) {
-      const local = bytes.readUInt32LE(at + 42)
-      const data = local + 30 + bytes.readUInt16LE(local + 26) + bytes.readUInt16LE(local + 28)
-      const xml = inflateRawSync(bytes.subarray(data, data + bytes.readUInt32LE(at + 20))).toString()
-      return [...xml.matchAll(/<row [^>]*>(.*?)<\/row>/g)].map((r) => [...r[1]!.matchAll(/<c [^>]*>(?:<v>([^<]*)<\/v>|<is><t[^>]*>([^<]*)<\/t><\/is>)<\/c>/g)].map((c) => c[1] ?? c[2] ?? ''))
-    }
-    at += 46 + nameLength + bytes.readUInt16LE(at + 30) + bytes.readUInt16LE(at + 32)
-  }
-  throw new Error(`no sheet ${n}`)
+  const xml = partOf(bytes, `xl/worksheets/sheet${n}.xml`)
+  return [...xml.matchAll(/<row [^>]*>(.*?)<\/row>/g)].map((r) => [...r[1]!.matchAll(/<c [^>]*>(?:<v>([^<]*)<\/v>|<is><t[^>]*>([^<]*)<\/t><\/is>)<\/c>/g)].map((c) => c[1] ?? c[2] ?? ''))
 }
 
 /** One file of a workbook, as its text. */
@@ -188,6 +176,19 @@ describe('a table\'s totals in its download', () => {
     const rows = sheetOf(bytes, 1)
     expect(rows).toHaveLength(4)
     expect(rows[3]).toEqual(['All suites', '10', '66.67'])
+    expect(partOf(bytes, 'xl/styles.xml')).not.toContain('<numFmts')
+  })
+
+  it('read as the edition says them where a column names its places and unit, the totals row too', () => {
+    const set = capped([{ id: 'suite', title: 'Suite' }, { id: 'rate', title: 'Rate', unit: '%', decimals: 0 }, { id: 'ms', title: 'Time', unit: ' ms' }], [['a', 96.4, 120], ['b', 45.2, 80]])
+    const bytes = keptWorkbook({ title: 'T', number: 1, publishedAt: '2026-11-18T12:00:00Z', blocks: [] }, set, 'runs', ['suite', 'rate', 'ms'], 'Runs', false, { cells: ['All suites', '71%', '100 ms'], values: [null, 70.833, 100] })
+    const styles = partOf(bytes, 'xl/styles.xml')
+    expect(styles).toContain('formatCode="#,##0&quot;%&quot;"')
+    expect(styles).toContain('formatCode="General&quot; ms&quot;"')
+    const sheet = partOf(bytes, 'xl/worksheets/sheet1.xml')
+    expect(sheet).toMatch(/<c r="B4" s="2"><v>70.833<\/v><\/c>/)
+    expect(sheet).toMatch(/<c r="C4" s="3"><v>100<\/v><\/c>/)
+    expect(sheet).toMatch(/<c r="B2" s="2"><v>96.4<\/v><\/c>/)
   })
 })
 
