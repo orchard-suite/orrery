@@ -95,8 +95,11 @@ export interface TrendDef {
 export const TREND_SHAPES = ['bars', 'line'] as const
 export type TrendShape = (typeof TREND_SHAPES)[number]
 
-/** The colour a part of stacked bars takes: its series colour, a health tone (`watch` is the tone between), or plain grey. `grey` reads as `plain`. */
-export const PART_COLORS = ['series', 'good', 'watch', 'bad', 'plain'] as const
+/** The hues of the charts' palette, each at its place in it: a series that names one takes the colour `series` gives the series at that place. */
+export const HUES = ['blue', 'orange', 'green', 'purple', 'teal', 'pink', 'gold'] as const
+export type Hue = (typeof HUES)[number]
+/** The colour a series of bars of several columns takes: its series colour, a health tone (`watch` is the tone between), plain grey, or a hue of the palette. `grey` and `gray` read as `plain`. */
+export const PART_COLORS = ['series', 'good', 'watch', 'bad', 'plain', ...HUES] as const
 export type PartColor = (typeof PART_COLORS)[number]
 /** The most parts one stacked bar holds. */
 export const STACK_MAX = 8
@@ -148,9 +151,10 @@ export type LayoutBlock = { line: number } & (
   /** What it leaves out it takes from its data set: a saved query's own chart, else bars of the first number column by the first column. */
   /**
    * `bars` with several `y`: each row's values stacked left to right on one scale, `colors` naming each part's colour and `note` a text column written after each bar in place of its amount.
+   * `stack: false` draws each `y` as its own bar, side by side under the row's label, each with its own amount, and takes no `note`.
    * `trend` takes `max` and `min` to fix its axis, `axes: full` for even gridlines with their values and labels along the bottom, and `ends` to name each line at its end with its last value.
    */
-  | { kind: 'chart'; type?: ChartType; data: string; title?: string; x?: string; y: string[]; note?: string; colors?: PartColor[]; max?: number; min?: number; axes?: 'full'; ends?: true }
+  | { kind: 'chart'; type?: ChartType; data: string; title?: string; x?: string; y: string[]; note?: string; colors?: PartColor[]; stack?: false; max?: number; min?: number; axes?: 'full'; ends?: true }
   /** One graph from every list of links: nodes of one name are one node, laid out in columns by their depth from the nodes nothing flows into. */
   | { kind: 'flow'; title?: string; links: FlowLinks[] }
   /** `health` judges a column's numbers by two marks, and each is marked so. */
@@ -393,7 +397,7 @@ export function printLayout(draft: LayoutDraft): string {
     if (b.kind === 'heading') out.push(`${'#'.repeat(b.level)} ${b.text}`)
     else if (b.kind === 'text') out.push(b.text)
     else if (b.kind === 'stats') out.push(`\`\`\`stats\n${yaml({ ...(b.data ? { data: b.data } : {}), ...titled(b), ...(b.items.length ? { items: b.items } : {}) })}\n\`\`\``)
-    else if (b.kind === 'chart') out.push(`\`\`\`chart\n${yaml({ ...(b.type ? { type: b.type } : {}), data: b.data, ...titled(b), ...(b.x ? { x: b.x } : {}), ...(b.y.length ? { y: b.y.length === 1 ? b.y[0] : b.y } : {}), ...(b.note ? { note: b.note } : {}), ...(b.colors ? { colors: b.colors } : {}), ...(b.max !== undefined ? { max: b.max } : {}), ...(b.min !== undefined ? { min: b.min } : {}), ...(b.axes ? { axes: b.axes } : {}), ...(b.ends ? { ends: true } : {}) })}\n\`\`\``)
+    else if (b.kind === 'chart') out.push(`\`\`\`chart\n${yaml({ ...(b.type ? { type: b.type } : {}), data: b.data, ...titled(b), ...(b.x ? { x: b.x } : {}), ...(b.y.length ? { y: b.y.length === 1 ? b.y[0] : b.y } : {}), ...(b.note ? { note: b.note } : {}), ...(b.colors ? { colors: b.colors } : {}), ...(b.stack === false ? { stack: false } : {}), ...(b.max !== undefined ? { max: b.max } : {}), ...(b.min !== undefined ? { min: b.min } : {}), ...(b.axes ? { axes: b.axes } : {}), ...(b.ends ? { ends: true } : {}) })}\n\`\`\``)
     else if (b.kind === 'flow') out.push(`\`\`\`flow\n${b.title ? `${yaml({ title: b.title })}\n` : ''}links:\n${b.links.map((l) => `  - { data: ${l.data}, from: ${endText(l.from)}, to: ${endText(l.to)}, value: ${columnText(l.value)} }`).join('\n')}\n\`\`\``)
     else if (b.kind === 'table') out.push(`\`\`\`table\n${yaml({ data: b.data, ...titled(b), ...(b.columns ? { columns: b.columns } : {}), ...(b.limit !== TABLE_ROWS_DEFAULT ? { limit: b.limit } : {}), ...(b.health ? { health: b.health } : {}), ...(b.groups ? { groups: b.groups } : {}), ...(b.totals ? { totals: b.totals } : {}), ...(b.blanks ? { blanks: b.blanks } : {}) })}\n\`\`\``)
     else if (b.kind === 'scorecard') out.push(`\`\`\`scorecard\n${yaml({ data: b.data, ...titled(b), ...(b.label ? { label: b.label } : {}), ...(b.columns ? { columns: b.columns } : {}), ...(b.limit !== TABLE_ROWS_DEFAULT ? { limit: b.limit } : {}), ...(b.health ? { health: b.health } : {}), ...(b.trend ? { trend: b.trend } : {}), ...(b.mark ? { mark: b.mark } : {}) })}\n\`\`\``)
@@ -573,7 +577,7 @@ function readBlock(kind: string, body: string[], line: number, layout: ReportLay
     return
   }
   if (kind === 'chart') {
-    onlyKeys(map, ['type', 'data', 'title', 'x', 'y', 'note', 'colors', 'max', 'min', 'axes', 'ends'], 'chart block', where, say)
+    onlyKeys(map, ['type', 'data', 'title', 'x', 'y', 'note', 'colors', 'stack', 'max', 'min', 'axes', 'ends'], 'chart block', where, say)
     const type = text(map.type)
     const x = text(map.x)
     const y = Array.isArray(map.y) ? map.y.map(text).filter((v): v is string => !!v) : text(map.y) ? [text(map.y)!] : []
@@ -584,14 +588,17 @@ function readBlock(kind: string, body: string[], line: number, layout: ReportLay
     if (map.y !== undefined && !y.length) say(where('y'), 'chart block: y names the number column it draws')
     else if (type === 'delta' && y.length > 1) say(where('y'), 'chart block: a delta chart draws one column')
     else if (type === 'bars' && y.length > STACK_MAX) say(where('y'), `chart block: a bars chart stacks at most ${STACK_MAX} columns`)
-    const stacked = type === 'bars' && y.length > 1
+    const several = type === 'bars' && y.length > 1
+    if (map.stack !== undefined && (typeof map.stack !== 'boolean' || !several)) say(where('stack'), 'chart block: stack is true or false, on a bars chart whose y names several columns: false draws each column as its own bar, side by side under its label')
+    const grouped = several && map.stack === false
     const note = map.note === undefined ? undefined : text(map.note)
     if (map.note !== undefined && (!note || type !== 'bars')) say(where('note'), 'chart block: note goes on a bars chart and names a text column, written after each bar in place of its amount')
+    else if (note && grouped) say(where('note'), 'chart block: note goes on stacked bars or bars of one column; grouped bars say each bar\'s own amount')
     let colors: PartColor[] | undefined
     if (map.colors !== undefined) {
-      const raw = Array.isArray(map.colors) ? map.colors.map((c) => (c === 'grey' ? 'plain' : c)) : null
-      if (!stacked) say(where('colors'), 'chart block: colors goes on a bars chart whose y names several columns, one colour a column')
-      else if (!raw || raw.length !== y.length || raw.some((c) => !(PART_COLORS as readonly unknown[]).includes(c))) say(where('colors'), `chart block: colors is a list as long as y, each one of ${PART_COLORS.join(', ')}, or grey`)
+      const raw = Array.isArray(map.colors) ? map.colors.map((c) => (c === 'grey' || c === 'gray' ? 'plain' : c)) : null
+      if (!several) say(where('colors'), 'chart block: colors goes on a bars chart whose y names several columns, one colour a column')
+      else if (!raw || raw.length !== y.length || raw.some((c) => !(PART_COLORS as readonly unknown[]).includes(c))) say(where('colors'), `chart block: colors is a list as long as y, each a role (series, good, watch, bad, plain or grey) or a hue (${HUES.join(', ')})`)
       else colors = raw as PartColor[]
     }
     const axis = (key: 'max' | 'min'): number | undefined => {
@@ -607,7 +614,7 @@ function readBlock(kind: string, body: string[], line: number, layout: ReportLay
     if (max !== undefined && min !== undefined && max <= min) say(where('max'), 'chart block: max is above min')
     if (map.axes !== undefined && (map.axes !== 'full' || type !== 'trend')) say(where('axes'), 'chart block: axes is full, on a trend chart: even gridlines with their values, and labels along the bottom')
     if (map.ends !== undefined && (typeof map.ends !== 'boolean' || type !== 'trend')) say(where('ends'), 'chart block: ends is true or false, on a trend chart: each line named at its end with its last value')
-    if (data) layout.blocks.push({ kind: 'chart', line, data, y, ...(typed ? { type: type as ChartType } : {}), ...(x ? { x } : {}), ...(title ? { title } : {}), ...(note && type === 'bars' ? { note } : {}), ...(colors ? { colors } : {}), ...(max !== undefined ? { max } : {}), ...(min !== undefined ? { min } : {}), ...(map.axes === 'full' && type === 'trend' ? { axes: 'full' as const } : {}), ...(map.ends === true && type === 'trend' ? { ends: true as const } : {}) })
+    if (data) layout.blocks.push({ kind: 'chart', line, data, y, ...(typed ? { type: type as ChartType } : {}), ...(x ? { x } : {}), ...(title ? { title } : {}), ...(note && type === 'bars' && !grouped ? { note } : {}), ...(colors ? { colors } : {}), ...(grouped ? { stack: false as const } : {}), ...(max !== undefined ? { max } : {}), ...(min !== undefined ? { min } : {}), ...(map.axes === 'full' && type === 'trend' ? { axes: 'full' as const } : {}), ...(map.ends === true && type === 'trend' ? { ends: true as const } : {}) })
     return
   }
   if (kind === 'flow') {
@@ -1237,9 +1244,10 @@ export type EditionBlock =
   /** `format` is how every amount is said, where every `y` column shares one, such as money. */
   /**
    * `stacked`: bars whose series lie end to end in each row, `colors` naming each series' colour and `notes` each row's words after its bar.
+   * `grouped`: bars a series each, side by side under each row's label, `colors` naming each series' colour.
    * `max`, `min`, `axes`, and `ends` say how a trend's axis and lines are drawn, as its layout asked.
    */
-  | { kind: 'chart'; type: ChartType; title?: string; x: string; series: { name: string; points: ChartPoint[] }[]; format?: FieldFormat; gap?: string; estimated?: string; stacked?: true; colors?: PartColor[]; notes?: string[]; max?: number; min?: number; axes?: 'full'; ends?: true }
+  | { kind: 'chart'; type: ChartType; title?: string; x: string; series: { name: string; points: ChartPoint[] }[]; format?: FieldFormat; gap?: string; estimated?: string; stacked?: true; grouped?: true; colors?: PartColor[]; notes?: string[]; max?: number; min?: number; axes?: 'full'; ends?: true }
   /** `format` is how every amount is said, where every list of links reads a column of one format; `below` counts the rows left out for flowing less than nothing. */
   | { kind: 'flow'; title?: string; nodes: FlowNode[]; links: FlowEdge[]; format?: FieldFormat; below?: number; gap?: string; estimated?: string }
   /**
@@ -1372,7 +1380,7 @@ export function buildContent(written: ReportLayout, data: Record<string, DataSet
         const format = sharedFormat(drawn.y.map((y) => set.columns[columnIndex(set, y)]!.format))
         const ni = b.note ? columnIndex(set, b.note) : -1
         const drawing = {
-          ...(drawn.type === 'bars' && series.length > 1 ? { stacked: true as const } : {}),
+          ...(drawn.type === 'bars' && series.length > 1 ? (b.stack === false ? { grouped: true as const } : { stacked: true as const }) : {}),
           ...(b.colors && series.length > 1 ? { colors: b.colors.slice(0, series.length) } : {}),
           ...(ni >= 0 && drawn.type === 'bars' ? { notes: set.rows.slice(0, TABLE_ROWS_MAX).map((r) => cellOf(r[ni], set.columns[ni], head.zone)) } : {}),
           ...(drawn.type === 'trend' ? { ...(b.max !== undefined ? { max: b.max } : {}), ...(b.min !== undefined ? { min: b.min } : {}), ...(b.axes ? { axes: b.axes } : {}), ...(b.ends ? { ends: b.ends } : {}) } : {}),

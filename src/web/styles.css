@@ -618,7 +618,16 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
 .rp-stack { display: flex; height: 8px; margin-top: 2px; border-radius: 2px; overflow: hidden; }
 .rp-seg { display: block; height: 100%; }
 .rp-legend-item { display: inline-flex; align-items: center; gap: 4px; margin-right: 10px; }
-.rp-legend .rp-key { margin: 0; }
+.rp-legend-item .rp-key { margin: 0; }
+/* A chart's key ends its block with a paragraph's room under it. */
+.rp-legend { margin-bottom: 10px; }
+/* Grouped bars: a bar a series under each label, the groups set apart. */
+.rp-bar-group { display: grid; gap: 2px; }
+.rp-bar-group + .rp-bar-group { margin-top: 6px; }
+.rp-bar.rp-fill-good { background: var(--color-green); }
+.rp-bar.rp-fill-warn { background: var(--color-amber); }
+.rp-bar.rp-fill-bad { background: var(--color-red); }
+.rp-bar.rp-fill-plain { background: var(--color-ink-500); }
 .rp-end { font-size: 11px; font-variant-numeric: tabular-nums; }
 .rp-spark-line { display: inline-block; vertical-align: middle; }
 .rp-spark-stroke { stroke: var(--color-orbit); stroke-width: 1.5; }
