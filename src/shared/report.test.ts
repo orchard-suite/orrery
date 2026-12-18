@@ -776,7 +776,7 @@ describe('the drawings a layout opts into', () => {
       '8: chart block: a delta chart draws one column',
       '9: chart block: note goes on a bars chart and names a text column, written after each bar in place of its amount',
       '10: chart block: colors goes on a bars chart whose y names several columns, one colour a column',
-      '11: chart block: max goes on a trend chart, where it fixes the top of its axis',
+      '11: chart block: max goes on a trend chart or bars drawn as columns, where it fixes the top of its axis',
       '12: chart block: axes is full, on a trend chart: even gridlines with their values, and labels along the bottom',
       '13: chart block: ends is true or false, on a trend chart: each line named at its end with its last value',
       '19: chart block: colors is a list as long as y, each a role (series, good, watch, bad, plain or grey) or a hue (blue, orange, green, purple, teal, pink, gold)',
@@ -1057,5 +1057,171 @@ describe('a section of an edition', () => {
 
   it('draws as Markdown: a cell kept to its cell, its link followable, its mark as a shape, and the rows left out said', () => {
     expect(drawMarkdown(sectionOf(blocks, 'Open defects')!.blocks)).toBe('**By owner**\n\n| Owner | Open |\n| --- | --- |\n| [a \\| b](https://tracker.example.org/1) | ■ 3 |\n\n_1 of 4 rows_\n\n### Notes\n\nWatch the backlog.')
+  })
+})
+
+describe('the chart parts a layout draws', () => {
+  const weeks: DataSet = {
+    columns: [{ id: 'week', title: 'Week' }, { id: 'built', title: 'Built' }, { id: 'fixed', title: 'Fixed' }, { id: 'rate', title: 'Rate' }],
+    rows: [['2026-03-02', 10, 4, 0.6], ['2026-03-09', 12, 6, 0.7], ['2026-03-16', 8, 9, 0.8]],
+    total: 3,
+    truncated: false,
+  }
+  const teams: DataSet = {
+    columns: [{ id: 'team', title: 'Team' }, { id: 'code', title: 'Code' }, { id: 'used', title: 'Used' }, { id: 'build', title: 'Build' }, { id: 'run', title: 'Run' }, { id: 'w1', title: 'W1' }, { id: 'w2', title: 'W2' }, { id: 'w3', title: 'W3' }],
+    rows: [['Atlas', 'ATL-1', 0.9, 30, 10, 1, 3, 2], ['Borealis', 'BOR-2', 0.5, 5, 15, 4, 2, 1]],
+    total: 2,
+    truncated: false,
+  }
+  const head = { title: 'T', number: 1, publishedAt: '2026-03-20T12:00:00Z' }
+  const declared = '---\ndata:\n  weeks: { query: q1 }\n  teams: { query: q2 }\n  w: { query: q3 }\n---\n'
+  const all = declared + [
+    '```stats',
+    'data: weeks',
+    'items:',
+    '  - { name: built, title: Built, of: last, column: built, spark: built }',
+    '```',
+    '```chart',
+    'type: trend',
+    'data: weeks',
+    'x: week',
+    'y: [rate]',
+    'lines:',
+    '  - { y: 0.75, label: Target }',
+    '  - { x: 2026-03-09, label: Launch }',
+    '```',
+    '```chart',
+    'type: bars',
+    'direction: columns',
+    'data: weeks',
+    'x: week',
+    'y: [built, fixed]',
+    'lines: [{ y: 15, label: Ceiling }]',
+    '```',
+    '```table',
+    'data: teams',
+    'columns: [team, code, used, build, w1]',
+    'cells:',
+    '  code: { as: code }',
+    '  used: { as: bar, max: 1, target: 0.8 }',
+    '  build: { as: split, from: [build, run], colors: [blue, gold] }',
+    '  w1: { as: spark, from: [w1, w2, w3] }',
+    '```',
+    '```scorecard',
+    'data: teams',
+    'label: team',
+    'columns: [used, code]',
+    'cells:',
+    '  used: { as: bar, target: 0.8 }',
+    '  code: { as: code }',
+    '```',
+  ].join('\n')
+
+  it('reads every part, and writes it back as it read it', () => {
+    const { layout, issues } = parseLayout(all)
+    expect(issues).toEqual([])
+    expect(layout!.blocks[0]).toMatchObject({ items: [{ spark: 'built' }] })
+    expect(layout!.blocks[1]).toMatchObject({ lines: [{ y: 0.75, label: 'Target' }, { x: '2026-03-09', label: 'Launch' }] })
+    expect(layout!.blocks[2]).toMatchObject({ direction: 'columns', lines: [{ y: 15, label: 'Ceiling' }] })
+    expect(layout!.blocks[3]).toMatchObject({ cells: { code: { as: 'code' }, used: { as: 'bar', max: 1, target: 0.8 }, build: { as: 'split', from: ['build', 'run'], colors: ['blue', 'gold'] }, w1: { as: 'spark', from: ['w1', 'w2', 'w3'] } } })
+    const again = parseLayout(printLayout(layout!))
+    expect(again.issues).toEqual([])
+    expect(again.layout!.blocks.map(({ line: _l, ...b }) => b)).toEqual(layout!.blocks.map(({ line: _l, ...b }) => b))
+  })
+
+  it('names each part said wrongly, on its own line', () => {
+    const said = parseLayout(declared + [
+      '```chart',
+      'type: bars',
+      'data: weeks',
+      'lines: [{ y: 1 }]',
+      '```',
+      '```chart',
+      'type: trend',
+      'data: weeks',
+      'direction: columns',
+      'lines:',
+      '  - { y: high }',
+      '  - { x: 2026-03-09 }',
+      '  - { x: 1, y: 2, label: Both }',
+      '```',
+      '```table',
+      'data: teams',
+      'columns: [team]',
+      'cells:',
+      '  used: { as: bar }',
+      '  team: { as: dial }',
+      '```',
+      '```scorecard',
+      'data: teams',
+      'label: team',
+      'cells:',
+      '  team: { as: code }',
+      '  used: { as: split, from: [build] }',
+      '  run: { as: bar, max: 0 }',
+      '```',
+      '```stats',
+      'data: weeks',
+      'items: [{ name: a, of: sum, column: built, spark: [built] }]',
+      '```',
+    ].join('\n')).issues.map((i) => `${i.line}: ${i.message}`)
+    expect(said).toEqual(expect.arrayContaining([
+      '10: chart block: lines go on a chart with an axis: a trend, or bars drawn as columns (direction: columns)',
+      '15: chart block: direction is rows or columns, on a bars chart: columns stand each row\'s bar upright over a bottom axis, as one a week',
+      '17: chart block: lines: line 1: y is a number on the chart\'s axis, such as 0.75 for a target of 75%',
+      '18: chart block: lines: line 2: a line at a point along the bottom says why with a label',
+      '19: chart block: lines: line 3 names one place: y, a value its axis reads, or x, the point along the bottom whose x says it',
+      '25: table block: cells: "used" is not among the columns the block shows: team',
+      '26: table block: cells: "team": as is bar, split, spark, code',
+      '32: scorecard block: cells: "team" is the scorecard\'s label, which names each row; draw a column it shows',
+      '33: scorecard block: cells: "used": from is a list of at least two number columns of the same row, the parts of its bar',
+      '34: scorecard block: cells: "run": max is the number a full bar stands for, above zero; left out, the column\'s largest shown',
+      '38: stats item 1: spark names a number column of its data set, drawn as a small line under the number, oldest row first',
+    ]))
+    expect(parseLayout(declared + '```chart\ntype: trend\ndata: w\nlines: [{ y: 1, colour: red }]\n```').issues.map((i) => i.message)).toEqual(['chart block: lines: line 1: unknown "colour"; it takes x, y, label'])
+  })
+
+  const content = () => buildContent(parseLayout(all).layout!, { weeks, teams }, new Map(), null, head)
+
+  it('keeps what each part draws: the spark, the lines by the point they mark, the columns, and each drawn cell\'s numbers', () => {
+    const [stats, trend, columns, table, card] = content().blocks
+    expect(stats).toMatchObject({ items: [{ value: 8, spark: [10, 12, 8] }] })
+    expect(trend).toMatchObject({ lines: [{ y: 0.75, label: 'Target' }, { at: 1, label: 'Launch' }] })
+    expect(columns).toMatchObject({ columns: true, stacked: true, lines: [{ y: 15, label: 'Ceiling' }] })
+    expect(table).toMatchObject({ rows: [['Atlas', 'ATL-1', '0.9', '30', '1'], ['Borealis', 'BOR-2', '0.5', '5', '4']], cells: [null, { as: 'code' }, { as: 'bar', max: 1, target: 0.8 }, { as: 'split', parts: ['Build', 'Run'], colors: ['blue', 'gold'] }, { as: 'spark' }], drawn: [[null, null, [0.9], [30, 10], [1, 3, 2]], [null, null, [0.5], [5, 15], [4, 2, 1]]] })
+    expect(card).toMatchObject({ cells: [{ as: 'bar', max: 0.9, target: 0.8 }, { as: 'code' }], rows: [{ cells: [{ text: '0.9', values: [0.9] }, { text: 'ATL-1' }] }, { cells: [{ values: [0.5] }, {}] }] })
+  })
+
+  it('leaves out a line at a point the edition has not, and draws a layout with none as before', () => {
+    const { layout } = parseLayout(declared + '```chart\ntype: trend\ndata: weeks\nx: week\ny: [rate]\nlines: [{ x: 2025-01-01, label: Gone }]\n```')
+    const chart = buildContent(layout!, { weeks }, new Map(), null, head).blocks[0]
+    expect(chart).not.toHaveProperty('lines')
+  })
+
+  it('draws every part on the page, each said in words to a reader who hears it', () => {
+    const page = drawEdition(content(), 'web')
+    expect(page).toContain('class="rp-stat-spark"')
+    expect(page).toMatch(/<line [^>]*class="rp-ref"\/><text [^>]*class="rp-ref-label">Target<\/text>/)
+    expect(page).toContain('>Launch</text>')
+    expect(page).toMatch(/aria-label="Rate by Week\. Target at 0\.75\. 2026-03-09: Launch"/)
+    expect(page).toContain('>Ceiling</text>')
+    expect(page.match(/<g><title>/g)?.length).toBe(3)
+    expect(page).toContain('<code class="rp-code">ATL-1</code>')
+    expect(page).toMatch(/<span class="rp-meter-fill" style="width:90\.0%"><\/span><span class="rp-meter-tick" style="left:80\.0%"><\/span>/)
+    expect(page).toMatch(/class="rp-split" role="img" aria-label="Build: 30, Run: 10"/)
+    expect(page).toContain('<span class="rp-legend-item"><span class="rp-key" style="background:')
+    expect(page).toMatch(/<svg class="rp-spark-line" width="88"/)
+  })
+
+  it('draws every part in a mail as table cells, its lines in words, and in Markdown as plain values', () => {
+    const mail = drawEdition(content(), 'email')
+    expect(mail).not.toContain('<svg')
+    expect(mail).toContain('┄ Target: 0.75')
+    expect(mail).toContain('┄ 2026-03-09: Launch')
+    expect(mail).toContain('┄ Ceiling: 15')
+    expect(mail).toMatch(/<code style="font-family:Menlo[^"]*">ATL-1<\/code>/)
+    const md = drawMarkdown(content().blocks)
+    expect(md).toContain('| Atlas | `ATL-1` | 0.9 | 30 | 1 |')
+    expect(md).toContain('_Target: 0.75 · 2026-03-09: Launch_')
   })
 })
