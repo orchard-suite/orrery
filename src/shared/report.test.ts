@@ -1225,3 +1225,10 @@ describe('the chart parts a layout draws', () => {
     expect(md).toContain('_Target: 0.75 · 2026-03-09: Launch_')
   })
 })
+
+describe('a cell that draws in a table of rows', () => {
+  it('is marked as drawn, so it reads from the left whatever its value says', () => {
+    const page = drawEdition({ title: 'T', number: 1, publishedAt: '2026-03-20T12:00:00Z', blocks: [{ kind: 'table', columns: ['Used'], rows: [['81%']], total: 1, cells: [{ as: 'bar', max: 1 }], drawn: [[[0.81]]] }] }, 'web')
+    expect(page).toMatch(/<td class="rp-drawn"/)
+  })
+})

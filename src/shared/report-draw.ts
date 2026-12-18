@@ -500,7 +500,7 @@ function webLink(l: EditionLink, icons: Record<string, EditionIcon>): string {
  * A cell of a table on the page: its markup, already escaped, and the whole of
  * what it says as plain text, which its tooltip carries when the cell is cut.
  */
-export interface GridCell { html: string; text: string; tone?: Tone | null; blank?: boolean; min?: number }
+export interface GridCell { html: string; text: string; tone?: Tone | null; blank?: boolean; min?: number; drawn?: true }
 
 /** What a table on the page draws beside its rows: headers over groups of columns, and a last row of totals. */
 export interface GridExtras {
@@ -559,7 +559,8 @@ export function webGrid(columns: readonly string[], rows: readonly (readonly Gri
     const cell = r[k] ?? { html: '', text: '' }
     const focus = first ? '0' : '-1'
     first = false
-    const tone = cell.tone ? `rp-tone-${cell.tone}` : cell.blank && !cell.text ? 'rp-blank' : ''
+    // A cell that draws reads from its left as a picture does, whatever its value says.
+    const tone = [cell.tone ? `rp-tone-${cell.tone}` : cell.blank && !cell.text ? 'rp-blank' : '', cell.drawn ? 'rp-drawn' : ''].filter(Boolean).join(' ')
     const said = cell.text ? ` title="${escapeHtml(cell.text)}" aria-expanded="false"` : ''
     return `<td${classed(k, tone)}${said} tabindex="${focus}"><div class="rp-cut">${cell.html}</div></td>`
   }).join('')}</tr>`).join('')
@@ -617,21 +618,27 @@ const CELL_SPARK_W = 88
 const CELL_SPARK_H = 22
 
 /**
- * A small line of numbers on their own scale, from the least to the most:
- * broken where one is missing, its last point a dot in `tone`, said in full
- * to a reader who hears it.
+ * Where a small line of numbers runs inside `w` by `h`: on their own scale,
+ * from the least to the most, broken where one is missing, and where its
+ * last point stands. Every small line the hub draws is placed by it.
  */
-function webSpark(values: readonly (number | null)[], w: number, h: number, said: string, tone?: Tone | null, cls = 'rp-spark-line'): string {
+export function sparkGeometry(values: readonly (number | null)[], w: number, h: number, pad = 3): { path: string; end: { x: number; y: number } } | null {
   const got = values.filter((v): v is number => v !== null)
-  if (!got.length) return ''
+  if (!got.length) return null
   const lo = Math.min(...got)
   const hi = Math.max(...got)
-  const pad = 3
   const x = (i: number) => pad + (values.length <= 1 ? (w - pad * 2) / 2 : (i / (values.length - 1)) * (w - pad * 2))
   const y = (v: number) => pad + (hi === lo ? 0.5 : 1 - (v - lo) / (hi - lo)) * (h - pad * 2)
-  const path = runsOf(values).map((run) => run.map((i, k) => `${k ? 'L' : 'M'}${x(i).toFixed(1)},${y(values[i]!).toFixed(1)}`).join('')).join('')
   const last = values.findLastIndex((v) => v !== null)
-  const dot = `<circle cx="${x(last).toFixed(1)}" cy="${y(values[last]!).toFixed(1)}" r="2.5" class="rp-spark-end${tone ? ` rp-dot-${tone}` : ''}"/>`
+  return { path: runsOf(values).map((run) => run.map((i, k) => `${k ? 'L' : 'M'}${x(i).toFixed(1)},${y(values[i]!).toFixed(1)}`).join('')).join(''), end: { x: x(last), y: y(values[last]!) } }
+}
+
+/** A small line on the page: its last point a dot in `tone`, said in full to a reader who hears it. */
+function webSpark(values: readonly (number | null)[], w: number, h: number, said: string, tone?: Tone | null, cls = 'rp-spark-line'): string {
+  const drawn = sparkGeometry(values, w, h)
+  if (!drawn) return ''
+  const path = drawn.path
+  const dot = `<circle cx="${drawn.end.x.toFixed(1)}" cy="${drawn.end.y.toFixed(1)}" r="2.5" class="rp-spark-end${tone ? ` rp-dot-${tone}` : ''}"/>`
   return `<svg class="${cls}" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="${escapeHtml(said)}"><title>${escapeHtml(said)}</title><path d="${path}" fill="none" class="rp-spark-ink"/>${dot}</svg>`
 }
 
@@ -641,7 +648,7 @@ function webSpark(values: readonly (number | null)[], w: number, h: number, said
  * plain value, which its tooltip carries and the bar is said by.
  */
 function webDrawn(plan: EditionCell, values: readonly (number | null)[] | null | undefined, text: string, tone?: Tone | null): GridCell {
-  const toned = tone ? { tone } : {}
+  const toned = { drawn: true as const, ...(tone ? { tone } : {}) }
   const words = `${tone ? `${webMark(tone)} ` : ''}${escapeHtml(text)}`
   switch (plan.as) {
     case 'code':
