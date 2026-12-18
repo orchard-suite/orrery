@@ -44,6 +44,10 @@ const accessSchema = z.object({
   owners: z.object({ roles: z.array(z.string().min(1)).min(1), fields: z.union([z.literal('all'), z.array(z.string().min(1))]), through: z.array(z.string().min(1)).min(1).optional() }).optional(),
   /** On a blueprint's rule: the relations naming what each entity is about; who may see that sees the entity. */
   subjects: z.array(z.string().min(1)).min(1).optional(),
+  /** On a blueprint's rule: `user` fields; each entity is opened to the people they name. */
+  named: z.array(z.string().min(1)).min(1).optional(),
+  /** On a blueprint's rule: a `boolean` field; while it is true, only an admin and the people `named` names see the entity. */
+  closedBy: z.string().min(1).optional(),
 })
 
 /** Who reads a blueprint's timeline: grants and audiences alone. */
@@ -459,9 +463,19 @@ export class Blueprints {
     }
     for (const path of owners?.through ?? []) this.checkThrough(spec, path)
     for (const name of spec.access?.subjects ?? []) if (!spec.relations[name]) throw new BlueprintError(`Subjects name "${name}", which is not a relation of blueprint "${spec.id}"`)
+    for (const name of spec.access?.named ?? []) {
+      const def = spec.fields[name]
+      if (!def || def.type !== 'user' || isDerived(def)) throw new BlueprintError(`Named reads "${name}", which is not a written user field of blueprint "${spec.id}"`)
+    }
+    const closedBy = spec.access?.closedBy
+    if (closedBy) {
+      const def = spec.fields[closedBy]
+      if (!def || def.type !== 'boolean' || isDerived(def)) throw new BlueprintError(`Closed by reads "${closedBy}", which is not a written boolean field of blueprint "${spec.id}"`)
+    }
     for (const [name, def] of Object.entries(spec.fields)) {
       if (def.access?.owners) throw new BlueprintError(`Field "${name}": owners open a blueprint's entities; a field's rule has no owners`)
       if (def.access?.subjects) throw new BlueprintError(`Field "${name}": subjects open a blueprint's entities; a field's rule has no subjects`)
+      if (def.access?.named || def.access?.closedBy) throw new BlueprintError(`Field "${name}": named and closed by open and close a blueprint's entities; a field's rule has neither`)
       if (def.many && def.type !== 'url' && def.type !== 'enum') throw new BlueprintError(`Field "${name}": only a url or an enum holds a list, and this is a ${def.type}`)
       if (def.format && def.type !== 'number') throw new BlueprintError(`Field "${name}": only a number has a format, and this is a ${def.type}`)
       if (def.pivot && def.type !== 'object') throw new BlueprintError(`Field "${name}": only an object can be pivoted, and this is a ${def.type}`)

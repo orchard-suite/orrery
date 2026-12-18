@@ -229,6 +229,16 @@ follow when access to the resource narrows. Never open such records to
 everyone so the people who must act on them can read them. Leave out a
 relation that names no subject, such as the pillar a finding sits under.
 
+**Let a record name the people it is for, and close it to everyone else.**
+A blueprint's rule may name `user` fields in `named`: each entity is open to
+the people those fields name, whatever else the rule says. With `closedBy`,
+a `boolean` field, an entity whose field is on is closed: only admins and the
+people it names see it, and no grant, audience, owner, or subject opens it.
+Use it for a record about a group's own people that only a few of them may
+read; never invent an empty group to hold it. Both fields are what access is
+decided from, so only an admin or the source that owns the entity changes
+them.
+
 **Open what belongs to a thing to the people of that thing.** When each
 kind that sits under a program (repositories, issues, pipelines, findings)
 is for the program's people alone, keep one ownership path that reaches the
@@ -550,7 +560,7 @@ its own blueprints:
 
 - **Report** (`orrery_report`), inventory: one report people own. It holds
   its owner, its layout and the layout's version, its data sets, its
-  writer, its recipients, its readers, and the newest edition's summary and headline
+  writer, its recipients, its readers, whether it is closed to its home, and the newest edition's summary and headline
   numbers. It belongs to one home, usually a team, through a
   `home_<blueprint>` relation. Its schedules are the schedules of its
   publish action, under **Schedules** on its page.
@@ -563,10 +573,22 @@ its own blueprints:
 A run is noise, and never an entity. An edition is something people read
 and compare, as a release is.
 
-Whoever may see a report's home sees the report, and whoever sees a report
-sees its editions. Its owner, the people who own its home, and admins change
-and publish it. An admin may widen who sees reports under Access, as for the
-hub's other blueprints.
+Whoever may see a report's home sees the report, its owner always sees it,
+and whoever sees a report sees its editions. Its owner, the people who own
+its home, and admins change and publish it. An admin may widen who sees
+reports under Access, as for the hub's other blueprints.
+
+A report may be **closed to its home** (ORY-2009), for a report about a
+home's own people that only a few of them may read. It keeps its home, but
+nobody sees it for seeing or owning the home: only its owner, its readers
+(its editions alone), and admins see it, and only its owner and admins change
+it. Whatever an admin opens the report blueprint to, a closed report stays
+closed. Its owner closes or opens it with **Close or open**
+(`orrery_report_close`), which must be told which, or makes it closed from
+the start with **New report**'s `closed`, so it is never open for a moment.
+Opening it again gives its home back what it had. Each change is in the
+report's history with who made it, and the access review counts how many
+reports are closed.
 
 A report may also name **readers** (ORY-2007): people, by sign-in address, who read
 that one report's published editions though they may not see its home or
@@ -835,10 +857,10 @@ on the report: the publish action carries it (`access.tiers: [read]`).
 
 Everything a report does is an action with the `report` backend
 (docs/actions.md, Reports): create, edit, put an older version back,
-preview, publish, change recipients, change readers, and remove. An edit form fills the
+preview, publish, change recipients, change readers, close or open, and remove. An edit form fills the
 current layout in with `default: "{{ entity.fields.layout }}"`. The hub
 brings these actions itself (`orrery_report_new`, `_edit`, `_restore`,
-`_preview`, `_publish`, `_recipients`, `_readers`, `_hand`, `_remove`), so an estate
+`_preview`, `_publish`, `_recipients`, `_readers`, `_close`, `_hand`, `_remove`), so an estate
 defines none to start; it defines its own beside them only to add an
 approval or a rule.
 
@@ -854,8 +876,9 @@ report; run now, pause, and resume are the schedule's.
 
 **Hand over** gives a report to a new owner, with every schedule that
 publishes it. Its data is read as them from then on, so the hub refuses the
-move unless they sign in, may see the report, and can read every saved query
-and call every tool its layout names.
+move unless they sign in and can read every saved query and call every tool
+its layout names, as its owner. An owner always sees their report, closed or
+open.
 
 ### Periods
 

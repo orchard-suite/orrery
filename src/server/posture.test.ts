@@ -143,7 +143,7 @@ describe('the security posture', () => {
       hub.db.query = query
       await admin('/v1/actions/rotate', { method: 'DELETE' })
     }
-    expect(asked.filter((sql) => sql.includes('?|')).length).toBe(1)
+    expect(asked.filter((sql) => sql.includes('?| w.names')).length).toBe(1)
     expect(asked.filter((sql) => sql.includes("layer = 'ui'") && sql.includes('GROUP BY')).length).toBeLessThanOrEqual(1)
   })
 

@@ -114,6 +114,7 @@ export class Posture {
     const stamps = await this.stamps()
     const items: PostureItem[] = []
     for (const bp of this.model()) {
+      const closed = await this.deps.visibility.closedCount(bp.id)
       items.push({
         target: { kind: 'blueprint', id: bp.id },
         title: bp.title,
@@ -127,7 +128,7 @@ export class Posture {
         coverage: null,
         adminEdit: !!bp.adminEdit,
         adminOnly: this.adminOnlyReason(bp.id),
-        sensitive: [...blueprintNotes(bp, this.adminOnlyReason(bp.id)), ...ownersNote(bp, people.filter((j) => !j.view.seesBlueprint(bp.id) && (j.view.ownedOnly(bp.id)?.size ?? 0) > 0).length), ...subjectsNote(bp, people.filter((j) => !j.view.seesBlueprint(bp.id) && (j.view.aboutOnly(bp.id)?.size ?? 0) > 0).length)],
+        sensitive: [...blueprintNotes(bp, this.adminOnlyReason(bp.id)), ...ownersNote(bp, people.filter((j) => !j.view.seesBlueprint(bp.id) && (j.view.ownedOnly(bp.id)?.size ?? 0) > 0).length), ...subjectsNote(bp, people.filter((j) => !j.view.seesBlueprint(bp.id) && (j.view.aboutOnly(bp.id)?.size ?? 0) > 0).length), ...namedNote(bp, closed)],
         people: people.filter((j) => j.view.seesBlueprint(bp.id)).length + this.adminCount(judged),
       })
       const stamp = stamps[bp.id]
@@ -1055,6 +1056,16 @@ function subjectsNote(bp: Blueprint, seeing: number): string[] {
   return [`Whoever sees what one is about, through ${subjects.join(', ')}, sees it (${seeing} ${seeing === 1 ? 'person' : 'people'} today)`]
 }
 
+/** Whom a blueprint's rule opens each entity to by name, and what it closes, in words, with how many of its entities are closed now. */
+function namedNote(bp: Blueprint, closed: number): string[] {
+  const named = bp.access?.named ?? []
+  const closedBy = bp.access?.closedBy
+  const out: string[] = []
+  if (named.length) out.push(`The people its ${named.join(' or ')} names see it, whatever else this rule says`)
+  if (closedBy) out.push(`One whose ${closedBy} is on is closed: only ${named.length ? `the people its ${named.join(' or ')} names and ` : ''}admins see it, whoever else this rule lets in (${closed} closed today)`)
+  return out
+}
+
 function ownersNote(bp: Blueprint, seeing: number): string[] {
   const owners = bp.access?.owners
   if (!owners) return []
@@ -1070,7 +1081,10 @@ function nextRule(was: AccessRule | undefined, change: NonNullable<PostureChange
   // A change to who sees all of it leaves who sees their own, and who sees what is about what they see, as it was.
   const owners = was?.owners
   const subjects = was?.subjects
-  return grants.length || audiences.length || owners || subjects ? { grants, ...(audiences.length ? { audiences } : {}), ...(owners ? { owners } : {}), ...(subjects ? { subjects } : {}) } : undefined
+  // Whom it names and what closes it stand as they were too.
+  const named = was?.named
+  const closedBy = was?.closedBy
+  return grants.length || audiences.length || owners || subjects || named ? { grants, ...(audiences.length ? { audiences } : {}), ...(owners ? { owners } : {}), ...(subjects ? { subjects } : {}), ...(named ? { named } : {}), ...(closedBy ? { closedBy } : {}) } : undefined
 }
 
 function nextActionAccess(was: ActionAccess | undefined, change: NonNullable<PostureChange['access']>): ActionAccess | undefined {
