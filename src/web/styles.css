@@ -594,6 +594,22 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
 .rp-chart { width: 100%; height: auto; max-height: 240px; }
 .rp-axis { fill: var(--color-ink-400); font-size: 11px; }
 .rp-grid { stroke: var(--color-ink-700); stroke-width: 1; }
+.rp-ref { stroke: var(--color-ink-300); stroke-width: 1; stroke-dasharray: 4 3; }
+.rp-ref-label { fill: var(--color-ink-200); font-size: 11px; paint-order: stroke; stroke: var(--color-ink-950); stroke-width: 3px; stroke-linejoin: round; }
+.rp-stat-spark { display: block; margin-top: 4px; }
+.rp-spark-ink { stroke: var(--color-ink-300); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.rp-spark-end { fill: var(--color-ink-200); }
+.rp-meter { position: relative; display: inline-block; width: 80px; height: 6px; margin-right: 8px; vertical-align: middle; border-radius: 3px; background: var(--color-ink-800); }
+.rp-meter-fill { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: var(--color-orbit); }
+.rp-meter-fill.rp-fill-good { background: var(--color-green); }
+.rp-meter-fill.rp-fill-warn { background: var(--color-amber); }
+.rp-meter-fill.rp-fill-bad { background: var(--color-red); }
+.rp-meter-tick { position: absolute; top: -3px; bottom: -3px; width: 1px; margin-left: -0.5px; background: var(--color-ink-100); }
+.rp-meter-text { vertical-align: middle; font-variant-numeric: tabular-nums; }
+.rp-split { display: inline-flex; gap: 2px; width: 100px; height: 8px; margin-right: 8px; vertical-align: middle; border-radius: 2px; overflow: hidden; background: var(--color-ink-800); }
+.rp-split-seg { display: block; flex-basis: 0; min-width: 2px; height: 100%; }
+.rp-code { font-family: var(--font-mono); font-size: 11px; white-space: nowrap; padding: 1px 4px; border-radius: 3px; background: var(--color-ink-800); color: var(--color-ink-100); }
+.rp-drawn { white-space: nowrap; }
 .rp-flow { display: block; width: 100%; min-width: 520px; height: auto; }
 .rp-flow-label { fill: var(--color-ink-200); font-size: 11px; }
 .rp-flow-value { fill: var(--color-ink-400); font-variant-numeric: tabular-nums; }
