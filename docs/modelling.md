@@ -872,8 +872,11 @@ publish, else of its owner.
   period, or, for one read before the period ended, marked so far with the
   moment it reaches and the days still to come; and when it was read, with
   its revision, or that it is a preview.
-- **Its words.** A heading, a plain paragraph, and any block's `title` may
-  name the period, filled in on each edition and preview:
+- **Its words.** A heading, a plain paragraph, any block's `title`, and
+  every title nested in a block (a stat's `title`, a scorecard's
+  `trend.title`, `mark.title`, and `mark.names`, a table's `groups` titles
+  and `totals.title`) may name the period, filled in on each edition and
+  preview:
   `{{ period.name }}` as the head says it ("November 2026"),
   `{{ period.month }}` ("November"), `{{ period.previous_month }}`
   ("October"), and `{{ period.year }}` ("2026"). A week or a quarter names

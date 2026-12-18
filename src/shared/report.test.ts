@@ -916,6 +916,31 @@ describe('the period a layout names in its words', () => {
     ])
   })
 
+  const nested = (covers: string) => `---\ncovers: ${covers}\ndata:\n  runs: { query: q }\n---\n\`\`\`stats\ndata: runs\nitems:\n  - { name: passed, of: sum, column: passed, title: \"Passed in {{ period.month }}\" }\n\`\`\`\n\`\`\`table\ndata: runs\ncolumns: [suite, passed, rate]\ngroups:\n  - { title: \"{{ period.month }}\", columns: [passed, rate] }\ntotals:\n  title: \"All of {{ period.year }}\"\n  columns: { passed: sum }\n\`\`\`\n\`\`\`scorecard\ndata: runs\ncolumns: [rate]\nhealth: { rate: { good: 90, bad: 50 } }\ntrend: { columns: [m1, m2], title: \"{{ period.year }}\", as: line }\nmark: { title: \"{{ period.month }}\", names: { good: \"Fine in {{ period.month }}\" } }\n\`\`\`\n`
+  const scored = set(['suite', 'passed', 'rate', 'm1', 'm2'], [['a', 3, 95, 90, 95]])
+
+  it('fills each name in on every title a block holds: a stat\'s, a table\'s groups and totals, a scorecard\'s trend and mark', () => {
+    const { layout: read, issues } = parseLayout(nested('month'))
+    expect(issues).toEqual([])
+    const c = buildContent(read!, { runs: scored }, new Map(), null, { title: 'T', number: 1, publishedAt: '2026-12-01T12:00:00Z', period: '2026-11' })
+    expect(c.blocks[0]).toMatchObject({ items: [{ title: 'Passed in November' }] })
+    expect(c.blocks[1]).toMatchObject({ groups: [{ title: null, span: 1 }, { title: 'November', span: 2 }], totals: { cells: ['All of 2026', '3', ''] } })
+    expect(c.blocks[2]).toMatchObject({ trend: '2026', mark: { title: 'November', names: { good: 'Fine in November' } } })
+    for (const drawn of [drawEdition(c, 'web'), drawEdition(c, 'email')]) {
+      expect(drawn).not.toContain('{{')
+      expect(drawn).toContain('Passed in November')
+      expect(drawn).toContain('All of 2026')
+      expect(drawn).toContain('Fine in November')
+      expect(drawn).toMatch(/>2026<\/th>/)
+    }
+  })
+
+  it('refuses a name nested in a block on a layout that covers days, and a name it does not know, each on its line', () => {
+    expect(parseLayout(nested('7')).issues.map((i) => i.line)).toEqual([9, 15, 17, 24, 25, 25])
+    const unknown = parseLayout(nested('month').replace('title: \"{{ period.year }}\", as', 'title: \"{{ period.week }}\", as')).issues.map((i) => `${i.line}: ${i.message}`)
+    expect(unknown).toEqual(['24: {{ period.week }} is no name a layout knows: it knows {{ period.name }}, {{ period.month }}, {{ period.previous_month }}, {{ period.year }}'])
+  })
+
   it('leaves words with no name, and an edition of no period, as written', () => {
     const { layout: read } = parseLayout(layout('month'))
     const blocks = buildContent(read!, { runs }, new Map(), null, { title: 'T', number: 1, publishedAt: '2026-12-01T12:00:00Z' }).blocks

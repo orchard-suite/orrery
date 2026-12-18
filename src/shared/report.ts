@@ -227,12 +227,6 @@ function placesIn(text: string, covers: boolean): string[] {
   return out
 }
 
-/** The line of a block's own `title:`, else the line its fence opens on. */
-function titleLine(lines: readonly string[], fence: number): number {
-  for (let i = fence; i < lines.length && !/^(`{3,}|~{3,})\s*$/.test(lines[i]!); i++) if (/^title\s*:/.test(lines[i]!)) return i + 1
-  return fence
-}
-
 /** Words with the period's names filled in, for the period an edition covers; as written where it covers none. */
 export function fillPeriod(text: string, period: string | undefined): string {
   if (!period) return text
@@ -243,9 +237,41 @@ export function fillPeriod(text: string, period: string | undefined): string {
   })
 }
 
-/** A block with the period's names filled in its title. */
-function titled<B extends EditionBlock>(b: B, period: string | undefined): B {
-  return 'title' in b && typeof b.title === 'string' ? { ...b, title: fillPeriod(b.title, period) } : b
+/**
+ * A block with every word a layout writes on it passed through `say`: a
+ * heading's and a paragraph's text, its title, and each title and name nested
+ * in it (a stat's title, a scorecard's trend and mark titles and mark words,
+ * a table's group and totals titles). The one list of a block's words, which
+ * the check reads and each edition fills in.
+ */
+function sayingWords<B extends LayoutBlock>(b: B, say: (text: string) => string): B {
+  const out = { ...b } as LayoutBlock
+  if (out.kind === 'heading' || out.kind === 'text') out.text = say(out.text)
+  if ('title' in out && typeof out.title === 'string') out.title = say(out.title)
+  if (out.kind === 'stats') out.items = out.items.map((i) => (i.title !== undefined ? { ...i, title: say(i.title) } : i))
+  if (out.kind === 'scorecard') {
+    if (out.trend?.title !== undefined) out.trend = { ...out.trend, title: say(out.trend.title) }
+    if (out.mark) {
+      const names = out.mark.names ? Object.fromEntries(Object.entries(out.mark.names).map(([k, v]) => [k, v === undefined ? v : say(v)])) : undefined
+      out.mark = { ...out.mark, ...(out.mark.title !== undefined ? { title: say(out.mark.title) } : {}), ...(names ? { names } : {}) }
+    }
+  }
+  if (out.kind === 'table') {
+    if (out.groups) out.groups = out.groups.map((g) => ({ ...g, title: say(g.title) }))
+    if (out.totals?.title !== undefined) out.totals = { ...out.totals, title: say(out.totals.title) }
+  }
+  return out as B
+}
+
+/** A layout with the period's names filled in every word it writes, for the period an edition covers. */
+function filled(layout: ReportLayout, period: string | undefined): ReportLayout {
+  return period ? { ...layout, blocks: layout.blocks.map((b) => sayingWords(b, (t) => fillPeriod(t, period))) } : layout
+}
+
+/** The line inside a block's fence that holds a name, else the line its fence opens on. */
+function lineNaming(lines: readonly string[], fence: number, name: string): number {
+  for (let i = fence; i < lines.length && !/^(`{3,}|~{3,})\s*$/.test(lines[i]!); i++) if (lines[i]!.includes(name)) return i + 1
+  return fence
 }
 
 export function parseLayout(text: string): { layout: ReportLayout | null; issues: LayoutIssue[] } {
@@ -326,8 +352,14 @@ export function parseLayout(text: string): { layout: ReportLayout | null; issues
   // Words that name the period are filled in on each edition, so only a layout that covers one may hold them.
   const covers = typeof layout.covers === 'string'
   for (const b of layout.blocks) {
-    const said = b.kind === 'heading' ? [{ line: b.line, text: b.text }] : b.kind === 'text' ? b.text.split('\n').map((text, i) => ({ line: b.line + i, text })) : 'title' in b && typeof b.title === 'string' ? [{ line: titleLine(lines, b.line), text: b.title }] : []
-    for (const { line, text } of said) for (const issue of placesIn(text, covers)) say(line, issue)
+    if (b.kind === 'heading' || b.kind === 'text') {
+      b.text.split('\n').forEach((text, i) => { for (const issue of placesIn(text, covers)) say(b.line + i, issue) })
+      continue
+    }
+    sayingWords(b, (text) => {
+      for (const [whole] of text.matchAll(PLACE)) for (const issue of placesIn(whole, covers)) say(lineNaming(lines, b.line, whole), issue)
+      return text
+    })
   }
   if (narrative && !layout.writer) say(1, 'a narrative block needs a writer: name the runner tool that writes prose in the front matter, as writer')
   if (!layout.blocks.some((b) => b.kind !== 'heading' && b.kind !== 'text' && b.kind !== 'rest')) say(1, `a layout holds at least one block: ${BLOCK_KINDS.join(', ')}`)
@@ -1272,13 +1304,14 @@ export type Prose = Map<number, { text: string } | { gap: string }>
  * The blocks an edition keeps, from a layout, the data sets one run read,
  * the prose written for its narrative blocks, and the edition before it.
  */
-export function buildContent(layout: ReportLayout, data: Record<string, DataSet>, prose: Prose, before: Before | null, head: Pick<EditionContent, 'title' | 'number' | 'publishedAt' | 'home' | 'zone' | 'period' | 'revision'>): EditionContent {
+export function buildContent(written: ReportLayout, data: Record<string, DataSet>, prose: Prose, before: Before | null, head: Pick<EditionContent, 'title' | 'number' | 'publishedAt' | 'home' | 'zone' | 'period' | 'revision'>): EditionContent {
+  const layout = filled(written, head.period)
   const blocks = layout.blocks.map((b, index): EditionBlock => {
     switch (b.kind) {
       case 'heading':
-        return { kind: 'heading', level: b.level, text: fillPeriod(b.text, head.period) }
+        return { kind: 'heading', level: b.level, text: b.text }
       case 'text':
-        return { kind: 'text', text: fillPeriod(b.text, head.period) }
+        return { kind: 'text', text: b.text }
       case 'stats': {
         const worked = statsOf(b, data)
         // An item's own unit says how it reads, over the format its column brings.
@@ -1383,7 +1416,7 @@ export function buildContent(layout: ReportLayout, data: Record<string, DataSet>
       }
     }
   })
-  return { ...head, ...(layout.covers ? { covers: layout.covers } : {}), blocks: blocks.map((b, i) => estimatedIn(titled(b, head.period), layout.blocks[i]!, data)) }
+  return { ...head, ...(layout.covers ? { covers: layout.covers } : {}), blocks: blocks.map((b, i) => estimatedIn(b, layout.blocks[i]!, data)) }
 }
 
 /**
