@@ -16,7 +16,7 @@ import type { HoldSnapshot } from './holds.ts'
 import type { Db } from './db.ts'
 import type { Events } from './events.ts'
 import type { Logger } from './log.ts'
-import { equal } from './values.ts'
+import { equal, resolve } from './values.ts'
 import { Ownership, askingNow, type KeeperCounts, type OpensPath } from './ownership.ts'
 import type { Reader } from './read.ts'
 import { parseWhere } from './rules.ts'
@@ -159,7 +159,8 @@ export function adminOnlyBlueprints(blueprints: Blueprint[], person: PersonSetti
 
 /**
  * The fields and relations, by blueprint, that decide who may do what: every
- * field marked only an admin changes, every relation or field a grant's path
+ * field marked only an admin changes, the fields a rule names people by or
+ * closes an entity by, every relation or field a grant's path
  * reads, everything an action's filter and its rules' filters read on what it
  * runs on, and the paths of what a person owns once a rule asks for it, with
  * what fills each of those. A source that does not own an entity may not
@@ -177,6 +178,8 @@ export function accessNames(blueprints: Blueprint[], person: PersonSetting | nul
     names.add(name)
   }
   for (const bp of blueprints) for (const [name, def] of Object.entries(bp.fields)) if (def.adminEdit) add(bp.id, name)
+  // Whom a rule names, and what closes an entity, open and close it to people.
+  for (const bp of blueprints) for (const name of [...(bp.access?.named ?? []), ...(bp.access?.closedBy ? [bp.access.closedBy] : [])]) add(bp.id, name)
   // A job's template names what the job runs as, so what it reads on the entity decides that for whoever may run the action.
   for (const a of actions) if (a.backend.type === 'job') for (const name of templateReads(a.backend.template)) for (const target of actionTargets(a)) add(target, name)
   const grants: AccessGrant[] = []
@@ -585,10 +588,25 @@ type Abouts = ReadonlyMap<string, ReadonlySet<string>>
 const ABOUT_NOTHING: Abouts = new Map()
 const NO_HOLDS: HoldSnapshot = new Map()
 
-const sameAbouts = (a: Abouts, b: Abouts) => a.size === b.size && [...a].every(([bp, ids]) => {
+const sameSets = (a: ReadonlyMap<string, ReadonlySet<string>>, b: ReadonlyMap<string, ReadonlySet<string>>) => a.size === b.size && [...a].every(([bp, ids]) => {
   const other = b.get(bp)
   return !!other && other.size === ids.size && [...ids].every((id) => other.has(id))
 })
+const sameAbouts = sameSets
+
+/** Of each blueprint whose rule names people (`named`) or closes (`closedBy`), each entity that names someone or is closed: whom it names, and whether it is closed. */
+type Naming = ReadonlyMap<string, ReadonlyMap<string, { names: ReadonlySet<string>; closed: boolean }>>
+
+/** What the rules' `named` and `closedBy` decide for one reader, by blueprint: the entities opened to them by name, and the closed entities kept from them. */
+interface Closes {
+  named: ReadonlyMap<string, ReadonlySet<string>>
+  closed: ReadonlyMap<string, ReadonlySet<string>>
+}
+const CLOSES_NOTHING: Closes = { named: new Map(), closed: new Map() }
+
+/** The layers a value is written in; what the rules read of them is resolved by `resolve`, as every value is. */
+const LAYERS = ['ui', 'pushed', 'override', 'git'] as const
+
 
 /** The words of each calculation: a field name is word characters alone, so a calculation reads a field where one of its words is the name. */
 const calculationWords = new Map<string, string[]>()
@@ -745,8 +763,16 @@ export class Visibility {
   private readonly lastAbouts = new Map<string, Abouts>()
   /** The blueprints whose rule names subjects: an entity of one moving moves what is about what a reader sees. */
   private aboutReads = new Set<string>()
-  /** One basis per reach, owned set, set of what is about what they see, and what is held, so a kept page is rebuilt when any moves. */
-  private readonly bases = new WeakMap<Reached, WeakMap<Owns, WeakMap<Opened, WeakMap<Abouts, WeakMap<HoldSnapshot, object>>>>>()
+  /** The blueprints whose rule names people or closes: an entity of one moving moves what is opened or closed to each reader by name. */
+  private namingReads = new Set<string>()
+  /** Whom each entity of those blueprints names and whether it is closed, read once for every reader, and again when one of their entities moves. */
+  private naming: Promise<Naming> | null = null
+  /** What is opened and closed by name to each reader, kept as the same object while it does not change. */
+  private readonly lastCloses = new Map<string, Closes>()
+  /** What each reader was worked out to be named and closed, for each read of whom entities name: let go with the read. */
+  private readonly closesOf = new WeakMap<Naming, Map<string, Closes>>()
+  /** One basis per reach, owned set, set of what is about what they see, what is held, and what is opened and closed by name, so a kept page is rebuilt when any moves. */
+  private readonly bases = new WeakMap<Reached, WeakMap<Owns, WeakMap<Opened, WeakMap<Abouts, WeakMap<HoldSnapshot, WeakMap<Closes, object>>>>>>()
   /** The held entities (ORY-2005). Attached once they exist. */
   private held: { snapshot(): HoldSnapshot } = { snapshot: () => NO_HOLDS }
   /** What was held when what is about each reader was last worked out. */
@@ -795,6 +821,11 @@ export class Visibility {
       if ((event.type === 'entity' && this.ownsReads.has(event.blueprint)) || (event.type === 'estate' && (!event.blueprints || event.blueprints.some((b) => this.ownsReads.has(b)))) || event.type === 'blueprints' || event.type === 'access') this.aboutsCache.clear()
       // What is about what a reader sees moves with the entities that name subjects.
       if ((event.type === 'entity' && this.aboutReads.has(event.blueprint)) || (event.type === 'estate' && (!event.blueprints || event.blueprints.some((b) => this.aboutReads.has(b))))) this.aboutsCache.clear()
+      // Whom an entity names, and whether it is closed, move with its own values; what is about it moves with them.
+      if ((event.type === 'entity' && this.namingReads.has(event.blueprint)) || (event.type === 'estate' && (!event.blueprints || event.blueprints.some((b) => this.namingReads.has(b))))) {
+        this.naming = null
+        this.aboutsCache.clear()
+      }
       // What a person may see turns on their own entity and the entities its paths reach; anything else leaves it as it was.
       if (event.type === 'entity' && !this.adminOnly.has(event.blueprint)) return
       if (event.type === 'estate' && event.blueprints && !event.blueprints.some((b) => this.adminOnly.has(b))) return
@@ -870,6 +901,8 @@ export class Visibility {
     this.ownsReads = new Set([...pathBlueprints(this.blueprints.list(), this.person, viewOwnsAsked(this.effective, this.blueprints.list())), ...throughBlueprints(this.blueprints.list())])
     this.ownedReadsAll = pathBlueprints(this.blueprints.list(), this.person, 'any')
     this.aboutReads = new Set(this.blueprints.list().filter((bp) => bp.access?.subjects?.length).map((bp) => bp.id))
+    this.namingReads = new Set(this.blueprints.list().filter((bp) => bp.access?.named?.length || bp.access?.closedBy).map((bp) => bp.id))
+    this.naming = null
     this.openableBy = new Map()
     this.cache.clear()
     this.people.clear()
@@ -1241,19 +1274,104 @@ export class Visibility {
     if (identity.admin || identity.kind !== 'user') return new Everything(this, identity.admin || identity.kind !== 'user')
     const reached = await this.reach(identity.name)
     const owns = await this.ownsFor(identity.name, this.effective)
-    const abouts = await this.aboutsFor(identity.name, reached, this.effective, owns)
+    const closes = await this.closesFor(identity.name)
+    const abouts = await this.aboutsFor(identity.name, reached, this.effective, owns, closes)
     const holds = this.held.snapshot()
-    return new Restricted(this, reached, this.effective, owns, abouts, this.basisOf(reached, owns, abouts, holds), holds)
+    return new Restricted(this, reached, this.effective, owns, abouts, this.basisOf(reached, owns, abouts, holds, closes), holds, closes)
+  }
+
+  /**
+   * Whom each entity of a blueprint whose rule names people or closes names,
+   * and whether it is closed, from the values as they stand: one read for
+   * every reader, of those fields alone, resolved as every value is.
+   */
+  private readNaming(): Promise<Naming> {
+    const read = (async () => {
+      const out = new Map<string, Map<string, { names: ReadonlySet<string>; closed: boolean }>>()
+      for (const id of this.namingReads) {
+        const bp = this.blueprints.get(id)
+        const named = bp?.access?.named ?? []
+        const closedBy = bp?.access?.closedBy
+        if (!bp || (!named.length && !closedBy)) continue
+        const fields = [...named, ...(closedBy ? [closedBy] : [])]
+        const rows = await timed('visibility.named', () =>
+          this.db.query<{ id: string } & Record<(typeof LAYERS)[number], Record<string, never>>>(
+            `SELECT blueprint || ':' || key AS id, ${LAYERS.map((l) => `(SELECT coalesce(jsonb_object_agg(f.k, f.v), '{}'::jsonb) FROM jsonb_each(e.${l}) AS f(k, v) WHERE f.k = ANY($2::text[])) AS ${l}`).join(', ')}
+             FROM entities e WHERE e.blueprint = $1 AND e.state <> 'deleted' AND (${LAYERS.map((l) => `e.${l} ?| $2::text[]`).join(' OR ')})`,
+            [id, fields],
+          ),
+        )
+        const entries = new Map<string, { names: ReadonlySet<string>; closed: boolean }>()
+        for (const row of rows.rows) {
+          const layers = { ui: row.ui, pushed: row.pushed, override: row.override, git: row.git }
+          const names = new Set(named.flatMap((f) => addressesIn(resolve(f, layers, bp.fields[f])?.value)))
+          const closed = !!closedBy && resolve(closedBy, layers, bp.fields[closedBy])?.value === true
+          if (names.size || closed) entries.set(row.id, { names, closed })
+        }
+        if (entries.size) out.set(id, entries)
+      }
+      return out as Naming
+    })()
+    this.naming = read
+    read.catch(() => {
+      if (this.naming === read) this.naming = null
+    })
+    return read
+  }
+
+  /** What is opened to a reader by name, and what is closed to them, from whom each entity names. */
+  private async closesFor(address: string): Promise<Closes> {
+    if (!this.namingReads.size) return CLOSES_NOTHING
+    const naming = await (this.naming ?? this.readNaming())
+    const me = addressKey(address)
+    let byReader = this.closesOf.get(naming)
+    if (!byReader) this.closesOf.set(naming, (byReader = new Map()))
+    const kept = byReader.get(me)
+    if (kept) return kept
+    const named = new Map<string, Set<string>>()
+    const closed = new Map<string, Set<string>>()
+    for (const [bp, entries] of naming) {
+      for (const [id, { names, closed: shut }] of entries) {
+        if (names.has(me)) {
+          let ids = named.get(bp)
+          if (!ids) named.set(bp, (ids = new Set()))
+          ids.add(id)
+        } else if (shut) {
+          let ids = closed.get(bp)
+          if (!ids) closed.set(bp, (ids = new Set()))
+          ids.add(id)
+        }
+      }
+    }
+    const now = this.keptCloses(me, named.size || closed.size ? { named, closed } : CLOSES_NOTHING)
+    byReader.set(me, now)
+    return now
+  }
+
+  /** What is opened and closed by name to a reader as it is kept: the same object while it is the same, so their kept pages stand. */
+  private keptCloses(key: string, now: Closes): Closes {
+    const last = this.lastCloses.get(key)
+    if (last && sameSets(last.named, now.named) && sameSets(last.closed, now.closed)) return last
+    this.lastCloses.set(key, now)
+    this.log.debug('what is opened or closed to a reader by name moved; their pages are built again', { user: key, named: now.named.size, closed: now.closed.size })
+    return now
+  }
+
+  /** How many entities of a blueprint are closed now, for whoever reviews access. */
+  async closedCount(blueprint: string): Promise<number> {
+    if (!this.namingReads.has(blueprint)) return 0
+    const naming = await (this.naming ?? this.readNaming())
+    return [...(naming.get(blueprint)?.values() ?? [])].filter((e) => e.closed).length
   }
 
   /** What a reader sees one by one as about what they see, kept per reader like what they own. */
-  private aboutsFor(address: string, reached: Reached, policy: AccessPolicy, owns: Theirs): Promise<Abouts> {
+  private aboutsFor(address: string, reached: Reached, policy: AccessPolicy, owns: Theirs, closes: Closes): Promise<Abouts> {
     if (!this.aboutReads.size) return Promise.resolve(ABOUT_NOTHING)
     this.aboutsFollowHolds()
     const key = address.toLowerCase()
     let hit = this.aboutsCache.get(key)
     if (!hit) {
-      hit = this.aboutOf(new Restricted(this, reached, policy, owns, ABOUT_NOTHING, {}, this.held.snapshot())).then((now) => this.keptAbouts(key, now)).catch((error: unknown) => {
+      hit = this.aboutOf(new Restricted(this, reached, policy, owns, ABOUT_NOTHING, {}, this.held.snapshot(), closes)).then((now) => this.keptAbouts(key, now)).catch((error: unknown) => {
         this.aboutsCache.delete(key)
         throw error
       })
@@ -1301,13 +1419,14 @@ export class Visibility {
         const asks = group.map((plan) => ({
           plan,
           whole: new Set(targets.filter((t) => plan.probe.seesBlueprint(t))),
-          one: new Set(targets.flatMap((t) => [...(plan.probe.ownedOnly(t) ?? []), ...(plan.out.get(t) ?? [])])),
+          // What is withheld from the reader opens nothing about it; what is opened to them by name does.
+          one: new Set(targets.flatMap((t) => [...(plan.probe.ownedOnly(t) ?? []), ...(plan.probe.namedOnly(t) ?? []), ...[...(plan.out.get(t) ?? [])].filter((id) => !plan.probe.withheld(t)?.has(id))])),
         }))
         const links = await timed('visibility.about', () =>
           this.reader.aboutLinks(bp.id, relations, [...new Set(asks.flatMap((a) => [...a.whole]))], [...new Set(asks.flatMap((a) => [...a.one]))]),
         )
         for (const { plan, whole, one } of asks) {
-          const found = new Set(links.filter((l) => whole.has(l.targetBlueprint) || one.has(l.target)).map((l) => l.id))
+          const found = new Set(links.filter((l) => (whole.has(l.targetBlueprint) && !plan.probe.withheld(l.targetBlueprint)?.has(l.target)) || one.has(l.target)).map((l) => l.id))
           if (found.size) plan.out.set(bp.id, found)
         }
       }
@@ -1353,7 +1472,7 @@ export class Visibility {
     return now
   }
 
-  private basisOf(reached: Reached, owning: Theirs, abouts: Abouts, holds: HoldSnapshot): object {
+  private basisOf(reached: Reached, owning: Theirs, abouts: Abouts, holds: HoldSnapshot, closes: Closes): object {
     let byOwns = this.bases.get(reached)
     if (!byOwns) this.bases.set(reached, (byOwns = new WeakMap()))
     let byOpened = byOwns.get(owning.owns)
@@ -1362,8 +1481,10 @@ export class Visibility {
     if (!byAbouts) byOpened.set(owning.opened, (byAbouts = new WeakMap()))
     let byHolds = byAbouts.get(abouts)
     if (!byHolds) byAbouts.set(abouts, (byHolds = new WeakMap()))
-    let basis = byHolds.get(holds)
-    if (!basis) byHolds.set(holds, (basis = {}))
+    let byCloses = byHolds.get(holds)
+    if (!byCloses) byHolds.set(holds, (byCloses = new WeakMap()))
+    let basis = byCloses.get(closes)
+    if (!basis) byCloses.set(closes, (basis = {}))
     return basis
   }
 
@@ -1387,8 +1508,35 @@ export class Visibility {
     const reached = await this.reachFor(identity.name.toLowerCase(), policyGrants(current))
     const owns = await this.ownsFor(identity.name, current)
     const holds = this.held.snapshot()
-    const abouts = this.aboutReads.size ? await this.aboutOf(new Restricted(this, reached, current, owns, ABOUT_NOTHING, {}, holds)) : ABOUT_NOTHING
-    return new Restricted(this, reached, current, owns, abouts, {}, holds)
+    const closes = await this.closesFor(identity.name)
+    const abouts = this.aboutReads.size ? await this.aboutOf(new Restricted(this, reached, current, owns, ABOUT_NOTHING, {}, holds, closes)) : ABOUT_NOTHING
+    return new Restricted(this, reached, current, owns, abouts, {}, holds, closes)
+  }
+
+  /**
+   * What a person would see were these entities to name them, as a rule's
+   * `named` opens them: for a check made before they are named, such as a
+   * hand-over to a new owner. Nothing is cached.
+   */
+  async viewNamed(identity: Identity, refs: EntityRef[]): Promise<View> {
+    if (identity.admin || identity.kind !== 'user') return new Everything(this, identity.admin || identity.kind !== 'user')
+    const reached = await this.reach(identity.name)
+    const owns = await this.ownsFor(identity.name, this.effective)
+    const holds = this.held.snapshot()
+    const now = await this.closesFor(identity.name)
+    const named = new Map([...now.named].map(([bp, ids]) => [bp, new Set(ids)]))
+    const closed = new Map([...now.closed].map(([bp, ids]) => [bp, new Set(ids)]))
+    for (const ref of refs) {
+      if (!this.blueprints.get(ref.blueprint)?.access?.named?.length) continue
+      const id = entityId(ref)
+      let ids = named.get(ref.blueprint)
+      if (!ids) named.set(ref.blueprint, (ids = new Set()))
+      ids.add(id)
+      closed.get(ref.blueprint)?.delete(id)
+    }
+    const closes: Closes = { named, closed }
+    const abouts = this.aboutReads.size ? await this.aboutOf(new Restricted(this, reached, this.effective, owns, ABOUT_NOTHING, {}, holds, closes)) : ABOUT_NOTHING
+    return new Restricted(this, reached, this.effective, owns, abouts, {}, holds, closes)
   }
 
   /**
@@ -1442,7 +1590,7 @@ export class Visibility {
     const todo = addresses.filter((a) => !this.aboutsCache.has(a))
     if (!todo.length) return
     const holds = this.held.snapshot()
-    const probes = await Promise.all(todo.map(async (a) => new Restricted(this, await this.reach(a), this.effective, await this.ownsFor(a, this.effective), ABOUT_NOTHING, {}, holds)))
+    const probes = await Promise.all(todo.map(async (a) => new Restricted(this, await this.reach(a), this.effective, await this.ownsFor(a, this.effective), ABOUT_NOTHING, {}, holds, await this.closesFor(a))))
     const found = this.aboutMany(probes)
     todo.forEach((a, i) => {
       const hit = found.then((all) => this.keptAbouts(a, all[i]!))
@@ -1943,13 +2091,14 @@ class Restricted implements View {
   private readonly openedThrough: Opened
   private readonly abouts: Abouts
   private readonly holds: HoldSnapshot
+  private readonly closes: Closes
   /** What each held blueprint keeps from this reader; filled when first asked. */
   private readonly kept = new Map<string, ReadonlySet<string> | null>()
   /** Of each blueprint seen one by one, what is about what they see less what is held from them. */
   private readonly aboutKept = new Map<string, ReadonlySet<string> | null>()
   readonly basis: object
 
-  constructor(v: Visibility, reached: Reached, policy: AccessPolicy, owning: Theirs, abouts: Abouts, basis: object, holds: HoldSnapshot = NO_HOLDS) {
+  constructor(v: Visibility, reached: Reached, policy: AccessPolicy, owning: Theirs, abouts: Abouts, basis: object, holds: HoldSnapshot = NO_HOLDS, closes: Closes = CLOSES_NOTHING) {
     this.v = v
     this.reached = reached
     this.policy = policy
@@ -1958,6 +2107,7 @@ class Restricted implements View {
     this.abouts = abouts
     this.basis = basis
     this.holds = holds
+    this.closes = closes
   }
 
   vets(blueprint: string): boolean {
@@ -1979,6 +2129,8 @@ class Restricted implements View {
       }
       for (const [id, hold] of of) if (!hold.releasedTo || !hold.releasedTo.some(isIn)) (out ??= new Set()).add(id)
     }
+    // A closed entity is kept from everyone it does not name, whatever else opens it.
+    for (const id of this.closes.closed.get(blueprint) ?? []) (out ??= new Set()).add(id)
     this.kept.set(blueprint, out)
     return out
   }
@@ -2033,22 +2185,31 @@ class Restricted implements View {
     return out
   }
 
+  namedOnly(blueprint: string): ReadonlySet<string> | null {
+    if (this.seesBlueprint(blueprint)) return null
+    const named = this.closes.named.get(blueprint)
+    if (!named?.size) return null
+    const held = this.withheld(blueprint)
+    return held ? new Set([...named].filter((id) => !held.has(id))) : named
+  }
+
   oneByOne(blueprint: string): ReadonlySet<string> | null {
     const owned = this.ownedOnly(blueprint)
     const about = this.aboutOnly(blueprint)
-    if (!owned?.size) return about?.size ? about : owned
-    if (!about?.size) return owned
-    return new Set([...owned, ...about])
+    const named = this.namedOnly(blueprint)
+    const base = !owned?.size ? (about?.size ? about : owned) : !about?.size ? owned : new Set([...owned, ...about])
+    if (!named?.size) return base
+    return base?.size ? new Set([...base, ...named]) : named
   }
 
   seesSome(blueprint: string): boolean {
-    return this.seesBlueprint(blueprint) || (this.ownedOnly(blueprint)?.size ?? 0) > 0 || (this.aboutOnly(blueprint)?.size ?? 0) > 0
+    return this.seesBlueprint(blueprint) || (this.ownedOnly(blueprint)?.size ?? 0) > 0 || (this.aboutOnly(blueprint)?.size ?? 0) > 0 || (this.namedOnly(blueprint)?.size ?? 0) > 0
   }
 
   seesEntity(ref: EntityRef): boolean {
     const id = entityId(ref)
     if (this.seesBlueprint(ref.blueprint)) return !this.withheld(ref.blueprint)?.has(id)
-    return (this.ownedOnly(ref.blueprint)?.has(id) ?? false) || (this.aboutOnly(ref.blueprint)?.has(id) ?? false)
+    return (this.ownedOnly(ref.blueprint)?.has(id) ?? false) || (this.aboutOnly(ref.blueprint)?.has(id) ?? false) || (this.namedOnly(ref.blueprint)?.has(id) ?? false)
   }
 
   hiddenFields(blueprint: string): ReadonlySet<string> {

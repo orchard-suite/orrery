@@ -95,7 +95,7 @@ const HUB_BLUEPRINTS: BlueprintSpec[] = [
     title: 'Report',
     group: 'Orrery',
     description:
-      'Inventory: a report a team keeps, such as a weekly summary of test runs. Its layout is a short Markdown document of blocks (stats, chart, flow, table, scorecard, narrative) over named data sets: saved queries read as its owner, and runner tools called as them. Each publish keeps an edition (Report edition) that people read and compare later. It belongs to one home, usually a team, through a `home_<blueprint>` relation; whoever owns the home, and its owner, change and publish it, and anyone who may see the home reads it. It may also name readers: people who read its published editions, exactly as published, though they may not see its home or its data; a reader sees no layout, query, preview, or schedule of it. Its schedules are the schedules of its publish action, listed under Schedules. Status is green while its last publish worked, red when it failed, and grey before the first. The hub writes it: change it with its actions, never by hand.',
+      'Inventory: a report a team keeps, such as a weekly summary of test runs. Its layout is a short Markdown document of blocks (stats, chart, flow, table, scorecard, narrative) over named data sets: saved queries read as its owner, and runner tools called as them. Each publish keeps an edition (Report edition) that people read and compare later. It belongs to one home, usually a team, through a `home_<blueprint>` relation; whoever owns the home, and its owner, change and publish it, and anyone who may see the home reads it. Its owner always reads it. A report may be closed: then it keeps its home, but only its owner, its readers, and admins see it, and only its owner and admins change it. It may also name readers: people who read its published editions, exactly as published, though they may not see its home or its data; a reader sees no layout, query, preview, or schedule of it. Its schedules are the schedules of its publish action, listed under Schedules. Status is green while its last publish worked, red when it failed, and grey before the first. The hub writes it: change it with its actions, never by hand.',
     icon: 'chart',
     standalone: true,
     status: { field: 'status' },
@@ -106,6 +106,7 @@ const HUB_BLUEPRINTS: BlueprintSpec[] = [
       data_sets: { type: 'array', title: 'Data sets', description: 'What its blocks read, each as name: query <id> or name: tool <id>.', overridable: false, spread: false },
       writer: { type: 'string', title: 'Writer', description: 'The runner tool that writes the prose of its narrative blocks.', overridable: false },
       recipients: { type: 'array', title: 'Recipients', description: 'Who is sent each edition, by sign-in address. Only those who may see the report, or are among its readers, are sent it.', overridable: false, spread: false },
+      closed: { type: 'boolean', title: 'Closed', description: 'Closed to its home: nobody who sees or owns its home sees it for that. Only its owner, its readers (its editions alone), and admins see it, and only its owner and admins change it. Opening it again gives its home back what it had.', overridable: false },
       readers: { type: 'array', title: 'Readers', description: 'People, by sign-in address, who read its published editions though they may not see its home or the data behind it. A reader sees the editions as published and nothing live: no layout, query, preview, schedule, or entity its rows point at that they may not see already.', overridable: false, spread: false },
       editions: { type: 'number', title: 'Editions', description: 'How many editions it has published.', overridable: false },
       last_published_at: { type: 'datetime', title: 'Last published', overridable: false },
@@ -215,9 +216,11 @@ function ruleOf(id: string, given: AccessRule | undefined, relations: Record<str
   // A safe path is seen by whoever sees its thing until an admin says otherwise: it is a fact about the thing.
   given ??= id === SAFE_PATH_BLUEPRINT ? { grants: [], subjects: ['thing'] } : undefined
   if (!given) return ADMINS_ONLY
-  const { subjects, ...rest } = given
+  const { subjects, named: _named, closedBy: _closedBy, ...rest } = given
   const all = Object.keys(relations)
-  return subjects?.length && all.length ? { ...rest, subjects: all } : rest
+  const rule = subjects?.length && all.length ? { ...rest, subjects: all } : rest
+  // Whatever an admin opens, a report's owner sees it, and a closed one is seen by its owner alone (ORY-2009).
+  return id === REPORT_BLUEPRINT ? { ...rule, named: ['owner'], closedBy: 'closed' } : rule
 }
 
 /** Where an admin's choice of who sees each of the hub's own blueprints is kept, by blueprint id. */
@@ -332,7 +335,7 @@ export async function retireBuiltinCatalog(db: Db, log: Logger): Promise<void> {
 
 /**
  * The actions the hub brings: the ones its own reports are made, changed,
- * previewed, published, handed over, and removed with. Each is a `report`
+ * previewed, published, closed and opened, handed over, and removed with. Each is a `report`
  * run, judged in `reports.ts` as the person who asked, so they are open to
  * everyone and refuse there whoever may not change the report. The reports
  * page and a report's own page offer them. An estate that wants one behind an approval defines its own beside it.
@@ -352,6 +355,7 @@ export const HUB_ACTIONS: Record<string, unknown>[] = [
       home: { type: 'string', required: true, title: 'Home', description: 'The entity the report belongs to, as blueprint:key: usually a team.' },
       layout: { type: 'markdown', required: true, title: 'Layout' },
       recipients: { type: 'email', many: true, title: 'Recipients' },
+      closed: { type: 'boolean', title: 'Closed to its home', description: 'Made closed, so it is never open for a moment: only you, its readers, and admins see it, though it belongs to its home.' },
     },
     backend: { type: 'report', verb: 'create' },
   },
@@ -423,6 +427,17 @@ export const HUB_ACTIONS: Record<string, unknown>[] = [
     backend: { type: 'report', verb: 'readers' },
   },
   {
+    id: 'orrery_report_close',
+    title: 'Close or open',
+    description: 'Closes the report to its home, or opens it again. While closed it keeps its home, but nobody sees it for seeing or owning the home: only its owner, its readers (its editions alone), and admins see it, and only its owner and admins change it.',
+    icon: 'lock',
+    blueprint: REPORT_BLUEPRINT,
+    listed: false,
+    access: { everyone: true },
+    inputs: { closed: { type: 'boolean', required: true, title: 'Closed to its home', description: 'On to close it, off to open it to its home again.' } },
+    backend: { type: 'report', verb: 'close' },
+  },
+  {
     id: 'orrery_report_hand',
     title: 'Hand over',
     description: 'Gives the report, and every schedule that publishes it, to a new owner. Its data is read as them from then on.',
@@ -430,7 +445,7 @@ export const HUB_ACTIONS: Record<string, unknown>[] = [
     blueprint: REPORT_BLUEPRINT,
     listed: false,
     access: { everyone: true },
-    inputs: { owner: { type: 'email', required: true, title: 'New owner', description: 'Their sign-in address. They must be able to see the report and read everything it names.' } },
+    inputs: { owner: { type: 'email', required: true, title: 'New owner', description: 'Their sign-in address. They must be able to read everything it names; they see the report as its owner, closed or open.' } },
     backend: { type: 'report', verb: 'hand' },
   },
   {
