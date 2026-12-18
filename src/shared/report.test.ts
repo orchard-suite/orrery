@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { buildContent, cellOf, timeText, withTableSources, changeOf, draftOf, leadOf, formatNumber, gap, headlineOf, iconsOf, parseLayout, printLayout, sectionOf, tableOf, toneOf, writerData, WRITER_DATA_MAX, type DataSet, type EditionBlock } from './report.ts'
 import { axisLabels, coversOf, drawEdition, drawMarkdown, endLabelsAt, GRID_OPEN_MAX, GRID_OPEN_MIN, gridWidth, labelledPoints, periodHead, whenOf } from './report-draw.ts'
@@ -770,7 +771,7 @@ describe('the drawings a layout opts into', () => {
   })
 
   it('refuses each new key said wrongly, on its own line', () => {
-    const said = parseLayout(fronted('```chart\ntype: delta\ndata: runs\ny: [a, b]\nnote: n\ncolors: [good]\nmax: 1\naxes: some\nends: yes\n```\n```chart\ntype: bars\ndata: runs\ny: [a, b]\ncolors: [good, pink]\n```\n```table\ndata: runs\ncolumns: [a, b, c]\ngroups:\n  - { title: G, columns: [a, c] }\ntotals: { columns: { b: median } }\nblanks: zero\n```\n```scorecard\ndata: runs\ntrend: { columns: [m1], as: area }\nmark: { names: { fine: ok } }\n```\n```stats\ndata: runs\nitems:\n  - { name: n, of: count, note: "" }\n```\n')).issues.map((i) => `${i.line}: ${i.message}`)
+    const said = parseLayout(fronted('```chart\ntype: delta\ndata: runs\ny: [a, b]\nnote: n\ncolors: [good]\nmax: 1\naxes: some\nends: yes\n```\n```chart\ntype: bars\ndata: runs\ny: [a, b]\ncolors: [good, magenta]\n```\n```table\ndata: runs\ncolumns: [a, b, c]\ngroups:\n  - { title: G, columns: [a, c] }\ntotals: { columns: { b: median } }\nblanks: zero\n```\n```scorecard\ndata: runs\ntrend: { columns: [m1], as: area }\nmark: { names: { fine: ok } }\n```\n```stats\ndata: runs\nitems:\n  - { name: n, of: count, note: "" }\n```\n')).issues.map((i) => `${i.line}: ${i.message}`)
     expect(said).toEqual(expect.arrayContaining([
       '8: chart block: a delta chart draws one column',
       '9: chart block: note goes on a bars chart and names a text column, written after each bar in place of its amount',
@@ -778,7 +779,7 @@ describe('the drawings a layout opts into', () => {
       '11: chart block: max goes on a trend chart, where it fixes the top of its axis',
       '12: chart block: axes is full, on a trend chart: even gridlines with their values, and labels along the bottom',
       '13: chart block: ends is true or false, on a trend chart: each line named at its end with its last value',
-      '19: chart block: colors is a list as long as y, each one of series, good, watch, bad, plain, or grey',
+      '19: chart block: colors is a list as long as y, each a role (series, good, watch, bad, plain or grey) or a hue (blue, orange, green, purple, teal, pink, gold)',
       '24: table block: groups: group 1: its columns stand side by side, in the order the table shows them',
       '26: table block: totals: "b" is sum, avg, min, max, or { ratio: { of: <column>, over: <column> } }, the sum of one over the sum of the other as a percentage',
       '27: table block: blanks is dash: an empty cell of a number column is written as a dash',
@@ -812,6 +813,63 @@ describe('the drawings a layout opts into', () => {
     const c = build(fronted('```chart\ntype: bars\ndata: runs\nx: suite\ny: passed\n```'), { runs: set(['suite', 'passed', 'failed'], [['api', 3, 1]]) })
     expect(c.blocks[0]).not.toHaveProperty('stacked')
     expect(drawEdition(c, 'web')).toContain('<div class="rp-bar" style="width:100.0%"></div>')
+  })
+
+  it('names in a bars chart\'s key only the series with a value above 0 in some row, and draws the bars as before', () => {
+    const rows = [['jan', 5, 0, null, 2], ['feb', 3, null, 0, 4]]
+    const c = build(fronted('```chart\ntype: bars\ndata: runs\nx: month\ny: [a, b, c, d]\n```\n```chart\ntype: bars\ndata: runs\nx: month\ny: [a, b, c, d]\nstack: false\n```'), { runs: set(['month', 'a', 'b', 'c', 'd'], rows) })
+    const web = drawEdition(c, 'web')
+    const keys = [...web.matchAll(/<p class="rp-note rp-legend">(.*?)<\/p>/g)].map((m) => [...m[1]!.matchAll(/<\/span>([a-d])<\/span>/g)].map((k) => k[1]))
+    expect(keys).toEqual([['a', 'd'], ['a', 'd']])
+    expect(web.match(/class="rp-seg/g)).toHaveLength(4)
+    const mail = drawEdition(c, 'email')
+    const mailKeys = [...mail.matchAll(/<p style="margin:4px 0 12px;font-size:12px[^"]*">(.*?)<\/p>/g)].map((m) => [...m[1]!.matchAll(/<\/span> ([a-d])/g)].map((k) => k[1]))
+    expect(mailKeys).toEqual([['a', 'd'], ['a', 'd']])
+  })
+
+  it('leaves a paragraph\'s room under a chart\'s key, on the page and in the mail', () => {
+    const c = build(fronted('```chart\ntype: bars\ndata: runs\nx: month\ny: [a, b]\n```'), { runs: set(['month', 'a', 'b'], [['jan', 1, 2]]) })
+    expect(drawEdition(c, 'email')).toContain('<p style="margin:4px 0 12px;font-size:12px')
+    const css = readFileSync(new URL('../web/styles.css', import.meta.url), 'utf8')
+    const para = /\.rp-text p, \.rp-prose p \{ margin: 0 0 (\d+px); \}/.exec(css)![1]
+    expect(css).toMatch(new RegExp(`\\.rp-legend \\{[^}]*margin-bottom: ${para}`))
+  })
+
+  it('draws grouped bars, a bar a series under each label written once, each with its own amount, on the scale of the largest bar', () => {
+    const c = build(fronted('```chart\ntype: bars\ndata: runs\nx: month\ny: [ops, web]\nstack: false\ncolors: [purple, teal]\n```'), { runs: set(['month', 'ops', 'web'], [['jan', 40, 20], ['feb', 10, 30]]) })
+    const b = c.blocks[0]!
+    expect(b).toMatchObject({ kind: 'chart', grouped: true, colors: ['purple', 'teal'] })
+    expect(b).not.toHaveProperty('stacked')
+    const web = drawEdition(c, 'web')
+    expect(web).not.toContain('rp-stack')
+    expect(web.match(/class="rp-bar-label">jan</g)).toHaveLength(1)
+    expect(web.match(/class="rp-bar-label">feb</g)).toHaveLength(1)
+    expect(web.match(/class="rp-bar-label"><\/div>/g)).toHaveLength(2)
+    expect([...web.matchAll(/class="rp-bar" style="width:([\d.]+)%/g)].map((m) => m[1])).toEqual(['100.0', '50.0', '25.0', '75.0'])
+    expect([...web.matchAll(/class="rp-bar-value">(\d+)</g)].map((m) => m[1])).toEqual(['40', '20', '10', '30'])
+    const mail = drawEdition(c, 'email')
+    expect(mail.match(/>jan</g)).toHaveLength(1)
+    expect(mail.match(/bgcolor="#8250df"/g)).toHaveLength(2)
+    expect(mail.match(/bgcolor="#1b7c83"/g)).toHaveLength(2)
+    expect(printLayout(parseLayout(fronted('```chart\ntype: bars\ndata: runs\ny: [ops, web]\nstack: false\n```')).layout!)).toContain('stack: false')
+    expect(parseLayout(fronted('```chart\ntype: bars\ndata: runs\ny: [ops, web]\nstack: false\nnote: said\n```')).issues.map((i) => i.message)).toContain('chart block: note goes on stacked bars or bars of one column; grouped bars say each bar\'s own amount')
+    expect(parseLayout(fronted('```chart\ntype: trend\ndata: runs\ny: [ops, web]\nstack: false\n```')).issues.map((i) => i.message)).toContain('chart block: stack is true or false, on a bars chart whose y names several columns: false draws each column as its own bar, side by side under its label')
+  })
+
+  it('takes a named hue in colors, the palette\'s own colour at its place, and keeps the roles and the order', () => {
+    const c = build(fronted('```chart\ntype: bars\ndata: runs\nx: month\ny: [a, b, c, d]\ncolors: [purple, gold, gray, series]\n```'), { runs: set(['month', 'a', 'b', 'c', 'd'], [['jan', 1, 1, 1, 1]]) })
+    expect(c.blocks[0]).toMatchObject({ colors: ['purple', 'gold', 'plain', 'series'] })
+    const web = drawEdition(c, 'web')
+    expect(web).toContain('background:var(--color-v-purple)')
+    expect(web).toContain('background:var(--color-v-yellow)')
+    expect(web).toContain('rp-seg rp-fill-plain')
+    const mail = drawEdition(c, 'email')
+    expect(mail).toContain('bgcolor="#8250df"')
+    expect(mail).toContain('bgcolor="#9a6700"')
+    expect(mail).toContain('bgcolor="#8c959f"')
+    expect(mail).toContain('bgcolor="#8250df"')
+    // `series` at the fourth place keeps the fourth colour of the palette, as before.
+    expect(mail.match(/bgcolor="#8250df"/g)).toHaveLength(2)
   })
 
   it('draws a trend broken where a point is missing, on a fixed axis, with gridlines, labels along the bottom, and each line named at its end', () => {

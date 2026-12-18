@@ -12,7 +12,7 @@ import { formatCurrency } from './currency.ts'
 import type { FieldFormat } from './model.ts'
 import { dayOf } from './day.ts'
 import { parsePeriod, periodWords } from './period.ts'
-import { amountOf, changeOf, formatNumber, type ChartPoint, type PartColor, type EditionBlock, type EditionContent, type EditionIcon, type EditionLink, type EditionStat, type FlowEdge, type FlowNode, type ScoreRow, type Tone } from './report.ts'
+import { amountOf, changeOf, formatNumber, HUES, type ChartPoint, type PartColor, type EditionBlock, type EditionContent, type EditionIcon, type EditionLink, type EditionStat, type FlowEdge, type FlowNode, type ScoreRow, type Tone } from './report.ts'
 
 export type DrawProfile = 'web' | 'email'
 
@@ -665,22 +665,59 @@ const SERIES = ['var(--color-orbit)', 'var(--color-v-orange)', 'var(--color-v-gr
 /** The colours of a stacked chart's parts, by token, in order: the series colours a flow's bands take too. */
 const STACK = FLOW_COLOURS
 
-/** How a part of stacked bars is coloured: its series colour, a tone, or plain. */
+/** How a series of bars of several columns is coloured: a tone, plain, or the palette's colour at its place, which a hue names and is else the series' own. */
 function partOf(color: PartColor | undefined, at: number): { tone: Tone | null; plain: boolean; series: number } {
   const tone = color === 'good' ? 'good' : color === 'watch' ? 'warn' : color === 'bad' ? 'bad' : null
-  return { tone, plain: color === 'plain', series: at }
+  const hue = (HUES as readonly string[]).indexOf(color ?? '')
+  return { tone, plain: color === 'plain', series: hue >= 0 ? hue : at }
 }
 
-/** A part's fill on the page: a tone's or plain's class, else its series colour. */
+/** A part's fill on the page: a tone's or plain's class, else its place in the palette. */
 function webPartFill(color: PartColor | undefined, at: number): { cls: string; bg: string } {
   const p = partOf(color, at)
-  return p.tone ? { cls: ` rp-fill-${p.tone}`, bg: '' } : p.plain ? { cls: ' rp-fill-plain', bg: '' } : { cls: '', bg: `;background:${STACK[at % STACK.length]}` }
+  return p.tone ? { cls: ` rp-fill-${p.tone}`, bg: '' } : p.plain ? { cls: ' rp-fill-plain', bg: '' } : { cls: '', bg: `;background:${STACK[p.series % STACK.length]}` }
+}
+
+/** Each row of bars of several columns, its values by series, none below zero. */
+function barRows(b: Chart): { label: string; values: number[] }[] {
+  return b.series[0]!.points.map((p, i) => ({ label: p.label, values: b.series.map((s) => Math.max(0, s.points[i]?.value ?? 0)) }))
+}
+
+/** The series a key names: those with a value above zero in some row the chart draws. */
+function keyed(rows: readonly { values: number[] }[], count: number): number[] {
+  return Array.from({ length: count }, (_v, k) => k).filter((k) => rows.some((r) => r.values[k]! > 0))
+}
+
+/** The key under bars of several columns on the page, naming each series drawn. */
+function webKey(b: Chart, shown: readonly number[]): string {
+  const key = shown.map((k) => {
+    const p = partOf(b.colors?.[k], k)
+    const fill = webPartFill(b.colors?.[k], k)
+    return `<span class="rp-legend-item">${p.tone ? webMark(p.tone) : `<span class="rp-key${fill.cls}"${fill.bg ? ` style="${fill.bg.slice(1)}"` : ''}></span>`}${escapeHtml(b.series[k]!.name)}</span>`
+  }).join(' ')
+  return `<p class="rp-note rp-legend">${key}</p>`
+}
+
+/** Bars a series each, side by side under each row's label written once, every bar on the scale of the largest, each with its own amount. */
+function webGrouped(b: Chart): string {
+  const rows = barRows(b)
+  const shown = keyed(rows, b.series.length)
+  const top = Math.max(0, ...rows.flatMap((r) => r.values)) || 1
+  const drawn = rows.map((r, i) => {
+    const bars = shown.map((k, n) => {
+      const fill = webPartFill(b.colors?.[k], k)
+      const value = b.series[k]!.points[i]?.value ?? null
+      return `<div class="rp-bar-row"><div class="rp-bar-label">${n ? '' : escapeHtml(r.label)}</div><div class="rp-bar-track"><div class="rp-bar${fill.cls}" style="width:${((r.values[k]! / top) * 100).toFixed(1)}%${fill.bg}" role="img" aria-label="${escapeHtml(`${r.label}, ${b.series[k]!.name}: ${amountOf(value, b)}`)}"></div></div><div class="rp-bar-value">${escapeHtml(amountOf(value, b))}</div></div>`
+    })
+    return `<div class="rp-bar-group">${bars.join('')}</div>`
+  })
+  return `<div class="rp-bars">${drawn.join('')}</div>${shown.length ? webKey(b, shown) : ''}`
 }
 
 /** Bars whose parts lie end to end, every row on the scale of the largest row's whole, with a key naming each part. */
 function webStacked(b: Chart): string {
   const parts = b.series
-  const rows = parts[0]!.points.map((p, i) => ({ label: p.label, values: parts.map((s) => Math.max(0, s.points[i]?.value ?? 0)) }))
+  const rows = barRows(b)
   const top = Math.max(0, ...rows.map((r) => r.values.reduce((a, v) => a + v, 0))) || 1
   const drawn = rows.map((r, i) => {
     const sum = r.values.reduce((a, v) => a + v, 0)
@@ -692,16 +729,14 @@ function webStacked(b: Chart): string {
     const said = b.notes?.[i] ?? amountOf(sum, b)
     return `<div class="rp-bar-row"><div class="rp-bar-label">${escapeHtml(r.label)}</div><div class="rp-bar-track"><div class="rp-stack" style="width:${((sum / top) * 100).toFixed(1)}%" role="img" aria-label="${escapeHtml(`${r.label}: ${parts.map((s, k) => `${s.name} ${amountOf(r.values[k]!, b)}`).join(', ')}`)}">${segs}</div></div><div class="rp-bar-value">${escapeHtml(said)}</div></div>`
   })
-  const key = parts.map((s, k) => {
-    const p = partOf(b.colors?.[k], k)
-    return `<span class="rp-legend-item">${p.tone ? webMark(p.tone) : `<span class="rp-key${p.plain ? ' rp-fill-plain' : ''}"${p.plain ? '' : ` style="background:${STACK[k % STACK.length]}"`}></span>`}${escapeHtml(s.name)}</span>`
-  }).join(' ')
-  return `<div class="rp-bars">${drawn.join('')}</div><p class="rp-note rp-legend">${key}</p>`
+  const shown = keyed(rows, parts.length)
+  return `<div class="rp-bars">${drawn.join('')}</div>${shown.length ? webKey(b, shown) : ''}`
 }
 
 function webChart(b: Chart): string {
   if (b.type === 'trend') return webTrend(b)
   if (b.stacked) return webStacked(b)
+  if (b.grouped) return webGrouped(b)
   const points = b.series[0]!.points
   const max = Math.max(0, ...points.flatMap((p) => [p.value ?? 0, p.was ?? 0]).map(Math.abs)) || 1
   const rows = points.map((p) => {
@@ -711,7 +746,7 @@ function webChart(b: Chart): string {
     const said = b.notes?.[points.indexOf(p)] ?? amountOf(p.value, b)
     return `<div class="rp-bar-row"><div class="rp-bar-label">${escapeHtml(p.label)}</div><div class="rp-bar-track">${was !== null ? `<div class="rp-bar-was" style="width:${was.toFixed(1)}%"></div>` : ''}<div class="rp-bar" style="width:${w.toFixed(1)}%"></div></div><div class="rp-bar-value">${escapeHtml(said)}${change ? ` <span class="rp-change rp-flat">${escapeHtml(change.text)}</span>` : ''}</div></div>`
   })
-  const key = b.type === 'delta' ? `<p class="rp-note"><span class="rp-key rp-key-now"></span>${escapeHtml(b.series[0]!.name)} now <span class="rp-key rp-key-was"></span>in the edition before</p>` : ''
+  const key = b.type === 'delta' ? `<p class="rp-note rp-legend"><span class="rp-key rp-key-now"></span>${escapeHtml(b.series[0]!.name)} now <span class="rp-key rp-key-was"></span>in the edition before</p>` : ''
   return `<div class="rp-bars">${rows.join('')}</div>${key}`
 }
 
@@ -796,7 +831,7 @@ function webTrend({ series, x, format, max, min, axes, ends }: Pick<Chart, 'seri
     const ys = endLabelsAt(series.map((s, si) => (at[si]! < 0 ? pad.t : py(s.points[at[si]!]!.value!) + 4)), pad.t + 8, H - pad.b)
     return series.map((s, si) => (at[si]! < 0 ? '' : `<text x="${(px(at[si]!) + 6).toFixed(1)}" y="${ys[si]!.toFixed(1)}" class="rp-end" fill="${SERIES[si % SERIES.length]}">${escapeHtml(endWords[si]!)}</text>`)).join('')
   })() : ''
-  const legend = series.length > 1 && !ends ? `<p class="rp-note">${series.map((s, si) => `<span class="rp-key" style="background:${SERIES[si % SERIES.length]}"></span>${escapeHtml(s.name)}`).join(' ')}</p>` : ''
+  const legend = series.length > 1 && !ends ? `<p class="rp-note rp-legend">${series.map((s, si) => `<span class="rp-key" style="background:${SERIES[si % SERIES.length]}"></span>${escapeHtml(s.name)}`).join(' ')}</p>` : ''
   const label = `${series.map((s) => s.name).join(', ')} by ${x}`
   return `<svg class="rp-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${escapeHtml(label)}">${grid.join('')}${lines.join('')}${labels.join('')}${named}</svg>${legend}`
 }
@@ -904,16 +939,40 @@ function groupEdges(groups: readonly { title: string | null; span: number }[] | 
   return edges
 }
 
-/** A part's colour in a mail: its tone's, plain grey, or its series colour. */
+/** A part's colour in a mail: its tone's, plain grey, or its place in the palette. */
 function mailPart(color: PartColor | undefined, at: number): string {
   const p = partOf(color, at)
-  return p.tone ? MAIL[p.tone] : p.plain ? MAIL.plain : MAIL_SERIES[at % MAIL_SERIES.length]!
+  return p.tone ? MAIL[p.tone] : p.plain ? MAIL.plain : MAIL_SERIES[p.series % MAIL_SERIES.length]!
+}
+
+/** The key under bars of several columns in a mail, naming each series drawn, with a paragraph's room under it. */
+function mailKey(b: Chart, shown: readonly number[]): string {
+  if (!shown.length) return ''
+  const key = shown.map((k) => {
+    const p = partOf(b.colors?.[k], k)
+    return `${p.tone ? mailMark(p.tone) : `<span style="display:inline-block;width:10px;height:10px;background:${mailPart(b.colors?.[k], k)}"></span>`} ${escapeHtml(b.series[k]!.name)}`
+  }).join(' &nbsp; ')
+  return `<p style="margin:4px 0 12px;font-size:12px;color:${MAIL.soft}">${key}</p>`
+}
+
+/** Grouped bars in a mail: a row of table cells a series, the label written on the first of each group, every bar on the scale of the largest, each with its own amount. */
+function mailGrouped(b: Chart): string {
+  const rows = barRows(b)
+  const shown = keyed(rows, b.series.length)
+  const top = Math.max(0, ...rows.flatMap((r) => r.values)) || 1
+  const trs = rows.map((r, i) => shown.map((k, n) => {
+    const w = r.values[k]! ? Math.max(1, Math.round((r.values[k]! / top) * 100)) : 0
+    const colour = mailPart(b.colors?.[k], k)
+    const gap = !n && i ? 'padding-top:8px;' : ''
+    return `<tr><td style="${gap}padding-right:8px;font-size:12px;white-space:nowrap">${n ? '' : escapeHtml(r.label)}</td><td width="100%" style="${gap}padding-bottom:2px">${w ? `<table role="presentation" cellpadding="0" cellspacing="0" width="${w}%"><tr><td bgcolor="${colour}" title="${escapeHtml(b.series[k]!.name)}" style="background:${colour};height:10px;font-size:0;line-height:0">&nbsp;</td></tr></table>` : ''}</td><td style="${gap}padding-left:8px;font-size:12px;white-space:nowrap">${escapeHtml(amountOf(b.series[k]!.points[i]?.value ?? null, b))}</td></tr>`
+  }).join('')).join('')
+  return `<table role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%">${trs}</table>${mailKey(b, shown)}`
 }
 
 /** Stacked bars in a mail: one row a bar of table cells, each part as wide as its share, on the scale of the largest row, and a key under it. */
 function mailStacked(b: Chart): string {
   const parts = b.series
-  const rows = parts[0]!.points.map((p, i) => ({ label: p.label, values: parts.map((s) => Math.max(0, s.points[i]?.value ?? 0)) }))
+  const rows = barRows(b)
   const top = Math.max(0, ...rows.map((r) => r.values.reduce((a, v) => a + v, 0))) || 1
   const trs = rows.map((r, i) => {
     const sum = r.values.reduce((a, v) => a + v, 0)
@@ -921,11 +980,7 @@ function mailStacked(b: Chart): string {
     const segs = r.values.map((v, k) => (v ? `<td width="${((v / sum) * 100).toFixed(1)}%" bgcolor="${mailPart(b.colors?.[k], k)}" title="${escapeHtml(`${parts[k]!.name}: ${amountOf(v, b)}`)}" style="background:${mailPart(b.colors?.[k], k)};height:10px;font-size:0;line-height:0">&nbsp;</td>` : '')).join('')
     return `<tr><td style="padding:2px 8px 2px 0;font-size:12px;white-space:nowrap">${escapeHtml(r.label)}</td><td width="100%" style="padding:2px 0">${w ? `<table role="presentation" cellpadding="0" cellspacing="0" width="${w}%" style="border-collapse:collapse"><tr>${segs}</tr></table>` : ''}</td><td style="padding:2px 0 2px 8px;font-size:12px;white-space:nowrap">${escapeHtml(b.notes?.[i] ?? amountOf(sum, b))}</td></tr>`
   }).join('')
-  const key = parts.map((s, k) => {
-    const p = partOf(b.colors?.[k], k)
-    return `${p.tone ? mailMark(p.tone) : `<span style="display:inline-block;width:10px;height:10px;background:${mailPart(b.colors?.[k], k)}"></span>`} ${escapeHtml(s.name)}`
-  }).join(' &nbsp; ')
-  return `<table role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%">${trs}</table><p style="margin:4px 0 0;font-size:12px;color:${MAIL.soft}">${key}</p>`
+  return `<table role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%">${trs}</table>${mailKey(b, keyed(rows, parts.length))}`
 }
 
 function mailEstimate(b: EditionBlock): string {
@@ -981,6 +1036,7 @@ function mailBlock(b: EditionBlock, zone?: string, download: string | null = nul
       const series = seriesSaid(b.series, zone)
       if (b.type === 'trend') return `${mailTitle(b.title)}${series.map((s) => `${named(s)}${mailTrend(s.points, b.format, b)}`).join('')}${mailGap(b.gap)}`
       if (b.stacked) return `${mailTitle(b.title)}${mailStacked({ ...b, series })}${mailGap(b.gap)}`
+      if (b.grouped) return `${mailTitle(b.title)}${mailGrouped({ ...b, series })}${mailGap(b.gap)}`
       const blocks = series.map((s) => {
         const max = Math.max(0, ...s.points.flatMap((p) => [p.value ?? 0, p.was ?? 0]).map(Math.abs)) || 1
         const rows = s.points.map((p) => {
