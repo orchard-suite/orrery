@@ -152,6 +152,12 @@ describe('a spread', () => {
     expect(s.range!.bins.at(-1)).toBe(1)
     expect(spread(rows, 0, 'string').range).toBeNull()
   })
+
+  it('knows a column of days from a column of moments, so its bounds never read as the evening before', () => {
+    const at = (v: string) => ({ blueprint: '$data:w', key: v, values: [v] })
+    expect(spread([at('2026-09-07'), at('2026-11-23')], 0, 'datetime').range?.days).toBe(true)
+    expect(spread([at('2026-09-07'), at('2026-11-23T15:00:00Z')], 0, 'datetime').range?.days).toBeUndefined()
+  })
 })
 
 describe('a column that holds a light', () => {
