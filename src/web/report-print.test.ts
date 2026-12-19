@@ -2,7 +2,8 @@
 // page each part's heading, its note, and what it heads land on, and the text
 // a reader copies or searches. The page is the hub's own styles over an
 // edition drawn as the report page draws it, printed as a reader's browser
-// prints it (Letter, the page's own size, backgrounds on).
+// prints it (Letter, the page's own size, backgrounds on), with the app around
+// it and a notice open over it, as a reader who has not read what is new sees it.
 
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -37,9 +38,9 @@ const data = {
 
 /** What each kind of part heads, its picture or its first rows titled by its marker, so the PDF's text says where it landed. */
 const HEADS: Record<string, (m: string) => string> = {
-  trend: (m) => `\`\`\`chart\ntype: trend\ntitle: ${m}\ndata: weeks\nx: week\ny: [rate, other]\naxes: full\nlines:\n  - { y: 75, label: Target 75% }\n  - { x: "2026-08-03", label: New intake }\n\`\`\``,
+  trend: (m) => `\`\`\`chart\ntype: trend\ntitle: ${m}\ndata: weeks\nx: week\ny: [rate, other]\naxes: full\nlines:\n  - { y: 75, label: Tg${m.slice(2)} 75% }\n  - { x: "2026-08-03", label: In${m.slice(2)} intake }\n\`\`\``,
   bars: (m) => `\`\`\`chart\ntype: bars\ntitle: ${m}\ndata: teams\nx: team\ny: [planned, unplanned]\n\`\`\``,
-  columns: (m) => `\`\`\`chart\ntype: bars\ndirection: columns\ntitle: ${m}\ndata: teams\nx: team\ny: [planned]\nlines:\n  - { y: 300, label: Ceiling 300 }\n\`\`\``,
+  columns: (m) => `\`\`\`chart\ntype: bars\ndirection: columns\ntitle: ${m}\ndata: teams\nx: team\ny: [planned]\nlines:\n  - { y: 300, label: Cl${m.slice(2)} 300 }\n\`\`\``,
   flow: (m) => `\`\`\`flow\ntitle: ${m}\nlinks:\n  - { data: teams, from: "All hours", to: team, value: planned }\n\`\`\``,
   stats: (m) => `\`\`\`stats\ntitle: ${m}\ndata: teams\nitems:\n  - { name: p${m.toLowerCase()}, title: Planned, of: sum, column: planned, spark: planned }\n  - { name: u${m.toLowerCase()}, title: Unplanned, of: sum, column: unplanned }\n\`\`\``,
   table: (m) => `\`\`\`table\ntitle: ${m}\ndata: teams\ncolumns: [team, planned, unplanned]\n\`\`\``,
@@ -66,6 +67,10 @@ let browser: Browser
 let dir: string
 let css: string
 let pages: string[]
+/** How far down each page its words reach, as a share of the room inside its margins. */
+let filled: number[]
+/** What the open notice's layers and the report under it are, with print's styles on. */
+let printed: { shown: string[]; dimmed: string[] }
 
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), 'orrery-print-'))
@@ -77,19 +82,41 @@ beforeAll(async () => {
   expect(issues).toEqual([])
   const content = buildContent(layout!, data, new Map(), null, { title: 'Crew fit', number: 1, publishedAt: '2026-11-30T12:00:00Z' })
   const drawn = drawEdition(content, 'web', undefined, undefined, false, COLUMN)
-  const html = `<!doctype html><html lang="en" data-theme="light"><head><meta charset="utf-8"><link rel="stylesheet" href="web/assets/${css}"></head><body><div class="rr" data-print-fit style="--print-width:${COLUMN}px;--print-zoom:${printZoom(COLUMN)}"><div class="rr-grid"><div class="rr-doc" data-print-column style="width:${COLUMN}px"><div class="rr-drawn"><div>${drawn}</div></div></div></div></div></body></html>`
+  // The report as the app holds it, a notice it sets beside the page, and the release notice open over all of it as `Overlay` in Tour.tsx draws it.
+  const report = `<div class="rr" data-print-fit style="--print-width:${COLUMN}px;--print-zoom:${printZoom(COLUMN)}"><div class="rr-grid"><div class="rr-doc" data-print-column style="width:${COLUMN}px"><div class="rr-drawn"><div>${drawn}</div></div></div></div></div>`
+  const app = `<div id="root" inert><div><nav class="fixed top-0 left-0">Railwords</nav><div class="flex min-w-0 flex-col"><main id="main">${report}</main></div></div><div role="status" class="fixed right-4 bottom-4 z-40 rounded-md bg-ink-800 p-3">Toastwords saved</div></div>`
+  const notice = `<div class="fixed inset-0 z-50"><div class="absolute inset-0 bg-ink-950/70" aria-hidden="true" data-dim></div><div role="dialog" aria-modal="true" class="absolute rounded-xl border border-ink-600 bg-ink-900 p-4 elevate-pop" style="top:120px;left:420px;width:420px"><h2>What’s new</h2><p>Noticewords about the release.</p></div></div>`
+  const html = `<!doctype html><html lang="en" data-theme="light"><head><meta charset="utf-8"><link rel="stylesheet" href="web/assets/${css}"></head><body>${app}${notice}</body></html>`
   writeFileSync(join(dir, 'print.html'), html)
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
   await page.goto(pathToFileURL(join(dir, 'print.html')).href)
   await page.evaluate(() => document.fonts.ready)
+  await page.emulateMedia({ media: 'print' })
+  printed = await page.evaluate(() => {
+    const report = document.querySelector('[data-print-fit]')!
+    // Everything that is neither the report, inside it, nor holds it, and is drawn at all.
+    const outside = [...document.body.querySelectorAll<HTMLElement>('*')].filter((el) => !report.contains(el) && !el.contains(report) && getComputedStyle(el).display !== 'none')
+    // What would fade or tint the report: a see-through or filtered ancestor.
+    const dimmed: string[] = []
+    for (let el: Element | null = report; el; el = el.parentElement) { const s = getComputedStyle(el); if (s.opacity !== '1' || s.filter !== 'none') dimmed.push(el.tagName) }
+    return { shown: outside.map((el) => el.outerHTML.slice(0, 60)), dimmed }
+  })
+  await page.emulateMedia({ media: null })
   const pdf = await page.pdf({ preferCSSPageSize: true, printBackground: true })
   writeFileSync(join(dir, 'print.pdf'), pdf)
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs')
   const doc = await pdfjs.getDocument({ data: new Uint8Array(pdf), useSystemFonts: false }).promise
   pages = []
+  filled = []
   for (let i = 1; i <= doc.numPages; i++) {
-    const text = await (await doc.getPage(i)).getTextContent()
+    const one = await doc.getPage(i)
+    const text = await one.getTextContent()
     pages.push(text.items.map((t) => ('str' in t ? t.str : '')).join(' ').replace(/\s+/g, ' '))
+    // The PDF counts up from the foot in points; the half-inch margins hold the page's foot and nothing else.
+    const height = one.view[3]!
+    const margin = 36
+    const lowest = Math.min(...text.items.flatMap((t) => ('transform' in t && t.transform[5] > margin ? [t.transform[5] as number] : [])))
+    filled.push((height - margin - lowest) / (height - margin * 2))
   }
 }, 120_000)
 
@@ -111,9 +138,20 @@ describe('a printed report', () => {
     expect(apart).toEqual([])
   })
 
-  it('never splits a part that fits on a page', () => {
-    const split = PARTS.filter((p) => new Set([...on(`Hd${p.n}`), ...on(`Nt${p.n}`), ...on(`Fx${p.n}`), ...on(`Tl${p.n}`)]).size !== 1).map((p) => `${p.kind} part ${p.n}: Hd on ${on(`Hd${p.n}`)}, Tl on ${on(`Tl${p.n}`)}`)
-    expect(split).toEqual([])
+  it('leaves no page but the last under half full', () => {
+    const thin = filled.slice(0, -1).flatMap((f, i) => (f < 0.5 ? [`page ${i + 1}: ${Math.round(f * 100)}%`] : []))
+    expect(thin).toEqual([])
+  })
+
+  it('never cuts a chart in two', () => {
+    const cut = PARTS.flatMap((p) => (p.kind === 'trend' ? [`Tg${p.n}`, `In${p.n}`] : p.kind === 'columns' ? [`Cl${p.n}`] : []).filter((label) => on(label).join() !== on(`Fx${p.n}`).join()).map((label) => `${label} on ${on(label)}, its chart's title on ${on(`Fx${p.n}`)}`))
+    expect(cut).toEqual([])
+  })
+
+  it('prints the report alone, whatever is open over it, at full strength', () => {
+    expect(printed).toEqual({ shown: [], dimmed: [] })
+    const all = pages.join(' ')
+    for (const words of ['Noticewords', 'What’s new', 'Toastwords', 'Railwords']) expect(all).not.toContain(words)
   })
 
   it('runs a table longer than a page on, its header on every page and its heading with its first rows', () => {
@@ -127,10 +165,10 @@ describe('a printed report', () => {
   it("holds each chart label once in the PDF's text, however it is drawn", () => {
     const all = pages.join(' ')
     const count = (words: string) => all.split(words).length - 1
-    const trends = PARTS.filter((p) => p.kind === 'trend').length
-    expect(count('Target 75%')).toBe(trends)
-    expect(count('New intake')).toBe(trends)
-    expect(count('Ceiling 300')).toBe(PARTS.filter((p) => p.kind === 'columns').length)
-    expect(all).not.toMatch(/TTaa|NNee|CCee/)
+    for (const p of PARTS) {
+      if (p.kind === 'trend') expect([count(`Tg${p.n} 75%`), count(`In${p.n} intake`)]).toEqual([1, 1])
+      if (p.kind === 'columns') expect(count(`Cl${p.n} 300`)).toBe(1)
+    }
+    expect(all).not.toMatch(/TTgg|IInn|CCll/)
   })
 })

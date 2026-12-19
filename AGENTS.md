@@ -1081,8 +1081,10 @@ never restate it.
     number stands as wide as its widest value, and a drawn cell no narrower
     than its picture and its words, in a box that scrolls under a sticky
     header only when that still does not fit, and whole again in print (`@media print` in `styles.css`). On the page each heading and
-    everything under it, to the next heading, is one part (`webParts`),
-    which print keeps on one page where it fits; a dashed line's words
+    everything under it, to the next heading, is one part (`webParts`):
+    print keeps its heading, note, and first block on one page and breaks
+    the rest between its blocks, and a page that marks what it prints
+    (`data-print-fit`) prints that alone, every overlay out of it; a dashed line's words
     stand on a shape of the page's ground, never a stroke on the words,
     which a printed page keeps as a second copy of them in its text.
     `src/web/report-print.test.ts` prints an edition with a real browser
