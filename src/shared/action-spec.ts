@@ -185,7 +185,7 @@ export const actionSchema = z.object({
       entity: z.string().refine((id) => !!parseEntityId(id), 'a dataset is called on an entity id, as blueprint:key').optional(),
       columns: z.array(z.object({ id: z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/, 'a column id is letters, digits, and _'), title: z.string().min(1).optional(), type: z.enum(DATASET_TYPES).optional() })).min(1).max(DATASET_COLUMNS_MAX),
       fresh: z.string().min(1).optional(),
-      range: z.object({ last: z.string().min(1).optional(), step: z.string().min(1).optional() }).optional(),
+      range: z.object({ last: z.string().min(1).optional(), step: z.string().min(1).optional(), each: z.literal('step').optional() }).optional(),
     })
     .optional(),
 })
@@ -385,6 +385,7 @@ export function checkAction(input: unknown, blueprints?: Pick<Blueprint, 'id' | 
     for (const [name, def] of Object.entries(spec.inputs)) if (!ranged.includes(name) && def.required && def.default === undefined) issues.push({ path: ['inputs', name], message: `dataset: a dataset is read with no inputs, so input "${name}" takes a default or is not required` })
     for (const name of ranged) if (!spec.inputs[name] || spec.inputs[name]!.type !== 'string') issues.push({ path: ['inputs', name], message: `dataset: a dataset read over a range is called with ${RANGE_INPUTS.join(', ')}, so it declares the input "${name}" as a string` })
     if (d.range) {
+      if (d.range.each && !d.range.step) issues.push({ path: ['dataset', 'range', 'each'], message: 'dataset: a dataset read one step at a time names its step, such as 1w' })
       for (const key of ['last', 'step'] as const) {
         const text = d.range[key]
         if (text === undefined) continue
