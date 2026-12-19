@@ -1000,9 +1000,12 @@ open.
 **Print or save as PDF**, under the report's "…" menu (or the browser's own
 print), prints the edition shown as a clean document: its home, title, period,
 and when it was read at its head, then the edition alone, in the light
-colours, at the width the page drew it and scaled to a Letter page. A heading
-keeps to what it heads, a picture never splits, and a table runs over pages a
-row at a time with its header on each, every row of it. Each page's foot names
+colours, at the width the page drew it and scaled to a Letter page. A part (a
+heading and everything under it, to the next heading) stays on one page where
+it fits, and starts a page of its own where it does not, so a heading and the
+line under it always open the page that shows what they name. A picture never
+splits, and a table runs over pages a row at a time with its header on each,
+every row of it. Each page's foot names
 the report, its period, and the page.
 
 ### Periods

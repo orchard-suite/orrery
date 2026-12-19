@@ -434,7 +434,8 @@ function exportFor(b: EditionBlock, index: number, exportOf: ExportOf | undefine
  * `CHART_W` wide and scales to its box.
  */
 export function drawEdition(content: EditionContent, profile: DrawProfile, link?: string, exportOf?: ExportOf, preview = false, width?: number): string {
-  const body = content.blocks.map((b, i) => { const shown = withMarks(b); const download = exportFor(b, i, exportOf); return profile === 'web' ? `${webBlock(shown, i, content.zone, content.icons ?? {}, download, width)}${webEstimate(b)}` : `${mailBlock(shown, content.zone, download)}${mailEstimate(b)}` }).join('\n')
+  const drawn = content.blocks.map((b, i) => { const shown = withMarks(b); const download = exportFor(b, i, exportOf); return profile === 'web' ? `${webBlock(shown, i, content.zone, content.icons ?? {}, download, width)}${webEstimate(b)}` : `${mailBlock(shown, content.zone, download)}${mailEstimate(b)}` })
+  const body = profile === 'web' ? webParts(content.blocks, drawn) : drawn.join('\n')
   const head = periodHead(content, preview)
   const covers = coversOf(content)
   if (profile === 'web') return `<article class="rp">${head ? webHead(head) : covers ? `<p class="rp-note">${escapeHtml(covers)}</p>` : ''}${body}</article>`
@@ -472,6 +473,29 @@ function estimateWords(b: EditionBlock): string | null {
 /** A period edition's head on the page: the days it covers with its mark, how far its data reaches, and when it was read. */
 function webHead(h: PeriodHead): string {
   return `<header class="rp-head"><p class="rp-head-covers">${escapeHtml(h.covers)}${h.mark ? ` <span class="rp-sofar">${escapeHtml(h.mark)}</span>` : ''}</p><p class="rp-note">${escapeHtml(h.reach)}</p><p class="rp-note">${escapeHtml(h.read)}</p></header>`
+}
+
+/**
+ * The page's blocks, each heading with everything under it up to the next
+ * heading as one part (`rp-part`), so a printed page keeps a part whole where
+ * it fits and never leaves a heading behind what it heads. The words between
+ * a heading and the first thing that is not words (its note) are its lead-in
+ * (`rp-lead-in`), which a page never breaks after. What stands before the
+ * first heading is no part.
+ */
+function webParts(blocks: readonly EditionBlock[], drawn: readonly string[]): string {
+  const out: string[] = []
+  let part: string[] | null = null
+  let leading = false
+  const close = () => { if (part) out.push(`<div class="rp-part">${part.join('\n')}</div>`) }
+  blocks.forEach((b, i) => {
+    if (b.kind === 'heading') { close(); part = [drawn[i]!]; leading = true; return }
+    if (!part) { out.push(drawn[i]!); return }
+    leading = leading && b.kind === 'text'
+    part.push(leading ? `<div class="rp-lead-in">${drawn[i]}</div>` : drawn[i]!)
+  })
+  close()
+  return out.join('\n')
 }
 
 function webEstimate(b: EditionBlock): string {
@@ -1149,7 +1173,7 @@ function linesSaid(lines: readonly EditionLine[] | undefined, points: readonly C
  * A chart's dashed lines on its picture: across at a value, its words at the
  * right just above it, moved apart where two would meet, and upright at a point, its words at the top beside
  * it, turned to its left where it stands near the right edge. Every word
- * stands on a halo of the page, so a line or a mark under it never hides it.
+ * stands on a ground of the page (`refLabel`), so a line or a mark under it never hides it.
  */
 function webLines(lines: readonly EditionLine[] | undefined, at: { px: (i: number) => number; py: (v: number) => number; left: number; right: number; top: number; bottom: number }, amount: (v: number | null) => string): string {
   const across = (lines ?? []).flatMap((l) => ('y' in l ? [l] : []))
@@ -1158,12 +1182,28 @@ function webLines(lines: readonly EditionLine[] | undefined, at: { px: (i: numbe
   return (lines ?? []).map((l) => {
     if ('y' in l) {
       const y = at.py(l.y).toFixed(1)
-      return `<line x1="${at.left}" x2="${at.right}" y1="${y}" y2="${y}" class="rp-ref"/><text x="${at.right - 2}" y="${words[across.indexOf(l)]!.toFixed(1)}" text-anchor="end" class="rp-ref-label">${escapeHtml(l.label ?? amount(l.y))}</text>`
+      return `<line x1="${at.left}" x2="${at.right}" y1="${y}" y2="${y}" class="rp-ref"/>${refLabel(l.label ?? amount(l.y), at.right - 2, words[across.indexOf(l)]!, 'end')}`
     }
     const x = at.px(l.at)
     const late = x > at.right - (at.right - at.left) * 0.3
-    return `<line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${at.top}" y2="${at.bottom}" class="rp-ref"/><text x="${(late ? x - 4 : x + 4).toFixed(1)}" y="${at.top + 10}" text-anchor="${late ? 'end' : 'start'}" class="rp-ref-label">${escapeHtml(l.label)}</text>`
+    return `<line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${at.top}" y2="${at.bottom}" class="rp-ref"/>${refLabel(l.label, late ? x - 4 : x + 4, at.top + 10, late ? 'end' : 'start')}`
   }).join('')
+}
+
+/** About how wide a dashed line's words stand, per letter, in their 11px face: a little over, so the ground under them covers them whole. */
+const REF_LETTER = 6.4
+
+/**
+ * A dashed line's words on a ground of the page, so a line or a mark under
+ * them never hides them. The ground is a shape of its own, never a stroke on
+ * the words: a printed page keeps a stroke on words as a second copy of them
+ * in its text, so a reader who copied or searched the label would find it
+ * twice.
+ */
+function refLabel(words: string, x: number, y: number, anchor: 'start' | 'end'): string {
+  const w = Math.round(words.length * REF_LETTER) + 4
+  const left = anchor === 'end' ? x - w + 2 : x - 2
+  return `<rect x="${left.toFixed(1)}" y="${(y - 10).toFixed(1)}" width="${w}" height="13" rx="2" class="rp-ref-ground"/><text x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="${anchor}" class="rp-ref-label">${escapeHtml(words)}</text>`
 }
 
 /** A part's fill in a picture: a tone's or plain's colour, else its place in the palette. */
