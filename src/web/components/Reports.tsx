@@ -155,7 +155,7 @@ export function ReportsPage() {
           <nav className="rl-shelf" aria-label="Shelves">
             {shelves.map((s) => <ShelfRow key={s.name} on={same(s.shelf, shelf)} icon={s.icon} name={s.name} n={s.n} pick={() => setShelf(s.shelf)} />)}
             {teams.length > 0 && <p className="rl-shelf-h">Teams</p>}
-            {teams.map((s) => <ShelfRow key={s.name} on={same(s.shelf, shelf)} icon={<span className="rl-dot" aria-hidden />} name={s.name} n={s.n} pick={() => setShelf(s.shelf)} />)}
+            {teams.map((s) => <ShelfRow key={JSON.stringify(s.shelf)} on={same(s.shelf, shelf)} icon={<span className="rl-dot" aria-hidden />} name={s.name} n={s.n} pick={() => setShelf(s.shelf)} />)}
             {rhythms.length > 0 && <p className="rl-shelf-h">Cadence</p>}
             {rhythms.map((s) => <ShelfRow key={s.name} on={same(s.shelf, shelf)} icon={s.shelf.by === 'rhythm' && s.shelf.id === 'demand' ? <Clock aria-hidden /> : <CalendarDays aria-hidden />} name={s.name} n={s.n} pick={() => setShelf(s.shelf)} />)}
           </nav>
