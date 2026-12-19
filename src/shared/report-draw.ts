@@ -422,8 +422,14 @@ function exportFor(b: EditionBlock, index: number, exportOf: ExportOf | undefine
   return exportOf && b.kind === 'table' && b.data && b.columns.length ? exportOf(index, b.data) : null
 }
 
-export function drawEdition(content: EditionContent, profile: DrawProfile, link?: string, exportOf?: ExportOf, preview = false): string {
-  const body = content.blocks.map((b, i) => { const shown = withMarks(b); const download = exportFor(b, i, exportOf); return profile === 'web' ? `${webBlock(shown, i, content.zone, content.icons ?? {}, download)}${webEstimate(b)}` : `${mailBlock(shown, content.zone, download)}${mailEstimate(b)}` }).join('\n')
+/**
+ * An edition drawn for the page or for mail. `width` is how wide the page's
+ * reading column stands, in pixels, where the page knows it: its charts are
+ * drawn that wide, their words at their own size. Without it a chart is drawn
+ * `CHART_W` wide and scales to its box.
+ */
+export function drawEdition(content: EditionContent, profile: DrawProfile, link?: string, exportOf?: ExportOf, preview = false, width?: number): string {
+  const body = content.blocks.map((b, i) => { const shown = withMarks(b); const download = exportFor(b, i, exportOf); return profile === 'web' ? `${webBlock(shown, i, content.zone, content.icons ?? {}, download, width)}${webEstimate(b)}` : `${mailBlock(shown, content.zone, download)}${mailEstimate(b)}` }).join('\n')
   const head = periodHead(content, preview)
   const covers = coversOf(content)
   if (profile === 'web') return `<article class="rp">${head ? webHead(head) : covers ? `<p class="rp-note">${escapeHtml(covers)}</p>` : ''}${body}</article>`
@@ -479,10 +485,10 @@ function webTitle(title?: string): string {
 
 function webStat(s: EditionStat): string {
   const change = changeOf(s)
-  // A tile with a note wears its tone along its left edge, beside the note and the number.
+  // A tile with a note wears its tone along its left edge, beside the number and the note under it, as the ribbon draws them.
   const edge = s.tone ? (s.note ? ` rp-stat-edge rp-stat-edge-${s.tone}` : ` rp-stat-${s.tone}`) : ''
   const also = s.also ? `<span class="rp-stat-also">/ ${escapeHtml(amountOf(s.also.value, s.also))}</span>` : ''
-  return `<div class="rp-stat${edge}${s.lead ? ' rp-stat-lead' : ''}"><div class="rp-stat-name">${s.tone ? `${webMark(s.tone)} ` : ''}${escapeHtml(s.title)}</div>${s.note ? `<div class="rp-stat-note">${escapeHtml(s.note)}</div>` : ''}<div class="rp-stat-value">${escapeHtml(amountOf(s.value, s))}${also}</div>${s.spark ? webSpark(s.spark, STAT_SPARK_W, STAT_SPARK_H, `${s.title}, row by row: ${s.spark.map((v) => amountOf(v, s)).join(', ')}`, s.tone, 'rp-stat-spark') : ''}${change ? `<div class="rp-change rp-${change.tone}">${escapeHtml(change.text)}</div>` : ''}</div>`
+  return `<div class="rp-stat${edge}${s.lead ? ' rp-stat-lead' : ''}"><div class="rp-stat-name">${s.tone ? `${webMark(s.tone)} ` : ''}${escapeHtml(s.title)}</div><div class="rp-stat-value">${escapeHtml(amountOf(s.value, s))}${also}</div>${s.note ? `<div class="rp-stat-note">${escapeHtml(s.note)}</div>` : ''}${s.spark ? webSpark(s.spark, STAT_SPARK_W, STAT_SPARK_H, `${s.title}, row by row: ${s.spark.map((v) => amountOf(v, s)).join(', ')}`, s.tone, 'rp-stat-spark') : ''}${change ? `<div class="rp-change rp-${change.tone}">${escapeHtml(change.text)}</div>` : ''}</div>`
 }
 
 /** A tone's mark on the page: its shape in its colour, named for a reader who hears it. */
@@ -510,7 +516,16 @@ function webLink(l: EditionLink, icons: Record<string, EditionIcon>): string {
  * A cell of a table on the page: its markup, already escaped, and the whole of
  * what it says as plain text, which its tooltip carries when the cell is cut.
  */
-export interface GridCell { html: string; text: string; tone?: Tone | null; blank?: boolean; min?: number; drawn?: true }
+export interface GridCell {
+  html: string
+  text: string
+  tone?: Tone | null
+  blank?: boolean
+  /** A drawn cell's width as it opens, and the least it gives back to where the table must fit a narrower box. */
+  min?: number
+  floor?: number
+  drawn?: true
+}
 
 /** What a table on the page draws beside its rows: headers over groups of columns, and a last row of totals. */
 export interface GridExtras {
@@ -558,14 +573,39 @@ export const GRID_DRAG_MIN = 48
  * and a long one is cut where a reader may widen it.
  */
 export function gridWidth(name: string, texts: readonly string[]): number {
-  const longest = Math.max(name.length + 2, ...texts.slice(0, 500).map((t) => t.length))
+  const longest = Math.max(headChars(name), ...texts.slice(0, 500).map((t) => t.length))
   return Math.min(GRID_OPEN_MAX, Math.max(GRID_OPEN_MIN, Math.round(longest * 7.2) + 24))
 }
 
-/** The width a column of numbers stands at: room for its widest value in even figures and for its name, with nothing cut. */
-export function numberWidth(name: string, texts: readonly string[]): number {
-  return Math.max(GRID_OPEN_MIN, Math.round((name.length + 2) * 7.2) + 24, Math.round(Math.max(0, ...texts.map((t) => t.length)) * 8) + 24)
+/** The most lines a column's header wraps to before its column widens for it. */
+export const GRID_HEAD_LINES = 3
+
+/** The characters a header needs side by side: its longest word, or a third of it where its words are many and short. */
+export function headChars(name: string): number {
+  return Math.max(...name.split(/\s+/).map((w) => w.length), Math.ceil(name.length / GRID_HEAD_LINES))
 }
+
+/** The width a header takes wrapped at its spaces, in the header's face and padding. */
+export function headWidth(name: string): number {
+  return Math.round(headChars(name) * 7.4) + 20
+}
+
+/** The width a column of numbers stands at: its widest value in even figures, or its header's widest word, whichever is wider, with nothing cut. */
+export function numberWidth(name: string, texts: readonly string[]): number {
+  return Math.max(headWidth(name), Math.round(Math.max(0, ...texts.map((t) => t.length)) * 7.2) + 20)
+}
+
+/** The width a text column would take to show its longest value whole, which it grows to where the table has room to spare. */
+export const GRID_WANT_MAX = 640
+function wantWidth(texts: readonly string[]): number {
+  return Math.min(GRID_WANT_MAX, Math.round(Math.max(0, ...texts.slice(0, 500).map((t) => t.length)) * 7.2) + 24)
+}
+
+/** The width a drawn cell's own words take beside its picture. */
+const wordsWidth = (words: string) => Math.round(words.length * 7.2)
+
+/** How many rows a table shows whole before its box holds them under a header that stays put and scrolls. */
+export const GRID_ROWS_WHOLE = 40
 
 /**
  * The one table of rows on the page: every cell one line, cut with an
@@ -581,7 +621,9 @@ export function webGrid(columns: readonly string[], rows: readonly (readonly Gri
   const widths = columns.map((c, k) => {
     const texts = [...rows.map((r) => r[k]?.text ?? ''), extras.totals?.[k] ?? '']
     // A number is never cut: its column stands as wide as its widest value and its name, past the most a text column opens at.
-    const fit = numeric.has(k) ? numberWidth(c, texts) : gridWidth(c, texts)
+    const drawn = rows.some((r) => r[k]?.drawn)
+    // A drawn column opens at what its cells ask, its header beside it; its tooltip's words are not what it shows.
+    const fit = numeric.has(k) ? numberWidth(c, texts) : drawn ? headWidth(c) : gridWidth(c, texts)
     // A column that wraps opens as wide as its longest value up to its most, and its text goes on to further lines.
     const wide = wraps[k] ? Math.min(GRID_WRAP_MAX, Math.max(GRID_WRAP_MIN, Math.round(Math.max(...rows.map((r) => (r[k]?.text ?? '').length), 0) * 7.2) + 24)) : fit
     return Math.max(wide, ...rows.map((r) => r[k]?.min ?? 0))
@@ -603,9 +645,12 @@ export function webGrid(columns: readonly string[], rows: readonly (readonly Gri
       return cell
     }).join('')
   })()}</tr>` : ''
-  // How a column meets a box too narrow for the table: a number, a drawn cell, or a cell with a least width keeps its width; text gives some back.
-  const gives = columns.map((_c, k) => (numeric.has(k) || rows.some((r) => r[k]?.drawn || r[k]?.min) ? 'keep' : wraps[k] ? 'wrap' : 'cut'))
-  const head = columns.map((c, k) => `<th scope="col"${classed(k)} style="width:${widths[k]}px" data-width="${widths[k]}" data-give="${gives[k]}" title="${escapeHtml(c)}"><span class="rp-cut">${escapeHtml(c)}</span><span class="rp-resize" role="separator" aria-orientation="vertical" aria-label="${escapeHtml(`Width of ${c}`)}" aria-valuemin="${GRID_DRAG_MIN}" aria-valuemax="1600" aria-valuenow="${widths[k]}" tabindex="0"></span></th>`).join('')
+  // How a column meets a box too narrow for the table: a number keeps its width, a drawn cell gives some back first, then text.
+  const gives = columns.map((_c, k) => (numeric.has(k) ? 'keep' : rows.some((r) => r[k]?.drawn || r[k]?.min) ? 'draw' : wraps[k] ? 'wrap' : 'cut'))
+  // The least a drawn column gives back to, and the most a text column grows to where there is room to spare.
+  const floors = columns.map((c, k) => (gives[k] === 'draw' ? Math.min(widths[k]!, Math.max(headWidth(c), ...rows.map((r) => r[k]?.floor ?? 0))) : 0))
+  const wants = columns.map((_c, k) => (gives[k] === 'cut' || gives[k] === 'wrap' ? Math.max(widths[k]!, wantWidth(rows.map((r) => r[k]?.text ?? ''))) : widths[k]!))
+  const head = columns.map((c, k) => `<th scope="col"${classed(k)} style="width:${widths[k]}px" data-width="${widths[k]}" data-give="${gives[k]}"${floors[k] ? ` data-floor="${floors[k]}"` : ''}${wants[k]! > widths[k]! ? ` data-want="${wants[k]}"` : ''} title="${escapeHtml(c)}"><span class="rp-cut">${escapeHtml(c)}</span><span class="rp-resize" role="separator" aria-orientation="vertical" aria-label="${escapeHtml(`Width of ${c}`)}" aria-valuemin="${GRID_DRAG_MIN}" aria-valuemax="1600" aria-valuenow="${widths[k]}" tabindex="0"></span></th>`).join('')
   let first = true
   const body = rows.map((r) => `<tr>${columns.map((_c, k) => {
     const cell = r[k] ?? { html: '', text: '' }
@@ -621,7 +666,7 @@ export function webGrid(columns: readonly string[], rows: readonly (readonly Gri
     const text = extras.totals![k] ?? ''
     return `<td${classed(k)}${text ? ` title="${escapeHtml(text)}"` : ''}><div class="rp-cut">${escapeHtml(text)}</div></td>`
   }).join('')}</tr></tfoot>` : ''
-  return `<div class="rp-grid-box"><table class="rp-table rp-grid${groupRow ? ' rp-grid-grouped' : ''}" role="grid" aria-label="${escapeHtml(label)}" style="width:${total}px"><thead>${groupRow}<tr>${head}</tr></thead><tbody>${body}</tbody>${foot}</table></div>`
+  return `<div class="rp-grid-box${rows.length > GRID_ROWS_WHOLE ? ' rp-grid-long' : ''}"><table class="rp-table rp-grid${groupRow ? ' rp-grid-grouped' : ''}" role="grid" aria-label="${escapeHtml(label)}" style="width:${total}px"><thead>${groupRow}<tr>${head}</tr></thead><tbody>${body}</tbody>${foot}</table></div>`
 }
 
 /** A cell, marked and coloured where it was judged. */
@@ -668,8 +713,13 @@ function runsOf(values: readonly (number | null)[]): number[][] {
 /** How wide and tall a stat tile's small line stands, and a table cell's, in pixels. */
 const STAT_SPARK_W = 120
 const STAT_SPARK_H = 26
-const CELL_SPARK_W = 88
+const CELL_SPARK_W = 64
 const CELL_SPARK_H = 22
+/** How wide a table cell's bar and split bar stand as a column opens, and the least each gives back to where the table must fit. */
+const CELL_BAR_W = 120
+const CELL_BAR_MIN = 80
+const CELL_SPLIT_W = 140
+const CELL_SPLIT_MIN = 100
 
 /**
  * Where a small line of numbers runs inside `w` by `h`: on their own scale,
@@ -718,7 +768,7 @@ function webDrawn(plan: EditionCell, values: readonly (number | null)[] | null |
       const v = values?.[0] ?? null
       const share = v === null ? 0 : Math.min(1, Math.max(0, v / plan.max))
       const tick = plan.target === undefined ? '' : `<span class="rp-meter-tick" style="left:${(Math.min(1, Math.max(0, plan.target / plan.max)) * 100).toFixed(1)}%"></span>`
-      return { html: `<span class="rp-meter" aria-hidden="true"><span class="rp-meter-fill${tone ? ` rp-fill-${tone}` : ''}" style="width:${(share * 100).toFixed(1)}%"></span>${tick}</span><span class="rp-meter-text">${words}</span>`, text: plan.target === undefined ? text : `${text} (target ${formatNumber(plan.target)})`, min: 150, ...toned }
+      return { html: `<span class="rp-meter" aria-hidden="true"><span class="rp-meter-fill${tone ? ` rp-fill-${tone}` : ''}" style="width:${(share * 100).toFixed(1)}%"></span>${tick}</span><span class="rp-meter-text">${words}</span>`, text: plan.target === undefined ? text : `${text} (target ${formatNumber(plan.target)})`, min: CELL_BAR_W + 8 + wordsWidth(text) + 18, floor: CELL_BAR_MIN + 8 + wordsWidth(text) + 18, ...toned }
     }
     case 'split': {
       const parts = (values ?? []).map((v) => Math.max(0, v ?? 0))
@@ -729,10 +779,10 @@ function webDrawn(plan: EditionCell, values: readonly (number | null)[] | null |
         const fill = webPartFill(plan.colors?.[j], j)
         return `<span class="rp-split-seg${fill.cls}" style="flex-grow:${v}${fill.bg}" title="${escapeHtml(`${plan.parts[j]}: ${formatNumber(v)}`)}"></span>`
       }).join('') : ''
-      return { html: `<span class="rp-split" role="img" aria-label="${escapeHtml(said)}">${segs}</span>${text ? `<span class="rp-meter-text">${words}</span>` : ''}`, text: text ? `${text} (${said})` : said, min: 160, ...toned }
+      return { html: `<span class="rp-split" role="img" aria-label="${escapeHtml(said)}">${segs}</span>${text ? `<span class="rp-meter-text">${words}</span>` : ''}`, text: text ? `${text} (${said})` : said, min: CELL_SPLIT_W + 18 + (text ? 8 + wordsWidth(text) : 0), floor: CELL_SPLIT_MIN + 18 + (text ? 8 + wordsWidth(text) : 0), ...toned }
     }
     case 'spark':
-      return { html: webSpark(values ?? [], CELL_SPARK_W, CELL_SPARK_H, text, tone), text, min: CELL_SPARK_W + 20, ...toned }
+      return { html: webSpark(values ?? [], CELL_SPARK_W, CELL_SPARK_H, text, tone), text, min: CELL_SPARK_W + 20, floor: CELL_SPARK_W + 18, ...toned }
   }
 }
 
@@ -809,7 +859,7 @@ function webTableHead(title: string | undefined, download: string | null): strin
   return `<div class="rp-table-head">${webTitle(title)}<a class="rp-download" href="${escapeHtml(download)}" download title="${escapeHtml(`Download ${what} this edition kept, as an Excel workbook`)}">${DOWNLOAD_ICON}Download as Excel</a></div>`
 }
 
-function webBlock(b: EditionBlock, at: number, zone: string | undefined, icons: Record<string, EditionIcon>, download: string | null = null): string {
+function webBlock(b: EditionBlock, at: number, zone: string | undefined, icons: Record<string, EditionIcon>, download: string | null = null, width?: number): string {
   // Each block names its place, so a page can anchor to a heading and act on a block.
   const section = `<section class="rp-block" data-block="${at}">`
   switch (b.kind) {
@@ -826,7 +876,7 @@ function webBlock(b: EditionBlock, at: number, zone: string | undefined, icons: 
     case 'scorecard':
       return `${section}${webTitle(b.title)}${b.rows.length ? webScorecard(b) : ''}${webGap(b.gap)}</section>`
     case 'chart':
-      return `${section}${webTitle(b.title)}${b.series.length ? webChart({ ...b, series: seriesSaid(b.series, zone) }) : ''}${webGap(b.gap)}</section>`
+      return `${section}${webTitle(b.title)}${b.series.length ? webChart({ ...b, series: seriesSaid(b.series, zone) }, width) : ''}${webGap(b.gap)}</section>`
     case 'flow':
       return `${section}${webTitle(b.title)}${b.links.length ? webFlow(b) : ''}${webGap(b.gap)}${b.below ? `<p class="rp-note">${b.below === 1 ? 'One row flows' : `${b.below.toLocaleString('en-US')} rows flow`} less than nothing and ${b.below === 1 ? 'is' : 'are'} not drawn.</p>` : ''}</section>`
   }
@@ -922,9 +972,18 @@ function webStacked(b: Chart): string {
   return `<div class="rp-bars">${drawn.join('')}</div>${shown.length ? webKey(b, shown) : ''}`
 }
 
-function webChart(b: Chart): string {
-  if (b.type === 'trend') return webTrend(b)
-  if (b.columns) return webColumns(b)
+/** How wide a chart is drawn where the page does not say, in the picture's units. */
+const CHART_W = 640
+/** The narrowest a chart is drawn, and the width under which a trend names its lines in a key under it rather than at their ends. */
+const CHART_LEAST = 280
+const TREND_NARROW = 480
+
+/** The width a chart is drawn at: the page's, where it says, never under the least. */
+const chartWidth = (width: number | undefined) => (width ? Math.max(CHART_LEAST, Math.round(width)) : CHART_W)
+
+function webChart(b: Chart, width?: number): string {
+  if (b.type === 'trend') return webTrend(b, chartWidth(width))
+  if (b.columns) return webColumns(b, chartWidth(width))
   if (b.stacked) return webStacked(b)
   if (b.grouped) return webGrouped(b)
   const points = b.series[0]!.points
@@ -999,14 +1058,16 @@ export function endLabelsAt(wanted: readonly number[], top: number, bottom: numb
   return out
 }
 
-function webTrend({ series, x, format, max, min, axes, ends, lines: marked, dashed }: Pick<Chart, 'series' | 'x' | 'format' | 'max' | 'min' | 'axes' | 'ends' | 'lines' | 'dashed'>): string {
+function webTrend({ series, x, format, max, min, axes, ends: asked, lines: marked, dashed }: Pick<Chart, 'series' | 'x' | 'format' | 'max' | 'min' | 'axes' | 'ends' | 'lines' | 'dashed'>, W = CHART_W): string {
   const amount = (v: number | null) => amountOf(v, { format })
-  const W = 640
   const H = 200
+  // Where end labels would eat a narrow plot, the lines are named, with their last values, in the key under it.
+  const keyed = !!asked && W < TREND_NARROW
+  const ends = asked && !keyed
   const values = series.flatMap((s) => s.points.map((p) => p.value)).filter((v): v is number => v !== null)
   if (!values.length) return '<p class="rp-gap">nothing to draw</p>'
   const lastOf = (s: ChartSeries) => s.points.findLastIndex((p) => p.value !== null)
-  const endWords = ends ? series.map((s) => { const at = lastOf(s); return at < 0 ? '' : `${s.name} ${amount(s.points[at]!.value)}` }) : []
+  const endWords = asked ? series.map((s) => { const at = lastOf(s); return at < 0 ? s.name : `${s.name} ${amount(s.points[at]!.value)}` }) : []
   const pad = { l: 48, r: ends ? Math.max(12, Math.ceil(Math.max(...endWords.map((w) => w.length)) * END_CHAR) + 14) : 12, t: 12, b: 28 }
   const { lo, hi, ticks } = trendAxis([...values, ...acrossAt(marked)], { max, min, axes })
   const n = Math.max(...series.map((s) => s.points.length))
@@ -1022,7 +1083,9 @@ function webTrend({ series, x, format, max, min, axes, ends, lines: marked, dash
     return `${d ? `<path d="${d}" fill="none" stroke="${SERIES[si % SERIES.length]}" stroke-width="2"${dash ? ' stroke-dasharray="6 4"' : ''}/>` : ''}${dots}`
   })
   const first = series[0]!.points
-  const along = axes ? labelledPoints(n).filter((i) => first[i]) : [0, n - 1].filter((i, k, all) => all.indexOf(i) === k && first[i])
+  // As many labels along the bottom as stand side by side at the longest one's width, seven at most.
+  const fits = Math.max(2, Math.floor((W - pad.l - pad.r) / (Math.max(...first.map((p) => p.label.length)) * END_CHAR + 12)))
+  const along = axes ? labelledPoints(n, Math.min(7, fits)).filter((i) => first[i]) : [0, n - 1].filter((i, k, all) => all.indexOf(i) === k && first[i])
   const labels = along.map((i) => `<text x="${px(i).toFixed(1)}" y="${H - 8}" text-anchor="${i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'}" class="rp-axis">${escapeHtml(first[i]!.label)}</text>`)
   const grid = ticks.map((v) => `<text x="${pad.l - 6}" y="${(py(v) + 4).toFixed(1)}" text-anchor="end" class="rp-axis">${escapeHtml(amount(v))}</text><line x1="${pad.l}" x2="${W - pad.r}" y1="${py(v).toFixed(1)}" y2="${py(v).toFixed(1)}" class="rp-grid"/>`)
   const named = ends ? (() => {
@@ -1032,10 +1095,10 @@ function webTrend({ series, x, format, max, min, axes, ends, lines: marked, dash
   })() : ''
   // A key of lines where one is dashed, so each key draws as its line does; else the squares every chart's key wears.
   const keyOf = (si: number) => (dashed?.length ? `<svg class="rp-key-line" width="18" height="10" viewBox="0 0 18 10" aria-hidden="true"><line x1="1" x2="17" y1="5" y2="5" stroke="${SERIES[si % SERIES.length]}" stroke-width="2"${dashed.includes(si) ? ' stroke-dasharray="4 3"' : ''}/></svg>` : `<span class="rp-key" style="background:${SERIES[si % SERIES.length]}"></span>`)
-  const legend = (series.length > 1 || dashed?.length) && !ends ? `<p class="rp-note rp-legend">${series.map((s, si) => `<span class="rp-legend-item">${keyOf(si)}${escapeHtml(s.name)}${dashed?.includes(si) ? '<span class="sr-only"> (dashed)</span>' : ''}</span>`).join(' ')}</p>` : ''
+  const legend = ((series.length > 1 || dashed?.length) && !ends) || keyed ? `<p class="rp-note rp-legend">${series.map((s, si) => `<span class="rp-legend-item">${keyOf(si)}${escapeHtml(keyed ? endWords[si]! : s.name)}${dashed?.includes(si) ? '<span class="sr-only"> (dashed)</span>' : ''}</span>`).join(' ')}</p>` : ''
   const label = `${series.map((s, si) => `${s.name}${dashed?.includes(si) ? ' (dashed)' : ''}`).join(', ')} by ${x}${linesSaid(marked, series[0]!.points, amount)}`
   const across = webLines(marked, { px, py, left: pad.l, right: W - pad.r, top: pad.t, bottom: H - pad.b }, amount)
-  return `<svg class="rp-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${escapeHtml(label)}">${grid.join('')}${lines.join('')}${across}${labels.join('')}${named}</svg>${legend}`
+  return `<svg class="rp-chart" viewBox="0 0 ${W} ${H}"${W === CHART_W ? '' : ` width="${W}" height="${H}"`} role="img" aria-label="${escapeHtml(label)}">${grid.join('')}${lines.join('')}${across}${labels.join('')}${named}</svg>${legend}`
 }
 
 /** The values a chart's lines across stand at, which its axis reaches to. */
@@ -1091,9 +1154,8 @@ const COLUMN_MOST = 24
  * its values along the left, the dashed lines across it, and a key under
  * columns of several parts.
  */
-function webColumns(b: Chart): string {
+function webColumns(b: Chart, W = CHART_W): string {
   const amount = (v: number | null) => amountOf(v, b)
-  const W = 640
   const H = 220
   const rows = barRows(b)
   const n = rows.length
@@ -1136,7 +1198,7 @@ function webColumns(b: Chart): string {
   const grid = ticks.map((v) => `<text x="${pad.l - 6}" y="${(py(v) + 4).toFixed(1)}" text-anchor="end" class="rp-axis">${escapeHtml(amount(v))}</text><line x1="${pad.l}" x2="${W - pad.r}" y1="${py(v).toFixed(1)}" y2="${py(v).toFixed(1)}" class="rp-grid"/>`)
   const dashed = webLines(b.lines, { px: cx, py, left: pad.l, right: W - pad.r, top: pad.t, bottom: foot }, amount)
   const label = `${b.series.map((s) => s.name).join(', ')} by ${b.x}${linesSaid(b.lines, b.series[0]!.points, amount)}`
-  return `<svg class="rp-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${escapeHtml(label)}">${grid.join('')}${columns.join('')}${dashed}${labels.join('')}</svg>${several && shown.length ? webKey(b, shown) : ''}`
+  return `<svg class="rp-chart" viewBox="0 0 ${W} ${H}"${W === CHART_W ? '' : ` width="${W}" height="${H}"`} role="img" aria-label="${escapeHtml(label)}">${grid.join('')}${columns.join('')}${dashed}${labels.join('')}</svg>${several && shown.length ? webKey(b, shown) : ''}`
 }
 
 // Email -----------------------------------------------------------------------
@@ -1434,7 +1496,7 @@ function mailBlock(b: EditionBlock, zone?: string, download: string | null = nul
         const colour = change?.tone === 'good' ? MAIL.good : change?.tone === 'bad' ? MAIL.bad : MAIL.soft
         // A tile with a note wears its tone along its left edge, as on the page.
         const edge = s.note && s.tone ? `border-left:3px solid ${MAIL[s.tone]}` : `border-top:3px solid ${s.tone ? MAIL[s.tone] : MAIL.edge}`
-        return `<td valign="top" style="padding:12px;border:1px solid ${MAIL.edge};${edge};background:${MAIL.panel}"><div style="font-size:12px;color:${MAIL.soft}">${s.tone ? `${mailMark(s.tone)}&nbsp;` : ''}${escapeHtml(s.title)}</div>${s.note ? `<div style="font-size:12px;color:${MAIL.soft}">${escapeHtml(s.note)}</div>` : ''}<div style="font-size:${s.lead ? 30 : 22}px;font-weight:600">${s.lead ? `<span style="white-space:nowrap">${escapeHtml(amountOf(s.value, s))}</span>` : escapeHtml(amountOf(s.value, s))}${s.also ? ` <span style="font-weight:400;color:${MAIL.soft};font-size:${s.lead ? 20 : 15}px;white-space:nowrap">/ ${escapeHtml(amountOf(s.also.value, s.also))}</span>` : ''}</div>${s.spark ? mailSpark(s.spark, s.tone) : ''}${change ? `<div style="font-size:12px;color:${colour}">${escapeHtml(change.text)}</div>` : ''}</td>`
+        return `<td valign="top" style="padding:12px;border:1px solid ${MAIL.edge};${edge};background:${MAIL.panel}"><div style="font-size:12px;color:${MAIL.soft}">${s.tone ? `${mailMark(s.tone)}&nbsp;` : ''}${escapeHtml(s.title)}</div><div style="font-size:${s.lead ? 30 : 22}px;font-weight:600">${s.lead ? `<span style="white-space:nowrap">${escapeHtml(amountOf(s.value, s))}</span>` : escapeHtml(amountOf(s.value, s))}${s.also ? ` <span style="font-weight:400;color:${MAIL.soft};font-size:${s.lead ? 20 : 15}px;white-space:nowrap">/ ${escapeHtml(amountOf(s.also.value, s.also))}</span>` : ''}</div>${s.note ? `<div style="font-size:12px;color:${MAIL.soft}">${escapeHtml(s.note)}</div>` : ''}${s.spark ? mailSpark(s.spark, s.tone) : ''}${change ? `<div style="font-size:12px;color:${colour}">${escapeHtml(change.text)}</div>` : ''}</td>`
       })
       if (!cells.length) return `${mailTitle(b.title)}${mailGap(b.gap)}`
       // Every row as wide as the mail, its tiles equal; a last row that is short is filled out with nothing.

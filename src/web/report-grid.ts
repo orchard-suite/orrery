@@ -5,7 +5,7 @@
 // the cells from one tab stop. It listens once on the element the markup is
 // drawn into, so a table drawn again needs nothing wired again.
 
-import { useEffect, type RefObject } from 'react'
+import { useEffect, useState, type RefObject } from 'react'
 import { GRID_DRAG_MIN } from '../shared/report-draw.ts'
 
 /** Where a cell sits among a table's body rows. */
@@ -140,34 +140,62 @@ function wire(root: HTMLElement): () => void {
   }
 }
 
-/** How a column meets a box too narrow for the table: a text column that cuts or one that wraps gives back width; a number, a drawn cell, and a column a person dragged keep theirs. */
-export type Give = 'cut' | 'wrap' | 'keep'
+/**
+ * How a column meets a box too narrow for the table: a drawn cell gives back
+ * width first, then a text column that cuts or one that wraps; a number and a
+ * column a person dragged keep theirs.
+ */
+export type Give = 'keep' | 'draw' | 'cut' | 'wrap'
+
+/** One column as the fit reads it: the width it opened at, how it gives, the least it gives back to, and the most it grows to. */
+export interface FitColumn { width: number; give: Give; floor?: number; want?: number }
 
 /** The least a text column that cuts gives back to, and the least one that wraps does, so neither is squeezed past reading. */
 export const GRID_FIT_FLOOR = 120
 export const GRID_WRAP_FLOOR = 160
 
-/**
- * The widths columns stand at inside a box `room` wide: as drawn when they
- * fit, else the text columns give back width, the widest first, each down to
- * its floor, until the table fits. Where the floors still do not fit, every
- * text column stands at its floor and the table scrolls.
- */
-export function fitted(widths: readonly number[], gives: readonly Give[], room: number): number[] {
-  const sum = (ws: readonly number[]) => ws.reduce((a, b) => a + b, 0)
-  if (sum(widths) <= room) return [...widths]
-  const floor = (k: number) => (gives[k] === 'wrap' ? GRID_WRAP_FLOOR : GRID_FIT_FLOOR)
-  // Every text column wider than `level` comes down to it, never under its floor nor over what it was drawn at.
-  const at = (level: number) => widths.map((w, k) => (gives[k] === 'keep' || w <= floor(k) ? w : Math.min(w, Math.max(floor(k), level))))
-  let lo = 0
-  let hi = Math.max(...widths)
-  if (sum(at(lo)) > room) return at(lo)
+/** The widest box a table wraps its cut text in, rather than cut it: a phone's. */
+export const GRID_FOLD_BELOW = 560
+
+const sum = (ws: readonly number[]) => ws.reduce((a, b) => a + b, 0)
+
+/** The widest level that keeps `at(level)` inside `room`, between `lo` and `hi`. */
+function level(at: (l: number) => number[], lo: number, hi: number, room: number): number[] {
   while (hi - lo > 1) {
     const mid = Math.floor((lo + hi) / 2)
     if (sum(at(mid)) <= room) lo = mid
     else hi = mid
   }
   return at(lo)
+}
+
+/**
+ * The widths columns stand at inside a box `room` wide. Where they fit, a
+ * text column a value would cut grows toward its whole width with the room
+ * to spare. Where they do not, the drawn columns give back width first, the
+ * widest first, each down to its floor; then the text columns do. Where the
+ * floors still do not fit, every column stands at its floor and the table
+ * scrolls.
+ */
+export function fitted(columns: readonly FitColumn[], room: number): number[] {
+  let widths = columns.map((c) => c.width)
+  if (sum(widths) <= room) {
+    const grows = (k: number) => (columns[k]!.give === 'cut' || columns[k]!.give === 'wrap') && (columns[k]!.want ?? 0) > widths[k]!
+    if (!columns.some((_c, k) => grows(k))) return widths
+    const open = widths
+    return level((l) => open.map((w, k) => (grows(k) ? Math.min(columns[k]!.want!, Math.max(w, l)) : w)), 0, Math.max(...columns.map((c) => c.want ?? c.width)) + 1, room)
+  }
+  const floorOf = (c: FitColumn) => (c.give === 'draw' ? c.floor ?? c.width : c.give === 'wrap' ? GRID_WRAP_FLOOR : GRID_FIT_FLOOR)
+  for (const tier of [['draw'], ['cut', 'wrap']] as const) {
+    const was = widths
+    const at = (l: number) => was.map((w, k) => ((tier as readonly Give[]).includes(columns[k]!.give) && w > floorOf(columns[k]!) ? Math.min(w, Math.max(floorOf(columns[k]!), l)) : w))
+    if (sum(at(0)) > room) {
+      widths = at(0)
+      continue
+    }
+    return level(at, 0, Math.max(...was) + 1, room)
+  }
+  return widths
 }
 
 /** Which edges of a box `width` wide, scrolled `left` along `full`, have more beyond them. */
@@ -181,13 +209,40 @@ function mark(box: HTMLElement): void {
   if (box.dataset.more !== more) box.dataset.more = more
 }
 
+let ruler: CanvasRenderingContext2D | null | undefined
+
+/** The width a header's widest word takes in its own face, with the header's padding, so no word of a header is cut. */
+function headLeast(th: HTMLTableCellElement): number {
+  const words = th.querySelector<HTMLElement>('.rp-cut')
+  if (!words) return 0
+  ruler ??= document.createElement('canvas').getContext('2d')
+  if (!ruler) return 0
+  const face = getComputedStyle(words)
+  ruler.font = `${face.fontWeight} ${face.fontSize} ${face.fontFamily}`
+  const room = getComputedStyle(th)
+  const widest = Math.max(0, ...(words.textContent ?? '').split(/\s+/).map((w) => ruler!.measureText(w).width))
+  return Math.ceil(widest + parseFloat(room.paddingLeft) + parseFloat(room.paddingRight)) + 2
+}
+
 function fit(root: HTMLElement): void {
   for (const box of root.querySelectorAll<HTMLElement>('.rp-grid-box')) {
     const heads = [...box.querySelectorAll<HTMLTableCellElement>('thead th[data-width]')]
-    // A column a person dragged keeps the width they gave it.
-    const gives = heads.map((th): Give => (th.dataset.dragged ? 'keep' : th.dataset.give === 'wrap' ? 'wrap' : th.dataset.give === 'keep' ? 'keep' : 'cut'))
-    const widths = fitted(heads.map((th) => (th.dataset.dragged ? parseFloat(th.style.width) || th.offsetWidth : Number(th.dataset.width))), gives, box.clientWidth - 2)
+    const room = box.clientWidth - 2
+    const columns = heads.map((th): FitColumn => {
+      // A column a person dragged keeps the width they gave it.
+      if (th.dataset.dragged) return { width: parseFloat(th.style.width) || th.offsetWidth, give: 'keep' }
+      const give = th.dataset.give
+      const least = headLeast(th)
+      return { width: Math.max(Number(th.dataset.width), least), give: give === 'wrap' || give === 'draw' || give === 'keep' ? give : 'cut', ...(th.dataset.floor ? { floor: Math.max(Number(th.dataset.floor), least) } : {}), ...(th.dataset.want ? { want: Number(th.dataset.want) } : {}) }
+    })
+    const widths = fitted(columns, room)
     heads.forEach((th, k) => setWidth(th, widths[k]!))
+    // On a phone a text column given less than its words wraps them, rather than cut them.
+    const table = box.querySelector('table')
+    if (table) heads.forEach((th, k) => {
+      const fold = room < GRID_FOLD_BELOW && columns[k]!.give === 'cut' && widths[k]! < (columns[k]!.want ?? columns[k]!.width)
+      for (const row of table.rows) if (row.parentElement?.tagName !== 'THEAD') row.cells[k]?.classList.toggle('rp-fold', fold)
+    })
     mark(box)
   }
 }
@@ -215,4 +270,17 @@ export function useReportGrids(ref: RefObject<HTMLElement | null>, html: string)
   useEffect(() => {
     if (ref.current) fit(ref.current)
   }, [ref, html])
+}
+
+/** How wide an element stands, in whole pixels, kept as it changes; undefined until it is laid out. */
+export function useColumnWidth(ref: RefObject<HTMLElement | null>): number | undefined {
+  const [width, setWidth] = useState<number>()
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return undefined
+    const seen = new ResizeObserver(() => setWidth(Math.round(el.clientWidth) || undefined))
+    seen.observe(el)
+    return () => seen.disconnect()
+  }, [ref])
+  return width
 }

@@ -404,3 +404,14 @@ export function briefOf(stats: readonly EditionStat[], since: string): BriefPart
   if (!parts.length) return [`Since ${since}, no number moved.`]
   return [`Since ${since}, `, ...parts.flatMap((p, i) => (i ? [' ', ...p] : p))]
 }
+
+/** The ribbon's rows: one a stats block it lifts, in order. */
+export function ribbonRows<T extends { block: number }>(headlines: readonly T[]): T[][] {
+  const rows: T[][] = []
+  for (const h of headlines) {
+    const last = rows.at(-1)
+    if (last && last[0]!.block === h.block) last.push(h)
+    else rows.push([h])
+  }
+  return rows
+}

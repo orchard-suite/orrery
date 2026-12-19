@@ -1488,7 +1488,7 @@ export interface EditionStat {
   better?: 'up' | 'down'
   /** Where the number stands against its marks, when its layout set them. */
   tone?: Tone
-  /** The words its item's `note` column held in the first row, written under its title. */
+  /** The words its item's `note` column held in the first row, written under its number. */
   note?: string
   /** Its item's `spark` column, row by row, the last `SPARK_MAX`: drawn as a small line under the number. */
   spark?: (number | null)[]

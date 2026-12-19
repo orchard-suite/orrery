@@ -15,7 +15,7 @@ import { REPORT_BLUEPRINT, RESERVED_PREFIX, type ActionView } from '../../shared
 import { PERIOD_KINDS, type PeriodKind } from '../../shared/period.ts'
 import { buildContent, CHART_TYPES, draftOf, parseLayout, printLayout, STAT_OF, TABLE_ROWS_DEFAULT, TABLE_ROWS_MAX, type ChartType, type DraftBlock, type EditionBlock, type LayoutDraft, type LayoutIssue, type Prose, type StatItem, type StatOf } from '../../shared/report.ts'
 import { drawEdition } from '../../shared/report-draw.ts'
-import { useReportGrids } from '../report-grid.ts'
+import { useColumnWidth, useReportGrids } from '../report-grid.ts'
 import { CallError, checkLayout, useActions, useBlueprints, useEntity, useReport, useReportEdition, useReportVersion, useRunAction, useSavedQueries } from '../api.ts'
 import { ago } from '../format.ts'
 import { editionName, freeName, withoutData } from '../report.ts'
@@ -697,13 +697,14 @@ function Draft({ reportKey, page, draft, source, selected, tab }: { reportKey: s
   const read = useReportEdition(reportKey ?? '', reportKey ? newest : null)
   const layout = useMemo(() => parseLayout(source ?? printLayout(draft)).layout, [draft, source])
   const kept = useRef<string>('')
+  const drawn = useRef<HTMLDivElement>(null)
+  const width = useColumnWidth(drawn)
   const html = useMemo(() => {
     if (!layout) return kept.current
     const content = drafted(layout, read.data ?? null, page?.report.title ?? 'New report')
-    kept.current = drawEdition(content, 'web')
+    kept.current = drawEdition(content, 'web', undefined, undefined, false, width)
     return kept.current
-  }, [layout, read.data, page])
-  const drawn = useRef<HTMLDivElement>(null)
+  }, [layout, read.data, page, width])
   useReportGrids(drawn, html)
   useEffect(() => {
     const root = drawn.current
