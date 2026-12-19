@@ -224,6 +224,11 @@ describe('an edition\'s one line', () => {
     expect(said('## Ships today\nNothing ships today.')).toBe('Nothing ships today.')
     expect(said('# Week 50\n## Ships today\nTwo builds ship. One waits.')).toBe('Two builds ship.')
   })
+  it('is the author\'s first words for an edition of tables and text, and its own name only with neither', () => {
+    const of = (blocks: Parameters<typeof summaryOf>[0]['blocks']) => summaryOf({ title: 'T', number: 3, publishedAt: '2026-11-18T12:00:00Z', blocks })
+    expect(of([{ kind: 'heading', level: 1, text: 'T' }, { kind: 'text', text: 'How the gate did. More here.' }])).toBe('How the gate did.')
+    expect(of([{ kind: 'heading', level: 1, text: 'T' }])).toBe('T, edition 3')
+  })
 })
 
 describe('a report backend', () => {
