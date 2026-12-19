@@ -48,7 +48,10 @@ export type Route =
   /** The reports the reader may see: the newest editions, and their own. */
   | { page: 'reports' }
   /** One report: its newest edition, or `edition`, or the newest revision of `period`, beside `compare` or `comparePeriod`; or the preview a run drew. */
-  | { page: 'report'; key: string; edition?: number; compare?: number; period?: string; comparePeriod?: string; preview?: string }
+  | { page: 'report'; key: string; edition?: number; compare?: number; period?: string; comparePeriod?: string; preview?: string; /** The headline number whose drill is open, by its name. */ number?: string }
+  /** A report's layout changed on a page of its own beside the edition it would draw; with no key, a new report. */
+  /** A report's editor; a new one may start from a saved query (`from`). */
+  | { page: 'report-edit'; key: string | null; from?: string }
 
 export function parseRoute({ pathname, search }: { pathname: string; search: string }): Route {
   const parts = pathname.split('/').filter(Boolean).map(decodeURIComponent)
@@ -107,11 +110,12 @@ export function parseRoute({ pathname, search }: { pathname: string; search: str
       if (parts[1] && parts[2] !== undefined) return { page: 'ground', blueprint: parts[1], key: parts.slice(2).join('/') }
       return { page: 'ground', blueprint: parts[1] ?? null }
     case 'reports': {
-      if (!parts[1]) return { page: 'reports' }
       const q = new URLSearchParams(search)
+      if (!parts[1]) return q.has('new') ? { page: 'report-edit', key: null, ...(q.get('from') ? { from: q.get('from')! } : {}) } : { page: 'reports' }
+      if (q.has('edit')) return { page: 'report-edit', key: parts.slice(1).join('/') }
       const number = (name: string) => (Number.isInteger(Number(q.get(name))) && Number(q.get(name)) > 0 ? { [name]: Number(q.get(name)) } : {})
       const key = (name: string, as: string) => (periodKindOf(q.get(name) ?? '') ? { [as]: q.get(name)! } : {})
-      return { page: 'report', key: parts.slice(1).join('/'), ...number('edition'), ...number('compare'), ...key('period', 'period'), ...key('against', 'comparePeriod'), ...(q.get('preview') ? { preview: q.get('preview')! } : {}) }
+      return { page: 'report', key: parts.slice(1).join('/'), ...number('edition'), ...number('compare'), ...key('period', 'period'), ...key('against', 'comparePeriod'), ...(q.get('preview') ? { preview: q.get('preview')! } : {}), ...(q.get('number') ? { number: q.get('number')! } : {}) }
     }
     case 'map': {
       if (!parts[1] || parts[2] === undefined) return { page: 'map', blueprint: null }
@@ -183,6 +187,8 @@ export function href(route: Route): string {
       return `/ground/${encodeURIComponent(route.blueprint)}${route.key ? `/${route.key.split('/').map(encodeURIComponent).join('/')}` : ''}`
     case 'reports':
       return '/reports'
+    case 'report-edit':
+      return route.key ? `/reports/${encodeURIComponent(route.key)}?edit` : `/reports?new${route.from ? `&from=${encodeURIComponent(route.from)}` : ''}`
     case 'report': {
       const q = new URLSearchParams()
       if (route.preview) q.set('preview', route.preview)
@@ -190,6 +196,7 @@ export function href(route: Route): string {
       if (route.compare) q.set('compare', String(route.compare))
       if (route.period) q.set('period', route.period)
       if (route.comparePeriod) q.set('against', route.comparePeriod)
+      if (route.number) q.set('number', route.number)
       return `/reports/${encodeURIComponent(route.key)}${q.size ? `?${q}` : ''}`
     }
     case 'map': {

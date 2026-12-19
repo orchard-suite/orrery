@@ -159,8 +159,20 @@ function clock(h: number, m: number): string {
   return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`
 }
 
-/** The cadence in words: "every day at 6:00 AM (America/Chicago)", "every 6 hours, at 2:05 AM, 8:05 AM, 2:05 PM, 8:05 PM (UTC)", or "once, on Mon, Nov 16, 2026 at 2:00 AM (America/Chicago)". */
-export function cadenceWords(c: Cadence): string {
+/**
+ * The cadence in words: "every day at 6:00 AM (America/Chicago)", "every 6
+ * hours, at 2:05 AM, 8:05 AM, 2:05 PM, 8:05 PM (UTC)", or "once, on Mon, Nov
+ * 16, 2026 at 2:00 AM (America/Chicago)". `short` says the zone as its clock
+ * names it at that moment ("every Monday at 7:30 AM CST"), for a line that
+ * reads as a sentence.
+ */
+export function cadenceWords(c: Cadence, short?: Date): string {
+  if (short) {
+    const name = new Intl.DateTimeFormat('en-US', { timeZone: c.tz, timeZoneName: 'short' }).formatToParts(short).find((p) => p.type === 'timeZoneName')?.value ?? c.tz
+    const long = cadenceWords(c).replace(` (${c.tz})`, ` ${name}`)
+    if (c.every !== 'week') return long
+    return long.startsWith('weekdays') ? `every weekday${long.slice('weekdays'.length)}` : `every ${long}`
+  }
   if (c.every === 'once') {
     const w = wall(new Date(c.on), c.tz)
     const day = new Intl.DateTimeFormat('en-US', { timeZone: c.tz, weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(c.on))

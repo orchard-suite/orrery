@@ -2164,6 +2164,8 @@ export interface ReportSchedule {
   title: string
   /** When it fires, in words. */
   when: string
+  /** How often it fires, as a shelf of reports reads it: a schedule on five days of a week or more is daily. */
+  rhythm: 'daily' | 'weekly' | 'monthly' | 'once'
   state: ScheduleState
   nextAt: string | null
   owner: string
@@ -2184,7 +2186,16 @@ export interface ReportLine {
   statusReason: string | null
   editions: number
   /** Its newest edition: what it said, and its headline numbers with how each moved. */
-  latest: { number: number; publishedAt: string; summary: string; stats: EditionStat[]; period?: string; revision?: number } | null
+  latest: {
+    number: number
+    publishedAt: string
+    summary: string
+    stats: EditionStat[]
+    /** Each headline number by name across the newest editions, oldest first, this one last: the newest revision of a period stands for it. */
+    trends?: Record<string, number[]>
+    period?: string
+    revision?: number
+  } | null
   schedules: ReportSchedule[]
 }
 

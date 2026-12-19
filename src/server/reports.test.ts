@@ -221,6 +221,8 @@ describe('an edition\'s one line', () => {
     const said = (text: string) => summaryOf({ title: 'T', number: 1, publishedAt: '2026-11-18T12:00:00Z', blocks: [{ kind: 'narrative', text }] })
     expect(said('## How the week went\n\nBoth **API** pipelines held, see [the runs](https://ci.example.org). More.\n\n- one')).toBe('Both API pipelines held, see the runs.')
     expect(said('- only a list\n- of things')).toBe('- only a list - of things')
+    expect(said('## Ships today\nNothing ships today.')).toBe('Nothing ships today.')
+    expect(said('# Week 50\n## Ships today\nTwo builds ship. One waits.')).toBe('Two builds ship.')
   })
 })
 
@@ -336,6 +338,9 @@ describe('a report', () => {
     expect(stats).toMatchObject({ items: [{ name: 'members', value: 4, was: 3 }, { name: 'total', value: 10, was: 8 }] })
     const page = await json<ReportPage>(await bob(`/v1/reports/${key}`))
     expect(page).toMatchObject({ canChange: false, editions: [{ number: 2 }, { number: 1 }] })
+    // The list carries every headline number with its trend across the editions, oldest first.
+    const line = (await json<ReportsResponse>(await ada('/v1/reports'))).reports.find((r) => r.key === key)
+    expect(line?.latest).toMatchObject({ number: 2, stats: [{ name: 'members' }, { name: 'total' }], trends: { members: [3, 4], total: [8, 10] } })
   })
 
   it('downloads each table as a workbook of the rows its edition kept, however the estate moved since', async () => {

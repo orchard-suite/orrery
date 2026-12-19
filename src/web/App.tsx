@@ -17,6 +17,7 @@ import { Activity } from './components/Activity.tsx'
 import { QueryPage } from './components/Query.tsx'
 import { SchedulesPage } from './components/SchedulesPage.tsx'
 import { ReportPage } from './components/Report.tsx'
+import { ReportEditorPage } from './components/ReportEditor.tsx'
 import { ReportsPage } from './components/Reports.tsx'
 import { InsightsPage } from './components/Insights.tsx'
 import { Load } from './components/Load.tsx'
@@ -132,7 +133,8 @@ export function App() {
                 {route.page === 'search' && <SearchPage />}
                 {route.page === 'favorites' && <FavoritesPage />}
                 {route.page === 'reports' && <ReportsPage />}
-                {route.page === 'report' && <ReportPage reportKey={route.key} edition={route.edition ?? null} compare={route.compare ?? null} period={route.period ?? null} comparePeriod={route.comparePeriod ?? null} preview={route.preview ?? null} />}
+                {route.page === 'report-edit' && <ReportEditorPage key={route.key ?? `new:${route.from ?? ''}`} reportKey={route.key} from={route.from ?? null} />}
+                {route.page === 'report' && <ReportPage reportKey={route.key} edition={route.edition ?? null} compare={route.compare ?? null} period={route.period ?? null} comparePeriod={route.comparePeriod ?? null} preview={route.preview ?? null} number={route.number ?? null} />}
               </main>
             )}
           </div>
@@ -192,7 +194,7 @@ function usePages(route: Route) {
     { page: 'access', to: { page: 'access' }, shown: can(id, 'users.manage') || !!id?.admin },
     { page: 'security', to: { page: 'security' }, shown: !!id?.admin },
   ]
-  const here: Route['page'] = route.page === 'entity' ? 'inventory' : route.page === 'actions' || route.page === 'action-run' || route.page === 'action-batch' || route.page === 'action-set' || route.page === 'action-schedules' || route.page === 'action-insights' ? 'desk' : route.page === 'map' ? 'ground' : route.page === 'report' ? 'reports' : route.page
+  const here: Route['page'] = route.page === 'entity' ? 'inventory' : route.page === 'actions' || route.page === 'action-run' || route.page === 'action-batch' || route.page === 'action-set' || route.page === 'action-schedules' || route.page === 'action-insights' ? 'desk' : route.page === 'map' ? 'ground' : route.page === 'report' || route.page === 'report-edit' ? 'reports' : route.page
   return { shown: pages.filter((p) => p.shown), here }
 }
 

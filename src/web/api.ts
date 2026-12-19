@@ -1144,6 +1144,7 @@ export function useSetStarred() {
       await client.cancelQueries({ queryKey: ['entities', ref.blueprint] })
       client.setQueriesData<EntitiesResponse>({ queryKey: ['entities', ref.blueprint] }, (old) => old && { ...old, entities: old.entities.map((e) => (e.id === id ? withStar(e, on) : e)) })
       client.setQueryData<EntityPageResponse>(keys.entity(ref), (old) => old && withStar(old, on))
+      client.setQueriesData<EntityRef[]>({ queryKey: [...keys.stars, 'keys'] }, (old) => old && (on ? [...old.filter((s) => s.blueprint !== ref.blueprint || s.key !== ref.key), ref] : old.filter((s) => s.blueprint !== ref.blueprint || s.key !== ref.key)))
     },
     onSettled: (_answer, _error, { ref }) => {
       void client.invalidateQueries({ queryKey: ['entities', ref.blueprint] })
@@ -1166,6 +1167,22 @@ export const useHasStars = () =>
           throw error
         },
       ),
+    staleTime: 60_000,
+  })
+
+/** The keys of what the person starred of one blueprint, kept and shown or not as any star is. A machine, which keeps no stars, reads as none. */
+export const useStarredKeys = (blueprint: string) =>
+  useQuery({
+    queryKey: [...keys.stars, 'keys', viewingAs()] as const,
+    queryFn: () =>
+      call<StarsResponse>('/v1/mine/stars').then(
+        (r) => r.stars,
+        (error: unknown) => {
+          if (error instanceof CallError && error.status === 403) return [] as EntityRef[]
+          throw error
+        },
+      ),
+    select: (stars: EntityRef[]) => new Set(stars.filter((s) => s.blueprint === blueprint).map((s) => s.key)),
     staleTime: 60_000,
   })
 

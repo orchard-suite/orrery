@@ -770,6 +770,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
       case 'actions':
         return { tool: 'list_actions', args: { action: route.id } }
       case 'reports':
+      case 'report-edit':
         return { tool: 'search_entities', args: { blueprint: REPORT_BLUEPRINT } }
       case 'favorites':
         return { tool: 'search_entities', args: { starred: true } }
@@ -824,6 +825,9 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
           return getEntity({ id: entityId({ blueprint: route.blueprint, key: route.key }), provenance: false })
         case 'action-run':
           return getActionRun({ id: route.id, limit: 20 })
+        case 'report-edit':
+          if (!route.key) break
+          return getReport({ report: route.key })
         case 'report':
           return getReport({ report: route.key, ...(route.edition ? { edition: route.edition } : {}), ...(route.compare ? { compare: route.compare } : {}), ...(route.period ? { period: route.period } : {}), ...(route.comparePeriod ? { comparePeriod: route.comparePeriod } : {}) })
         case 'scorecards':

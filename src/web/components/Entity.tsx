@@ -20,7 +20,6 @@ import { HomeReports } from './HomeReports.tsx'
 import { SafePaths } from './SafePaths.tsx'
 import { WriteLogs } from './WriteLogs.tsx'
 import { ReportOutline } from './ReportOutline.tsx'
-import { EditReport } from './ReportCompose.tsx'
 import { Orbit, type OrbitNode } from './Orbit.tsx'
 import { SpecPanel } from './Spec.tsx'
 import { useSwipe } from './swipe.ts'
@@ -157,7 +156,7 @@ export function EntityPage({ blueprint, entityKey }: { blueprint: string; entity
           {/* A report's record and an edition's stand behind the page people read: each opens it first. */}
           {blueprint === REPORT_BLUEPRINT && <Link to={{ page: 'report', key: entityKey }} className="btn btn-solid">Read the newest edition</Link>}
           {blueprint === EDITION_BLUEPRINT && typeof e.fields.number === 'number' && <Link to={{ page: 'report', key: entityKey.slice(0, entityKey.lastIndexOf('/')), edition: e.fields.number }} className="btn btn-solid">Read this edition</Link>}
-          {blueprint === REPORT_BLUEPRINT && (e.actions ?? []).includes('orrery_report_edit') && <EditReport report={{ key: entityKey, title: e.title, layout: String(e.fields.layout ?? '') }} className="flex items-center gap-1.5 btn btn-ghost" />}
+          {blueprint === REPORT_BLUEPRINT && (e.actions ?? []).includes('orrery_report_edit') && <Link to={{ page: 'report-edit', key: entityKey }} className="flex items-center gap-1.5 btn btn-ghost"><Pencil aria-hidden className="size-3.5" /> Edit</Link>}
           <EntityStar e={e} words />
           <EntityActions entity={e} except={blueprint === REPORT_BLUEPRINT ? ['orrery_report_edit', 'orrery_report_restore'] : []} />
           {links.map(({ url, icon, label }) => (

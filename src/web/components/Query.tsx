@@ -29,7 +29,6 @@ import { navigate } from '../router.ts'
 import { useHere } from '../trail.ts'
 import { ago } from '../format.ts'
 import { BatchDrawer, useBatchActions } from './Batch.tsx'
-import { ReportCompose } from './ReportCompose.tsx'
 import { Conditions, type Choice, type ConditionField } from './Clauses.tsx'
 import { Drawer } from './Drawer.tsx'
 import { HomePicker, HomeRef } from './HomePicker.tsx'
@@ -607,16 +606,12 @@ function DatasetFresh({ ids }: { ids: string[] }) {
   )
 }
 
-/** Starts a report from a saved query: its numbers and its table, ready to be given a title and a home. */
+/** Starts a report from a saved query: its numbers and its table, in the editor, ready to be given a title and a home. */
 function ToReport({ query }: { query: { id: string; title: string } }) {
-  const [open, setOpen] = useState(false)
   return (
-    <>
-      <Button onClick={() => setOpen(true)}>
-        <FileChartColumn aria-hidden className="size-3.5" /> Make a report
-      </Button>
-      {open && <ReportCompose query={query} onClose={() => setOpen(false)} />}
-    </>
+    <Button onClick={() => navigate({ page: 'report-edit', key: null, from: query.id })}>
+      <FileChartColumn aria-hidden className="size-3.5" /> Make a report
+    </Button>
   )
 }
 

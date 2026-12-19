@@ -118,3 +118,10 @@ describe('the sources route', () => {
     expect(href({ page: 'sources', id: 'k8s', shelf: 'access' })).toBe('/sources/k8s')
   })
 })
+
+describe('the report route', () => {
+  it('carries the headline number whose drill is open', () => {
+    expect(at('/reports/ops-weekly?period=2026-W50&number=missed')).toEqual({ page: 'report', key: 'ops-weekly', period: '2026-W50', number: 'missed' })
+    expect(href({ page: 'report', key: 'ops-weekly', period: '2026-W50', number: 'missed' })).toBe('/reports/ops-weekly?period=2026-W50&number=missed')
+  })
+})

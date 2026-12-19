@@ -29,7 +29,7 @@ import { type ReportVerb, buildContent, capped, columnIndex, DATA_ROWS_MAX, amou
 import { sheetMoney } from '../shared/currency.ts'
 import { drawEdition, drawMarkdown, type ExportOf } from '../shared/report-draw.ts'
 import { cadenceWords, type Cadence } from '../shared/cadence.ts'
-import { asked as askedPeriod, closed, CURRENT_PERIOD, namesPeriod, periodWords, previousPeriod, withPeriod, type Period } from '../shared/period.ts'
+import { asked as askedPeriod, closed, CURRENT_PERIOD, namesPeriod, parsePeriod, periodWords, previousPeriod, withPeriod, type Period } from '../shared/period.ts'
 import { EDITION_BLUEPRINT, entityId, isFinished, parseEntityId, REPORT_BLUEPRINT, type ActionRun, type Entity, type EntityRef, type Identity } from '../shared/model.ts'
 import type { OutputValue } from '../shared/run-marks.ts'
 import type { QueryAnswer, QueryAnswerGroup, QuerySpec, QueryView, ReportLine, ReportSchedule, ReportsResponse, ReportPage, ReportEditionRead, ReportPreviewRead, ReportSectionRead, ReportVersion, ReportEditionLine } from '../shared/api.ts'
@@ -58,7 +58,8 @@ const READER_FIELDS = ['owner', 'editions', 'last_published_at', 'summary', 'hea
 /** The most reports one list holds. */
 const REPORTS_MAX = 200
 /** The most headline numbers a report shows in a list. */
-const LINE_STATS = 4
+/** How many editions a list's trend of each headline number reaches back. */
+const TREND_EDITIONS = 12
 /** How long a publish waits for one tool, data set or writer, to answer. */
 const TOOL_WAIT_MS = 10 * 60_000
 
@@ -730,14 +731,17 @@ export class Reports {
     const keys = [...seen, ...named].map((e) => e.key)
     const newest = new Map((await this.deps.db.query<{ report: string; number: number; published_at: Date; content: EditionContent; period: string | null; revision: number | null }>('SELECT DISTINCT ON (report) report, number, published_at, content, period, revision FROM report_editions WHERE report = ANY($1) ORDER BY report, number DESC', [keys])).rows.map((r) => [r.report, r]))
     const schedules = await this.schedulesOf(seen.map((e) => e.key))
+    const trends = await this.trendsOf(keys)
+    const latestOf = (key: string): ReportLine['latest'] => {
+      const last = newest.get(key)
+      return last ? lineOf(last, trends.get(key) ?? {}) : null
+    }
     const reports: ReportLine[] = []
     for (const e of named) {
-      const last = newest.get(e.key)
-      reports.push({ key: e.key, title: e.title, owner: String(e.fields.owner ?? ''), home: null, yours: false, reader: true, status: String(e.fields.status ?? 'grey'), statusReason: null, editions: Number(e.fields.editions ?? 0), latest: last ? latestOf(last) : null, schedules: [] })
+      reports.push({ key: e.key, title: e.title, owner: String(e.fields.owner ?? ''), home: null, yours: false, reader: true, status: String(e.fields.status ?? 'grey'), statusReason: null, editions: Number(e.fields.editions ?? 0), latest: latestOf(e.key), schedules: [] })
     }
     for (const e of seen) {
       const at = Object.entries(e.relations).find(([name, refs]) => name.startsWith(HOME_OF) && refs[0])?.[1][0]
-      const last = newest.get(e.key)
       reports.push({
         key: e.key,
         title: e.title,
@@ -747,7 +751,7 @@ export class Reports {
         status: String(e.fields.status ?? 'grey'),
         statusReason: textOrNull(e.fields.status_reason),
         editions: Number(e.fields.editions ?? 0),
-        latest: last ? latestOf(last) : null,
+        latest: latestOf(e.key),
         schedules: schedules.get(e.key) ?? [],
       })
     }
@@ -755,11 +759,39 @@ export class Reports {
     return { reports, total: home ? reports.length : total + named.length }
   }
 
+  /**
+   * Each report's headline numbers across its newest editions, oldest first,
+   * by report key and then by number: the newest revision of a period stands
+   * for it, and an edition that held no value for a number adds no point.
+   */
+  private async trendsOf(keys: readonly string[]): Promise<Map<string, Record<string, number[]>>> {
+    const rows = await this.deps.db.query<{ report: string; number: number; period: string | null; published_at: Date; items: { name: string; value: number | null }[] }>(
+      `SELECT report, number, period, published_at, items FROM (
+         SELECT report, number, period, published_at,
+           jsonb_path_query_array(content, '$.blocks[*] ? (@.kind == "stats").items[*]') AS items,
+           row_number() OVER (PARTITION BY report, coalesce(period, number::text) ORDER BY number DESC) AS revision
+         FROM report_editions WHERE report = ANY($1)
+       ) e WHERE revision = 1`,
+      [keys],
+    )
+    const placed = (r: { number: number; period: string | null; published_at: Date }) => (r.period ? (parsePeriod(r.period, 'UTC')?.start.toISOString() ?? r.published_at.toISOString()) : r.published_at.toISOString())
+    const byReport = new Map<string, typeof rows.rows>()
+    for (const r of rows.rows) byReport.set(r.report, [...(byReport.get(r.report) ?? []), r])
+    const trends = new Map<string, Record<string, number[]>>()
+    for (const [key, list] of byReport) {
+      const oldest = list.map((r) => ({ r, at: placed(r) })).sort((a, b) => a.at.localeCompare(b.at) || a.r.number - b.r.number).slice(-TREND_EDITIONS)
+      const trend: Record<string, number[]> = {}
+      for (const { r } of oldest) for (const i of r.items) if (typeof i.value === 'number') (trend[i.name] ??= []).push(i.value)
+      trends.set(key, trend)
+    }
+    return trends
+  }
+
   /** The live schedules that publish each of these reports, by report key: the next to fire first. */
   private async schedulesOf(keys: readonly string[]): Promise<Map<string, ReportSchedule[]>> {
     const schedules = new Map<string, ReportSchedule[]>()
     const rows = await this.deps.db.query<{ id: string; key: string; title: string; cadence: Cadence; state: ReportSchedule['state']; next_at: Date | null; owner: string }>(`SELECT id, target->'entity'->>'key' AS key, title, cadence, state, next_at, owner FROM action_schedules WHERE target->'entity'->>'blueprint' = $1 AND target->'entity'->>'key' = ANY($2) AND state IN ('awaiting', 'active', 'paused') ORDER BY next_at NULLS LAST`, [REPORT_BLUEPRINT, keys])
-    for (const r of rows.rows) schedules.set(r.key, [...(schedules.get(r.key) ?? []), { id: r.id, title: r.title, when: cadenceWords(r.cadence), state: r.state, nextAt: r.next_at?.toISOString() ?? null, owner: r.owner }])
+    for (const r of rows.rows) schedules.set(r.key, [...(schedules.get(r.key) ?? []), { id: r.id, title: r.title, when: cadenceWords(r.cadence, r.next_at ?? new Date()), rhythm: rhythmOf(r.cadence), state: r.state, nextAt: r.next_at?.toISOString() ?? null, owner: r.owner }])
     return schedules
   }
 
@@ -980,8 +1012,9 @@ export function summaryOf(content: EditionContent): string {
 
 /** Written prose without the marks a writer may use: its first paragraph of words, never a heading, a list, or a table. */
 function plainProse(text: string): string {
-  const paras = text.trim().split(/\n\s*\n/).map((p) => p.trim())
-  const first = paras.find((p) => p && !/^(#{1,6}\s|[-*+]\s|\d+[.)]\s|\|)/.test(p)) ?? paras[0]!.replace(/^#{1,6}\s+/, '')
+  // A heading written straight above its paragraph is no part of it.
+  const paras = text.trim().split(/\n\s*\n/).map((p) => p.trim().replace(/^(#{1,6}\s[^\n]*(\n|$))+/, '').trim())
+  const first = paras.find((p) => p && !/^(#{1,6}\s|[-*+]\s|\d+[.)]\s|\|)/.test(p)) ?? text.trim().split(/\n\s*\n/)[0]!.trim().replace(/^#{1,6}\s+/, '')
   return first.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\*\*([^*]+)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1')
 }
 
@@ -1012,9 +1045,18 @@ function asReader(e: Entity): Entity {
   return { id: e.id, blueprint: e.blueprint, key: e.key, title: e.title, icon: e.icon, state: e.state, hidden: e.hidden, fields, relations: {}, owner: e.owner, scope: e.scope, createdAt: e.createdAt, updatedAt: e.updatedAt, lastSeenAt: e.lastSeenAt, missingSince: e.missingSince, deletedAt: e.deletedAt, status: { level: e.status.level, reasons: [] } }
 }
 
-/** What a list says of a report's newest edition. */
-function latestOf(last: { number: number; published_at: Date; content: EditionContent }): NonNullable<ReportLine['latest']> {
-  return { number: last.number, publishedAt: last.published_at.toISOString(), summary: summaryOf(last.content), stats: last.content.blocks.flatMap((b) => (b.kind === 'stats' ? b.items : [])).slice(0, LINE_STATS), ...(last.content.period ? { period: last.content.period, ...(last.content.revision ? { revision: last.content.revision } : {}) } : {}) }
+/** How often a cadence fires, as a shelf of reports reads it. */
+function rhythmOf(c: Cadence): ReportSchedule['rhythm'] {
+  if (c.every === 'once') return 'once'
+  if (c.every === 'month') return 'monthly'
+  return c.every === 'week' && c.days.length < 5 ? 'weekly' : 'daily'
+}
+
+/** What a list says of a report's newest edition, with each headline number's trend across the editions before it. */
+function lineOf(last: { number: number; published_at: Date; content: EditionContent }, trends: Record<string, number[]>): NonNullable<ReportLine['latest']> {
+  const stats = last.content.blocks.flatMap((b) => (b.kind === 'stats' ? b.items : []))
+  const trend = Object.fromEntries(stats.flatMap((s) => (trends[s.name]?.length ? [[s.name, trends[s.name]!]] : [])))
+  return { number: last.number, publishedAt: last.published_at.toISOString(), summary: summaryOf(last.content), stats, trends: trend, ...(last.content.period ? { period: last.content.period, ...(last.content.revision ? { revision: last.content.revision } : {}) } : {}) }
 }
 
 function listOf(v: unknown): string[] {
