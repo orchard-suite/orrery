@@ -1257,3 +1257,37 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
   .re { margin-right: -2rem; }
   .re-bar, .re-tabs { padding-right: 2rem; }
 }
+
+/* A printed report is a clean document (components/Report.tsx, print.ts): the edition alone, in the light palette whatever
+   the screen shows, at the width the reader's column drew it and scaled to the page. A heading keeps to what it heads, a
+   picture never splits, and a table runs over pages a row at a time under its header. Each page's foot names the report
+   and its period on the left (`PrintHead`) and the page on the right. */
+@page {
+  size: letter portrait;
+  margin: 0.5in;
+  @bottom-left { font: 8pt 'Geist Variable', ui-sans-serif, sans-serif; }
+  @bottom-right { content: 'Page ' counter(page) ' of ' counter(pages); font: 8pt 'Geist Variable', ui-sans-serif, sans-serif; }
+}
+.rr-print-head { display: none; }
+@media print {
+  html { print-color-adjust: exact; -webkit-print-color-adjust: exact; background: var(--color-ink-850); }
+  body { background: none; }
+  .rr { width: var(--print-width, auto); zoom: var(--print-zoom, 1); padding: 0; }
+  .rr-head, .rr-edbar, .rr-toc, .rr-tools, .rr-hl-go, .rr-banner, .rp-download, details.rp-note { display: none !important; }
+  .rr-grid { display: block; margin-top: 16px; }
+  .rr-print-head { display: block; padding-bottom: 12px; border-bottom: 1px solid var(--color-ink-700); break-after: avoid; }
+  .rr-print-head h1 { font: 400 32px/1.1 var(--font-serif); margin: 4px 0 8px; color: var(--color-ink-50); }
+  .rr-print-home { margin: 0; font-size: 13px; color: var(--color-ink-300); }
+  .rr-print-covers { margin: 0; font-size: 14px; color: var(--color-ink-100); }
+  .rr-print-read { margin: 2px 0 0; font-size: 12px; color: var(--color-ink-400); }
+  .rp-scroll { overflow: visible; }
+  .rp-h2, .rp-h3, .rp-cap, .rp-table-head { break-after: avoid; }
+  /* A heading takes room for the start of what it heads with it, so it moves to the next page where that would not fit: a break is never only avoided where what follows is a table that runs on. */
+  .rp-h2, .rp-h3, .rp-cap { break-inside: avoid; }
+  .rp-h2::after, .rp-h3::after, .rp-cap::after { content: ''; display: block; height: 1.25in; margin-bottom: -1.25in; }
+  .rr-ribbon, .rr-ribbon-row, .rr-say, .rp-block[data-kind='stats'], .rp-block[data-kind='chart'], .rp-block[data-kind='flow'], .rp-block:has(.rp-lead), .rp-gap, .rr-drill { break-inside: avoid; }
+  .rp-grid thead { display: table-header-group; }
+  .rp-grid tr { break-inside: avoid; }
+  /* A column held in view, and a box's shade that says it scrolls, need no ground on paper, where it would fill the room a row that moved on leaves. */
+  .rp-grid tr > :first-child, .rp-grid thead th, .rp-grid thead tr > :first-child, .rp-scroll, .rp-grid-box { background: none; }
+}

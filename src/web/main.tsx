@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { App } from './App.tsx'
 import { NewRelease } from './components/NewRelease.tsx'
 import './styles.css'
+import './print.ts'
 
 // The page loaded, so a reload that a missing built file asked for has done its work (index.html).
 try {

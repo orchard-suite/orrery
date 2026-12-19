@@ -986,6 +986,14 @@ move unless they sign in and can read every saved query and call every tool
 its layout names, as its owner. An owner always sees their report, closed or
 open.
 
+**Print or save as PDF**, under the report's "…" menu (or the browser's own
+print), prints the edition shown as a clean document: its home, title, period,
+and when it was read at its head, then the edition alone, in the light
+colours, at the width the page drew it and scaled to a Letter page. A heading
+keeps to what it heads, a picture never splits, and a table runs over pages a
+row at a time with its header on each, every row of it. Each page's foot names
+the report, its period, and the page.
+
 ### Periods
 
 A layout whose `covers` is `day`, `week`, `month`, or `quarter` publishes
