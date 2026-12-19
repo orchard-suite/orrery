@@ -775,7 +775,7 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
 .rl-row + .rl-row { border-top: 1px solid var(--color-ink-700); }
 .rl-line { display: grid; grid-template-columns: 28px minmax(200px, 1fr) minmax(0, 1.6fr) 28px; gap: 6px 10px; align-items: center; min-height: 56px; padding: 8px 10px 8px 8px; cursor: pointer; }
 .rl-line:hover, .rl-open .rl-line { background: var(--color-ink-850); }
-.rl-star { min-width: 28px; min-height: 28px; justify-content: center; align-items: center; }
+.rl-star { display: flex; min-width: 28px; min-height: 28px; justify-content: center; align-items: center; }
 .rl-who { display: grid; min-width: 0; }
 .rl-name { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .rl-title { padding: 3px 0; font-size: 14.5px; font-weight: 600; color: var(--color-ink-50); overflow-wrap: anywhere; }

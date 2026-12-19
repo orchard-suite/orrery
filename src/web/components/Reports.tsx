@@ -307,7 +307,7 @@ function Row({ report: r, starred, today }: { report: ReportLine; starred: boole
   return (
     <article className={`rl-row${open ? ' rl-open' : ''}`}>
       <div className="rl-line" onClick={toggle}>
-        {!r.reader ? <EntityStar e={{ blueprint: REPORT_BLUEPRINT, key: r.key, title: r.title, ...(starred ? { starred: true } : {}) }} className="rl-star" /> : <span className="rl-star" />}
+        <span className="rl-star">{!r.reader && <EntityStar e={{ blueprint: REPORT_BLUEPRINT, key: r.key, title: r.title, ...(starred ? { starred: true } : {}) }} />}</span>
         <span className="rl-who">
           <span className="rl-name">
             <Link to={{ page: 'report', key: r.key }} className="rl-title">{r.title}</Link>
