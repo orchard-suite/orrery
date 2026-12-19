@@ -887,7 +887,7 @@ describe('the drawings a layout opts into', () => {
     expect(paths[1]!.match(/M/g)).toHaveLength(1)
     expect(web.match(/class="rp-grid"/g)).toHaveLength(5)
     for (const v of ['0', '25', '50', '75', '100']) expect(web).toContain(`class="rp-axis">${v}</text>`)
-    expect(web.match(/y="192" text-anchor="(start|middle|end)" class="rp-axis"/g)).toHaveLength(7)
+    expect(web.match(/y="192" text-anchor="(start|middle|end)" class="rp-axis"/g)).toHaveLength(6)
     expect(web).toContain('class="rp-end"')
     expect(web).toContain('>rate 91</text>')
     expect(web).toContain('>other 61</text>')
@@ -905,6 +905,7 @@ describe('the drawings a layout opts into', () => {
   it('spreads labels along the bottom and keeps end labels apart', () => {
     expect(labelledPoints(5)).toEqual([0, 1, 2, 3, 4])
     expect(labelledPoints(13)).toEqual([0, 2, 4, 6, 8, 10, 12])
+    expect(labelledPoints(12)).toEqual([0, 2, 4, 6, 8, 11])
     expect(endLabelsAt([50, 52, 51], 10, 190)).toEqual([50, 76, 63])
     expect(endLabelsAt([189, 190], 10, 190)).toEqual([177, 190])
   })
@@ -1190,11 +1191,11 @@ describe('the chart parts a layout draws', () => {
     expect(said).toEqual(expect.arrayContaining([
       '10: chart block: lines go on a chart with an axis: a trend, or bars drawn as columns (direction: columns)',
       '15: chart block: direction is rows or columns, on a bars chart: columns stand each row\'s bar upright over a bottom axis, as one a week',
-      '17: chart block: lines: line 1: y is a number on the chart\'s axis, such as 0.75 for a target of 75%',
+      '17: chart block: lines: line 1: y is a number on the chart\'s axis, such as 0.75 for a target of 75%, or { column, of }, a value of the chart\'s data set',
       '18: chart block: lines: line 2: a line at a point along the bottom says why with a label',
       '19: chart block: lines: line 3 names one place: y, a value its axis reads, or x, the point along the bottom whose x says it',
       '25: table block: cells: "used" is not among the columns the block shows: team',
-      '26: table block: cells: "team": as is bar, split, spark, code',
+      '26: table block: cells: "team": as is bar, split, spark, code; or leave as out and name dot, for plain words after a coloured square',
       '32: scorecard block: cells: "team" is the scorecard\'s label, which names each row; draw a column it shows',
       '33: scorecard block: cells: "used": from is a list of at least two number columns of the same row, the parts of its bar',
       '34: scorecard block: cells: "run": max is the number a full bar stands for, above zero; left out, the column\'s largest shown',
@@ -1252,5 +1253,141 @@ describe('a cell that draws in a table of rows', () => {
   it('is marked as drawn, so it reads from the left whatever its value says', () => {
     const page = drawEdition({ title: 'T', number: 1, publishedAt: '2026-03-20T12:00:00Z', blocks: [{ kind: 'table', columns: ['Used'], rows: [['81%']], total: 1, cells: [{ as: 'bar', max: 1 }], drawn: [[[0.81]]] }] }, 'web')
     expect(page).toMatch(/<td class="rp-drawn"/)
+  })
+})
+
+describe('the chart parts of a second round', () => {
+  const weeks: DataSet = {
+    columns: [{ id: 'week', title: 'Week' }, { id: 'hours', title: 'Hours' }, { id: 'before', title: 'A year before' }, { id: 'open', title: 'Open' }, { id: 'worked', title: 'Worked' }],
+    rows: [['2026-03-02', 30, 28, 60, 38], ['2026-03-09', 34, 31, 60, null], ['2026-03-16', 36, 30, 62, 40]],
+    total: 3,
+    truncated: false,
+  }
+  const teams: DataSet = {
+    columns: [{ id: 'team', title: 'Team' }, { id: 'hours', title: 'Hours' }, { id: 'tint', title: 'Tint' }, { id: 'codes', title: 'Codes' }, { id: 'about', title: 'About' }],
+    rows: [['Atlas', 40, 'blue', 'ATL-1, ATL-2', 'Builds the north wing and keeps its lights on through the winter'], ['Other', 12, 'grey', '', 'Everything else'], ['Borealis', 20, 'mauve', 'BOR-1', 'Runs the south yard']],
+    total: 3,
+    truncated: false,
+  }
+  const head = { title: 'T', number: 1, publishedAt: '2026-03-20T12:00:00Z' }
+  const declared = '---\ndata:\n  weeks: { query: q1 }\n  teams: { query: q2 }\n---\n'
+  const fence = (kind: string, ...lines: string[]) => ['```' + kind, ...lines, '```'].join('\n')
+  const built = (text: string) => {
+    const { layout, issues } = parseLayout(declared + text)
+    expect(issues).toEqual([])
+    return buildContent(layout!, { weeks, teams }, new Map(), null, head).blocks[0]!
+  }
+  const problems = (text: string) => parseLayout(declared + text).issues.map((i) => i.message)
+
+  it('draws a dashed series dashed, with a dashed key, and says so to a reader who hears it', () => {
+    const b = built(fence('chart', 'type: trend', 'data: weeks', 'x: week', 'y: [hours, before]', 'dashed: [before]'))
+    expect(b).toMatchObject({ dashed: [1] })
+    const page = drawEdition({ ...head, blocks: [b] }, 'web')
+    expect(page.match(/stroke-dasharray="6 4"/g)).toHaveLength(1)
+    expect(page).toContain('stroke-dasharray="4 3"')
+    expect(page).toContain('A year before (dashed)')
+  })
+
+  it('refuses a dashed column that is not among y, and dashed on a chart other than a trend', () => {
+    expect(problems(fence('chart', 'type: trend', 'data: weeks', 'x: week', 'y: [hours]', 'dashed: [before]'))).toEqual([expect.stringContaining('dashed names columns of y')])
+    expect(problems(fence('chart', 'type: bars', 'data: weeks', 'x: week', 'y: [hours]', 'dashed: [hours]'))).toEqual([expect.stringContaining('dashed goes on a trend chart')])
+  })
+
+  it('writes a second number after the first with a slash, its change still the first one\'s', () => {
+    const b = built(fence('stats', 'data: weeks', 'items:', '  - { name: hours, of: sum, column: hours, unit: " h", also: { column: open, unit: " h" }, better: up }'))
+    expect(b).toMatchObject({ items: [{ value: 100, also: { value: 182, unit: ' h' } }] })
+    const page = drawEdition({ ...head, blocks: [b] }, 'web')
+    expect(page).toContain('100 h<span class="rp-stat-also">/ 182 h</span>')
+    expect(drawEdition({ ...head, blocks: [b] }, 'email')).toContain('white-space:nowrap">/ 182 h')
+    expect(drawMarkdown([b])).toContain('**hours**: 100 h / 182 h')
+  })
+
+  it('takes also as a bare column, said as the first number is', () => {
+    const b = built(fence('stats', 'data: weeks', 'items:', '  - { name: hours, of: last, column: hours, unit: " h", also: open }'))
+    expect(b).toMatchObject({ items: [{ value: 36, also: { value: 62, unit: ' h' } }] })
+  })
+
+  it('draws a lead item larger, and refuses a second lead in one block', () => {
+    const b = built(fence('stats', 'data: weeks', 'items:', '  - { name: hours, of: last, column: hours, lead: true, spark: hours }', '  - { name: open, of: last, column: open }'))
+    const page = drawEdition({ ...head, blocks: [b] }, 'web')
+    expect(page.match(/rp-stat-lead/g)).toHaveLength(1)
+    expect(page).toContain('rp-stat-spark')
+    expect(problems(fence('stats', 'data: weeks', 'items:', '  - { name: a, of: last, column: hours, lead: true }', '  - { name: b, of: last, column: open, lead: true }'))).toEqual([expect.stringContaining('one lead item')])
+  })
+
+  it('puts a line at a value of the chart\'s own data, and leaves it out where the data holds none', () => {
+    const at = built(fence('chart', 'type: bars', 'direction: columns', 'data: weeks', 'x: week', 'y: [hours]', 'lines: [{ y: { column: worked, of: first }, label: Worked a week }]'))
+    expect(at).toMatchObject({ lines: [{ y: 38, label: 'Worked a week' }] })
+    const empty: DataSet = { ...weeks, rows: weeks.rows.map((r) => [...r.slice(0, 4), null]) }
+    const { layout } = parseLayout(declared + fence('chart', 'type: trend', 'data: weeks', 'x: week', 'y: [hours]', 'lines: [{ y: { column: worked }, label: Worked }]'))
+    expect(buildContent(layout!, { weeks: empty }, new Map(), null, head).blocks[0]).not.toHaveProperty('lines')
+  })
+
+  it('refuses a line whose value reads a count', () => {
+    expect(problems(fence('chart', 'type: trend', 'data: weeks', 'x: week', 'y: [hours]', 'lines: [{ y: { column: worked, of: count } }]'))).toEqual([expect.stringContaining('of is one of sum')])
+  })
+
+  it('colours each bar of a row by its colour word, a word it does not know leaving the default', () => {
+    const b = built(fence('chart', 'type: bars', 'data: teams', 'x: team', 'y: hours', 'color: tint'))
+    expect(b).toMatchObject({ tints: ['blue', 'plain', null] })
+    const page = drawEdition({ ...head, blocks: [b] }, 'web')
+    expect(page).toContain('rp-bar rp-fill-plain')
+    expect(page.match(/class="rp-bar"/g)).toHaveLength(2)
+  })
+
+  it('refuses color on bars of several columns or bars drawn as columns', () => {
+    expect(problems(fence('chart', 'type: bars', 'direction: columns', 'data: teams', 'x: team', 'y: hours', 'color: tint'))).toEqual([expect.stringContaining('color goes on bars drawn as rows')])
+  })
+
+  it('draws a chip for each code a cell holds, and the codes as code in Markdown', () => {
+    const b = built(fence('table', 'data: teams', 'columns: [team, codes]', 'cells:', '  codes: { as: code, split: ", " }'))
+    const page = drawEdition({ ...head, blocks: [b] }, 'web')
+    expect(page).toContain('<code class="rp-code">ATL-1</code> <code class="rp-code">ATL-2</code>')
+    expect(drawMarkdown([b])).toContain('`ATL-1`, `ATL-2`')
+  })
+
+  it('draws a square of the row\'s colour before a plain cell\'s words, none where the row names no colour', () => {
+    const b = built(fence('table', 'data: teams', 'columns: [team, hours]', 'cells:', '  team: { dot: tint }'))
+    expect(b).toMatchObject({ tints: [['blue', null], ['plain', null], [null, null]] })
+    const page = drawEdition({ ...head, blocks: [b] }, 'web')
+    expect(page.match(/class="rp-dot/g)).toHaveLength(2)
+    expect(drawEdition({ ...head, blocks: [b] }, 'email')).toContain('width:9px;height:9px')
+  })
+
+  it('wraps the columns a layout names, whole and wider, and cuts every other', () => {
+    const b = built(fence('table', 'data: teams', 'columns: [team, about]', 'wrap: [about]'))
+    expect(b).toMatchObject({ wraps: [false, true] })
+    const page = drawEdition({ ...head, blocks: [b] }, 'web')
+    expect(page.match(/class="rp-wrap"/g)).toHaveLength(3)
+    expect(page.match(/aria-expanded/g)).toHaveLength(3)
+    const width = Number(page.match(/data-width="(\d+)"/g)![1]!.match(/\d+/)![0])
+    expect(width).toBeGreaterThanOrEqual(200)
+    expect(width).toBeLessThanOrEqual(360)
+  })
+
+  it('refuses a wrap of a column the block does not show', () => {
+    expect(problems(fence('table', 'data: teams', 'columns: [team]', 'wrap: [about]'))).toEqual([expect.stringContaining('wrap names columns the block shows')])
+  })
+
+  it('reads every new option and writes it back as it read it', () => {
+    const text = declared + [
+      fence('stats', 'data: weeks', 'items:', '  - { name: hours, of: sum, column: hours, also: { column: open, unit: " h" }, lead: true }'),
+      fence('chart', 'type: trend', 'data: weeks', 'x: week', 'y: [hours, before]', 'dashed: [before]', 'lines: [{ y: { column: worked, of: max }, label: Most }]'),
+      fence('chart', 'type: bars', 'data: teams', 'x: team', 'y: hours', 'color: tint'),
+      fence('table', 'data: teams', 'columns: [team, codes, about]', 'cells:', '  team: { dot: tint }', '  codes: { as: code, split: ", " }', 'wrap: [about]'),
+      fence('scorecard', 'data: teams', 'label: team', 'columns: [hours, about]', 'wrap: [about]'),
+    ].join('\n')
+    const { layout, issues } = parseLayout(text)
+    expect(issues).toEqual([])
+    const again = parseLayout(printLayout(draftOf(layout!)))
+    expect(again.issues).toEqual([])
+    expect(draftOf(again.layout!)).toEqual(draftOf(layout!))
+  })
+
+  it('draws a layout that asks for none of them as before', () => {
+    const b = built(fence('table', 'data: teams', 'columns: [team, about]'))
+    expect(b).not.toHaveProperty('wraps')
+    expect(b).not.toHaveProperty('tints')
+    expect(drawEdition({ ...head, blocks: [b] }, 'web')).not.toMatch(/rp-wrap|rp-dot/)
   })
 })
