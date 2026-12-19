@@ -1497,9 +1497,24 @@ describe('the chart parts of a fourth round', () => {
     expect(page).toMatch(/fill="var\(--color-v-green\)"><title>All hours: 120/)
     expect(page).toMatch(/fill="var\(--color-orbit\)"><title>Planned: 90/)
     expect(drawEdition({ ...head, blocks: [b] }, 'email')).toContain('bgcolor="#bc4c00"')
-    // A coloured source's colour is every band's that leaves it.
-    expect(band(drawEdition({ ...head, blocks: [built(flow('colors: { Planned: blue, "All hours": grey }'))] }, 'web'), 'Planned')).toBe('var(--color-ink-500)')
     expect(drawEdition({ ...head, blocks: [built(flow())] }, 'web')).not.toContain('--color-ink-500')
+  })
+
+  it('colours a band by the end it enters where the layout names both', () => {
+    const b = built(flow('colors: { Planned: blue, "All hours": plain }'))
+    const page = drawEdition({ ...head, blocks: [b] }, 'web')
+    expect(page).toMatch(/fill="var\(--color-orbit\)" fill-opacity="0.38" class="rp-flow-band"><title>All hours → Planned/)
+    expect(page).toMatch(/fill="var\(--color-ink-500\)"><title>All hours: 120/)
+    expect(drawEdition({ ...head, blocks: [b] }, 'email')).toMatch(/→ Planned<\/td><td[^>]*><table[^>]*><tr><td bgcolor="#0969da"/)
+  })
+
+  it('draws a node named plain in plain ink, and plain the bands whose only named end it is', () => {
+    const b = built(flow('colors: { "All hours": plain }'))
+    expect((b as { nodes: { name: string; color?: string }[] }).nodes[0]).toMatchObject({ name: 'All hours', color: 'plain' })
+    const page = drawEdition({ ...head, blocks: [b] }, 'web')
+    for (const to of ['Planned', 'Unplanned', 'Training']) expect(page).toMatch(new RegExp(`fill="var\\(--color-ink-500\\)" fill-opacity="0.38" class="rp-flow-band"><title>All hours → ${to}`))
+    expect(drawEdition({ ...head, blocks: [b] }, 'email')).toMatch(/→ Training<\/td><td[^>]*><table[^>]*><tr><td bgcolor="#8c959f"/)
+    expect(problems(flow('colors: { "All hours": plain }'))).toEqual([])
   })
 
   it('refuses a flow colour that is no colour word', () => {

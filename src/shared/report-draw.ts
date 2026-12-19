@@ -373,8 +373,8 @@ function webFlow(b: Flow): string {
   const palette = free.length ? free : FLOW_COLOURS
   let next = 0
   const colour = new Map(plan.nodes.map((n) => [n.at, own(n.at) ?? palette[next++ % palette.length]!]))
-  // A band takes the colour of the node it leaves, else of a coloured node it enters, else the palette's of the node it leaves.
-  const bandColour = (l: FlowEdge) => own(l.from) ?? own(l.to) ?? colour.get(l.from)!
+  // A band takes the colour of the end the layout named, the one it enters where it named both, else the palette's of the node it leaves.
+  const bandColour = (l: FlowEdge) => own(l.to) ?? own(l.from) ?? colour.get(l.from)!
   const name = (at: number) => b.nodes[at]!.name
   const bands = plan.links.map((l) => {
     const from = plan.nodes.find((n) => n.at === l.from)!
@@ -1350,8 +1350,8 @@ function mailFlow(b: Flow): string {
       out.push(`<tr><td colspan="4" style="padding:10px 0 2px;font-size:13px;font-weight:600;border-bottom:1px solid ${MAIL.edge}">${own ? mailDot(own) : ''}${escapeHtml(r.from)} <span style="font-weight:400;color:${MAIL.soft}">${escapeHtml(flowAmount(b.nodes[r.fromAt]!.value, b.format))}</span></td></tr>`)
     }
     const w = Math.max(1, Math.round(r.share * 100))
-    // A link's bar takes the colour its band takes on the page: the node it leaves, else a coloured node it enters.
-    const tint = b.nodes[r.fromAt]!.color ?? b.nodes[r.toAt]!.color
+    // A link's bar takes the colour its band takes on the page: the node it enters where the layout named it, else the node it leaves.
+    const tint = b.nodes[r.toAt]!.color ?? b.nodes[r.fromAt]!.color
     const bar = tint ? mailPart(tint, 0) : MAIL.accent
     out.push(`<tr><td style="padding:2px 8px 2px 12px;font-size:12px;white-space:nowrap">→ ${escapeHtml(r.to)}</td><td width="100%" style="padding:2px 0"><table role="presentation" cellpadding="0" cellspacing="0" width="${w}%"><tr><td bgcolor="${bar}" style="background:${bar};height:10px;font-size:0;line-height:0">&nbsp;</td></tr></table></td><td align="right" style="padding:2px 0 2px 8px;font-size:12px;white-space:nowrap">${escapeHtml(flowAmount(r.value, b.format))}</td><td align="right" style="padding:2px 0 2px 8px;font-size:12px;white-space:nowrap;color:${MAIL.soft}">${Math.round(r.share * 100)}%</td></tr>`)
   }
