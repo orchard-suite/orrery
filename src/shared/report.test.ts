@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { buildContent, cellOf, timeText, withTableSources, changeOf, draftOf, leadOf, formatNumber, gap, headlineOf, iconsOf, parseLayout, printLayout, sectionOf, tableOf, toneOf, writerData, WRITER_DATA_MAX, type DataSet, type EditionBlock } from './report.ts'
+import { buildContent, cellOf, timeText, withTableSources, changeOf, draftOf, leadOf, signedOf, formatNumber, gap, headlineOf, iconsOf, parseLayout, printLayout, sectionOf, tableOf, toneOf, writerData, WRITER_DATA_MAX, type DataSet, type EditionBlock } from './report.ts'
 import { axisLabels, coversOf, drawEdition, drawMarkdown, endLabelsAt, GRID_OPEN_MAX, GRID_OPEN_MIN, gridWidth, labelledPoints, numberWidth, periodHead, whenOf } from './report-draw.ts'
 
 const front = '---\nwriter: write_prose\ndata:\n  runs: { query: q1 }\n  flaky: { tool: flaky_tests, entity: repo:api, inputs: { days: 7 } }\n---\n'
@@ -451,7 +451,7 @@ data: teams
     const said = issues.map((i) => `${i.line}: ${i.message}`)
     expect(said).toEqual(expect.arrayContaining([
       '8: flow reads data set "gone", which the front matter does not declare: it declares by_region, cloud_pools, others, teams',
-      '9: flow block: unknown "colour"; it takes title, links',
+      '9: flow block: unknown "colour"; it takes title, links, colors',
       '12: flow link 2: unknown "size"; it takes data, from, to, value',
       '13: flow link 3: the links make a loop, C → A → B → C; a flow only moves on',
       '14: flow link 4: from and to read the same column, so each row would flow into itself',
@@ -1195,7 +1195,7 @@ describe('the chart parts a layout draws', () => {
       '18: chart block: lines: line 2: a line at a point along the bottom says why with a label',
       '19: chart block: lines: line 3 names one place: y, a value its axis reads, or x, the point along the bottom whose x says it',
       '25: table block: cells: "used" is not among the columns the block shows: team',
-      '26: table block: cells: "team": as is bar, split, spark, code; or leave as out and name dot, for plain words after a coloured square, or tag, for a chip after them',
+      '26: table block: cells: "team": as is bar, split, spark, code; or leave as out for plain words and name dot (a coloured square before them), tag (a chip after them), tone (a column of good, watch, or bad they are written in), or strong (a column whose true value writes them bold)',
       '32: scorecard block: cells: "team" is the scorecard\'s label, which names each row; it takes only { tag: <column> }, a chip after its words',
       '33: scorecard block: cells: "used": from is a list of at least two number columns of the same row, the parts of its bar',
       '34: scorecard block: cells: "run": max is the number a full bar stands for, above zero; left out, the column\'s largest shown',
@@ -1457,5 +1457,128 @@ describe('the chart parts of a third round', () => {
   it('opens a column of numbers wide enough for its widest value and its name', () => {
     expect(numberWidth('Hours', ['1,234,567.89', '3'])).toBeGreaterThanOrEqual(12 * 8)
     expect(numberWidth('Hours approved this week', ['3'])).toBeGreaterThanOrEqual(24 * 7)
+  })
+})
+
+describe('the chart parts of a fourth round', () => {
+  const crews: DataSet = {
+    columns: [{ id: 'crew', title: 'Crew' }, { id: 'shift', title: 'Shift' }, { id: 'planned', title: 'Planned' }, { id: 'unplanned', title: 'Unplanned' }, { id: 'change', title: 'Change', decimals: 1 }, { id: 'fall', title: 'Fall' }, { id: 'below', title: 'Below' }, { id: 'cost', title: 'Cost', format: { kind: 'currency', currency: 'USD' } }],
+    rows: [['North yard', 'Night', 40, 6, 12.5, 'good', false, 1200], ['South yard', null, 30, 12, -4.25, 'BAD', true, -300], ['East dock', 'Day', 20, 2, 0, null, 0, 0]],
+    total: 3,
+    truncated: false,
+  }
+  const hours: DataSet = {
+    columns: [{ id: 'kind', title: 'Kind' }, { id: 'hours', title: 'Hours' }],
+    rows: [['Planned', 90], ['Unplanned', 20], ['Training', 10]],
+    total: 3,
+    truncated: false,
+  }
+  const head = { title: 'T', number: 1, publishedAt: '2026-03-20T12:00:00Z' }
+  const declared = '---\ndata:\n  crews: { query: q1 }\n  hours: { query: q2 }\n---\n'
+  const fence = (kind: string, ...lines: string[]) => ['```' + kind, ...lines, '```'].join('\n')
+  const built = (text: string) => {
+    const { layout, issues } = parseLayout(declared + text)
+    expect(issues).toEqual([])
+    return buildContent(layout!, { crews, hours }, new Map(), null, head).blocks[0]!
+  }
+  const problems = (text: string) => parseLayout(declared + text).issues.map((i) => i.message)
+  const flow = (...more: string[]) => fence('flow', ...more, 'links:', '  - { data: hours, from: "All hours", to: kind, value: hours }')
+
+  it('colours the nodes a flow names, and the bands that leave or enter them, and leaves the rest the palette', () => {
+    const b = built(flow('colors: { Planned: blue, Unplanned: orange }'))
+    expect(b).toMatchObject({ nodes: [{ name: 'All hours' }, { name: 'Planned', color: 'blue' }, { name: 'Unplanned', color: 'orange' }, { name: 'Training' }] })
+    expect((b as { nodes: { color?: string }[] }).nodes[3]).not.toHaveProperty('color')
+    const band = (page: string, to: string) => page.match(new RegExp(`fill="([^"]*)" fill-opacity="0.38" class="rp-flow-band"><title>All hours → ${to}`))?.[1]
+    const page = drawEdition({ ...head, blocks: [b] }, 'web')
+    // The source has no colour of its own: a band into a coloured node takes that node's, and the rest the source's palette colour,
+    // which passes over the colours the layout named, so the plain source never reads as Planned.
+    expect(band(page, 'Unplanned')).toBe('var(--color-v-orange)')
+    expect(band(page, 'Training')).toBe('var(--color-v-green)')
+    expect(page).toMatch(/fill="var\(--color-v-green\)"><title>All hours: 120/)
+    expect(page).toMatch(/fill="var\(--color-orbit\)"><title>Planned: 90/)
+    expect(drawEdition({ ...head, blocks: [b] }, 'email')).toContain('bgcolor="#bc4c00"')
+    // A coloured source's colour is every band's that leaves it.
+    expect(band(drawEdition({ ...head, blocks: [built(flow('colors: { Planned: blue, "All hours": grey }'))] }, 'web'), 'Planned')).toBe('var(--color-ink-500)')
+    expect(drawEdition({ ...head, blocks: [built(flow())] }, 'web')).not.toContain('--color-ink-500')
+  })
+
+  it('refuses a flow colour that is no colour word', () => {
+    expect(problems(flow('colors: { Planned: mauve }'))).toEqual([expect.stringContaining('colors of "Planned" is a role')])
+    expect(problems(flow('colors: [blue]'))).toEqual([expect.stringContaining('colors is a map of node names')])
+  })
+
+  it('draws a chip before each row\'s label on bars of rows, one series, stacked, or grouped, and none where the row holds none', () => {
+    for (const y of ['y: planned', 'y: [planned, unplanned]', 'y: [planned, unplanned]\nstack: false']) {
+      const b = built(fence('chart', 'type: bars', 'data: crews', 'x: crew', y, 'tag: shift'))
+      expect(b).toMatchObject({ tags: ['Night', null, 'Day'] })
+      const page = drawEdition({ ...head, blocks: [b] }, 'web')
+      expect(page).toContain('<div class="rp-bar-label rp-bar-tagged" title="Night: North yard"><span class="rp-tag">Night</span><span class="rp-bar-words">North yard</span></div>')
+      expect(page).toContain('<div class="rp-bar-label rp-bar-tagged" title="South yard"><span class="rp-bar-words">South yard</span></div>')
+      expect(drawEdition({ ...head, blocks: [b] }, 'email')).toMatch(/>Night<\/span>&nbsp;North yard/)
+      expect(drawMarkdown([b])).not.toContain('Night')
+    }
+    expect(drawEdition({ ...head, blocks: [built(fence('chart', 'type: bars', 'data: crews', 'x: crew', 'y: planned'))] }, 'web')).not.toContain('rp-bar-tagged')
+  })
+
+  it('refuses a chip on a chart with no row labels', () => {
+    expect(problems(fence('chart', 'type: bars', 'direction: columns', 'data: crews', 'x: crew', 'y: planned', 'tag: shift'))).toEqual([expect.stringContaining('tag goes on bars drawn as rows')])
+    expect(problems(fence('chart', 'type: trend', 'data: crews', 'x: crew', 'y: planned', 'tag: shift'))).toEqual([expect.stringContaining('tag goes on bars drawn as rows')])
+  })
+
+  it('writes a plain cell in the tone and the weight its row names, beside a tag, and no mark', () => {
+    const b = built(fence('table', 'data: crews', 'columns: [crew, change]', 'cells:', '  crew: { strong: below, tag: shift }', '  change: { tone: fall }'))
+    expect(b).toMatchObject({ cells: [{ as: 'tag' }, null], looks: [[null, { ink: 'good' }], [{ strong: true }, { ink: 'bad' }], [null, null]] })
+    const page = drawEdition({ ...head, blocks: [b] }, 'web')
+    expect(page).toContain('<span class="rp-ink-bad">-4.3</span>')
+    expect(page).toContain('<span class="rp-strong">South yard</span>')
+    expect(page).not.toMatch(/rp-mark/)
+    // A column that only takes a tone still lines up as numbers.
+    expect(page).toMatch(/<td class="rp-num"[^>]*><div class="rp-cut"><span class="rp-ink-good">12.5<\/span>/)
+    const mail = drawEdition({ ...head, blocks: [b] }, 'email')
+    expect(mail).toContain('color:#cf222e">-4.3</td>')
+    expect(mail).toContain('font-weight:700"><span style="white-space:nowrap">South</span> yard</td>')
+    expect(drawMarkdown([b])).toContain('| South yard | -4.3 |')
+  })
+
+  it('takes a tone and a weight on a scorecard\'s cells too', () => {
+    const b = built(fence('scorecard', 'data: crews', 'label: crew', 'columns: [change]', 'cells:', '  change: { tone: fall, strong: below }'))
+    expect(b).toMatchObject({ rows: [{ cells: [{ look: { ink: 'good' } }] }, { cells: [{ look: { ink: 'bad', strong: true } }] }, { cells: [{ text: '0.0' }] }] })
+    expect(drawEdition({ ...head, blocks: [b] }, 'web')).toContain('<span class="rp-ink-bad rp-strong">-4.3</span>')
+  })
+
+  it('writes a signed column with a plus on a gain, a true minus on a fall, and no sign on zero, in its own format', () => {
+    const b = built(fence('table', 'data: crews', 'columns: [crew, change, cost]', 'signed: [change, cost]', 'totals: { columns: { cost: sum } }'))
+    expect((b as { rows: string[][] }).rows.map((r) => r.slice(1))).toEqual([['+12.5', '+$1,200.00'], ['−4.3', '−$300.00'], ['0.0', '$0.00']])
+    expect((b as { totals: { cells: string[] } }).totals.cells[2]).toBe('+$900.00')
+    expect(drawEdition({ ...head, blocks: [b] }, 'web')).toMatch(/<td class="rp-num"[^>]*><div class="rp-cut">−4.3<\/div>/)
+    const card = built(fence('scorecard', 'data: crews', 'label: crew', 'columns: [change]', 'signed: [change]'))
+    expect(card).toMatchObject({ rows: [{ cells: [{ text: '+12.5' }] }, { cells: [{ text: '−4.3' }] }, { cells: [{ text: '0.0' }] }] })
+    expect(signedOf(-0.01, { decimals: 1 })).toBe('0.0')
+  })
+
+  it('refuses a signed column the block does not show', () => {
+    expect(problems(fence('table', 'data: crews', 'columns: [crew]', 'signed: [change]'))).toEqual([expect.stringContaining('signed names columns the block shows')])
+  })
+
+  it('says a fall in a stat\'s change and a delta chart with a down mark, never a minus', () => {
+    expect(changeOf({ value: 3, was: 7 })!.text).toBe('▼ 4')
+  })
+
+  it('reads back every new option as it was written', () => {
+    const text = declared + [
+      flow('colors: { Planned: blue }'),
+      fence('chart', 'type: bars', 'data: crews', 'x: crew', 'y: [planned, unplanned]', 'tag: shift'),
+      fence('table', 'data: crews', 'columns: [crew, change]', 'cells:', '  change: { tone: fall, strong: below, tag: shift }', 'signed: [change]'),
+      fence('scorecard', 'data: crews', 'label: crew', 'columns: [change]', 'signed: [change]'),
+    ].join('\n\n')
+    const first = parseLayout(text)
+    expect(first.issues).toEqual([])
+    expect(draftOf(parseLayout(printLayout(draftOf(first.layout!))).layout!)).toEqual(draftOf(first.layout!))
+  })
+
+  it('draws a layout that asks for none of them as before', () => {
+    const b = built(fence('table', 'data: crews', 'columns: [crew, change]'))
+    expect(b).not.toHaveProperty('looks')
+    expect((b as { rows: string[][] }).rows[0]![1]).toBe('12.5')
   })
 })
