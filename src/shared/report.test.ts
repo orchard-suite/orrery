@@ -82,9 +82,14 @@ describe('an edition', () => {
   })
 
   it('reads a good change as good only when the stat says which way is better', () => {
-    expect(changeOf({ value: 8, was: 10, better: 'down' })).toEqual({ text: '▼ 2', tone: 'good' })
+    expect(changeOf({ value: 8, was: 10, better: 'down' })).toEqual({ text: '▼ 2 · better', tone: 'good' })
     expect(changeOf({ value: 8, was: 10 })).toEqual({ text: '▼ 2', tone: 'flat' })
     expect(changeOf({ value: 8, was: null })).toBeNull()
+  })
+
+  it('reads a change from the values as they are shown', () => {
+    expect(changeOf({ value: 56.6, was: 55.4, decimals: 0, better: 'down' })).toEqual({ text: '▲ 2 · worse', tone: 'bad' })
+    expect(changeOf({ value: 56.4, was: 56.2, decimals: 0 })).toEqual({ text: 'no change', tone: 'flat' })
     expect(formatNumber(1234.567, undefined, '%')).toBe('1,234.57%')
     expect(formatNumber(97, 1)).toBe('97.0')
   })
@@ -246,7 +251,7 @@ describe('health', () => {
     expect(web).not.toMatch(/#[0-9a-f]{6}/i)
     expect(web).not.toContain('<b>')
     const mail = drawEdition(content, 'email')
-    expect(mail).toContain('<span title="Watch" style="color:#9a6700">▲</span>')
+    expect(mail).toContain('<span title="Watch" style="color:#9a6700">◆</span>')
     expect(mail).not.toContain('<b>')
     expect(mail).not.toContain('class=')
   })
@@ -911,9 +916,10 @@ describe('the drawings a layout opts into', () => {
     const web = drawEdition(c, 'web')
     expect(web).toContain('<tr class="rp-groups">')
     expect(web).toContain('colspan="2" class="rp-group rp-edge"')
+    expect(web).toContain('<td class="rp-num rp-edge" title="8"')
     expect(web).toContain('rp-grid-grouped')
     expect(web).toContain('<tfoot><tr class="rp-totals">')
-    expect(web).toContain('<td class="rp-blank" tabindex="-1">')
+    expect(web).toContain('<td class="rp-blank rp-num" tabindex="-1">')
     const mail = drawEdition(c, 'email')
     expect(mail).toContain('colspan="2"')
     expect(mail).toContain('>All suites</td>')

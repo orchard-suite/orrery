@@ -149,11 +149,23 @@ export function fitted(widths: readonly number[], room: number): number[] {
   return widths.map((w) => Math.floor(w - Math.max(0, w - GRID_FIT_FLOOR) * give))
 }
 
+/** Which edges of a box `width` wide, scrolled `left` along `full`, have more beyond them. */
+export function moreAt(left: number, width: number, full: number): string {
+  return [...(left > 1 ? ['left'] : []), ...(left + width < full - 1 ? ['right'] : [])].join(' ')
+}
+
+/** Marks a table's box with the edges that have more beyond them, which fade so the reader knows to scroll. */
+function mark(box: HTMLElement): void {
+  const more = moreAt(box.scrollLeft, box.clientWidth, box.scrollWidth)
+  if (box.dataset.more !== more) box.dataset.more = more
+}
+
 function fit(root: HTMLElement): void {
   for (const box of root.querySelectorAll<HTMLElement>('.rp-grid-box')) {
     const heads = [...box.querySelectorAll<HTMLTableCellElement>('thead th[data-width]')]
     const widths = fitted(heads.map((th) => Number(th.dataset.width)), box.clientWidth - 2)
     heads.forEach((th, k) => setWidth(th, widths[k]!))
+    mark(box)
   }
 }
 
@@ -161,7 +173,20 @@ function fit(root: HTMLElement): void {
 export function useReportGrids(ref: RefObject<HTMLElement | null>, html: string): void {
   useEffect(() => {
     const root = ref.current
-    return root ? wire(root) : undefined
+    if (!root) return undefined
+    const unwire = wire(root)
+    const scrolled = (e: Event) => {
+      const box = e.target instanceof HTMLElement && e.target.classList.contains('rp-grid-box') ? e.target : null
+      if (box) mark(box)
+    }
+    const sized = new ResizeObserver(() => { for (const box of root.querySelectorAll<HTMLElement>('.rp-grid-box')) mark(box) })
+    sized.observe(root)
+    root.addEventListener('scroll', scrolled, true)
+    return () => {
+      unwire()
+      sized.disconnect()
+      root.removeEventListener('scroll', scrolled, true)
+    }
   }, [ref])
   useEffect(() => {
     if (ref.current) fit(ref.current)

@@ -1958,11 +1958,13 @@ export function formatNumber(value: number | null, decimals?: number, unit?: str
   return withUnit(value.toLocaleString('en-US', { minimumFractionDigits: decimals ?? 0, maximumFractionDigits: places }), unit)
 }
 
-/** A change since the edition before, said with its sign, and whether it is good, bad, or neither. */
+/** A change since the edition before, said with its sign, and whether it is good, bad, or neither; worked out from the two values as they are shown, so it never disagrees with them. */
 export function changeOf(stat: Pick<EditionStat, 'value' | 'was' | 'better' | 'decimals' | 'unit' | 'format'>): { text: string; tone: 'good' | 'bad' | 'flat' } | null {
   if (stat.value === null || stat.was === null) return null
-  const d = stat.value - stat.was
+  const f = 10 ** (stat.decimals ?? 2)
+  const d = Math.round(stat.value * f) / f - Math.round(stat.was * f) / f
   if (d === 0) return { text: 'no change', tone: 'flat' }
   const tone = !stat.better ? 'flat' : (d > 0) === (stat.better === 'up') ? 'good' : 'bad'
-  return { text: `${d > 0 ? '▲' : '▼'} ${amountOf(Math.abs(d), stat)}`, tone }
+  // A change judged better or worse says so in words, so its colour never stands alone.
+  return { text: `${d > 0 ? '▲' : '▼'} ${amountOf(Math.abs(d), stat)}${tone === 'flat' ? '' : ` · ${tone === 'good' ? 'better' : 'worse'}`}`, tone }
 }

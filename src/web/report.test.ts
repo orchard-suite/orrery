@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { ReportEditionLine, ReportEditionRead } from '../shared/api.ts'
-import { parseLayout, draftOf } from '../shared/report.ts'
-import { blockLine, compareEditions, editionName, editionOfPeriod, freeName, levelOf, nextOf, trendsOf, withoutData } from './report.ts'
+import type { ReportEditionLine, ReportEditionRead, ReportLine, ReportSchedule } from '../shared/api.ts'
+import { parseLayout, draftOf, type EditionContent, type EditionStat } from '../shared/report.ts'
+import { blockLine, blockSources, briefOf, byWhen, compareEditions, editionName, editionOfPeriod, freeName, levelOf, movedByReport, newsOf, niceTicks, movedMost, nextOf, periodShort, periodSpan, rhythmOf, rowNumbers, trendsOf, untilWords, withoutData } from './report.ts'
 
 const edition = (number: number, open: number | null, rows: unknown[][]): ReportEditionRead => ({
   content: { title: 'R', number, publishedAt: `2026-11-0${number}T12:00:00Z`, blocks: [{ kind: 'stats', items: [{ name: 'open', title: 'Open', value: open, was: null, better: 'down' }] }] },
@@ -16,7 +16,7 @@ describe('a report page', () => {
 
   it('lays two editions side by side, the older first, with how each number moved', () => {
     const c = compareEditions(edition(4, 3, [['a', 3]]), edition(2, 5, [['a', 4], ['b', 1]]))
-    expect(c).toMatchObject({ older: 'Edition 2', newer: 'Edition 4', stats: [{ name: 'open', older: 5, newer: 3, change: { text: '▼ 2', tone: 'good' } }] })
+    expect(c).toMatchObject({ older: 'Edition 2', newer: 'Edition 4', stats: [{ name: 'open', older: 5, newer: 3, change: { text: '▼ 2 · better', tone: 'good' } }] })
     expect(c.data).toEqual([{ name: 'teams', columns: ['Team', 'Open'], older: { rows: [['a', '4'], ['b', '1']], total: 2 }, newer: { rows: [['a', '3']], total: 1 } }])
   })
 
@@ -39,7 +39,7 @@ describe('a report page', () => {
 })
 
 describe('the reports list', () => {
-  const schedule = (state: 'active' | 'awaiting' | 'paused', when: string) => ({ id: when, title: when, when, state, nextAt: null, owner: 'a@example.org' })
+  const schedule = (state: 'active' | 'awaiting' | 'paused', when: string) => ({ id: when, title: when, when, rhythm: 'weekly' as const, state, nextAt: null, owner: 'a@example.org' })
 
   it('says when a report publishes next: its live schedule first, then what it waits for', () => {
     expect(nextOf({ schedules: [] })).toBe('No schedule')
@@ -78,11 +78,123 @@ describe('the report form', () => {
 
   it('says each block in a line, for the outline on a report\'s record', () => {
     const { layout } = parseLayout('---\nwriter: w\ndata:\n  cost: { query: q1 }\n---\n```stats\ndata: cost\n```\n```chart\ndata: cost\ntitle: By team\n```\n```table\ndata: cost\nlimit: 5\n```\n```narrative\ndata: cost\ninstruction: Say   what\n  changed.\n```')
-    expect(layout!.blocks.map(blockLine)).toEqual([
+    expect(layout!.blocks.map((b) => blockLine(b))).toEqual([
       { kind: 'Numbers', says: 'what cost adds up' },
       { kind: 'Chart', says: 'By team: as cost shows it' },
       { kind: 'Table', says: 'cost, 5 rows' },
       { kind: 'Written', says: 'Say what changed.' },
     ])
+  })
+})
+
+describe('the library of reports', () => {
+  const line = (key: string, publishedAt: string | null, stats: EditionStat[] = [], rhythms: ReportSchedule['rhythm'][] = []): ReportLine => ({
+    key,
+    title: key,
+    owner: 'a@example.org',
+    home: null,
+    yours: true,
+    status: 'green',
+    statusReason: null,
+    editions: publishedAt ? 1 : 0,
+    latest: publishedAt ? { number: 1, publishedAt, summary: 'It went well.', stats } : null,
+    schedules: rhythms.map((rhythm, i) => ({ id: String(i), title: key, when: rhythm, rhythm, state: 'active', nextAt: null, owner: 'a@example.org' })),
+  })
+  const stat = (name: string, value: number, was: number, better?: 'up' | 'down'): EditionStat => ({ name, title: name, value, was, ...(better ? { better } : {}) })
+
+  it('names a period in a word or two, and the days it covers', () => {
+    expect([periodShort('2026-W50'), periodShort('2026-12'), periodShort('2026-12-07'), periodShort('2026-Q4')]).toEqual(['W50', 'Dec', 'Dec 7', 'Q4'])
+    expect(periodSpan('2026-W50')).toBe('Dec 7 to 13')
+    expect(periodSpan('2026-W49')).toBe('Nov 30 to Dec 6')
+    expect(periodSpan('2026-12-07')).toBe('')
+  })
+
+  it('shelves a report by the most often any live schedule fires it, else on demand', () => {
+    expect(rhythmOf(line('a', null, [], ['monthly', 'weekly']))).toBe('weekly')
+    expect(rhythmOf(line('a', null, [], ['daily']))).toBe('daily')
+    expect(rhythmOf(line('a', null))).toBe('demand')
+  })
+
+  it('puts what moved the wrong way first, the furthest first, and leaves out what says no better way', () => {
+    const moved = movedMost([line('a', '2026-12-18T12:00:00Z', [stat('small', 11, 10, 'down'), stat('far', 30, 10, 'down'), stat('good', 20, 10, 'up'), stat('plain', 5, 1)])])
+    expect(moved.map((m) => [m.stat.name, m.change.tone])).toEqual([['far', 'bad'], ['small', 'bad'], ['good', 'good']])
+  })
+
+  it('puts what moved in an edition published since a moment first on each side', () => {
+    const moved = movedMost([line('old', '2026-12-10T12:00:00Z', [stat('far', 30, 10, 'down')]), line('new', '2026-12-18T12:00:00Z', [stat('near', 11, 10, 'down')])], new Date('2026-12-18T06:00:00Z'))
+    expect(moved.map((m) => m.stat.name)).toEqual(['near', 'far'])
+  })
+
+  it('lays the moved numbers under their reports, a report where its furthest number stands', () => {
+    const groups = movedByReport(movedMost([line('a', '2026-12-18T12:00:00Z', [stat('a1', 11, 10, 'down')]), line('b', '2026-12-18T12:00:00Z', [stat('b1', 30, 10, 'down'), stat('b2', 12, 10, 'down')])]))
+    expect(groups.map((g) => [g.report.key, g.moved.map((m) => m.stat.name)])).toEqual([['b', ['b1', 'b2']], ['a', ['a1']]])
+  })
+
+  it('shows on a row the numbers that moved the wrong way first, then the rest in order', () => {
+    const stats = [stat('calls', 100, 90, 'up'), stat('small', 11, 10, 'down'), stat('wait', 5, 5), stat('far', 30, 10, 'down')]
+    expect(rowNumbers(stats, 3).map((s) => s.name)).toEqual(['far', 'small', 'calls'])
+  })
+
+  it('groups the published reports by today, this week, and earlier, newest first', () => {
+    const now = new Date(2026, 11, 18, 15)
+    const groups = byWhen([line('old', new Date(2026, 11, 1).toISOString()), line('mon', new Date(2026, 11, 14, 9).toISOString()), line('today', new Date(2026, 11, 18, 8).toISOString()), line('never', null)], now)
+    expect(groups.map((g) => [g.name, g.reports.map((r) => r.key)])).toEqual([['Today', ['today']], ['This week', ['mon']], ['Earlier', ['old']]])
+  })
+
+  it('reads which data set each block of an edition shows, only where the layout still lines up with it', () => {
+    const layout = parseLayout('---\ndata:\n  calls: { query: q1 }\n  rows: { query: q2 }\n---\n# Week\n```stats\ndata: calls\nitems: [{ name: n, of: count }]\n```\n```chart\ndata: rows\n```').layout
+    const content: EditionContent = { title: 'T', number: 1, publishedAt: '2026-12-18T12:00:00Z', blocks: [{ kind: 'heading', level: 1, text: 'Week' }, { kind: 'stats', items: [] }, { kind: 'table', columns: [], rows: [], total: 0, data: 'rows' }] }
+    expect([...blockSources(content, layout).entries()]).toEqual([[1, { data: 'calls', query: 'q1' }], [2, { data: 'rows', query: 'q2' }]])
+    expect([...blockSources(content, null).entries()]).toEqual([[2, { data: 'rows', query: null }]])
+  })
+})
+
+describe('a value axis', () => {
+  it('marks round values that reach past the top, each saying exactly where it stands', () => {
+    expect(niceTicks(0, 3)).toEqual([0, 1, 2, 3])
+    expect(niceTicks(0, 56)).toEqual([0, 20, 40, 60])
+    expect(niceTicks(0, 0.7)).toEqual([0, 0.5, 1])
+  })
+})
+
+describe('untilWords', () => {
+  it('says the wait in whole words', () => {
+    const now = Date.parse('2026-12-18T12:00:00Z')
+    expect(untilWords('2026-12-21T13:30:00Z', now)).toBe('in 3 days')
+    expect(untilWords('2026-12-18T17:00:00Z', now)).toBe('in 5 hours')
+    expect(untilWords('2026-12-18T12:01:00Z', now)).toBe('in 1 minute')
+    expect(untilWords('2026-12-18T11:00:00Z', now)).toBe('now')
+  })
+})
+
+describe('briefOf', () => {
+  const stat = (name: string, value: number, was: number | null, better?: 'up' | 'down') => ({ name, title: name[0]!.toUpperCase() + name.slice(1), value, was, ...(better ? { better } : {}) })
+  const text = (parts: ReturnType<typeof briefOf>) => parts?.map((p) => (typeof p === 'string' ? p : `[${p.title}]`)).join('')
+  it('says the wrong way first, then the right way, then what only moved', () => {
+    expect(text(briefOf([stat('calls', 1307, 1245), stat('answered', 1210, 1167, 'up'), stat('missed', 97, 78, 'down'), stat('wait', 57, 68, 'down')], 'Week 49'))).toBe(
+      'Since Week 49, [Missed] rose 19 to 97, the wrong way. [Answered] and [Wait] moved the right way. [Calls] rose 62.',
+    )
+  })
+  it('lists several numbers that moved the wrong way', () => {
+    expect(text(briefOf([stat('a', 3, 1, 'down'), stat('b', 3, 1, 'down'), stat('c', 3, 1, 'down')], 'May'))).toBe('Since May, [A] rose 2 and [B] rose 2, the wrong way, and so did one more.')
+  })
+  it('says nothing moved, and nothing at all with no edition before', () => {
+    expect(text(briefOf([stat('a', 3, 3)], 'May'))).toBe('Since May, no number moved.')
+    expect(briefOf([stat('a', 3, null)], 'May')).toBeNull()
+  })
+})
+
+describe('newsOf', () => {
+  const stat = (value: number, was: number | null, better?: 'up' | 'down') => ({ name: 'n', title: 'N', value, was, ...(better ? { better } : {}) })
+  const latest = (stats: ReturnType<typeof stat>[]) => ({ number: 2, publishedAt: '2026-12-18T12:00:00Z', stats }) as unknown as ReportLine['latest']
+  it('counts what moved the wrong way, and says so when nothing did', () => {
+    expect(newsOf(latest([stat(3, 1, 'down'), stat(3, 1, 'down'), stat(1, 3, 'down')]))).toBe('2 moved the wrong way')
+    expect(newsOf(latest([stat(3, 1, 'down')]))).toBe('one moved the wrong way')
+    expect(newsOf(latest([stat(1, 3, 'down'), stat(5, 1)]))).toBe('nothing moved the wrong way')
+  })
+  it('names a first edition, and says nothing of prose', () => {
+    expect(newsOf(latest([stat(3, null)]))).toBe('its first numbers')
+    expect(newsOf(latest([]))).toBeNull()
+    expect(newsOf(null)).toBeNull()
   })
 })

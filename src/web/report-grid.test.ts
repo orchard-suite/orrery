@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { GRID_DRAG_MIN } from '../shared/report-draw.ts'
-import { fitted, GRID_FIT_FLOOR, moveFrom, widthOf } from './report-grid.ts'
+import { fitted, GRID_FIT_FLOOR, moreAt, moveFrom, widthOf } from './report-grid.ts'
 
 describe('a report table on the page', () => {
   it('walks its cells by key and stops at its edges', () => {
@@ -33,5 +33,14 @@ describe('a report table on the page', () => {
     expect(block).toMatch(/\.rp-grid \.rp-cut \{[^}]*white-space: normal;[^}]*overflow: visible;/)
     expect(block).toMatch(/\.rp-grid th \{[^}]*width: auto !important;/)
     expect(block).toMatch(/\.rp-resize \{ display: none; \}/)
+  })
+})
+
+describe('moreAt', () => {
+  it('names each edge with more beyond it', () => {
+    expect(moreAt(0, 300, 300)).toBe('')
+    expect(moreAt(0, 300, 600)).toBe('right')
+    expect(moreAt(150, 300, 600)).toBe('left right')
+    expect(moreAt(300, 300, 600)).toBe('left')
   })
 })

@@ -29,6 +29,7 @@ export const PAGES: Record<Route['page'], string> = {
   'action-insights': 'Action Insights',
   reports: 'Reports',
   report: 'Report',
+  'report-edit': 'Report Editor',
   inventory: 'Catalog',
   entity: 'Entity',
   activity: 'Activity',

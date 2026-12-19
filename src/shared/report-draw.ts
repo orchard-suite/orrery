@@ -100,7 +100,7 @@ const MAIL_SERIES = ['#0969da', '#bc4c00', '#1a7f37', '#8250df', '#1b7c83', '#bf
 const MAIL = { plain: '#8c959f', ink: '#1f2328', soft: '#57606a', edge: '#d0d7de', panel: '#f6f8fa', accent: '#0969da', good: '#1a7f37', warn: '#9a6700', bad: '#cf222e', band: '#14213d', onBand: '#ffffff', onBandSoft: '#c5d0e0', lead: '#fff8e1', leadEdge: '#e6c66a' }
 
 /** How a tone is marked: a shape of its own and a name, so it is never colour alone. */
-const MARK: Record<Tone, { shape: string; name: string }> = { good: { shape: '●', name: 'On track' }, warn: { shape: '▲', name: 'Watch' }, bad: { shape: '■', name: 'Off track' } }
+const MARK: Record<Tone, { shape: string; name: string }> = { good: { shape: '●', name: 'On track' }, warn: { shape: '◆', name: 'Watch' }, bad: { shape: '■', name: 'Off track' } }
 
 /** When an edition was published, said in its own time zone. */
 export function whenOf(content: Pick<EditionContent, 'publishedAt' | 'zone'>): string {
@@ -415,7 +415,7 @@ function exportFor(b: EditionBlock, index: number, exportOf: ExportOf | undefine
 }
 
 export function drawEdition(content: EditionContent, profile: DrawProfile, link?: string, exportOf?: ExportOf, preview = false): string {
-  const body = content.blocks.map((b, i) => { const shown = withMarks(b); const download = exportFor(b, i, exportOf); return profile === 'web' ? `${webBlock(shown, content.zone, content.icons ?? {}, download)}${webEstimate(b)}` : `${mailBlock(shown, content.zone, download)}${mailEstimate(b)}` }).join('\n')
+  const body = content.blocks.map((b, i) => { const shown = withMarks(b); const download = exportFor(b, i, exportOf); return profile === 'web' ? `${webBlock(shown, i, content.zone, content.icons ?? {}, download)}${webEstimate(b)}` : `${mailBlock(shown, content.zone, download)}${mailEstimate(b)}` }).join('\n')
   const head = periodHead(content, preview)
   const covers = coversOf(content)
   if (profile === 'web') return `<article class="rp">${head ? webHead(head) : covers ? `<p class="rp-note">${escapeHtml(covers)}</p>` : ''}${body}</article>`
@@ -464,8 +464,9 @@ function webGap(gap?: string): string {
   return gap ? `<p class="rp-gap">${escapeHtml(gap)}</p>` : ''
 }
 
+/** A block's own title: a caption under the report's headings, one level below the deepest a layout writes. */
 function webTitle(title?: string): string {
-  return title ? `<h3 class="rp-h3">${escapeHtml(title)}</h3>` : ''
+  return title ? `<h4 class="rp-cap">${escapeHtml(title)}</h4>` : ''
 }
 
 function webStat(s: EditionStat): string {
@@ -513,6 +514,15 @@ export function textCell(text: string, tone?: Tone | null): GridCell {
   return { html: tone ? `${webMark(tone)} ${escapeHtml(text)}` : escapeHtml(text), text, ...(tone ? { tone } : {}) }
 }
 
+/** A number as a table shows it: a sign, a currency mark, digits with commas, a point, a unit after. */
+const NUMBER_TEXT = /^[-+−]?[$€£¥]?\s?\d[\d,]*(\.\d+)?\s?(%|[kKMB])?$/
+
+/** Whether every value a column holds reads as a number, so it lines up on the right in even figures. */
+export function numericColumn(texts: readonly string[]): boolean {
+  const said = texts.map((t) => t.trim()).filter((t) => t && t !== '–' && t !== '-')
+  return said.length > 0 && said.every((t) => NUMBER_TEXT.test(t))
+}
+
 /** The narrowest and the widest a column of a table on the page opens at, and the least it is dragged to. */
 export const GRID_OPEN_MIN = 72
 export const GRID_OPEN_MAX = 320
@@ -540,15 +550,18 @@ export function webGrid(columns: readonly string[], rows: readonly (readonly Gri
   const total = widths.reduce((a, b) => a + b, 0)
   // Each group with a title starts at a column that wears a line along its left edge, from its header down.
   const edges = groupEdges(extras.groups, columns.length)
-  const classed = (k: number, more = '') => {
+  // A column drawn as a bar, a split, a line, or a chip reads as a picture, never lined up as numbers.
+  const numeric = new Set(columns.flatMap((_c, k) => !rows.some((r) => r[k]?.drawn) && numericColumn(rows.map((r) => r[k]?.text ?? '')) ? [k] : []))
+  // A group's header spans several columns, so it never lines up as one column's numbers do.
+  const classed = (k: number, more = '', number = true) => {
     // A tone's class leads: the page bolds a cell whose class starts with one.
-    const names = [...(more ? [more] : []), ...(edges.has(k) ? ['rp-edge'] : [])]
+    const names = [...(more ? [more] : []), ...(number && numeric.has(k) ? ['rp-num'] : []), ...(edges.has(k) ? ['rp-edge'] : [])]
     return names.length ? ` class="${names.join(' ')}"` : ''
   }
   const groupRow = extras.groups?.length ? `<tr class="rp-groups">${(() => {
     let at = 0
     return extras.groups.map((g) => {
-      const cell = `<th scope="colgroup" colspan="${g.span}"${classed(at, g.title === null ? '' : 'rp-group')}>${g.title === null ? '' : `<span class="rp-cut">${escapeHtml(g.title)}</span>`}</th>`
+      const cell = `<th scope="colgroup" colspan="${g.span}"${classed(at, g.title === null ? '' : 'rp-group', false)}>${g.title === null ? '' : `<span class="rp-cut">${escapeHtml(g.title)}</span>`}</th>`
       at += g.span
       return cell
     }).join('')
@@ -728,24 +741,26 @@ function webTableHead(title: string | undefined, download: string | null): strin
   return `<div class="rp-table-head">${webTitle(title)}<a class="rp-download" href="${escapeHtml(download)}" download title="${escapeHtml(`Download ${what} this edition kept, as an Excel workbook`)}">${DOWNLOAD_ICON}Download as Excel</a></div>`
 }
 
-function webBlock(b: EditionBlock, zone: string | undefined, icons: Record<string, EditionIcon>, download: string | null = null): string {
+function webBlock(b: EditionBlock, at: number, zone: string | undefined, icons: Record<string, EditionIcon>, download: string | null = null): string {
+  // Each block names its place, so a page can anchor to a heading and act on a block.
+  const section = `<section class="rp-block" data-block="${at}">`
   switch (b.kind) {
     case 'heading':
-      return `<h${b.level + 1} class="rp-h${b.level + 1}">${escapeHtml(b.text)}</h${b.level + 1}>`
+      return `<h${b.level + 1} class="rp-h${b.level + 1}" id="rp-b${at}" data-block="${at}">${escapeHtml(b.text)}</h${b.level + 1}>`
     case 'text':
-      return `<div class="rp-text">${prose(b.text, WEB_PROSE, true)}</div>`
+      return `<div class="rp-text" data-block="${at}">${prose(b.text, WEB_PROSE, true)}</div>`
     case 'stats':
-      return `<section class="rp-block">${webTitle(b.title)}<div class="rp-stats">${b.items.map(webStat).join('')}</div>${webGap(b.gap)}</section>`
+      return `${section}${webTitle(b.title)}<div class="rp-stats" data-n="${b.items.length}">${b.items.map(webStat).join('')}</div>${webGap(b.gap)}</section>`
     case 'narrative':
-      return `<section class="rp-block">${webTitle(b.title)}${b.text ? `<div class="rp-prose${b.lead ? ' rp-lead' : ''}">${prose(b.text, WEB_PROSE)}</div>` : ''}${webGap(b.gap)}</section>`
+      return `${section}${webTitle(b.title)}${b.text ? `<div class="rp-prose${b.lead ? ' rp-lead' : ''}">${prose(b.text, WEB_PROSE)}</div>` : ''}${webGap(b.gap)}</section>`
     case 'table':
-      return `<section class="rp-block">${webTableHead(b.title, download)}${b.columns.length ? `${webGrid(b.columns, b.rows.map((r, i) => r.map((c, k) => { const links = b.links?.[i]?.[k]; return links ? { html: links.map((l) => webLink(l, icons)).join(' '), text: links.map((l) => l.label).join(', ') } : { ...tableCell(c, b.tones?.[i]?.[k], b.cells?.[k], b.drawn?.[i]?.[k]), ...(b.dashes?.[k] && !c ? { blank: true } : {}) } })), b.title ?? 'Table', { ...(b.groups ? { groups: b.groups } : {}), ...(b.totals ? { totals: b.totals.cells } : {}) })}${webCellKeys(b.cells, b.columns)}${b.total > b.rows.length ? `<p class="rp-note">${b.rows.length} of ${b.total.toLocaleString('en-US')} rows</p>` : ''}` : ''}${webGap(b.gap)}</section>`
+      return `${section}${webTableHead(b.title, download)}${b.columns.length ? `${webGrid(b.columns, b.rows.map((r, i) => r.map((c, k) => { const links = b.links?.[i]?.[k]; return links ? { html: links.map((l) => webLink(l, icons)).join(' '), text: links.map((l) => l.label).join(', ') } : { ...tableCell(c, b.tones?.[i]?.[k], b.cells?.[k], b.drawn?.[i]?.[k]), ...(b.dashes?.[k] && !c ? { blank: true } : {}) } })), b.title ?? 'Table', { ...(b.groups ? { groups: b.groups } : {}), ...(b.totals ? { totals: b.totals.cells } : {}) })}${webCellKeys(b.cells, b.columns)}${b.total > b.rows.length ? `<p class="rp-note">${b.rows.length} of ${b.total.toLocaleString('en-US')} rows</p>` : ''}` : ''}${webGap(b.gap)}</section>`
     case 'scorecard':
-      return `<section class="rp-block">${webTitle(b.title)}${b.rows.length ? webScorecard(b) : ''}${webGap(b.gap)}</section>`
+      return `${section}${webTitle(b.title)}${b.rows.length ? webScorecard(b) : ''}${webGap(b.gap)}</section>`
     case 'chart':
-      return `<section class="rp-block">${webTitle(b.title)}${b.series.length ? webChart({ ...b, series: seriesSaid(b.series, zone) }) : ''}${webGap(b.gap)}</section>`
+      return `${section}${webTitle(b.title)}${b.series.length ? webChart({ ...b, series: seriesSaid(b.series, zone) }) : ''}${webGap(b.gap)}</section>`
     case 'flow':
-      return `<section class="rp-block">${webTitle(b.title)}${b.links.length ? webFlow(b) : ''}${webGap(b.gap)}${b.below ? `<p class="rp-note">${b.below === 1 ? 'One row flows' : `${b.below.toLocaleString('en-US')} rows flow`} less than nothing and ${b.below === 1 ? 'is' : 'are'} not drawn.</p>` : ''}</section>`
+      return `${section}${webTitle(b.title)}${b.links.length ? webFlow(b) : ''}${webGap(b.gap)}${b.below ? `<p class="rp-note">${b.below === 1 ? 'One row flows' : `${b.below.toLocaleString('en-US')} rows flow`} less than nothing and ${b.below === 1 ? 'is' : 'are'} not drawn.</p>` : ''}</section>`
   }
 }
 
