@@ -18,7 +18,7 @@ import { sourcesOf } from '../blueprint-sources.ts'
 import { ago } from '../format.ts'
 import { IconPicker } from './editors.tsx'
 import { Popover } from './Popover.tsx'
-import { FieldAccess, FieldForm, NAME, ParsedInput, specOf } from './FieldForm.tsx'
+import { FieldAccess, FieldForm, NAME, ParsedInput, sourceList, specOf } from './FieldForm.tsx'
 import { TypePill } from './FieldType.tsx'
 import { Badge, Button, Empty, ErrorNote, input, Kicker, Link, Panel, TabPanel, Tabs } from './ui.tsx'
 
@@ -32,7 +32,7 @@ export function lockOf(b: Blueprint, canAuthor: boolean, adminOnly: boolean): st
 
 export const ORIGIN_LABEL: Record<BlueprintOrigin['kind'], string> = { ui: 'made by hand in Orrery', git: 'defined in git', source: 'brought by a source', hub: 'built into the hub' }
 
-type Draft = { id: string; title: string; description: string; group: string; icon: string; wall: boolean; standalone: boolean; graceRuns: string; graceDuration: string; expireAfter: string; expireField: string; keepDeleted: string; statusField: string; statusRelations: string; fields: Record<string, FieldDef>; relations: Record<string, RelationDef>; ground?: GroundDef; map?: MapDef; access?: AccessRule; timeline?: AccessRule; adminEdit: boolean }
+type Draft = { id: string; title: string; description: string; group: string; icon: string; wall: boolean; standalone: boolean; graceRuns: string; graceDuration: string; expireAfter: string; expireField: string; keepDeleted: string; sources: string; statusField: string; statusRelations: string; fields: Record<string, FieldDef>; relations: Record<string, RelationDef>; ground?: GroundDef; map?: MapDef; access?: AccessRule; timeline?: AccessRule; adminEdit: boolean }
 
 export function toDraft(bp: Blueprint | null): Draft {
   return {
@@ -48,6 +48,7 @@ export function toDraft(bp: Blueprint | null): Draft {
     expireAfter: bp?.lifecycle?.expire?.after ?? '',
     expireField: bp?.lifecycle?.expire?.field ?? '',
     keepDeleted: bp?.lifecycle?.keepDeleted ?? '',
+    sources: bp?.sources?.join(', ') ?? '',
     statusField: bp?.status?.field ?? '',
     statusRelations: bp?.status?.relations?.join(', ') ?? '',
     fields: structuredClone(bp?.fields ?? {}),
@@ -66,6 +67,8 @@ export function toSpec(d: Draft): Record<string, unknown> {
   const expire = d.expireAfter ? { after: d.expireAfter, field: d.expireField || undefined } : undefined
   const keepDeleted = d.keepDeleted.trim() || undefined
   if (grace || expire || keepDeleted) spec.lifecycle = { grace, expire, keepDeleted }
+  const sources = sourceList(d.sources)
+  if (sources) spec.sources = sources
   // Carried whoever saves: a reader outside the preview does not see the ground, and must not lose it.
   if (d.ground) spec.ground = d.ground
   // The form edits no map, so it carries the one the blueprint has: a save here must not drop it.
@@ -317,6 +320,11 @@ export function BlueprintEditor({ bp, all, canAuthor, count, onDirty, onSaved, o
             )}
             {tab === 'lifecycle' && (
               <>
+                <Section title="Which source shows" description="Where several sources write the same thing, each field shows the first of these that holds a value. A source left out ranks below them all, and of those the last to write shows. A person's change still stands over every source.">
+                  <Labelled label="Sources, highest first">
+                    <input className={`${input} w-full font-mono`} value={draft.sources} onChange={(e) => set('sources', e.target.value)} placeholder="the last to write shows" />
+                  </Labelled>
+                </Section>
                 <Section title="When a source stops sending one" description="An entity a source no longer sends is kept until both have passed: this many runs without it, and this much time.">
                   <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                     <Labelled label="Runs">

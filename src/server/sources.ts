@@ -281,7 +281,8 @@ export class Sources {
       if (refused.length) throw new SourceError(`source "${to}" is not registered for ${refused.join(', ')}`, 409)
       const entities = await client.query<{ blueprint: string; key: string }>(
         `UPDATE entities SET owner = $2, scope = COALESCE($3, scope),
-           pushed = (SELECT COALESCE(jsonb_object_agg(f.key, CASE WHEN f.value->>'source' = $1 THEN jsonb_set(f.value, '{source}', to_jsonb($2::text)) ELSE f.value END), '{}'::jsonb) FROM jsonb_each(pushed) f)
+           pushed = (SELECT COALESCE(jsonb_object_agg(f.key, CASE WHEN f.value->>'source' = $1 THEN jsonb_set(f.value, '{source}', to_jsonb($2::text)) ELSE f.value END), '{}'::jsonb) FROM jsonb_each(pushed) f),
+           ranked = CASE WHEN ranked ? $1 THEN (ranked - $1) || jsonb_build_object($2::text, ranked -> $1) ELSE ranked END
          WHERE owner = $1 AND state <> 'deleted' AND ($4::text[] IS NULL OR blueprint = ANY($4)) RETURNING blueprint, key`,
         [id, to, scope ?? null, only ?? null],
       )
@@ -335,7 +336,8 @@ export class Sources {
           delete pushed[field]
           delete override[field]
         }
-        await client.query(`UPDATE entities SET owner = 'ui', scope = NULL, state = 'active', missing_since = NULL, missing_runs = 0, grace_until = NULL, ui = $3, pushed = $4, override = $5, updated_at = $6 WHERE blueprint = $1 AND key = $2`, [row.blueprint, row.key, JSON.stringify(ui), JSON.stringify(pushed), JSON.stringify(override), now])
+        // What the source held of it, where its blueprint ranks its sources, is the person's now, so it leaves with the rest.
+        await client.query(`UPDATE entities SET owner = 'ui', scope = NULL, state = 'active', missing_since = NULL, missing_runs = 0, grace_until = NULL, ui = $3, pushed = $4, override = $5, ranked = ranked - $7::text, updated_at = $6 WHERE blueprint = $1 AND key = $2`, [row.blueprint, row.key, JSON.stringify(ui), JSON.stringify(pushed), JSON.stringify(override), now, id])
         // No run sights what people keep, so one the source had stopped seeing would stay missing until it was deleted.
         if (row.state === 'missing') await record(client, 'entity.restored', row, 'ui', actor, { previous: 'missing', handedFrom: id })
       }

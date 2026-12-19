@@ -79,9 +79,16 @@ compare two hubs.
   that looks new is usually an `sw_service`, an `sw_api`, a `business_capability`,
   or a `program` with a field. Check `describe_model` and the guide's shared
   names before naming anything.
-- **Two writers for one field.** Each field has one owner, and the last
-  writer wins. Two sources writing the same field flip it back and forth
-  and raise a finding. Give each fact one source.
+- **Two writers for one field.** Without an order, the last writer wins:
+  two sources writing the same field flip it back and forth and raise a
+  finding. Give each fact one source. Where several sources rightly know
+  the same thing, rank them on the blueprint instead, highest first:
+  `edit_model` with `{sources: ["device-pusher", "billing-pusher"]}`, or a
+  field's own `{fields: {phone: {sources: [...]}}}`. Each field then shows
+  the highest source's value that is not empty, a person's change still
+  wins, a lower source under a higher one is no change and no finding, and
+  the entity stays while any source sends it. The guide's "Who writes what"
+  has the rules.
 - **A snapshot that erases someone else's work.** A source that runs
   snapshots replaces everything it wrote on each entity it sends. Never
   write extra facts onto those entities through the same source; give them

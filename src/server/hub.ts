@@ -237,6 +237,10 @@ export async function createHub(config: Config, version: string, opts: { reset?:
   const dependents = (ids: string[]) => blueprints.list().filter((bp) => ids.includes(bp.id) || [...(reader.readsFor(bp.id) ?? new Set(blueprints.list().map((b) => b.id)))].some((r) => ids.includes(r))).map((bp) => bp.id)
   blueprints.onChanged = (ids) => deriver.enqueueBlueprints(db, dependents(ids))
   scorecards.onChanged = (ids) => deriver.enqueueBlueprints(db, dependents(ids))
+  // A blueprint's order of sources moved: what its entities show follows it before the save answers.
+  blueprints.onRanked = async (id, actor) => {
+    await entities.rerank(id, actor)
+  }
   entities.guard((blueprint, names) => visibility.refusesForeignWrite(blueprint, names))
   visibility.attachScorecards(scorecards)
   visibility.attachRules(rules)

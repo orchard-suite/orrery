@@ -1352,6 +1352,45 @@ hand only for a short list of valuable things that change slowly. A list that
 grows on its own, or that a person would have to keep up, needs a source that
 pushes it, or it stays out.
 
+Give each fact one source where you can. Where several sources know the
+same thing and none is wrong to say it, rank them on the blueprint, highest
+first:
+
+```yaml
+id: store
+sources: [device-pusher, billing-pusher, ticketing-pusher]
+fields:
+  phone: { type: string, sources: [billing-pusher, device-pusher] }
+```
+
+- The hub keeps each source's last value of every field, `title` and `icon`
+  included. Each field shows the value of the first source in the order
+  that holds one that is not empty (not null, not `""`, not an empty list).
+  When that source empties the field, or stops seeing the entity, the next
+  one's value shows.
+- A field's own `sources` ranks that field alone, in place of the
+  blueprint's. `title` and `icon` follow the blueprint's order.
+- A person's change still stands over every source, as it does over one.
+- A source the order leaves out ranks below every source it names. Among
+  those, the last to write shows, and taking a value from another of them
+  is still a finding.
+- A lower source writing under a higher one changes nothing that shows: it
+  is no change in the entity's timeline or its history, and no finding.
+- Every source that writes an entity in full (not as an enricher) keeps it
+  alive. A snapshot that no longer sees an entity another source still sends
+  lets go of it: its values leave, and the entity stays. Only when no source
+  sends it does it go missing, as it always has.
+- A new order shows at once, on every entity, when the blueprint is saved.
+- Only the estate sets the order: on the model page (the blueprint's
+  Lifecycle tab, and each field's form), with `edit_model`, through the
+  model API, or in a catalog file. A pusher's offer never carries one.
+- `get_entity` with provenance, and the entity page, name the source that
+  shows and list what each source holds, in the order they rank. A list read
+  with `layers=true` names the source of each field in `layerSources`.
+
+Ranks decide a value, never a relation: a relation two sources write holds
+what both write.
+
 ## Landscape
 
 The landscape is every piece of software the platform runs or calls, placed
@@ -1448,7 +1487,8 @@ knows the other:
 - **Findings.** The hub reports a required relation that is not set, a
   relation whose target never arrived, a path in the model that names
   something the model no longer has, a field one source wrote and another
-  overwrote, and an entity connected to nothing. That last one is how a
+  overwrote (where the blueprint ranks its sources, only between two the
+  order leaves out), and an entity connected to nothing. That last one is how a
   thing nobody has linked shows up. Mark a blueprint `standalone: true` only
   when its entities are complete on their own, such as a mailing list or an
   invoice. Never mark it to quiet a gap a rule or an owner should fill.
