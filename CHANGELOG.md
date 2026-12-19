@@ -202,6 +202,14 @@ All notable changes to this project will be documented in this file. See [standa
 * hide a column on a grid with no saved layout ([bf0b005](https://github.com/orchard-suite/orrery/commit/bf0b005b3df3da0a23aeab19002eefe03cf68a9c))
 * keep blueprint fields in the order written ([4606692](https://github.com/orchard-suite/orrery/commit/460669295d0c49554ce15b4d3a42a6f1b8c648f0))
 
+## [3.62.1](https://github.com/orchard-suite/orrery/compare/v3.62.0...v3.62.1) (2026-12-19)
+
+### Bug Fixes
+
+* **orrery:** sum a prose report by its first words ([38828e5](https://github.com/orchard-suite/orrery/commit/38828e5ff2b4a1569415e0fd5859ed26a70b8cfc))
+* **orrery:** say a table has no rows this edition ([8cf3579](https://github.com/orchard-suite/orrery/commit/8cf35792da875233e6683c15ce4c9db9a7b66bf3))
+* **orrery:** live report page fixes ([396705b](https://github.com/orchard-suite/orrery/commit/396705b071bc67aed3f31f73f32bc877e7fc1d90))
+
 ## [3.62.0](https://github.com/orchard-suite/orrery/compare/v3.61.0...v3.62.0) (2026-12-19)
 
 ### Features
