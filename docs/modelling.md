@@ -1273,7 +1273,7 @@ backend:
   ISO time or a span back from `to`; `to` is an ISO time or `now`, and
   left out is now. A step left out is the one that cuts the span into a few
   hundred points, never finer than the dataset's. The hub rounds `from`
-  down and `to` up to whole steps, so readers who ask nearly the same span
+  down and `to` up to whole steps, a week's starting on a Monday, so readers who ask nearly the same span
   share one call, and keeps each rounded range's answer for `fresh`. The
   answer names the range it read under `ranges`. A range is refused when it
   ends before it starts or is cut into more than 2000 steps.
@@ -1283,6 +1283,16 @@ backend:
   from the query's own `from` when it names one, a time or a span back
   such as `84d` for the 12 weeks a number is worked over, else from the
   period's start.
+
+  A table too large for one call, such as one row a person a week, is read
+  **one step at a time**: `range: { last: 84d, step: 1w, each: step }`.
+  The hub calls the tool once for each whole step, from the one the span
+  starts in to the last that ended by its end, so the 84 days before a
+  period's end are its 12 whole weeks. Each step's answer is kept as a
+  range of its own, so a past week is read once while it is fresh and
+  shared by every span that holds it, and the answers are joined in order.
+  Each call still answers at most 64 KB; a read takes 60 steps at most. It
+  names its `step`.
 - **Its columns are declared**, each a `string`, `number`, `boolean`, or
   `datetime`, so a column sorts, filters, and adds up as its type before any
   row is read. A column the tool does not answer is empty; one the dataset

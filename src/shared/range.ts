@@ -25,6 +25,14 @@ export interface RangeDefaults {
   step?: string
 }
 
+/** The most steps a dataset read one step at a time is called for in one read. */
+export const EACH_STEPS_MAX = 60
+const WEEK_MS = 604_800_000
+/** Where whole steps start: a step of whole weeks on a Monday, as an ISO week does, the epoch's Thursday four days before it; any other on the epoch. */
+const originOf = (step: number) => (step % WEEK_MS === 0 ? 4 * 86_400_000 : 0)
+const downTo = (at: number, step: number) => originOf(step) + Math.floor((at - originOf(step)) / step) * step
+const upTo = (at: number, step: number) => originOf(step) + Math.ceil((at - originOf(step)) / step) * step
+
 /** A duration as the shortest exact words for it, such as `5m` or `90s`. */
 export function durationWords(ms: number): string {
   for (const [unit, size] of [['w', 604_800_000], ['d', 86_400_000], ['h', 3_600_000], ['m', 60_000], ['s', 1000]] as const) if (ms % size === 0) return `${ms / size}${unit}`
@@ -53,13 +61,36 @@ function startOf(text: string, to: number, now: number): number {
 
 /**
  * The bounds a range reads: `from` and `to` rounded out to whole steps of
- * the epoch, and the step. `from` is a time, or a span back from `to`; `to`
+ * the epoch, a week's on a Monday, and the step. `from` is a time, or a span back from `to`; `to`
  * is a time, or now when left out. Left out, the range is the dataset's own
  * `last`, and the step the first of the usual steps that cuts the span into
  * a few hundred points, never finer than the dataset's own `step`. Refused when it ends before
  * it starts, or cuts into more than `RANGE_POINTS_MAX` points.
  */
 export function readRange(asked: QueryRange | undefined, defaults: RangeDefaults = {}, now = Date.now()): ReadRange {
+  const { from, to, step } = spanOf(asked, defaults, now)
+  const start = downTo(from, step)
+  const end = upTo(to, step)
+  if ((end - start) / step > RANGE_POINTS_MAX) throw new BadRange(`A range is cut into ${RANGE_POINTS_MAX} steps at most: widen the step or narrow the range`)
+  return { from: new Date(start).toISOString(), to: new Date(end).toISOString(), step: durationWords(step) }
+}
+
+/**
+ * The steps a dataset read one step at a time is called for: each whole
+ * step from the one `from` falls in to the last that ended by `to`, so the
+ * 84 days before a period's end are the 12 whole weeks before it. None when
+ * no step has ended by then. Refused past `EACH_STEPS_MAX` steps.
+ */
+export function eachStep(asked: QueryRange | undefined, defaults: RangeDefaults = {}, now = Date.now()): ReadRange[] {
+  const { from, to, step } = spanOf(asked, defaults, now)
+  const first = downTo(from, step)
+  const n = Math.max(0, (downTo(to, step) - first) / step)
+  if (n > EACH_STEPS_MAX) throw new BadRange(`A dataset read one step at a time reads ${EACH_STEPS_MAX} steps at most: widen the step or narrow the range`)
+  return Array.from({ length: n }, (_, i) => ({ from: new Date(first + i * step).toISOString(), to: new Date(first + (i + 1) * step).toISOString(), step: durationWords(step) }))
+}
+
+/** A range as asked, before it is rounded: its bounds as moments and its step. */
+function spanOf(asked: QueryRange | undefined, defaults: RangeDefaults, now: number): { from: number; to: number; step: number } {
   const to = asked?.to ? moment(asked.to, 'to', now) : now
   const fromText = asked?.from ?? defaults.last ?? RANGE_LAST
   const from = startOf(fromText, to, now)
@@ -68,10 +99,7 @@ export function readRange(asked: QueryRange | undefined, defaults: RangeDefaults
   const usual = parseDuration(STEPS.find((s) => (to - from) / parseDuration(s) <= RANGE_POINTS_AIM) ?? STEPS[STEPS.length - 1]!)
   const step = asked?.step ? duration(asked.step, 'step') : Math.max(usual, defaults.step ? duration(defaults.step, 'the dataset\'s step') : 0)
   if (step < STEP_MIN_MS) throw new BadRange(`A step is ${durationWords(STEP_MIN_MS)} at least`)
-  const start = Math.floor(from / step) * step
-  const end = Math.ceil(to / step) * step
-  if ((end - start) / step > RANGE_POINTS_MAX) throw new BadRange(`A range is cut into ${RANGE_POINTS_MAX} steps at most: widen the step or narrow the range`)
-  return { from: new Date(start).toISOString(), to: new Date(end).toISOString(), step: durationWords(step) }
+  return { from, to, step }
 }
 
 /** The span a source read as its changes reads when neither a period nor a range names one (ORY-3013). */

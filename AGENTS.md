@@ -1137,7 +1137,10 @@ never restate it.
     `from`, `to`, and `step` inputs, and each rounded range is its own row
     of `dataset_answers`. A query read for a report's period reads up to
     the period's end, from its own `from` else the period's start
-    (`periodRange`). That range is the only input a query gives a
+    (`periodRange`). One that declares `each: step` is called once for
+    each whole step (`eachStep`), each step kept as its own range's answer
+    and the answers joined in order (`Datasets.stepwise`); a week's steps
+    start on a Monday. That range is the only input a query gives a
     dataset. Never join a dataset to the catalog, give it any other input
     from a query, or let a layout carry a statement for one.
   - `writes.ts` is the write ledger: per source, the entities it wrote by

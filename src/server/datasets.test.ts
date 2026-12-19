@@ -169,5 +169,21 @@ describe('a dataset', () => {
     expect(back.ranges?.['$data:trend']).toEqual({ from: '2026-11-24T00:00:00.000Z', to: '2026-12-01T00:00:00.000Z', step: '1d' })
     const whole = await json<QueryResult>(await played(ada('/v1/query?period=2026-11', post({ ...trend, range: { step: '1d' } }))))
     expect(whole.ranges?.['$data:trend']).toEqual({ from: '2026-11-01T00:00:00.000Z', to: '2026-12-01T00:00:00.000Z', step: '1d' })
+
+    // A table too large for one call is read a week at a time: once for each whole Monday week from the one its span starts in to the last that ended by its end, joined in order, each week kept on its own.
+    expect((await ops('/v1/actions/weeks', put(ranged({ dataset: { ...dataset().dataset, range: { each: 'step' } } })))).status).toBe(400)
+    expect((await ops('/v1/actions/weeks', put(ranged({ dataset: { ...dataset().dataset, range: { last: '84d', step: '1w', each: 'step' } } })))).status).toBe(200)
+    const weeks = { sources: [{ blueprint: '$data:weeks', clauses: [] }], columns: [], range: { from: '84d' } }
+    const asked = commands.length
+    const twelve = await json<QueryResult>(await played(ada('/v1/query?period=2026-11', post(weeks))))
+    // Four weeks are read at once, so the calls arrive in any order.
+    const called = commands.slice(asked).sort((a, b) => String(a[1]).localeCompare(String(b[1])))
+    expect(called).toHaveLength(12)
+    expect(called[0]).toEqual(['nights', '2026-09-07T00:00:00.000Z', '2026-09-14T00:00:00.000Z', '1w'])
+    expect(called.at(-1)).toEqual(['nights', '2026-11-23T00:00:00.000Z', '2026-11-30T00:00:00.000Z', '1w'])
+    expect(twelve.rows).toHaveLength(12 * NIGHTS.length)
+    expect(twelve.ranges?.['$data:weeks']).toEqual({ from: '2026-09-07T00:00:00.000Z', to: '2026-11-30T00:00:00.000Z', step: '1w' })
+    await played(ada('/v1/query?period=2026-11', post(weeks)))
+    expect(commands.length).toBe(asked + 12)
   })
 })

@@ -7,12 +7,15 @@
 // are stale. Each read that calls the tool is a run of whoever read it. A
 // dataset may answer for a time range (ORY-3012): its tool is called with the
 // range rounded to whole steps (`readRange`), and each range keeps its own
-// answer, so every reader of a dashboard shares one call a period.
+// answer, so every reader of a dashboard shares one call a period. One that
+// is read one step at a time (`each: step`) is called once for each whole
+// step (`eachStep`), each step's answer kept as a range of its own, and the
+// answers joined in order.
 
 import { tableOf, numberOf, type DataSet } from '../shared/report.ts'
 import { DATASET_FRESH, datasetBlueprint, isFinished, parseDuration, parseEntityId, type Action, type Blueprint, type DatasetColumn, type Identity } from '../shared/model.ts'
 import type { DatasetSummary, QueryRange, ReadRange } from '../shared/api.ts'
-import { BadRange, RANGE_LAST, rangeKey, readRange } from '../shared/range.ts'
+import { BadRange, eachStep, RANGE_LAST, rangeKey, readRange } from '../shared/range.ts'
 import type { Actions } from './actions.ts'
 import type { Db } from './db.ts'
 import type { Logger } from './log.ts'
@@ -21,6 +24,8 @@ import type { View } from './visibility.ts'
 
 /** How long a read waits for the dataset's tool to answer. */
 const READ_WAIT_MS = 2 * 60_000
+/** How many of a step-at-a-time read's calls are asked at once. */
+const STEPS_AT_ONCE = 4
 
 export class DatasetError extends Error {
   readonly status: 400 | 403 | 404 | 409 | 502
@@ -99,7 +104,13 @@ export class Datasets {
     const action = this.get(id)
     if (!action) throw new DatasetError(`Unknown dataset "${id}"`, 404)
     if (!(await this.deps.actions.mayReadDataset(action, identity, view))) throw new DatasetError(`Dataset "${id}" is not open to you`, 403)
-    const over = this.rangeOf(action, range)
+    if (action.dataset!.range?.each === 'step') return this.stepwise(action, identity, view, fresh, range)
+    return this.readOver(action, identity, view, fresh, this.rangeOf(action, range))
+  }
+
+  /** One answer: the kept one while it is fresh, else a call, shared with any reader already waiting on the same. */
+  private async readOver(action: Action, identity: Identity, view: View, fresh: boolean, over: ReadRange | null): Promise<DatasetRead> {
+    const id = action.id
     const key = over ? rangeKey(over) : ''
     if (!fresh) {
       const kept = await this.kept(action, key)
@@ -110,6 +121,27 @@ export class Datasets {
     const read = this.call(action, identity, view, over).finally(() => this.reading.delete(`${id}\0${key}`))
     this.reading.set(`${id}\0${key}`, read)
     return read
+  }
+
+  /** A dataset read one step at a time: each whole step's answer, a few called at once, joined in order as one read over them all. */
+  private async stepwise(action: Action, identity: Identity, view: View, fresh: boolean, asked: QueryRange | undefined): Promise<DatasetRead> {
+    let steps: ReadRange[]
+    try {
+      steps = eachStep(asked, action.dataset!.range)
+    } catch (error) {
+      if (error instanceof BadRange) throw new DatasetError(`Dataset "${action.id}": ${error.message}`, 400)
+      throw error
+    }
+    const reads: DatasetRead[] = new Array(steps.length)
+    for (let i = 0; i < steps.length; i += STEPS_AT_ONCE) {
+      const batch = steps.slice(i, i + STEPS_AT_ONCE)
+      const done = await Promise.all(batch.map((s) => this.readOver(action, identity, view, fresh, s)))
+      done.forEach((r, k) => (reads[i + k] = r))
+    }
+    const columns = reads[0]?.columns ?? action.dataset!.columns
+    const range = steps.length ? { from: steps[0]!.from, to: steps.at(-1)!.to, step: steps[0]!.step } : undefined
+    const oldest = reads.map((r) => r.fetchedAt).sort()[0] ?? new Date().toISOString()
+    return { columns, rows: reads.flatMap((r) => r.rows), total: reads.reduce((n, r) => n + r.total, 0), truncated: reads.some((r) => r.truncated), fetchedAt: oldest, ...(range ? { range } : {}) }
   }
 
   /** The range a read of a dataset is over, rounded to whole steps: none for a dataset read whole. */

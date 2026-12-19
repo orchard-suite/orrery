@@ -1676,8 +1676,11 @@ export interface ActionDataset {
    * inputs `from` and `to` (ISO times) and `step` (a duration such as `5m`),
    * and each range's answer is kept apart. `last` is the span read when a
    * query names none (`24h` left out), and `step` the finest it is cut into.
+   * `each: step` calls the tool once for each whole step, each answer kept
+   * on its own and the answers joined in order, so a table too large for one
+   * call, such as one row a person a week, is read a week at a time.
    */
-  range?: { last?: string; step?: string }
+  range?: { last?: string; step?: string; each?: 'step' }
 }
 
 /** The inputs a dataset read over a range has its tool called with (ORY-3012): ISO times, and a duration. */
