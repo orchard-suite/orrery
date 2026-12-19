@@ -1043,8 +1043,12 @@ publish, else of its owner.
   of them, and the check refuses any other name with its line.
 - **Again.** Publishing a period again keeps the edition before as an older
   revision and shows the newest. A backfill reruns cleanly this way.
+- **Late.** A past period published late lies in its own place. The
+  report still opens on its newest period, and so do its list, its section,
+  and `get_report`. The late edition is sent to the recipients as every
+  publish is, named by the period it covers.
 - **Before.** An edition's change since the one before reads the newest
-  revision of the previous period.
+  revision of the previous period, and the edition names which one it read.
 - **Estimates.** Where a period is older than the history the hub keeps,
   each thing is read as the hub first knew it, carried back to the period
   (below, under History). The block says it is an estimate, and a table

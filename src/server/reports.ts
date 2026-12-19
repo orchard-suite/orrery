@@ -33,8 +33,9 @@
 import { type ReportVerb, buildContent, capped, columnIndex, DATA_ROWS_MAX, amountOf, gap, headlineOf, iconsOf, momentOf, parseLayout, sectionNames, sectionOf, tableOf, withTableSources, writerData, type Before, type DataSet, type EditionContent, type EditionIcon, type LayoutIssue, type Prose, type ReportLayout } from '../shared/report.ts'
 import { sheetMoney } from '../shared/currency.ts'
 import { drawEdition, drawMarkdown, type ExportOf } from '../shared/report-draw.ts'
+import { inOrder, placeOf, standing, standingOfPeriods } from '../shared/editions.ts'
 import { cadenceWords, type Cadence } from '../shared/cadence.ts'
-import { asked as askedPeriod, closed, CURRENT_PERIOD, namesPeriod, parsePeriod, periodWords, previousPeriod, withPeriod, type Period } from '../shared/period.ts'
+import { asked as askedPeriod, closed, CURRENT_PERIOD, namesPeriod, periodWords, previousPeriod, withPeriod, type Period } from '../shared/period.ts'
 import { EDITION_BLUEPRINT, entityId, isFinished, parseEntityId, REPORT_BLUEPRINT, type ActionRun, type Entity, type EntityRef, type Identity } from '../shared/model.ts'
 import type { OutputValue } from '../shared/run-marks.ts'
 import type { QueryAnswer, QueryAnswerGroup, QuerySpec, QueryView, ReportLine, ReportSchedule, ReportsResponse, ReportPage, ReportEditionRead, ReportPreviewRead, ReportSectionRead, ReportVersion, ReportEditionLine } from '../shared/api.ts'
@@ -549,7 +550,7 @@ export class Reports {
     }
     // The change is against the edition before: for a period, the newest revision of the period before it.
     const prior = period ? (await this.periodRow(key, previousPeriod(period, zone ?? 'UTC').key)) : last
-    const before: Before | null = prior ? { headline: headlineOf(prior.content.blocks), data: prior.data } : null
+    const before: Before | null = prior ? { number: prior.number, ...(prior.content.period ? { period: prior.content.period, ...(prior.content.revision ? { revision: prior.content.revision } : {}) } : {}), headline: headlineOf(prior.content.blocks), data: prior.data } : null
     const revision = period ? ((await this.periodRow(key, period.key))?.revision ?? 0) + 1 : undefined
     const homeRef = this.deps.blueprints.parse(this.homeOf(report) ?? '')
     const homeEntity = homeRef ? await this.deps.reader.get(homeRef) : null
@@ -725,7 +726,11 @@ export class Reports {
       { source: this.hub(), layer: 'pushed', mode: 'upsert', replace: false },
     )
     if (written.outcome === 'rejected') throw new Error(`edition ${ek} not written: ${written.errors.map((e) => (e.field ? `${e.field}: ${e.reason}` : e.reason)).join('; ')}`)
-    await this.write(key, undefined, { editions: number, last_published_at: content.publishedAt, summary, headline, status: 'green', status_reason: null })
+    // The report's record says what its standing edition says: a past period published late is kept, and the newest period still speaks for the report.
+    const stands = (await this.standingOf([key])).get(key)
+    const said = stands && stands.number !== number ? { summary: summaryOf(stands.content), headline: headlineOf(stands.content.blocks) } : { summary, headline }
+    this.deps.log.debug(stands && stands.number !== number ? 'report record keeps its standing edition: a past period was published' : 'report record says its newest edition', { report: key, edition: number, stands: stands?.number ?? number })
+    await this.write(key, undefined, { editions: number, last_published_at: content.publishedAt, ...said, status: 'green', status_reason: null })
     return { number, ...(revision ? { revision } : {}) }
   }
 
@@ -759,7 +764,7 @@ export class Reports {
     const shown = new Set(seen.map((e) => e.key))
     const named = home || who.kind !== 'user' ? [] : (await this.deps.reader.list({ blueprint: REPORT_BLUEPRINT, filter: { field: 'readers', op: 'contains', value: who.name.toLowerCase() }, limit: REPORTS_MAX, sort: 'title' })).entities.filter((e) => !shown.has(e.key) && namesReader(e, who.name))
     const keys = [...seen, ...named].map((e) => e.key)
-    const newest = new Map((await this.deps.db.query<{ report: string; number: number; published_at: Date; content: EditionContent; period: string | null; revision: number | null }>('SELECT DISTINCT ON (report) report, number, published_at, content, period, revision FROM report_editions WHERE report = ANY($1) ORDER BY report, number DESC', [keys])).rows.map((r) => [r.report, r]))
+    const newest = await this.standingOf(keys)
     const schedules = await this.schedulesOf(seen.map((e) => e.key))
     const trends = await this.trendsOf(keys)
     const latestOf = (key: string): ReportLine['latest'] => {
@@ -789,6 +794,20 @@ export class Reports {
     return { reports, total: home ? reports.length : total + named.length }
   }
 
+  /** The edition that stands for each of these reports (`standing` in `editions.ts`), whole, by report key: read by place first, then only the ones that stand. */
+  private async standingOf(keys: readonly string[]): Promise<Map<string, { report: string; number: number; published_at: Date; content: EditionContent; period: string | null; revision: number | null }>> {
+    const placed = (await this.deps.db.query<{ report: string; number: number; published_at: Date; period: string | null }>('SELECT report, number, published_at, period FROM report_editions WHERE report = ANY($1)', [keys])).rows
+    const byReport = new Map<string, { number: number; publishedAt: Date; period: string | null }[]>()
+    for (const r of placed) byReport.set(r.report, [...(byReport.get(r.report) ?? []), { number: r.number, publishedAt: r.published_at, period: r.period }])
+    const wanted = [...byReport].map(([report, list]) => ({ report, number: standing(list)!.number }))
+    if (!wanted.length) return new Map()
+    const rows = await this.deps.db.query<{ report: string; number: number; published_at: Date; content: EditionContent; period: string | null; revision: number | null }>(
+      'SELECT e.report, e.number, e.published_at, e.content, e.period, e.revision FROM report_editions e JOIN unnest($1::text[], $2::int[]) AS w(report, number) ON e.report = w.report AND e.number = w.number',
+      [wanted.map((w) => w.report), wanted.map((w) => w.number)],
+    )
+    return new Map(rows.rows.map((r) => [r.report, r]))
+  }
+
   /**
    * Each report's headline numbers across its newest editions, oldest first,
    * by report key and then by number: the newest revision of a period stands
@@ -804,7 +823,7 @@ export class Reports {
        ) e WHERE revision = 1`,
       [keys],
     )
-    const placed = (r: { number: number; period: string | null; published_at: Date }) => (r.period ? (parsePeriod(r.period, 'UTC')?.start.toISOString() ?? r.published_at.toISOString()) : r.published_at.toISOString())
+    const placed = (r: { number: number; period: string | null; published_at: Date }) => placeOf({ ...r, publishedAt: r.published_at })
     const byReport = new Map<string, typeof rows.rows>()
     for (const r of rows.rows) byReport.set(r.report, [...(byReport.get(r.report) ?? []), r])
     const trends = new Map<string, Record<string, number[]>>()
@@ -829,12 +848,12 @@ export class Reports {
   async page(key: string, who: Identity): Promise<ReportPage> {
     const { report, reader } = await this.readable(key, who)
     const versions = await this.deps.db.query<{ version: number; note: string | null; by: string; at: Date; restored_from: number | null }>('SELECT version, note, by, at, restored_from FROM report_versions WHERE report = $1 ORDER BY version DESC', [key])
-    const editions = await this.deps.db.query<{ number: number; published_at: Date; content: EditionContent; period: string | null; revision: number | null }>('SELECT number, published_at, content, period, revision FROM report_editions WHERE report = $1 ORDER BY number DESC', [key])
-    // The newest revision of a period stands for it; an older one is kept, and says it was replaced.
-    const newestOf = new Map<string, number>()
-    for (const r of editions.rows) if (r.period && !newestOf.has(r.period)) newestOf.set(r.period, r.number)
-    const lines: ReportEditionLine[] = editions.rows.map((r) => ({ number: r.number, publishedAt: r.published_at.toISOString(), summary: summaryOf(r.content), headline: headlineOf(r.content.blocks), ...(r.period ? { period: r.period, revision: r.revision ?? 1, ...(newestOf.get(r.period) !== r.number ? { replaced: true as const } : {}) } : {}) }))
-    const stats = editions.rows[0]?.content.blocks.flatMap((b) => (b.kind === 'stats' ? b.items.map((i) => ({ name: i.name, title: i.title, ...(i.unit !== undefined ? { unit: i.unit } : {}), ...(i.decimals !== undefined ? { decimals: i.decimals } : {}), ...(i.format ? { format: i.format } : {}), ...(i.better ? { better: i.better } : {}) })) : [])) ?? []
+    const rows = (await this.deps.db.query<{ number: number; published_at: Date; content: EditionContent; period: string | null; revision: number | null }>('SELECT number, published_at, content, period, revision FROM report_editions WHERE report = $1', [key])).rows.map((r) => ({ ...r, publishedAt: r.published_at }))
+    // Listed newest first by where each lies (`editions.ts`): the newest revision of a period stands for it; an older one is kept, and says it was replaced.
+    const editions = inOrder(rows)
+    const newestOf = new Map([...standingOfPeriods(editions)].map(([p, r]) => [p, r.number]))
+    const lines: ReportEditionLine[] = editions.map((r) => ({ number: r.number, publishedAt: r.published_at.toISOString(), summary: summaryOf(r.content), headline: headlineOf(r.content.blocks), ...(r.period ? { period: r.period, revision: r.revision ?? 1, ...(newestOf.get(r.period) !== r.number ? { replaced: true as const } : {}) } : {}) }))
+    const stats = editions[0]?.content.blocks.flatMap((b) => (b.kind === 'stats' ? b.items.map((i) => ({ name: i.name, title: i.title, ...(i.unit !== undefined ? { unit: i.unit } : {}), ...(i.decimals !== undefined ? { decimals: i.decimals } : {}), ...(i.format ? { format: i.format } : {}), ...(i.better ? { better: i.better } : {}) })) : [])) ?? []
     const vs: ReportVersion[] = versions.rows.map((r) => ({ version: r.version, note: r.note, by: r.by, at: r.at.toISOString(), restoredFrom: r.restored_from }))
     // A reader is shown the editions alone: no layout versions, and no schedules.
     if (reader) return { report, canChange: false, reader: true, versions: [], editions: lines, stats, schedules: [] }
@@ -857,9 +876,8 @@ export class Reports {
    */
   async section(key: string, name: string, who: Identity): Promise<ReportSectionRead> {
     const { report } = await this.readable(key, who)
-    const rows = (await this.deps.db.query<{ number: number; published_at: Date; content: EditionContent; period: string | null }>('SELECT number, published_at, content, period FROM report_editions WHERE report = $1 ORDER BY number DESC', [key])).rows
-    const newest = rows.reduce<string | null>((m, r) => (r.period && (!m || r.period > m) ? r.period : m), null)
-    const row = rows.find((r) => !r.period || r.period === newest)
+    const rows = (await this.deps.db.query<{ number: number; published_at: Date; content: EditionContent; period: string | null }>('SELECT number, published_at, content, period FROM report_editions WHERE report = $1', [key])).rows
+    const row = standing(rows.map((r) => ({ ...r, publishedAt: r.published_at })))
     if (!row) throw new ReportError(`Report "${key}" has no edition yet`, 404)
     const found = sectionOf(row.content.blocks, name)
     this.deps.log.debug(found ? 'report section read' : 'report section not in its edition', { report: key, edition: row.number, section: name })

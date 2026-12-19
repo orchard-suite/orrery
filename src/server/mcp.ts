@@ -2,6 +2,7 @@
 // Stateless: each request gets a fresh server and transport, answers in plain
 // JSON once its result is ready, and offers no standalone stream.
 
+import { standing } from '../shared/editions.ts'
 import { QUERY_SOURCES_MAX, QueryError, type Queries } from './queries.ts'
 import type { Datasets } from './datasets.ts'
 import { StreamableHTTPTransport } from '@hono/mcp'
@@ -719,7 +720,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
       const page = await deps.reports.page(key, identity)
       const lines = page.editions.slice(0, REPORT_EDITIONS_SHOWN)
       // A period stands for its newest revision; a number reads any edition, a replaced revision too.
-      const wanted = edition ?? page.editions[0]?.number
+      const wanted = edition ?? standing(page.editions)?.number
       const read = period ? await deps.reports.periodEdition(key, period, identity) : wanted ? await deps.reports.edition(key, wanted, identity) : null
       const other = comparePeriod ? await deps.reports.periodEdition(key, comparePeriod, identity) : compare ? await deps.reports.edition(key, compare, identity) : null
       const r = page.report

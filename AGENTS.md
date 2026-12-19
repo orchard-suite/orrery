@@ -1042,7 +1042,13 @@ never restate it.
     names the period (`namesPeriod`) reads live with it filled in
     (`withPeriod`), any other reads as of the period's end through
     `past.ts`, and publishing a period again keeps the next `revision`, the
-    newest standing for the period. A table's download (`workbookOf`) is
+    newest standing for the period. Which edition stands for a report is
+    `src/shared/editions.ts` alone: the newest revision of its newest period
+    where it covers periods, however late an older period was published,
+    else its highest number; it is also the order editions are listed in,
+    and every reader of the newest edition (the page, the list, the editor,
+    the section, `get_report`, the report's own record) asks it. An edition
+    names the edition its changes are against (`before`). A table's download (`workbookOf`) is
     the rows its edition or preview kept, never a query run again: a table
     names the data set and the columns it shows (`tableSource` in
     `src/shared/report.ts`), and an edition kept before tables said so reads

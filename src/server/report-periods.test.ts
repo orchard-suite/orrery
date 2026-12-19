@@ -2,10 +2,11 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { ReportEditionRead, ReportPage, QueryResult, SavedQuery } from '../shared/api.ts'
+import type { ReportEditionRead, ReportPage, ReportSectionRead, ReportsResponse, QueryResult, SavedQuery } from '../shared/api.ts'
+import { standing } from '../shared/editions.ts'
 import { REPORT_BLUEPRINT, isFinished, type ActionRun } from '../shared/model.ts'
 import { dayOf } from '../shared/day.ts'
-import { lastClosed, periodOf } from '../shared/period.ts'
+import { lastClosed, periodOf, periodWords, previousPeriod } from '../shared/period.ts'
 import { draftOf, parseLayout, printLayout, type EditionBlock } from '../shared/report.ts'
 import { loadConfig } from './config.ts'
 import { createHub, type Hub } from './hub.ts'
@@ -165,6 +166,9 @@ describe('publishing a period', () => {
     expect((await run('orrery_report_publish', { period: '2026-04' })).state).toBe('succeeded')
     const april = await json<ReportEditionRead>(await ops(`/v1/reports/${reportKey}/periods/2026-04`))
     expect(statOf(april.content.blocks, 'total')).toMatchObject({ value: 12, was: 10 })
+    // It names the edition its changes are against: March's newest revision, not the last one published.
+    const page = await json<ReportPage>(await ops(`/v1/reports/${reportKey}`))
+    expect(april.content.before).toEqual({ number: page.editions.find((e) => e.period === '2026-03' && !e.replaced)!.number, period: '2026-03', revision: 2 })
     // April's history is whole for the people a source backfilled; cy's is still carried back.
     expect(tableOf(april.content.blocks).marked).toEqual([1])
   })
@@ -203,6 +207,42 @@ describe('publishing a period', () => {
     const res = await ops('/v1/actions/orrery_report_publish/run', post({ entity: { blueprint: REPORT_BLUEPRINT, key: reportKey }, inputs: { period: '2026-13' } }))
     expect(res.status).toBe(400)
     expect((await ops(`/v1/reports/${reportKey}/periods/2025-01`)).status).toBe(404)
+  })
+
+  it('stands on the newest period when a past one is published late, and lists the late one in its place', async () => {
+    const before = await json<ReportPage>(await ops(`/v1/reports/${reportKey}`))
+    const zone = (await json<ReportEditionRead>(await ops(`/v1/reports/${reportKey}/editions/${before.editions[0]!.number}`))).content.zone ?? 'UTC'
+    const now = periodOf('month', new Date(), zone)
+    const late = previousPeriod(previousPeriod(now, zone), zone).key
+    const record = (await hub.reader.get({ blueprint: REPORT_BLUEPRINT, key: reportKey }))!
+    expect(before.editions[0]!.period).toBe(now.key)
+    expect(before.editions.some((e) => e.period === late)).toBe(false)
+    const published = await run('orrery_report_publish', { period: late })
+    expect(published.state, JSON.stringify(published.log)).toBe('succeeded')
+    const page = await json<ReportPage>(await ops(`/v1/reports/${reportKey}`))
+    const kept = page.editions.find((e) => e.period === late)!
+    // The late period took the highest number, and still the page, its list line, and every read stand on the newest period.
+    expect(kept.number).toBe(Math.max(...page.editions.map((e) => e.number)))
+    expect(standing(page.editions)?.period).toBe(now.key)
+    expect(page.editions[0]!.period).toBe(now.key)
+    const listed = (await json<ReportsResponse>(await ops('/v1/reports'))).reports.find((r) => r.key === reportKey)!
+    expect(listed.latest).toMatchObject({ period: now.key })
+    const section = await json<ReportSectionRead>(await ops(`/v1/reports/${reportKey}/section?name=Monthly%20crew`))
+    expect(section.edition.period).toBe(now.key)
+    // The report's own record still says what its newest period says.
+    const after = (await hub.reader.get({ blueprint: REPORT_BLUEPRINT, key: reportKey }))!
+    expect(after.fields.summary).toEqual(record.fields.summary)
+    // Every period in its place, newest first, each period's older revisions under it.
+    const periods = [...new Set(page.editions.map((e) => e.period))]
+    expect(periods).toEqual([...periods].sort().reverse())
+    expect(page.editions.findIndex((e) => e.period === late)).toBeGreaterThan(page.editions.findLastIndex((e) => e.period === previousPeriod(now, zone).key))
+    // Its numbers compare with the period before it, which no edition covers: each is new, and it names no edition before.
+    const read = await json<ReportEditionRead>(await ops(`/v1/reports/${reportKey}/periods/${late}`))
+    expect(read.content.before).toBeUndefined()
+    expect(statOf(read.content.blocks, 'total')?.was).toBeNull()
+    // It is sent as the period it covers, as every publish is (ORY-6001), and says which.
+    const told = await hub.db.query<{ detail: { period?: string; periodWords?: string } }>(`SELECT detail FROM changes WHERE kind = 'report.published' AND detail->>'run' = $1`, [published.id])
+    expect(told.rows[0]?.detail).toMatchObject({ period: late, periodWords: periodWords(late) })
   })
 
   it('reads only what the history kept when the layout says carry: false', async () => {

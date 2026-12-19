@@ -8,6 +8,7 @@
 // schedule, its people, and its versions sit in tabs beside the layout; each
 // change there is one of the report's actions.
 
+import { standing } from '../../shared/editions.ts'
 import { ArrowLeft, ChevronDown, Eye, ListFilter, Plus, Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ReportEditionRead, ReportPage } from '../../shared/api.ts'
@@ -77,7 +78,7 @@ function Editor({ page, from }: { page: ReportPage | null; from: string | null }
   const saved = report ? String(report.fields.layout ?? '') : ''
   const queries = useSavedQueries()
   // The newest edition names each column it read, so a number's form says "Wait (s)", never its id.
-  const newestRead = useReportEdition(report?.key ?? '', report ? (page?.editions.find((e) => !e.replaced)?.number ?? page?.editions[0]?.number ?? null) : null)
+  const newestRead = useReportEdition(report?.key ?? '', report ? (standing(page?.editions ?? [])?.number ?? null) : null)
   const columnTitle = (data: string | undefined, column: string) => (data ? newestRead.data?.data[data]?.columns.find((c) => c.id === column)?.title : undefined) ?? column
   const seed = from ? queries.data?.queries.find((q) => q.id === from) : undefined
   const start = useMemo((): LayoutDraft => {

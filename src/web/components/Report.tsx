@@ -19,7 +19,8 @@ import { amountOf, parseLayout, type EditionStat } from '../../shared/report.ts'
 import { coversOf, drawEdition, periodHead, readOf, textCell, webGrid } from '../../shared/report-draw.ts'
 import { useColumnWidth, useReportGrids } from '../report-grid.ts'
 import { useActions, useEntity, useReport, useReportEdition, useReportPreview, useSavedQueries } from '../api.ts'
-import { blockLine, blockSources, briefOf, headlineBlocks, compareEditions, ribbonRows, editionName, editionOfPeriod, niceTicks, periodName, periodShort, periodSpan, RHYTHMS, rhythmOf, trendsOf, untilWords, type BlockSource, type ComparedData } from '../report.ts'
+import { inOrder, standing, byPeriod } from '../../shared/editions.ts'
+import { blockLine, blockSources, briefOf, headlineBlocks, compareEditions, ribbonRows, editionBefore, editionName, editionOfPeriod, niceTicks, periodName, periodShort, periodSpan, RHYTHMS, rhythmOf, trendsOf, untilWords, type BlockSource, type ComparedData } from '../report.ts'
 import { navigate } from '../router.ts'
 import { useHere } from '../trail.ts'
 import { RunDrawer } from './ActionForm.tsx'
@@ -44,7 +45,7 @@ export function ReportPage({ reportKey, edition, compare: compareNumber, period,
   const page = useReport(reportKey)
   // A named reader may not see the report's record, so it is asked for only once the page says they see it whole.
   const dressed = useEntity({ blueprint: REPORT_BLUEPRINT, key: reportKey }, !!page.data && !page.data.reader)
-  const newest = page.data?.editions.find((e) => !e.replaced)?.number ?? page.data?.editions[0]?.number ?? null
+  const newest = standing(page.data?.editions ?? [])?.number ?? null
   // A period in the address stands for its newest revision.
   const shown = preview ? null : (edition ?? editionOfPeriod(page.data?.editions ?? [], period) ?? newest)
   const compare = compareNumber ?? editionOfPeriod(page.data?.editions ?? [], comparePeriod)
@@ -251,8 +252,8 @@ function Head({ data, entity, run, ahead }: { data: ReportPageData; entity: Enti
 
 /** The editions on a timeline that stays in view as the edition scrolls: each named by the period it covers, the one shown picked, and a second to compare. */
 function EditionBar({ editions, shown, compare, reading, go }: { editions: ReportEditionLine[]; shown: number | null; compare: number | null; reading: ReportEditionRead | null; go: (to: { edition?: number | null; compare?: number | null }) => void }) {
-  // Oldest first, a period by its newest revision; the one shown stays on the line though a later revision replaced it.
-  const line = editions.filter((e) => !e.replaced || e.number === shown).slice().reverse()
+  // Oldest first by where each lies, a period by its newest revision; the one shown stays on the line though a later revision replaced it.
+  const line = inOrder(editions.filter((e) => !e.replaced || e.number === shown)).reverse()
   const at = line.findIndex((e) => e.number === shown)
   const bar = useRef<HTMLDivElement>(null)
   const strip = useRef<HTMLDivElement>(null)
@@ -303,8 +304,8 @@ function EditionBar({ editions, shown, compare, reading, go }: { editions: Repor
       </div>
       <button type="button" className="rr-sq" aria-label="Newer edition" disabled={at < 0 || at >= line.length - 1} onClick={() => go({ edition: line[at + 1]!.number })}><ChevronRight aria-hidden className="size-4" /></button>
       {current && (
-        <MenuButton label={`Every edition, ${line.length} in all`} className="rr-now" width={280} items={(close) => (
-          <EveryEdition line={line} shown={shown} compare={compare} go={go} close={close} />
+        <MenuButton label={`Every edition, ${editions.length} in all`} className="rr-now" width={280} items={(close) => (
+          <EveryEdition editions={editions} shown={shown} compare={compare} go={go} close={close} />
         )}>
           <b><span className="rr-now-long">{head ? head.covers : editionName(current)}</span><span className="rr-now-short">{current.period ? periodName(current.period) : editionName(current)}</span>{head?.mark ? <span className="rr-sofar">{head.mark}</span> : null}<ChevronDown aria-hidden className="rr-now-v" /></b>
           <small>{head ? `${head.read}${head.mark ? ` · ${head.reach}` : ''}` : `Published ${when(current.publishedAt)}`}{current.replaced ? ' · replaced by a later revision' : ''}</small>
@@ -336,25 +337,31 @@ function EditionBar({ editions, shown, compare, reading, go }: { editions: Repor
   )
 }
 
-/** Every edition to pick from, newest first, and at its foot a way to lay another beside the one shown; picked, the list is the editions to compare with. */
-function EveryEdition({ line, shown, compare, go, close }: { line: ReportEditionLine[]; shown: number | null; compare: number | null; go: (to: { edition?: number | null; compare?: number | null }) => void; close: () => void }) {
+/** Every edition to pick from: each period in its place, the newest first, with its older revisions under it; at its foot a way to lay another beside the one shown, and picked, the list is the editions to compare with. */
+function EveryEdition({ editions, shown, compare, go, close }: { editions: ReportEditionLine[]; shown: number | null; compare: number | null; go: (to: { edition?: number | null; compare?: number | null }) => void; close: () => void }) {
   const [against, setAgainst] = useState(false)
+  const groups = byPeriod(editions)
+  // Newest first, oldest last, as the reader picks: the newest period on top.
+  const line = groups.map((g) => g.stands)
   const day = (e: ReportEditionLine) => (e.period ? periodSpan(e.period) : '') || new Date(e.publishedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
   if (against) {
     return (
       <>
         <p className="px-3 py-1 text-[12px] text-ink-400">Compare with</p>
-        {line.filter((e) => e.number !== shown).slice().reverse().map((e) => (
+        {line.filter((e) => e.number !== shown).map((e) => (
           <MenuItem key={e.number} check="radio" active={e.number === compare} onClick={() => { go({ edition: shown, compare: e.number }); close() }}>{editionName(e)}<span className="ml-auto text-ink-400">{day(e)}</span></MenuItem>
         ))}
       </>
     )
   }
+  const item = (e: ReportEditionLine, older: boolean) => (
+    <MenuItem key={e.number} check="radio" active={e.number === shown} onClick={() => { go({ edition: e.number, compare }); close() }}>
+      <span className={older ? 'pl-3 text-ink-400' : ''}>{older ? `Revision ${e.revision ?? 1}` : editionName(e)}</span>{e.number === shown && <span className="rl-fresh">Shown</span>}<span className="ml-auto text-ink-400">{older ? when(e.publishedAt) : day(e)}</span>
+    </MenuItem>
+  )
   return (
     <>
-      {line.slice().reverse().map((e) => (
-        <MenuItem key={e.number} check="radio" active={e.number === shown} onClick={() => { go({ edition: e.number, compare }); close() }}>{editionName(e)}{e.number === shown && <span className="rl-fresh">Shown</span>}<span className="ml-auto text-ink-400">{day(e)}</span></MenuItem>
-      ))}
+      {groups.flatMap((g) => [item(g.stands, false), ...g.older.map((e) => item(e, true))])}
       {line.length > 1 && (
         <div className="rr-every-foot">
           {compare
@@ -382,7 +389,7 @@ function Edition({ read, page, reportKey, preview, open, go }: { read: ReportEdi
   const sources = useMemo(() => blockSources(read.content, layout), [read, layout])
   const headlines = useMemo((): Headline[] => {
     const trends = new Map(trendsOf(page.stats, page.editions).map((t) => [t.stat.name, t.trend]))
-    const byPlace = page.editions.filter((e) => !e.replaced).slice().reverse()
+    const byPlace = inOrder(page.editions.filter((e) => !e.replaced)).reverse()
     const head = headlineBlocks(read.content.blocks)
     return read.content.blocks.flatMap((b, block) =>
       b.kind === 'stats' && head.has(block)
@@ -449,7 +456,7 @@ function Edition({ read, page, reportKey, preview, open, go }: { read: ReportEdi
   const opened = headlines.find((h) => h.stat.name === open)
   const n = headlines.length
   // The numbers' changes are since the edition before the one shown, which the sentence over them names.
-  const before = page.editions.find((e) => !e.replaced && e.number < read.content.number)
+  const before = editionBefore(page.editions, read.content)
   const since = before ? (before.period ? periodName(before.period) : `Edition ${before.number}`) : null
   const brief = n && since ? briefOf(headlines.map((h) => h.stat), since) : null
   return (

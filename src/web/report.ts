@@ -5,7 +5,8 @@
 
 import type { ReportEditionLine, ReportEditionRead, ReportLine, ReportStat } from '../shared/api.ts'
 import { STATUS_LEVELS, type StatusLevel, type TrendValue } from '../shared/model.ts'
-import { parsePeriod, periodWords } from '../shared/period.ts'
+import { parsePeriod, periodWords, previousPeriod } from '../shared/period.ts'
+import { inOrder, placeOf, standingOfPeriods } from '../shared/editions.ts'
 import { amountOf, cellOf, cellText, changeOf, headlineOf, nameOf, type DraftBlock, type EditionContent, type EditionStat, type LayoutBlock, type LayoutDraft, type ReportLayout } from '../shared/report.ts'
 
 /** An edition's name: the period it covers, with its revision past the first, or its number where it covers none. */
@@ -14,10 +15,28 @@ export function editionName(e: { number: number; period?: string; revision?: num
   return `${periodWords(e.period)}${(e.revision ?? 1) > 1 ? `, revision ${e.revision}` : ''}`
 }
 
-/** The edition a period stands for: the newest revision of it, by number; null where no edition covers it. */
+/** The edition a period stands for: the newest revision of it; null where no edition covers it. */
 export function editionOfPeriod(editions: readonly ReportEditionLine[], period: string | null): number | null {
   if (!period) return null
-  return editions.find((e) => e.period === period && !e.replaced)?.number ?? null
+  return standingOfPeriods(editions).get(period)?.number ?? null
+}
+
+/**
+ * The edition before one, that its numbers' changes are against (ORY-5012):
+ * the one it names it was compared with as it was published; for one kept
+ * before editions said so, the edition that stands for the period before
+ * where it covers a period, else the next older in order. Null where there
+ * is none.
+ */
+export function editionBefore(editions: readonly ReportEditionLine[], e: Pick<EditionContent, 'number' | 'period' | 'before'>): ReportEditionLine | null {
+  if (e.before) return editions.find((x) => x.number === e.before!.number) ?? null
+  if (e.period) {
+    const p = parsePeriod(e.period, 'UTC')
+    return p ? (standingOfPeriods(editions).get(previousPeriod(p, 'UTC').key) ?? null) : null
+  }
+  const line = inOrder(editions.filter((x) => !x.replaced || x.number === e.number))
+  const at = line.findIndex((x) => x.number === e.number)
+  return at >= 0 ? (line[at + 1] ?? null) : null
 }
 
 /**
@@ -40,8 +59,6 @@ export function headlineBlocks(blocks: readonly EditionContent['blocks'][number]
   return out
 }
 
-/** Where an edition lies in time: the start of the period it covers, else when it was published. */
-const placeOf = (e: { publishedAt: string; period?: string }): string => (e.period ? (parsePeriod(e.period, 'UTC')?.start.toISOString() ?? e.publishedAt) : e.publishedAt)
 
 /**
  * Each headline number across the editions, oldest first: one point an
