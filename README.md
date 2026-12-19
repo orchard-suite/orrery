@@ -796,8 +796,8 @@ overwrote which, so the field can be given to one of them.
   by name, key, or value. On a desk it is **Find anything** at the right
   end of the strip above every page, or ⌘K.
 - **The side bar.** The fire mode switch and the light theme sit at its top, beside
-  the button that folds it. Desk, Favorites (once you star something), and
-  Reports are its rows. Now, Ground, Scorecards, and Model are tiles under
+  the button that folds it. Reports, Self-service, and Favorites (once you
+  star something) are its rows. Now, Ground, Scorecards, and Model are tiles under
   them. The catalog's kinds fill the rest. At its foot, your
   name opens your menu, and **Hub** opens every page that runs the hub: Query, Status, Activity,
   Load, Sources, Access, and Security, each shown to whoever may open it.
@@ -805,13 +805,13 @@ overwrote which, so the field can be given to one of them.
   led to it, each one click back, so the installed app, which has no
   browser bar, still says where you are and how you got there. The places
   start where you last picked a page from the menu or jumped with the
-  command bar: Desk › Schedules › a schedule › its batch. Back
+  command bar: Self-service › Schedules › a schedule › its batch. Back
   goes up that path one place and stops where it starts; the browser's own
   Back, a mouse's back button, and a swipe still go to the page you were
   just on. Recent lists every page you opened in the tab. Going back finds a page as it was left: its
   filter, search, tab, and scroll. A reload or a new visit starts clean.
-- **On a phone.** The pages sit in a tab bar at the bottom: Desk, Catalog,
-  Search, Now, and More. On the desk a switch at the top turns between what
+- **On a phone.** The pages sit in a tab bar at the bottom: Reports,
+  Self-service, Catalog, Search, and More. On Self-service a switch at the top turns between what
   happens and the actions. The catalog starts at the list of blueprints; a
   blueprint's rows are cards that show the first values of the shared column
   order, or a table whose titles stay put while a flick scrolls through its
@@ -1707,7 +1707,7 @@ Sign-in decides who gets in. The hub decides what they may do.
     reader while anything there is held from them, and a filter on a
     relation into it is refused. An admin, or someone in the vetting
     audience who holds `access.values`, releases an entry from the Access
-    page, or from the desk, where it waits for the vetting audience: to everyone
+    page, or from Self-service, where it waits for the vetting audience: to everyone
     its blueprint lets in, or to the audiences named. An agent never
     releases one. Each release is one `access.released` row in the activity
     log, with who, when, and to whom, and goes to Annals. A release never
@@ -2320,8 +2320,8 @@ validates the inputs, renders the backend's payload, hands it over, and
 keeps the run as a row with a log the backend reports into. The hub itself
 runs no command.
 
-An action is defined like a scorecard, in a catalog file or on the
-desk, and runs on one entity of a blueprint, of one of several
+An action is defined like a scorecard, in a catalog file or on
+Self-service, and runs on one entity of a blueprint, of one of several
 blueprints, or anywhere. Its
 inputs are typed: text, a number, a yes or no, a date, a date and time, an
 email address, a URL, a pick from a list, an entity of a blueprint, or a
@@ -2397,17 +2397,17 @@ nobody what exists. An input marked `narrows: env` is asked before the
 entity, offers only entities in what was picked, and is filled from the
 entity when the action is run on one. An action is a column of buttons in
 its blueprints' grids, hidden until someone shows it. An action a person may
-not run is not there for them, on the desk, on an entity, or in
+not run is not there for them, on Self-service, on an entity, or in
 an agent's answers; a holder of `actions.manage` sees it to edit it.
 
 An action may have a `home`: one entity of any blueprint that it belongs
 to, such as the program or the team it serves. The action is listed under
-its home in the desk's side bar and on the home's own page, and
+its home in Self-service's side bar and on the home's own page, and
 `home: true` under `access` opens it to the people who own that entity, by
 the person setting's ownership paths. Only an admin sets a home. An action
 without one carries a `group`, so the shared ones each sit under their own
 heading.
-The desk is home. It shows first what waits on the reader, decided where it
+Reports is home, at `/`. Self-service, at `/actions`, comes second. It shows first what waits on the reader, decided where it
 stands: runs, change sets, and schedules that wait for their approval, new
 entries they vet, and their own things that are failing or firing. Under it
 come the runs under way, then what finished, by day and hour: everyone's,

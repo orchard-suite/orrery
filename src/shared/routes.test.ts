@@ -91,11 +91,16 @@ describe('the search route', () => {
 })
 
 describe('the front page', () => {
-  it('is the desk, at the root, at any path the app does not know, and at the old self-service start page', () => {
-    expect(at('/')).toEqual({ page: 'desk' })
-    expect(at('/nowhere')).toEqual({ page: 'desk' })
+  it('is the reports, at the root, at any path the app does not know, and at their old address', () => {
+    expect(at('/')).toEqual({ page: 'reports' })
+    expect(at('/nowhere')).toEqual({ page: 'reports' })
+    expect(at('/reports')).toEqual({ page: 'reports' })
+    expect(href({ page: 'reports' })).toBe('/')
+  })
+
+  it('puts self-service at the actions address', () => {
     expect(at('/actions')).toEqual({ page: 'desk' })
-    expect(href({ page: 'desk' })).toBe('/')
+    expect(href({ page: 'desk' })).toBe('/actions')
   })
 
   it('keeps Now at an address of its own, and an action at its own', () => {

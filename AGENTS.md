@@ -1704,8 +1704,9 @@ never restate it.
   blueprint. A sideways swipe is `useSwipe` in `components/swipe.ts`, and
   every swipe has a button that does the same.
   The catalog grid and the query page fill the window and scroll inside
-  themselves (on a phone the query page scrolls as a page). Home is the desk
-  (`components/Desk.tsx`, ORY-5015): what waits on the reader, decided in
+  themselves (on a phone the query page scrolls as a page). Home is Reports,
+  at `/`. The desk, called Self-service and second in the rail, is at
+  `/actions` (`components/Desk.tsx`, ORY-5015, ORY-5027): what waits on the reader, decided in
   place (runs, change sets, and schedules that wait for their word, the
   entries they vet, and their own things failing or firing, the worst few,
   the rest on Now); what is under way; and what finished, on a timeline by

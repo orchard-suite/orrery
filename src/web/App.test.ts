@@ -22,17 +22,17 @@ function render(waiting: ActionRun[], schedules: ActionSchedule[] = []): string 
 const control = (html: string, name: string): string => (html.match(/<(a|button)\b.*?<\/\1>/g) ?? []).find((c) => c.includes(name)) ?? ''
 
 describe("a phone's tab bar", () => {
-  it('counts the runs waiting for approval on the Desk tab, and nowhere else', () => {
+  it('counts the runs waiting for approval on the Self-service tab, and nowhere else', () => {
     const html = render([awaiting])
-    expect(control(html, 'Desk')).toContain('waiting for your approval')
+    expect(control(html, 'Self-service')).toContain('waiting for your approval')
     expect(control(html, 'More')).not.toContain('waiting for your approval')
   })
 
   it('counts a schedule waiting for approval beside the runs', () => {
-    const html = control(render([awaiting], [{ id: 's1', state: 'awaiting' } as ActionSchedule]), 'Desk')
+    const html = control(render([awaiting], [{ id: 's1', state: 'awaiting' } as ActionSchedule]), 'Self-service')
     expect(html).toMatch(/>2<span class="sr-only"> waiting for your approval/)
     expect(html).toContain('title="1 run and 1 schedule wait for your approval"')
-    expect(control(render([], [{ id: 's1', state: 'awaiting' } as ActionSchedule]), 'Desk')).toContain('title="1 schedule waits for your approval"')
+    expect(control(render([], [{ id: 's1', state: 'awaiting' } as ActionSchedule]), 'Self-service')).toContain('title="1 schedule waits for your approval"')
   })
 
   it('shows no count when nothing waits', () => {

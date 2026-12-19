@@ -19,6 +19,11 @@ export interface ReleaseNote {
 /** Newest first. */
 export const NOTES: ReleaseNote[] = [
   {
+    after: '3.64.1',
+    title: 'Reports are the new home',
+    text: 'The hub now opens on **Reports**: the newest editions first, then your own. The desk is now called **Self-service** and sits second in the side bar. It still holds what waits on you, what is under way, what finished, and the actions. On a phone the tabs are Reports, Self-service, Catalog, and Search; Now is under More.',
+  },
+  {
     after: '3.32.2',
     title: 'Your desk is the new home',
     text: 'The hub now opens on **your desk**. At the top is **what waits on you**: runs, change sets, and schedules to decide, entries to vet, and your own things that need you, each decided in place. Under it is **what is under way**, then **what finished**, laid out by day and hour. Switch between Everyone, Mine, and Failed. The actions sit in a **side bar**: search them with the / key, and your pins are on top. On a phone or a narrow window, a switch at the top turns between Activity and Actions. The sky and the estate\'s verdict moved to **Now**, a page of their own.',

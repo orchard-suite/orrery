@@ -35,7 +35,7 @@ export function ChangeSetPage({ id }: { id: string }) {
       <nav aria-label="Breadcrumb">
         <Kicker>
           <Link to={{ page: 'desk' }} className="hover:text-ink-200">
-            Desk
+            Self-service
           </Link>{' '}
           / change set <span className="font-mono normal-case tracking-normal">{s.id}</span>
         </Kicker>

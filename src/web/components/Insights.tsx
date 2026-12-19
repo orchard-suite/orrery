@@ -30,7 +30,7 @@ export function InsightsPage() {
       <div className="flex flex-wrap items-baseline gap-3">
         <Kicker>
           <Link to={{ page: 'desk' }} className="hover:underline">
-            Desk
+            Self-service
           </Link>
         </Kicker>
         <h1 className="page-title basis-full md:basis-auto">Insights</h1>

@@ -48,7 +48,7 @@ function Detail({ action }: { action: ActionView }) {
       <nav aria-label="Breadcrumb">
         <Kicker>
           <Link to={{ page: 'desk' }} className="hover:text-ink-200">
-            Desk
+            Self-service
           </Link>
           {home ? ` / ${home.title}` : action.group ? ` / ${action.group}` : ''}
         </Kicker>

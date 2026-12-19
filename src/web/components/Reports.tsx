@@ -19,6 +19,7 @@ import { byWhen, editionName, isProse, movedByReport, newsOf, movedMost, periodN
 import { navigate } from '../router.ts'
 import { useVisit } from '../trail.ts'
 import { PhoneBar } from './PhoneBar.tsx'
+import { spot } from '../spots.ts'
 import { MenuItem } from './Popover.tsx'
 import { Change, MenuButton, Spark, ToneMark, wayOf } from './ReportParts.tsx'
 import { EntityStar } from './Star.tsx'
@@ -101,7 +102,7 @@ export function ReportsPage() {
           </button>
         )}
       </PhoneBar>
-      <header className="rl-head">
+      <header className="rl-head" {...spot('reports.list')}>
         <div>
           <h1>Reports</h1>
           <p>

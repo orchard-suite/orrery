@@ -177,9 +177,9 @@ function usePages(route: Route) {
   // Favorites is listed once the person has starred something, and while they are on it, so it never vanishes from under them.
   const starred = useHasStars().data !== false || route.page === 'favorites'
   const pages: { page: Route['page']; to: Route; shown: boolean }[] = [
+    { page: 'reports', to: { page: 'reports' }, shown: true },
     { page: 'desk', to: { page: 'desk' }, shown: true },
     { page: 'favorites', to: { page: 'favorites' }, shown: starred },
-    { page: 'reports', to: { page: 'reports' }, shown: true },
     { page: 'now', to: { page: 'now' }, shown: true },
     // A preview: listed only for the people an admin named.
     { page: 'ground', to: { page: 'ground', blueprint: null }, shown: ground },
@@ -200,7 +200,7 @@ function usePages(route: Route) {
 
 /** What a person comes to every day, at the top of the rail; the rest is how the hub is run, at its foot. */
 /** The pages people use every day, a row each at the top of the rail. */
-const DAILY: Route['page'][] = ['desk', 'favorites', 'reports']
+const DAILY: Route['page'][] = ['reports', 'desk', 'favorites']
 /** The pages that look at the estate whole, a row of tiles under the daily ones. Every other page but the catalog runs the hub, behind Hub at the foot. */
 const ESTATE: Route['page'][] = ['now', 'ground', 'scorecards', 'model']
 /** Whole class names for a row of one to four tiles, so the stylesheet keeps each one. Four sit two by two, so no name is cut. */
@@ -217,7 +217,7 @@ const mark = (
 )
 
 const logo = (
-  <Link start to={{ page: 'desk' }} className="flex items-center gap-2.5">
+  <Link start to={{ page: 'reports' }} className="flex items-center gap-2.5">
     {mark}
     <span className="text-lg font-semibold tracking-tight">orrery</span>
   </Link>
@@ -371,7 +371,7 @@ function Rail({ route, folded, fold }: { route: Route; folded: boolean; fold: (f
   if (folded)
     return (
       <aside aria-label="Navigation" {...spot('nav')} className="fixed inset-y-0 left-0 z-30 flex w-14 flex-col items-center overflow-y-auto border-r border-ink-800 bg-ink-900 py-3">
-        <Link start to={{ page: 'desk' }} label="orrery" className="grid size-10 place-items-center rounded-lg">
+        <Link start to={{ page: 'reports' }} label="orrery" className="grid size-10 place-items-center rounded-lg">
           {mark}
         </Link>
         <div className="mt-1 flex flex-col items-center gap-1 text-ink-400">
@@ -470,10 +470,10 @@ function PhoneTop() {
 
 /** The pages a phone reaches with its thumb: the four most used, and the rest under More. */
 const TABS: { page: Route['page']; to: Route }[] = [
+  { page: 'reports', to: { page: 'reports' } },
   { page: 'desk', to: { page: 'desk' } },
   { page: 'inventory', to: { page: 'inventory', blueprint: null } },
   { page: 'search', to: { page: 'search' } },
-  { page: 'now', to: { page: 'now' } },
 ]
 
 /** The bar along the bottom of a phone. A tab on the page it names goes to that page's start, as a tab bar does. */

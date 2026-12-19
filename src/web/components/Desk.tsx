@@ -74,7 +74,7 @@ function Head() {
   const canAudit = useCan('audit.view')
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <h1 className="page-title min-w-0 flex-1">Desk</h1>
+      <h1 className="page-title min-w-0 flex-1">Self-service</h1>
       <div className="flex flex-wrap gap-2">
         <Link to={{ page: 'action-schedules' }} className="btn btn-ghost">
           Schedules

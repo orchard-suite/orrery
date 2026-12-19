@@ -7,7 +7,7 @@ import { periodKindOf } from './period.ts'
  * reads it through them (`open_link`), so a link means one page on both sides.
  */
 export type Route =
-  /** Home: what waits on the reader, what is under way, what finished, and the actions beside them (ORY-5015). */
+  /** Self-service: what waits on the reader, what is under way, what finished, and the actions beside them (ORY-5015, ORY-5027). */
   | { page: 'desk' }
   /** The estate as it stands now: the verdict and the sky. */
   | { page: 'now' }
@@ -45,7 +45,7 @@ export type Route =
    * `plot` then opens one plot there, or `kind` the things of one blueprint that lie open there.
    */
   | { page: 'map'; blueprint: string | null; key?: string; at?: string | null; plot?: string; kind?: string }
-  /** The reports the reader may see: the newest editions, and their own. */
+  /** Home: the reports the reader may see, the newest editions, and their own (ORY-5027). */
   | { page: 'reports' }
   /** One report: its newest edition, or `edition`, or the newest revision of `period`, beside `compare` or `comparePeriod`; or the preview a run drew. */
   | { page: 'report'; key: string; edition?: number; compare?: number; period?: string; comparePeriod?: string; preview?: string; /** The headline number whose drill is open, by its name. */ number?: string }
@@ -96,7 +96,6 @@ export function parseRoute({ pathname, search }: { pathname: string; search: str
       if (parts[1] === 'sets' && parts[2]) return { page: 'action-set', id: parts[2] }
       if (parts[1] === 'schedules') return { page: 'action-schedules', id: parts[2] ?? null }
       if (parts[1] === 'insights') return { page: 'action-insights' }
-      // The self-service start page was folded into the desk: its address leads there.
       return parts[1] ? { page: 'actions', id: parts[1] } : { page: 'desk' }
     case 'now':
       return { page: 'now' }
@@ -128,14 +127,14 @@ export function parseRoute({ pathname, search }: { pathname: string; search: str
       return { ...route, at, ...(plot ? { plot } : kind ? { kind } : {}) }
     }
     default:
-      return { page: 'desk' }
+      return { page: 'reports' }
   }
 }
 
 export function href(route: Route): string {
   switch (route.page) {
     case 'desk':
-      return '/'
+      return '/actions'
     case 'now':
       return '/now'
     case 'wall':
@@ -186,7 +185,7 @@ export function href(route: Route): string {
       if (!route.blueprint) return '/ground'
       return `/ground/${encodeURIComponent(route.blueprint)}${route.key ? `/${route.key.split('/').map(encodeURIComponent).join('/')}` : ''}`
     case 'reports':
-      return '/reports'
+      return '/'
     case 'report-edit':
       return route.key ? `/reports/${encodeURIComponent(route.key)}?edit` : `/reports?new${route.from ? `&from=${encodeURIComponent(route.from)}` : ''}`
     case 'report': {

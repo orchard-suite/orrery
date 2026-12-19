@@ -233,7 +233,7 @@ export function ActionRunPage({ id }: { id: string }) {
       <nav aria-label="Breadcrumb">
         <Kicker>
           <Link to={{ page: 'desk' }} className="hover:text-ink-200">
-            Desk
+            Self-service
           </Link>{' '}
           /{' '}
           <Link to={{ page: 'actions', id: r.action }} className="hover:text-ink-200">
