@@ -7,7 +7,7 @@ import type { ReportEditionLine, ReportEditionRead, ReportLine, ReportStat } fro
 import { STATUS_LEVELS, type StatusLevel, type TrendValue } from '../shared/model.ts'
 import { parsePeriod, periodWords, previousPeriod } from '../shared/period.ts'
 import { inOrder, placeOf, standingOfPeriods } from '../shared/editions.ts'
-import { amountOf, cellOf, cellText, changeOf, headlineOf, nameOf, type DraftBlock, type EditionContent, type EditionStat, type LayoutBlock, type LayoutDraft, type ReportLayout } from '../shared/report.ts'
+import { amountOf, cellOf, cellText, changeOf, headlineOf, movedOf, nameOf, type DraftBlock, type EditionContent, type EditionStat, type LayoutBlock, type LayoutDraft, type ReportLayout } from '../shared/report.ts'
 
 /** An edition's name: the period it covers, with its revision past the first, or its number where it covers none. */
 export function editionName(e: { number: number; period?: string; revision?: number }): string {
@@ -400,9 +400,8 @@ export function briefOf(stats: readonly EditionStat[], since: string): BriefPart
   if (!read.length) return null
   const name = (s: EditionStat): BriefPart[] => [{ name: s.name, title: s.title }]
   const by = (s: EditionStat) => {
-    const f = 10 ** (s.decimals ?? 2)
-    const d = Math.round(s.value! * f) / f - Math.round(s.was! * f) / f
-    return `${d > 0 ? 'rose' : 'fell'} ${amountOf(Math.abs(d), s)}`
+    const moved = movedOf(s)!
+    return `${moved.by > 0 ? 'rose' : 'fell'} ${moved.amount}`
   }
   // The furthest first, as a share of where it was: the order the library's band lists them in.
   const share = (x: EditionStat) => Math.abs((x.value! - x.was!) / (x.was || 1))

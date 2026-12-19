@@ -1095,7 +1095,9 @@ never restate it.
     into. The mail draws every value whole and never cuts one. A number is judged by two marks,
     `good` and `bad` (`toneOf`, ORY-5006): a layout never names a colour or
     writes a condition, and a tone is drawn as a shape with a name, never
-    colour alone. A new block is one kind in
+    colour alone. How far a number moved since the edition before, and
+    in what unit, is `movedOf` alone (a percent moves in points, `pt`):
+    every surface that says a change asks it. A new block is one kind in
     `BLOCK_KINDS` and a branch of `parseLayout`, `buildContent`, and both
     profiles. The hub calls no model. The Query page shapes and a report
     composes (ORY-5005): a saved query reaches a report as its own view

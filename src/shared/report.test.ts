@@ -87,6 +87,25 @@ describe('an edition', () => {
     expect(changeOf({ value: 8, was: null })).toBeNull()
   })
 
+  it('says a change of a percent in points, and of any other number in its own unit, on the tile and in the mail', () => {
+    // A share that went from 74.5% to 74.3% fell 0.2 points, not 0.2% of itself.
+    expect(changeOf({ value: 74.3, was: 74.5, unit: '%', decimals: 1, better: 'up' })).toEqual({ text: '▼ 0.2 pt · worse', tone: 'bad' })
+    expect(changeOf({ value: 17, was: 15.6, unit: '%', decimals: 1 })).toEqual({ text: '▲ 1.4 pt', tone: 'flat' })
+    expect(changeOf({ value: 213, was: 200, unit: 'h' })).toEqual({ text: '▲ 13 h', tone: 'flat' })
+    expect(changeOf({ value: 42, was: 45, better: 'down' })).toEqual({ text: '▼ 3 · better', tone: 'good' })
+    const content = { title: 'Crew fit', number: 2, publishedAt: '2026-11-30T12:00:00Z', blocks: [{ kind: 'stats' as const, items: [
+      { name: 'busy', title: 'Busy', value: 74.3, was: 74.5, unit: '%', decimals: 1, better: 'up' as const },
+      { name: 'hours', title: 'Hours', value: 213, was: 200, unit: 'h' },
+      { name: 'jobs', title: 'Jobs', value: 42, was: 45 },
+    ] }] }
+    for (const drawn of [drawEdition(content, 'web'), drawEdition(content, 'email', 'https://hub.example.org/x'), drawMarkdown(content.blocks)]) {
+      expect(drawn).not.toMatch(/0\.2%/)
+      expect(drawn).toContain('▼ 0.2 pt')
+      expect(drawn).toContain('▲ 13 h')
+      expect(drawn).toContain('▼ 3')
+    }
+  })
+
   it('reads a change from the values as they are shown', () => {
     expect(changeOf({ value: 56.6, was: 55.4, decimals: 0, better: 'down' })).toEqual({ text: '▲ 2 · worse', tone: 'bad' })
     expect(changeOf({ value: 56.4, was: 56.2, decimals: 0 })).toEqual({ text: 'no change', tone: 'flat' })
