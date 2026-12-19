@@ -287,9 +287,13 @@ function Row({ report: r, starred, today }: { report: ReportLine; starred: boole
     if (!box) return
     const fit = () => {
       const items = [...box.querySelectorAll<HTMLElement>('.rl-num')]
-      items.forEach((el) => { el.hidden = false })
+      // One at a time, in order: a number that would wrap is left out, and a shorter one after it may still fit.
+      items.forEach((el, i) => { el.hidden = i > 0 })
       const top = items[0]?.offsetTop ?? 0
-      items.forEach((el, i) => { el.hidden = i > 0 && el.offsetTop > top + 4 })
+      items.slice(1).forEach((el) => {
+        el.hidden = false
+        if (el.offsetTop > top + 4) el.hidden = true
+      })
     }
     fit()
     const seen = new ResizeObserver(fit)

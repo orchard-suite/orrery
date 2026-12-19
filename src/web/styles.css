@@ -607,7 +607,7 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
   .rp-grid .rp-link { white-space: normal; }
   .rp-resize { display: none; }
 }
-.rp-bars { display: grid; gap: 6px; padding-right: 8px; }
+.rp-bars { display: grid; gap: 6px; padding-right: 8px; max-width: 860px; }
 .rp-bar-row { display: grid; grid-template-columns: minmax(80px, 30%) 1fr auto; gap: 8px; align-items: center; font-size: 13px; }
 .rp-bar-label { overflow-wrap: anywhere; line-height: 1.3; }
 .rp-bar-track { position: relative; height: 12px; }
@@ -701,13 +701,15 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
 .rs-chip.rs-none { color: var(--color-ink-400); }
 .rs-mark { font-size: 12px; vertical-align: 1px; }
 .rs-tone-good { color: var(--color-green); }
-.rs-tone-warn { color: var(--color-amber); font-size: 1.15em; }
+.rs-tone-warn { color: var(--color-amber); }
+/* The diamond is drawn smaller than its neighbours; it is scaled up without moving the line it sits on. */
+.rs-tone-warn > [aria-hidden] { display: inline-block; transform: scale(1.2); }
 .rs-tone-bad { color: var(--color-red); }
 
 .rl { container-type: inline-size; padding: 28px 0 48px 16px; max-width: 1500px; }
 .rl-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; flex-wrap: wrap; margin-bottom: 24px; }
 .rl-head h1 { font: 400 40px/1 var(--font-serif); margin: 0; color: var(--color-ink-50); letter-spacing: -0.01em; }
-.rl-head p { margin: 8px 0 0; color: var(--color-ink-300); }
+.rl-head p { margin: 8px 0 0; color: var(--color-ink-300); text-wrap: pretty; }
 .rl-head p a { color: var(--color-orbit); text-decoration: underline; text-underline-offset: 3px; }
 .rl-tools { display: flex; flex-wrap: wrap; gap: 10px; max-width: 100%; }
 .rl-head > .rl-tools { flex: none; }
@@ -908,7 +910,7 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
 .rr-since { margin: 8px 2px 0; font-size: 12px; color: var(--color-ink-400); }
 /* Every tile of a row is as wide as the rest, so where one has no room for its change beside its trend, each puts its trend under it. */
 @container (max-width: 150px) {
-  .rr-hl-foot { flex-direction: column; align-items: flex-start; }
+  .rr-hl .rr-hl-foot { flex-direction: column; align-items: flex-start; }
 }
 .rr-hl-top { display: flex; align-items: flex-start; gap: 8px; }
 .rr-hl-top .rr-hl-name { flex: 1; }
@@ -927,11 +929,11 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
 .rr-drill > header .rr-drill-go + .rr-sq { margin-left: 0; }
 .rr-big { display: block; width: 100%; height: auto; margin: 6px 0; overflow: visible; }
 .rr-big-g { stroke: var(--color-ink-800); }
-.rr-big-ax { fill: var(--color-ink-400); font-size: 11px; }
+.rr-big-ax { fill: var(--color-ink-400); font-size: 12px; }
 .rr-big-ln { fill: none; stroke: var(--color-orbit); stroke-width: 2; }
 .rr-big-pt { fill: var(--color-ink-900); stroke: var(--color-orbit); stroke-width: 2; }
 .rr-big-pt.rr-cur { fill: var(--color-orbit); }
-.rr-big-vl { fill: var(--color-ink-200); font-size: 11px; font-weight: 600; }
+.rr-big-vl { fill: var(--color-ink-200); font-size: 13px; font-weight: 600; }
 .rr-drill-table { overflow-x: auto; }
 .rr-drill-table table { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .rr-drill-table th { text-align: left; color: var(--color-ink-400); font-weight: 500; padding: 4px 6px; border-bottom: 1px solid var(--color-ink-700); white-space: nowrap; }

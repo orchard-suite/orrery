@@ -232,7 +232,10 @@ function EditionBar({ editions, shown, compare, reading, go }: { editions: Repor
       const items = [...tl.children] as HTMLElement[]
       items.forEach((el) => { el.hidden = false })
       const widths = items.map((el) => el.offsetWidth)
-      const others = [...root.children].filter((el) => el !== tl && !el.classList.contains('grow') && (el as HTMLElement).offsetParent !== null).reduce((sum, el) => sum + (el as HTMLElement).offsetWidth + parseFloat(getComputedStyle(root).columnGap || '8'), 0)
+      const others = [...root.children].filter((el) => el !== tl && !el.classList.contains('grow') && (el as HTMLElement).offsetParent !== null).reduce((sum, el) => {
+        const own = getComputedStyle(el)
+        return sum + (el as HTMLElement).offsetWidth + parseFloat(own.marginLeft) + parseFloat(own.marginRight) + parseFloat(getComputedStyle(root).columnGap || '8')
+      }, 0)
       const pad = getComputedStyle(root)
       let room = root.clientWidth - parseFloat(pad.paddingLeft) - parseFloat(pad.paddingRight) - others - 2
       const order = items.map((_e, i) => i).sort((a, b) => Math.abs(a - at) - Math.abs(b - at) || b - a)
@@ -549,7 +552,16 @@ const FOLDED = 6
 
 /** A number's line across editions, large: each point its value, the edition shown filled. */
 function BigChart({ points, stat, shown }: { points: Headline['points']; stat: EditionStat; shown: number }) {
-  const w = 560
+  // Drawn at the width it is shown, so its words stay the page's size at any width.
+  const box = useRef<SVGSVGElement>(null)
+  const [w, setW] = useState(560)
+  useLayoutEffect(() => {
+    const el = box.current
+    if (!el) return
+    const seen = new ResizeObserver(() => setW(Math.max(320, Math.round(el.clientWidth))))
+    seen.observe(el)
+    return () => seen.disconnect()
+  }, [])
   const ht = 160
   const values = points.map((p) => p.value)
   const ticks = niceTicks(Math.min(0, ...values), Math.max(...values) || 1)
@@ -562,7 +574,7 @@ function BigChart({ points, stat, shown }: { points: Headline['points']; stat: E
   const every = Math.ceil(points.length / LABELLED)
   const said = (i: number) => points[i]!.number === shown || (points.length - 1 - i) % every === 0
   return (
-    <svg className="rr-big" viewBox={`0 0 ${w} ${ht}`} role="img" aria-label={`${stat.title} across editions: ${points.map((p) => `${p.label} ${amountOf(p.value, stat)}`).join(', ')}`}>
+    <svg ref={box} className="rr-big" viewBox={`0 0 ${w} ${ht}`} role="img" aria-label={`${stat.title} across editions: ${points.map((p) => `${p.label} ${amountOf(p.value, stat)}`).join(', ')}`}>
       {ticks.map((t, i) => (
         <g key={i}>
           <line x1={46} x2={w - 12} y1={y(t)} y2={y(t)} className="rr-big-g" />
