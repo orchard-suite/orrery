@@ -89,15 +89,19 @@ export function App() {
         <a href="#main" className="sr-only rounded-sm bg-ink-100 px-3 py-2 font-mono text-[12px] text-ink-950 focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50">
           Skip to content
         </a>
-        {/* `--rail` is the rail's width, read by whatever sits fixed beside it. */}
-        <div className="md:pl-(--rail)" style={{ '--rail': folded ? '56px' : '312px' } as CSSProperties}>
+        {/* `--rail` is the rail's width, read by whatever sits fixed beside it. A printed page is the page alone: none of the app around it prints. */}
+        <div className="md:pl-(--rail) print:pl-0!" style={{ '--rail': folded ? '56px' : '312px' } as CSSProperties}>
           {!narrow && <Rail route={route} folded={folded} fold={fold} />}
-          <div className={`flex min-w-0 flex-col px-4 md:pr-8 md:pl-4 ${fill || (narrow ? 'min-h-dvh pb-[calc(var(--tab-bar)+1rem)]' : 'min-h-dvh pb-16')}`}>
-            <ViewingAsBanner />
+          <div className={`flex min-w-0 flex-col px-4 md:pr-8 md:pl-4 print:h-auto! print:min-h-0! print:p-0! ${fill || (narrow ? 'min-h-dvh pb-[calc(var(--tab-bar)+1rem)]' : 'min-h-dvh pb-16')}`}>
+            <div className="contents print:hidden">
+              <ViewingAsBanner />
+            </div>
             {narrow ? (
-              <PhoneTop />
+              <div className="contents print:hidden">
+                <PhoneTop />
+              </div>
             ) : (
-              <div className="flex h-10 shrink-0 items-center gap-4">
+              <div className="flex h-10 shrink-0 items-center gap-4 print:hidden">
                 <TrailBar />
                 <FindButton />
               </div>
@@ -370,7 +374,7 @@ function Rail({ route, folded, fold }: { route: Route; folded: boolean; fold: (f
   )
   if (folded)
     return (
-      <aside aria-label="Navigation" {...spot('nav')} className="fixed inset-y-0 left-0 z-30 flex w-14 flex-col items-center overflow-y-auto border-r border-ink-800 bg-ink-900 py-3">
+      <aside aria-label="Navigation" {...spot('nav')} className="print:hidden fixed inset-y-0 left-0 z-30 flex w-14 flex-col items-center overflow-y-auto border-r border-ink-800 bg-ink-900 py-3">
         <Link start to={{ page: 'reports' }} label="orrery" className="grid size-10 place-items-center rounded-lg">
           {mark}
         </Link>
@@ -388,7 +392,7 @@ function Rail({ route, folded, fold }: { route: Route; folded: boolean; fold: (f
       </aside>
     )
   return (
-    <aside aria-label="Navigation" {...spot('nav')} className="fixed inset-y-0 left-0 z-30 flex w-(--rail) flex-col border-r border-ink-800 bg-ink-900">
+    <aside aria-label="Navigation" {...spot('nav')} className="print:hidden fixed inset-y-0 left-0 z-30 flex w-(--rail) flex-col border-r border-ink-800 bg-ink-900">
       <div className="flex items-center justify-between px-4 pt-4 pb-3">
         {logo}
         <span className="flex items-center gap-1 text-ink-400">
@@ -487,7 +491,7 @@ export function TabBar({ route }: { route: Route }) {
   // The page a tab is on gets a pill behind it, and its icon takes the accent.
   const tab = (on: boolean) => `flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-full text-[12px] font-medium tracking-tight whitespace-nowrap transition-colors ${on ? 'bg-ink-800 text-ink-100 *:first:text-orbit' : 'text-ink-400'}`
   return (
-    <nav aria-label="Pages" {...spot('nav')} className="fixed inset-x-2 bottom-(--tab-gap) z-30 flex h-14 gap-0.5 rounded-full border border-ink-700 bg-ink-900/90 p-1 shadow-lg shadow-ink-950/60 backdrop-blur-xl">
+    <nav aria-label="Pages" {...spot('nav')} className="print:hidden fixed inset-x-2 bottom-(--tab-gap) z-30 flex h-14 gap-0.5 rounded-full border border-ink-700 bg-ink-900/90 p-1 shadow-lg shadow-ink-950/60 backdrop-blur-xl">
       {TABS.map(({ page, to }) => {
         const Glyph = PAGE_ICON[page]
         return (

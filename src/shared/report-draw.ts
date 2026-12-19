@@ -202,6 +202,11 @@ export function coversOf(content: Pick<EditionContent, 'publishedAt' | 'zone' | 
   return daysWords(new Date(end.getTime() - (content.covers - 1) * 86_400_000), end, zoneOf(content.zone))
 }
 
+/** When an edition was read, in words in its own zone: "Read Tuesday, December 15, 3:32 PM CST", with the revision of a period's edition. */
+export function readOf(content: Pick<EditionContent, 'publishedAt' | 'zone' | 'period' | 'revision'>, preview = false): string {
+  return periodHead(content, preview)?.read ?? `Read ${momentWords(new Date(content.publishedAt), zoneOf(content.zone))}${preview ? ' · preview' : ''}`
+}
+
 /**
  * The range a trend is drawn over. From zero where its numbers reach near
  * it; else from a little under the least of them, so a move among large
@@ -886,8 +891,8 @@ function webTableHead(title: string | undefined, download: string | null): strin
 }
 
 function webBlock(b: EditionBlock, at: number, zone: string | undefined, icons: Record<string, EditionIcon>, download: string | null = null, width?: number): string {
-  // Each block names its place, so a page can anchor to a heading and act on a block.
-  const section = `<section class="rp-block" data-block="${at}">`
+  // Each block names its place and its kind, so a page can anchor to a heading, act on a block, and keep a picture whole on a printed page.
+  const section = `<section class="rp-block" data-block="${at}" data-kind="${b.kind}">`
   switch (b.kind) {
     case 'heading':
       return `<h${b.level + 1} class="rp-h${b.level + 1}" id="rp-b${at}" data-block="${at}">${escapeHtml(b.text)}</h${b.level + 1}>`

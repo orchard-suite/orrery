@@ -11,12 +11,12 @@
 // the two side by side. Every change to a report is one of its actions; its
 // layout is changed on the editor's own page.
 
-import { ChevronDown, ChevronLeft, ChevronRight, Clock, Columns2, Download, Link2, ListFilter, ListTree, MoreHorizontal, Pencil, Send, Share2, Table2, Users, X } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, Clock, Columns2, Download, Link2, ListFilter, ListTree, MoreHorizontal, Pencil, Printer, Send, Share2, Table2, Users, X } from 'lucide-react'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ReportEditionLine, ReportEditionRead, ReportPage as ReportPageData } from '../../shared/api.ts'
 import { REPORT_BLUEPRINT, type ActionView, type Entity } from '../../shared/model.ts'
 import { amountOf, parseLayout, type EditionStat } from '../../shared/report.ts'
-import { drawEdition, periodHead, textCell, webGrid } from '../../shared/report-draw.ts'
+import { coversOf, drawEdition, periodHead, readOf, textCell, webGrid } from '../../shared/report-draw.ts'
 import { useColumnWidth, useReportGrids } from '../report-grid.ts'
 import { useActions, useEntity, useReport, useReportEdition, useReportPreview, useSavedQueries } from '../api.ts'
 import { blockLine, blockSources, briefOf, headlineBlocks, compareEditions, ribbonRows, editionName, editionOfPeriod, niceTicks, periodName, periodShort, periodSpan, RHYTHMS, rhythmOf, trendsOf, untilWords, type BlockSource, type ComparedData } from '../report.ts'
@@ -72,7 +72,9 @@ export function ReportPage({ reportKey, edition, compare: compareNumber, period,
   const reading = preview ? drawn.data : one.data
   const failed = preview ? drawn.error : one.error
   return (
-    <div className="rr">
+    // Printed, the page is the edition alone at the width the reader's column draws it, scaled to the page (`print.ts`).
+    <div className="rr" data-print-fit>
+      {reading && <PrintHead data={data} read={reading} preview={preview !== null} />}
       <Head data={data} entity={dressed.data ?? null} run={setRunning} ahead={!preview && !editions.length} />
       {preview && (
         <p className="rr-banner">
@@ -148,10 +150,37 @@ function Ahead({ data, entity, run }: { data: ReportPageData; entity: Entity | n
   )
 }
 
+/** The entity a report's home is, where the reader may see it. */
+const homeOf = (report: ReportPageData['report']) => Object.entries(report.relations).find(([name]) => name.startsWith('home_'))?.[1]?.[0]
+
+/** A text as a CSS string, for a page's foot. */
+const cssString = (text: string) => `"${text.replace(/[\\"<\n]/g, (c) => `\\${c.charCodeAt(0).toString(16)} `)}"`
+
+/**
+ * The head a printed edition carries in place of the page's, which prints
+ * none of its controls: whose it is, its title, what it covers, and when it
+ * was read. It also names the report and its period in each page's foot.
+ */
+function PrintHead({ data, read, preview }: { data: ReportPageData; read: ReportEditionRead; preview: boolean }) {
+  const { report } = data
+  const home = homeOf(report)
+  const covers = coversOf(read.content)
+  const mark = periodHead(read.content, preview)?.mark
+  return (
+    <header className="rr-print-head">
+      <style>{`@page { @bottom-left { content: ${cssString([report.title, covers].filter(Boolean).join(' · '))}; } }`}</style>
+      {home && <p className="rr-print-home">{home.title ?? home.key}</p>}
+      <h1>{report.title}</h1>
+      {covers && <p className="rr-print-covers">{covers}{mark ? ` · ${mark}` : ''}</p>}
+      <p className="rr-print-read">{readOf(read.content, preview)}{report.fields.closed === true ? ' · Closed to its home' : ''}</p>
+    </header>
+  )
+}
+
 /** The report's head: its home and how often it publishes, its title, its schedule and people, and what the reader may do with it. */
 function Head({ data, entity, run, ahead }: { data: ReportPageData; entity: Entity | null; run: (a: ActionView) => void; /** Never published, so the page below offers the first edition itself. */ ahead: boolean }) {
   const { report, reader, canChange, schedules } = data
-  const home = Object.entries(report.relations).find(([name]) => name.startsWith('home_'))?.[1]?.[0]
+  const home = homeOf(report)
   const { offered, action, known } = useOffered(entity)
   const rest = offered.filter((a) => !PLACED.includes(a.id))
   const rhythm = RHYTHMS.find((r) => r.id === rhythmOf({ schedules }))!
@@ -170,6 +199,8 @@ function Head({ data, entity, run, ahead }: { data: ReportPageData; entity: Enti
     <>
       {canChange && <MenuItem onClick={() => { navigate({ page: 'report-edit', key: report.key }); close() }}>Layout, schedule, people, and versions</MenuItem>}
       <MenuItem onClick={() => { navigate({ page: 'entity', blueprint: REPORT_BLUEPRINT, key: report.key }); close() }}>Its record</MenuItem>
+      {/* The menu closes first, so the page prints without it. */}
+      <MenuItem onClick={() => { close(); setTimeout(() => window.print(), 0) }}><Printer aria-hidden className="size-4" /> Print or save as PDF</MenuItem>
       {rest.map((a) => <MenuItem key={a.id} danger={a.id === 'orrery_report_remove'} onClick={() => { run(a); close() }}>{a.title}</MenuItem>)}
     </>
   )
@@ -434,7 +465,7 @@ function Edition({ read, page, reportKey, preview, open, go }: { read: ReportEdi
           </div>
         )}
       </nav>
-      <div className="rr-doc">
+      <div className="rr-doc" data-print-column>
         {brief && (
           <p className="rr-say">
             {brief.map((p, i) =>
