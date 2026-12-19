@@ -1272,6 +1272,8 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
 }
 .rr-print-head { display: none; }
 @media print {
+  /* A page that names what it prints (`data-print-fit`) prints that alone: whatever stands outside it (a notice, a dialog, a popover, a toast, a menu, or the layer that dims the page) is out of the print, whatever is open when it starts. */
+  body:has([data-print-fit]) :not([data-print-fit], [data-print-fit] *, :has([data-print-fit])) { display: none !important; }
   html { print-color-adjust: exact; -webkit-print-color-adjust: exact; background: var(--color-ink-850); }
   body { background: none; }
   .rr { width: var(--print-width, auto); zoom: var(--print-zoom, 1); padding: 0; }
@@ -1283,14 +1285,13 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
   .rr-print-covers { margin: 0; font-size: 14px; color: var(--color-ink-100); }
   .rr-print-read { margin: 2px 0 0; font-size: 12px; color: var(--color-ink-400); }
   .rp-scroll { overflow: visible; }
-  /* A part (a heading and all under it, `webParts` in report-draw.ts) stays on one page where it fits; one longer than a page starts a page of its own and runs on. A heading, its note, and a block's title each keep to what follows them. */
-  .rp-part { break-inside: avoid; }
   /* A dashed line's words stand on the paper's own ground. */
   .rp-ref-ground { fill: var(--color-ink-850); }
+  /* A part (a heading and all under it, `webParts` in report-draw.ts) breaks between its blocks like any page of prose: only its opening keeps together. A heading, its note (`rp-lead-in`), and a block's title each keep to what follows them, so they start on the page of the first thing they name. */
   .rp-h2, .rp-h3, .rp-lead-in, .rp-cap, .rp-table-head { break-after: avoid; }
-  /* A heading takes room for the start of what it heads with it, so it moves to the next page where that would not fit: a break is never only avoided where what follows is a table that runs on. */
-  .rp-h2, .rp-h3, .rp-cap { break-inside: avoid; }
-  .rp-h2::after, .rp-h3::after, .rp-cap::after { content: ''; display: block; height: 1.25in; margin-bottom: -1.25in; }
+  /* Each also takes room for the start of what follows with it, so it moves to the next page where that would not fit: a break is never only avoided where what follows is a table that runs on. */
+  .rp-h2, .rp-h3, .rp-lead-in, .rp-cap { break-inside: avoid; }
+  .rp-h2::after, .rp-h3::after, .rp-lead-in::after, .rp-cap::after { content: ''; display: block; height: 1.25in; margin-bottom: -1.25in; }
   .rr-ribbon, .rr-ribbon-row, .rr-say, .rp-block[data-kind='stats'], .rp-block[data-kind='chart'], .rp-block[data-kind='flow'], .rp-block:has(.rp-lead), .rp-gap, .rr-drill { break-inside: avoid; }
   .rp-grid thead { display: table-header-group; }
   .rp-grid tr { break-inside: avoid; }

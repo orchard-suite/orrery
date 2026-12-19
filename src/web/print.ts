@@ -1,6 +1,9 @@
-// What the page does as it prints. Paper is light, so every page prints in
+// What the page does as it prints. A page that marks a part `data-print-fit`
+// prints that part alone: whatever stands outside it, open or not, is out of
+// the print (`styles.css`), and printing closes nothing and marks nothing read.
+// Paper is light, so every page prints in
 // the light palette whatever the screen shows, and puts the screen's theme
-// back once the print is done. A part marked `data-print-fit` prints at the
+// back once the print is done. That part prints at the
 // width it stands at on the screen, that of its `data-print-column` where it
 // names one, scaled to fit the page: what was drawn for the reader's column
 // (a chart, a table's widths) prints as it was drawn, never laid out again.
