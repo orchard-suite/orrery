@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { GRID_DRAG_MIN } from '../shared/report-draw.ts'
-import { fitted, GRID_FIT_FLOOR, moreAt, moveFrom, widthOf } from './report-grid.ts'
+import { fitted, GRID_FIT_FLOOR, GRID_WRAP_FLOOR, moreAt, moveFrom, widthOf } from './report-grid.ts'
 
 describe('a report table on the page', () => {
   it('walks its cells by key and stops at its edges', () => {
@@ -19,10 +19,21 @@ describe('a report table on the page', () => {
     expect(widthOf(400.4)).toBe(400)
   })
 
-  it('opens a table that fits as drawn, and else takes what overflows from its long columns alone', () => {
-    expect(fitted([100, 320], 600)).toEqual([100, 320])
-    expect(fitted([150, 80, 320, 320], 700)).toEqual([150, 80, 235, 235])
-    expect(fitted([100, 320], 200)).toEqual([100, GRID_FIT_FLOOR])
+  it('opens a table that fits as drawn', () => {
+    expect(fitted([100, 320], ['keep', 'cut'], 600)).toEqual([100, 320])
+  })
+
+  it('takes what overflows from its text columns, the widest first', () => {
+    expect(fitted([300, 200, 100], ['cut', 'cut', 'cut'], 500)).toEqual([200, 200, 100])
+    expect(fitted([300, 200, 100], ['cut', 'cut', 'cut'], 440)).toEqual([170, 170, 100])
+  })
+
+  it('never narrows a number, a drawn cell, or a column a person dragged', () => {
+    expect(fitted([90, 320, 140], ['keep', 'cut', 'keep'], 400)).toEqual([90, 170, 140])
+  })
+
+  it('stops a text column at its floor, a wrapping one higher, and lets the table scroll past that', () => {
+    expect(fitted([90, 320, 320], ['keep', 'cut', 'wrap'], 300)).toEqual([90, GRID_FIT_FLOOR, GRID_WRAP_FLOOR])
   })
 
   it('prints every value whole: nothing cut, no box to scroll', () => {
