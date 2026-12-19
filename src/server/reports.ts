@@ -286,7 +286,7 @@ export class Reports {
     if (who.kind !== 'user') throw new ReportError('A report belongs to a person: a machine makes none', 403)
     const issues = await this.problems(input.layout, who)
     if (issues.length) throw new ReportError(issues.map((i) => `line ${i.line}: ${i.message}`).join('\n'), 400, 'layout')
-    const home = parseEntityId(input.home)
+    const home = this.deps.blueprints.parse(input.home)
     const homeEntity = home ? await this.deps.reader.get(home) : null
     if (!home || !homeEntity || !(await this.deps.viewOf(who)).entity(homeEntity)) throw new ReportError(`Unknown home "${input.home}"`, 400, 'home')
     // A report links to its home through the relation for the home's blueprint, made the first time a home of it is named.
@@ -446,7 +446,7 @@ export class Reports {
   private calledOn(def: { tool: string; entity?: string }, report: Entity): EntityRef | null {
     const tool = this.deps.actions.get(def.tool)
     const on = tool?.blueprint === undefined ? [] : Array.isArray(tool.blueprint) ? tool.blueprint : [tool.blueprint]
-    return def.entity ? parseEntityId(def.entity) : on.includes(REPORT_BLUEPRINT) ? { blueprint: REPORT_BLUEPRINT, key: report.key } : null
+    return def.entity ? this.deps.blueprints.parse(def.entity) : on.includes(REPORT_BLUEPRINT) ? { blueprint: REPORT_BLUEPRINT, key: report.key } : null
   }
 
   /** Removes a report, its editions, and what they keep. */
@@ -551,7 +551,7 @@ export class Reports {
     const prior = period ? (await this.periodRow(key, previousPeriod(period, zone ?? 'UTC').key)) : last
     const before: Before | null = prior ? { headline: headlineOf(prior.content.blocks), data: prior.data } : null
     const revision = period ? ((await this.periodRow(key, period.key))?.revision ?? 0) + 1 : undefined
-    const homeRef = parseEntityId(this.homeOf(report) ?? '')
+    const homeRef = this.deps.blueprints.parse(this.homeOf(report) ?? '')
     const homeEntity = homeRef ? await this.deps.reader.get(homeRef) : null
     const home = homeEntity && homeEntity.state !== 'deleted' ? ownerView.entity(homeEntity)?.title : undefined
     const head = { title: report.title, number: (last?.number ?? 0) + 1, publishedAt: new Date().toISOString(), ...(home ? { home } : {}), ...(zone ? { zone } : {}), ...(period ? { period: period.key, revision: revision! } : {}) }

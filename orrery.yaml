@@ -176,9 +176,9 @@ features:
   area: model
   status: released
   surfaces:
-    api: ["GET /v1/blueprints", "GET /v1/blueprints/{id}", "PUT /v1/blueprints/{id}", "PATCH /v1/blueprints/{id}", "DELETE /v1/blueprints/{id}", "POST /v1/blueprints/{id}/rename", "DELETE /v1/blueprints/{id}/formerly/{name}", "GET /v1/model/layout", "PUT /v1/model/layout", "POST /v1/model/layout/place"]
+    api: ["GET /v1/blueprints", "GET /v1/blueprints/{id}", "PUT /v1/blueprints/{id}", "PATCH /v1/blueprints/{id}", "DELETE /v1/blueprints/{id}", "POST /v1/blueprints/{id}/rename", "POST /v1/model/fold", "DELETE /v1/blueprints/{id}/formerly/{name}", "GET /v1/model/layout", "PUT /v1/model/layout", "POST /v1/model/layout/place"]
     pages: [Model]
-    tools: [describe_model, get_model_definition, edit_model, delete_from_model, rename_blueprint]
+    tools: [describe_model, get_model_definition, edit_model, delete_from_model, rename_blueprint, fold_blueprint]
     events: [Blueprint Changed, Model Arranged, Canvas Arranged]
 - id: relations
   title: Relation rules and conventions

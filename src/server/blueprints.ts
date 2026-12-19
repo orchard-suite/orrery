@@ -4,7 +4,7 @@ import { neighbourWheres, parsePath, renamedIn, splitMirror, usesIncoming } from
 import { type CatalogLayout, type CatalogLayoutPatch } from '../shared/api.ts'
 import { arrange } from '../shared/catalog-layout.ts'
 import { isShare } from '../shared/budget.ts'
-import { type AccessRule, AGGREGATION_FNS, LIGHTS, FIELD_TYPES, PIVOT_LIMIT, TREND_POINTS, VALUE_COLORS, ICON_FIELD, RESERVED_PREFIX, TITLE_FIELD, inheritCases, inheritPaths, isDerived, isLocked, isTrendHistory, parseDuration, type Blueprint, type BlueprintInput, type BlueprintOrigin, type FieldDef, type Filter, type InheritCase, type StatusRollup } from '../shared/model.ts'
+import { type AccessRule, type EntityRef, AGGREGATION_FNS, LIGHTS, FIELD_TYPES, PIVOT_LIMIT, TREND_POINTS, VALUE_COLORS, ICON_FIELD, RESERVED_PREFIX, TITLE_FIELD, inheritCases, inheritPaths, isDerived, isLocked, isTrendHistory, parseDuration, parseEntityId, type Blueprint, type BlueprintInput, type BlueprintOrigin, type FieldDef, type Filter, type InheritCase, type StatusRollup } from '../shared/model.ts'
 import { record } from './activity.ts'
 import type { Db } from './db.ts'
 import type { Logger } from './log.ts'
@@ -12,6 +12,9 @@ import { compile } from '../shared/expr.ts'
 import { equal, stable, validateValue } from './values.ts'
 
 const LAYOUT_KEY = 'catalog.layout'
+
+const NO_KEYS: ReadonlyMap<string, string> = new Map()
+const NO_IDS: readonly string[] = []
 
 /** When a blueprint's shape moves, for `shape`: a millisecond on, so a derivation that read its inputs in the same millisecond as the old model counts as older. */
 const movedNow = (): Date => new Date(Date.now() + 1)
@@ -205,6 +208,12 @@ export class Blueprints {
   private created = new Map<string, string>()
   /** A former id to the blueprint that carries it now. */
   private aliases = new Map<string, string>()
+  /** By blueprint, a key an entity was known by before a fold to the key it has now. */
+  private formerKeys = new Map<string, Map<string, string>>()
+  /** The other way round: by blueprint, the keys each entity was moved from. */
+  private keysBefore = new Map<string, Map<string, string[]>>()
+  /** By blueprint, the former ids of it that still name it. */
+  private idsBefore = new Map<string, string[]>()
   private maxNestingDepth = 2
   private shared: CatalogLayout = { order: [], sections: [], closed: [], blueprints: {}, hidden: [] }
   /** `list` as last sorted; null once a blueprint or the layout has changed. Every change to `cache` or `shared` calls `moved`. */
@@ -286,6 +295,17 @@ export class Blueprints {
     const at = movedNow()
     await Promise.all(rows.rows.map((r) => this.shape(this.cache.get(r.id)!, { shape: r.shape, at: r.shaped_at }, at)))
     this.indexAliases()
+    const former = await this.db.query<{ blueprint: string; key: string; became: string }>('SELECT blueprint, key, became FROM entity_formerly')
+    this.formerKeys = new Map()
+    this.keysBefore = new Map()
+    for (const row of former.rows) {
+      const keys = this.formerKeys.get(row.blueprint) ?? new Map<string, string>()
+      keys.set(row.key, row.became)
+      this.formerKeys.set(row.blueprint, keys)
+      const before = this.keysBefore.get(row.blueprint) ?? new Map<string, string[]>()
+      before.set(row.became, [...(before.get(row.became) ?? []), row.key])
+      this.keysBefore.set(row.blueprint, before)
+    }
     const depth = await this.db.query<{ value: number }>(`SELECT value FROM settings WHERE key = 'canvas.maxNestingDepth'`)
     this.maxNestingDepth = depth.rows[0]?.value ?? 2
     const shared = await this.db.query<{ value: Partial<CatalogLayout> }>(`SELECT value FROM settings WHERE key = '${LAYOUT_KEY}'`)
@@ -379,6 +399,8 @@ export class Blueprints {
 
   private indexAliases(): void {
     this.aliases = new Map([...this.cache.values()].flatMap((bp) => (bp.formerly ?? []).filter((old) => !this.cache.has(old)).map((old) => [old, bp.id] as const)))
+    this.idsBefore = new Map()
+    for (const [old, id] of this.aliases) this.idsBefore.set(id, [...(this.idsBefore.get(id) ?? []), old])
   }
 
   /** The id a blueprint has now: the id itself, or the blueprint that was renamed from it. */
@@ -386,9 +408,47 @@ export class Blueprints {
     return this.cache.has(id) ? id : (this.aliases.get(id) ?? id)
   }
 
-  /** A filter with every former blueprint id it names, in an entity id or an incoming hop, moved to the blueprint it became. */
+  /**
+   * The entity a reference names now: its blueprint under the id it has
+   * today, and its key as a fold left it. A reference nothing moved is given
+   * back as it came.
+   */
+  refOf(ref: EntityRef): EntityRef {
+    const blueprint = this.resolve(ref.blueprint)
+    const key = this.formerKeys.get(blueprint)?.get(ref.key) ?? ref.key
+    return blueprint === ref.blueprint && key === ref.key ? ref : { blueprint, key }
+  }
+
+  /** The entity an id names now, or null where the text is no entity id. */
+  parse(id: string): EntityRef | null {
+    const ref = parseEntityId(id)
+    return ref && this.refOf(ref)
+  }
+
+  /**
+   * Every other id the hub reads as this entity: its key under each former
+   * id of its blueprint, and each key a fold moved it from. Most have none.
+   */
+  formerIds(ref: EntityRef): readonly string[] {
+    const blueprints = this.idsBefore.get(ref.blueprint)
+    const keys = this.keysBefore.get(ref.blueprint)?.get(ref.key)
+    if (!blueprints && !keys) return NO_IDS
+    const ids: string[] = []
+    for (const blueprint of [ref.blueprint, ...(blueprints ?? [])]) {
+      for (const key of [ref.key, ...(keys ?? [])]) if (blueprint !== ref.blueprint || key !== ref.key) ids.push(`${blueprint}:${key}`)
+    }
+    return ids
+  }
+
+  /** Every key of a blueprint that names another entity now, to the key it became. */
+  formerKeysOf(blueprint: string): ReadonlyMap<string, string> {
+    return this.formerKeys.get(this.resolve(blueprint)) ?? NO_KEYS
+  }
+
+  /** A filter with every former id it names, a blueprint's in an entity id or an incoming hop and an entity's own, moved to what it became. */
   current(f: Filter): Filter {
-    return this.aliases.size ? renamedIn(f, (id) => this.resolve(id)) : f
+    if (!this.aliases.size && !this.formerKeys.size) return f
+    return renamedIn(f, (id) => this.resolve(id), (blueprint, key) => this.formerKeys.get(blueprint)?.get(key) ?? key)
   }
 
   /** When a blueprint first appeared in the hub. */
@@ -997,23 +1057,10 @@ export class Blueprints {
     if (!ID.test(to)) throw new BlueprintError('blueprint ids are lowercase letters, digits, and underscores')
     if (to.startsWith(RESERVED_PREFIX)) throw new BlueprintError(`Blueprint ids starting with "${RESERVED_PREFIX}" are reserved for the hub's own blueprints`)
     if (this.cache.has(to)) throw new BlueprintError(`Blueprint "${to}" already exists`)
-    const repath = (path: string): string => path.split('.').map((hop) => (hop.startsWith(`<-${from}:`) ? `<-${to}:${hop.slice(from.length + 3)}` : hop)).join('.')
-    const regrant = (rule: AccessRule): AccessRule => ({ ...rule, grants: rule.grants.map((g) => (g.path ? { ...g, path: repath(g.path) } : g)) })
-    const respec = (spec: BlueprintInput): BlueprintInput => ({
-      ...spec,
-      id: spec.id === from ? to : spec.id,
-      ...(spec.id === from ? { formerly: [...new Set([...(spec.formerly ?? []), from])] } : {}),
-      status: spec.status?.relations ? { ...spec.status, relations: spec.status.relations.map(repath) } : spec.status,
-      ...(spec.access ? { access: regrant(spec.access) } : {}),
-      ...(spec.timeline ? { timeline: regrant(spec.timeline) } : {}),
-      fields: Object.fromEntries(
-        Object.entries(spec.fields).map(([name, def]) => [
-          name,
-          { ...def, ...(def.mirror ? { mirror: repath(def.mirror) } : {}), ...(def.aggregation ? { aggregation: { ...def.aggregation, relation: repath(def.aggregation.relation) } } : {}), ...(def.access ? { access: regrant(def.access) } : {}) },
-        ]),
-      ),
-      relations: Object.fromEntries(Object.entries(spec.relations).map(([name, rel]) => [name, { ...rel, target: rel.target === from ? to : rel.target, ...(rel.inherit ? { inherit: typeof rel.inherit === 'string' ? repath(rel.inherit) : rel.inherit.map((c): InheritCase => (c.path ? { ...c, path: repath(c.path) } : c)) } : {}) }])),
-    })
+    const respec = (spec: BlueprintInput): BlueprintInput => {
+      const next = retargeted(spec, from, to)
+      return spec.id === from ? { ...next, id: to, formerly: [...new Set([...(spec.formerly ?? []), from])] } : next
+    }
     const counts = await this.db.tx(async (client) => {
       // The history moves with what it is the history of, and the move itself is no change of a value or a link (ORY-3004).
       await client.query(`SET LOCAL orrery.history = 'off'`)
@@ -1021,7 +1068,7 @@ export class Blueprints {
       // The derived rows of the old id go; every entity of the new id is derived again once the rename lands.
       await client.query('DELETE FROM derived WHERE blueprint = $1', [from])
       await client.query('DELETE FROM derive_queue WHERE blueprint = $1', [from])
-      for (const table of ['relations', 'changes', 'scorecard_history', 'field_history', 'check_results', 'alerts', 'relation_rules', 'alert_rules', 'grid_layouts', 'stars', 'entity_holds', 'value_history', 'relation_history']) {
+      for (const table of ['relations', 'changes', 'scorecard_history', 'field_history', 'check_results', 'alerts', 'relation_rules', 'alert_rules', 'grid_layouts', 'stars', 'entity_holds', 'value_history', 'relation_history', 'entity_formerly']) {
         await client.query(`UPDATE ${table} SET blueprint = $2 WHERE blueprint = $1`, [from, to])
       }
       await client.query(`UPDATE relations SET target_blueprint = $2 WHERE target_blueprint = $1`, [from, to])
@@ -1378,7 +1425,31 @@ function estateOwn(before: FieldDef, next: Pick<FieldDef, 'type' | 'aggregation'
 }
 
 /** A model part as JSON with the entity ids of `from` that its filters name (`target`, `relatedTo`) and its incoming hops (`<-from:`) under `to`. */
-function renamedIds(json: string, from: string, to: string): string {
+/**
+ * A blueprint's definition with every place it names `from` naming `to`: a
+ * relation's target, and each hop of a path that walks in from `from`. Its
+ * own id is left as it is.
+ */
+export function retargeted(spec: BlueprintInput, from: string, to: string): BlueprintInput {
+  const repath = (path: string): string => path.split('.').map((hop) => (hop.startsWith(`<-${from}:`) ? `<-${to}:${hop.slice(from.length + 3)}` : hop)).join('.')
+  const regrant = (rule: AccessRule): AccessRule => ({ ...rule, grants: rule.grants.map((g) => (g.path ? { ...g, path: repath(g.path) } : g)) })
+  return {
+    ...spec,
+    status: spec.status?.relations ? { ...spec.status, relations: spec.status.relations.map(repath) } : spec.status,
+    ...(spec.access ? { access: regrant(spec.access) } : {}),
+    ...(spec.timeline ? { timeline: regrant(spec.timeline) } : {}),
+    fields: Object.fromEntries(
+      Object.entries(spec.fields).map(([name, def]) => [
+        name,
+        { ...def, ...(def.mirror ? { mirror: repath(def.mirror) } : {}), ...(def.aggregation ? { aggregation: { ...def.aggregation, relation: repath(def.aggregation.relation) } } : {}), ...(def.access ? { access: regrant(def.access) } : {}) },
+      ]),
+    ),
+    relations: Object.fromEntries(Object.entries(spec.relations).map(([name, rel]) => [name, { ...rel, target: rel.target === from ? to : rel.target, ...(rel.inherit ? { inherit: typeof rel.inherit === 'string' ? repath(rel.inherit) : rel.inherit.map((c): InheritCase => (c.path ? { ...c, path: repath(c.path) } : c)) } : {}) }])),
+  }
+}
+
+/** A stored definition, as JSON text, with every id of `from` it names inside a path, a target, or a filter under `to`. */
+export function renamedIds(json: string, from: string, to: string): string {
   return json.replaceAll(`"<-${from}:`, `"<-${to}:`).replaceAll(`"target":"${from}:`, `"target":"${to}:`).replaceAll(`"relatedTo":"${from}:`, `"relatedTo":"${to}:`)
 }
 

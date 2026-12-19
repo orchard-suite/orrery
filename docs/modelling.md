@@ -27,7 +27,7 @@ blueprint's section and icon.
 
 **Core is small and has no prefix.** An idea belongs in Core only if a
 pharmacist, a plant manager, and a platform engineer would all mean the same
-thing by it: organization, department, team, person, customer, vendor, site,
+thing by it: organization, team, person, customer, vendor, site,
 `program`, `project`, `program_portfolio`, `business_capability`. Those ids
 are the standard's words for the ideas. An estate that says one another way uses its own word everywhere the
 idea shows, its id, title, and every shared relation to it: where staff call
@@ -35,6 +35,19 @@ a customer an account, the blueprint is `account` and so is the relation.
 Only Core is named per estate; pack ids are the same everywhere. A word that fails the test gets a pack, even
 when the estate has one meaning for it today. "Service" is a service line in
 a hospital and field service in a plant, so software's is `sw_service`.
+
+**The organization's groups are one kind.** A department, a division, a
+team, a guild, a program's team: each is a `team`. Its `level` says which,
+in the estate's own words, and its `parent` is the team above it, so the
+tree is one relation walked up or down. Never make a blueprint for each
+level. A relation points at one blueprint, so a second kind for a level
+cannot own a thing, hold members, or be a report's home wherever those
+relations point at `team`, and the estate ends up keeping one group twice:
+once as the level, and once as a team of the same name. What only one level
+has, such as a cost centre, is a field on `team` the other levels leave
+empty, and who sees it is the field's own access rule. A grid, a scorecard,
+or an action for one level filters on `level`. An estate that already holds
+a kind for a level folds it into `team` (see Changing the model).
 
 **Each pack has a prefix.**
 
@@ -182,7 +195,7 @@ use when an estate models those things, not blueprints the hub has.
 | `sw_api` | An interface a service provides to consumers | A person, a pusher, or an uploaded specification |
 | `sw_environment` | A place software runs as a whole: production, test, QA | A person |
 | `business_capability` | A high-level concern that cuts across programs | A person |
-| `organization`, `department`, `team`, `person` | Who owns things | A person |
+| `organization`, `team`, `person` | Who owns things. A team at every level: a department is a team whose `level` says so | A person |
 | Whatever runs things | Clusters, cloud resources, VMs, ArgoCD applications | Pushers |
 | `sw_deployment` | One rollout | Pushers |
 
@@ -1558,6 +1571,40 @@ rest, and worth setting before anyone looks.
   `DELETE /v1/blueprints/<id>/formerly/<name>`. A former name holds its
   word as long as it is kept, so forget one another blueprint may need. A
   writer or a catalog file that still lists it under `formerly` puts it back.
+- **Fold** one blueprint into another when one kind of thing was modelled
+  as two: `POST /v1/model/fold` with `{from, into}`, or an agent's
+  `fold_blueprint`. An admin's alone. Every entity of `from` becomes an
+  entity of `into` and keeps its values, its links in both directions, its
+  history, its timeline, and its stars; then `from` goes. The old id stays
+  in `into`'s `formerly`, and every old entity id keeps answering as the
+  entity it became, on a read and on a write, so a source or a link that
+  still names one loses nothing. An entity answers every other id it is
+  read by as `formerly`, after a rename too, so a product that stored one
+  moves what it holds to the id the entity has now.
+  - A fold moves no model. First give `into` every field and relation
+    `from` has, by the ordinary saves, so who sees each value is decided
+    where every rule is. The entities take `into`'s access rule, and the
+    plan says `opens` when that differs from the one they had. What was
+    `from`'s alone is not carried, and the plan names it under `left`.
+  - `keys` gives an entity another key, by its key today. A key that names
+    an entity `into` already holds says the two are one thing: that entity
+    keeps every value and link it holds and takes what it lacked, and a
+    relation that holds many holds both.
+  - `mark` names a stored field of both and the value only the folded
+    entities hold in it, such as `level` and `department`. An action, an
+    action's entity input, a scorecard, a saved query, and a schedule that
+    asked for every entity of `from` then ask for the entities of `into`
+    that hold the mark, so each reads what it read. Relation rules and
+    alert rules move to `into` whole, and the plan names them under
+    `rules`: read each one after.
+  - Ask with `?preview=true` first. The plan says what moves, what merges,
+    which values stand where both held one, and under `problems` every
+    reason the fold cannot be done, each saying what to change. A fold with
+    a problem moves nothing.
+  - Never folded: the hub's own blueprints, the blueprint a person is, a
+    blueprint git defines (take it out there first), and one an edit rule
+    or a hold of the access policy names. A former key is never given to a
+    new entity.
 - **Add a field** in the model editor, or from the catalog table like adding a
   column.
 - **Import again** after an upgrade to pick up what a newer template adds.

@@ -794,6 +794,8 @@ export interface Entity extends EntityRef {
   missingSince: string | null
   deletedAt: string | null
   status: EntityStatus
+  /** Every other id the hub reads as this entity: the ids it had before its blueprint was renamed or folded into another. Whatever stored one follows it here. Absent when there is none. */
+  formerly?: string[]
   /** Entities pointing here, keyed `blueprint.relation`. Present when the list asked for it. */
   incomingRefs?: Record<string, RelatedRef[]>
   /** How many point here under each key of `incomingRefs`, when the list asked for only the first few of each. */

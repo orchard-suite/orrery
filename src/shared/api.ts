@@ -2278,3 +2278,57 @@ export interface BackfillResponse {
   points: number
   errors: (RunError & { index: number })[]
 }
+
+/**
+ * A fold: every entity of one blueprint becomes an entity of another, and
+ * the first blueprint goes. Everything about each entity comes with it: its
+ * values, its links in both directions, its history, its timeline, and what
+ * people starred. An id it was known by keeps answering.
+ */
+export interface FoldRequest {
+  /** The blueprint that goes. */
+  from: string
+  /** The blueprint its entities become entities of. It has every field and relation of `from` already. */
+  into: string
+  /**
+   * A key of `from` to the key the entity has in `into`. A key left out
+   * stays as it is. A key that names an entity `into` already holds says the
+   * two are one thing: that entity keeps its own values and takes what it
+   * lacked.
+   */
+  keys?: Record<string, string>
+  /**
+   * A field and the value every entity of `from` holds in it and no other
+   * entity of `into` does. Whatever asked for every entity of `from` (an
+   * action, an input, a scorecard, a saved query, a schedule) asks for the
+   * entities of `into` that hold it from then on, so each still reads exactly
+   * what it read.
+   */
+  mark?: { field: string; value: string }
+}
+
+/** What a fold does, worked out before anything moves. With `problems`, it is refused and nothing moves. */
+export interface FoldPlan {
+  from: string
+  into: string
+  /** Why the fold cannot be done as asked, each in a sentence that says what to change. */
+  problems: string[]
+  /** How many entities of `from` become new entities of `into`. */
+  moved: number
+  /** The entities of `from` that are one thing with an entity `into` holds, by their keys. */
+  merged: { from: string; into: string }[]
+  /** How many keys change, each kept as a former key of the entity it became. */
+  rekeyed: number
+  /** On a merged entity, the fields both held a value in: the value `into` held stands. By the key in `into`. */
+  stands: { key: string; fields: string[] }[]
+  /** The relations of other blueprints that pointed at `from` and point at `into` from then on, as `blueprint.relation`. */
+  retargeted: string[]
+  /** What asked for every entity of `from` and is narrowed by the mark, as `kind id`. */
+  narrowed: string[]
+  /** The relation and alert rules that named `from` and match over every entity of `into` from then on, by id. */
+  rules: string[]
+  /** What of `from` itself is not carried, in words: its access rule, its status, its layout. */
+  left: string[]
+  /** Whether the entities were kept from some readers by the access rule of `from`, and are shown by the rule of `into` from then on. */
+  opens: boolean
+}
