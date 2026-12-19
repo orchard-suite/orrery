@@ -1460,10 +1460,17 @@ export const useSavedQuery = (id: string | null) => useQuery({ queryKey: ['query
  * nothing of the hub. It is read again only when asked to.
  */
 /** The words that ask for a moment: `asOf`, and `carry=false` where the earliest known state is not to be carried back (ORY-3004, ORY-3005). */
-const momentOf = (asOf: string | null, carry: boolean) => (asOf ? `?asOf=${enc(asOf)}${carry ? '' : '&carry=false'}` : '')
-/** What a query answers, read as of `asOf` when it names a moment (ORY-3004), carrying each entity's earliest known state back unless `carry` is false (ORY-3005). */
-export function useQueryAnswer(read: string | null, asOf: string | null = null, carry = true) {
-  return useQuery({ queryKey: ['query-answer', viewingAs(), read, asOf, carry] as const, queryFn: () => call<QueryResult>(`/v1/query${momentOf(asOf, carry)}`, { method: 'POST', body: read! }), enabled: read !== null, staleTime: Infinity, gcTime: 30 * 60_000, refetchOnWindowFocus: false, retry: false })
+/** The address's ask for a moment and a report period: as of `asOf` (ORY-3004), carrying back unless `carry` is false (ORY-3005), and for `period`. */
+const momentOf = (asOf: string | null, carry: boolean, period: string | null = null) => {
+  const q = new URLSearchParams()
+  if (asOf) q.set('asOf', asOf)
+  if (asOf && !carry) q.set('carry', 'false')
+  if (period) q.set('period', period)
+  return q.size ? `?${q}` : ''
+}
+/** What a query answers, read as of `asOf` when it names a moment (ORY-3004), carrying each entity's earliest known state back unless `carry` is false (ORY-3005), and for a report's `period` when it names one. */
+export function useQueryAnswer(read: string | null, asOf: string | null = null, carry = true, period: string | null = null) {
+  return useQuery({ queryKey: ['query-answer', viewingAs(), read, asOf, carry, period] as const, queryFn: () => call<QueryResult>(`/v1/query${momentOf(asOf, carry, period)}`, { method: 'POST', body: read! }), enabled: read !== null, staleTime: Infinity, gcTime: 30 * 60_000, refetchOnWindowFocus: false, retry: false })
 }
 /** Saves a query as new, or changes the one named. */
 export function useSaveQuery() {
@@ -1481,9 +1488,9 @@ export function useDeleteQuery() {
   return useMutation({ mutationFn: (id: string) => call<null>(`/v1/queries/${enc(id)}`, { method: 'DELETE' }).catch((e: unknown) => (e instanceof SyntaxError ? null : Promise.reject(e))), onSuccess: () => void client.invalidateQueries({ queryKey: ['queries'] }) })
 }
 /** Asks for a query as a workbook and saves it where the browser saves downloads. */
-export async function exportQuery(spec: QuerySpec, title: string, asOf: string | null = null, carry = true): Promise<void> {
+export async function exportQuery(spec: QuerySpec, title: string, asOf: string | null = null, carry = true, period: string | null = null): Promise<void> {
   const as = viewingAs()
-  const response = await fetch(`/v1/query/export${momentOf(asOf, carry)}`, { method: 'POST', headers: { 'content-type': 'application/json', [SESSION_HEADER]: session, ...(as ? { [VIEW_AS_HEADER]: as } : {}) }, body: JSON.stringify({ spec, title }) })
+  const response = await fetch(`/v1/query/export${momentOf(asOf, carry, period)}`, { method: 'POST', headers: { 'content-type': 'application/json', [SESSION_HEADER]: session, ...(as ? { [VIEW_AS_HEADER]: as } : {}) }, body: JSON.stringify({ spec, title }) })
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as { error?: string } | null
     throw new CallError(body?.error ?? `${response.status} ${response.statusText}`, response.status)

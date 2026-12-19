@@ -45,6 +45,8 @@ export interface Tab {
   asOf: string | null
   /** Whether a moment before the history is whole carries each entity's earliest known state back (ORY-3005). */
   carry: boolean
+  /** The report period it is read for, by its key (2026-11), as a report's Open query link opens it, or null for none. Held in memory alone, as the tab is. */
+  period: string | null
 }
 
 let tabs: Tab[] = []
@@ -60,7 +62,7 @@ function changed(): void {
 
 function fresh(id: string | null): Tab {
   made++
-  return { key: `t${made}`, id, draft: blankDraft(), kept: blankDraft(), loaded: id === null, ran: null, asOf: null, carry: true }
+  return { key: `t${made}`, id, draft: blankDraft(), kept: blankDraft(), loaded: id === null, ran: null, asOf: null, carry: true, period: null }
 }
 
 /** Whether a tab holds nothing a person would lose: not saved, and nothing picked. */
@@ -69,22 +71,24 @@ const untouched = (t: Tab): boolean => t.id === null && sameDraft(t.draft, blank
 /**
  * The tab for the query an address names, opened if it is not: a saved query
  * already open is brought forward; otherwise it opens in the tab in front when
- * that holds nothing, or in a new one.
+ * that holds nothing, or in a new one. A `period` the address names is the
+ * tab's from then on.
  */
-export function openQuery(id: string | null): void {
+export function openQuery(id: string | null, period: string | null = null): void {
   const front = tabs.find((t) => t.key === active)
-  if (front && front.id === id) return
+  if (front && front.id === id && (!period || front.period === period)) return
   const held = id === null ? null : tabs.find((t) => t.id === id)
   if (held) {
     active = held.key
+    if (period) tabs = tabs.map((t) => (t.key === held.key ? { ...t, period } : t))
   } else if (id === null && front && untouched(front)) {
     return
   } else if (front && untouched(front)) {
-    const next = fresh(id)
+    const next = { ...fresh(id), period }
     tabs = tabs.map((t) => (t.key === front.key ? next : t))
     active = next.key
   } else {
-    const next = fresh(id)
+    const next = { ...fresh(id), period }
     tabs = [...tabs, next]
     active = next.key
   }

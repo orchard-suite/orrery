@@ -19,6 +19,11 @@ export interface ReleaseNote {
 /** Newest first. */
 export const NOTES: ReleaseNote[] = [
   {
+    after: '3.69.1',
+    title: 'See the rows behind a report\'s number',
+    text: 'A number on a report can now open the rows it was worked out from. Point at its section, or open the number, and choose **Open query**: the Query page opens on the saved query behind it, **for the same period** as the report, such as November 2026. The period shows as a chip over the answer; close it to read the query for no period. Exports from the Query page keep the period too.',
+  },
+  {
     after: '3.64.1',
     title: 'Reports are the new home',
     text: 'The hub now opens on **Reports**: the newest editions first, then your own. The desk is now called **Self-service** and sits second in the side bar. It still holds what waits on you, what is under way, what finished, and the actions. On a phone the tabs are Reports, Self-service, Catalog, and Search; Now is under More.',

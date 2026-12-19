@@ -448,7 +448,7 @@ function Edition({ read, page, reportKey, preview, open, go }: { read: ReportEdi
   }
   const toolsOf = (source: BlockSource): ReactNode => (
     <>
-      {source.query && <Link to={{ page: 'query', id: source.query }} className="rr-bt"><ListFilter aria-hidden />Open query</Link>}
+      {source.query && <Link to={{ page: 'query', id: source.query, ...(read.content.period ? { period: read.content.period } : {}) }} className="rr-bt"><ListFilter aria-hidden />Open query</Link>}
       {read.data[source.data] && <button type="button" className="rr-bt" onClick={() => setRows(source.data)}><Table2 aria-hidden />Rows</button>}
       {read.data[source.data] && <a className="rr-bt" href={`${kept}/data/${encodeURIComponent(source.data)}/export`}><Download aria-hidden />Excel</a>}
     </>
@@ -506,7 +506,7 @@ function Edition({ read, page, reportKey, preview, open, go }: { read: ReportEdi
           </section>
         )}
         {n > 0 && since && <p className="rr-since">Changes are since {since}.</p>}
-        {opened && <Drill headline={opened} shown={read.content.number} source={sources.get(opened.block) ?? null} hasRows={!!read.data[sources.get(opened.block)?.data ?? '']} onRows={setRows} onClose={() => setOpen(null)} go={(edition) => go({ edition })} />}
+        {opened && <Drill headline={opened} shown={read.content.number} period={read.content.period} source={sources.get(opened.block) ?? null} hasRows={!!read.data[sources.get(opened.block)?.data ?? '']} onRows={setRows} onClose={() => setOpen(null)} go={(edition) => go({ edition })} />}
         <div className="rr-drawn" onMouseOver={(e) => point(e.target)} onFocus={(e) => point(e.target)} onMouseLeave={() => setHover(null)}>
           {hover && sources.get(hover.block) && <div className="rr-tools" style={{ top: hover.top - 6 }}>{toolsOf(sources.get(hover.block)!)}</div>}
           <div ref={drawn} dangerouslySetInnerHTML={{ __html: html }} />
@@ -547,7 +547,7 @@ function liftedOf(blocks: ReportEditionRead['content']['blocks']): Set<number> {
 }
 
 /** One headline number opened: its line across the editions, each edition's value with how it moved, and what lies behind it. */
-function Drill({ headline: h, shown, source, hasRows, onRows, onClose, go }: { headline: Headline; shown: number; source: BlockSource | null; hasRows: boolean; onRows: (data: string) => void; onClose: () => void; go: (edition: number) => void }) {
+function Drill({ headline: h, shown, period, source, hasRows, onRows, onClose, go }: { headline: Headline; shown: number; period: string | undefined; source: BlockSource | null; hasRows: boolean; onRows: (data: string) => void; onClose: () => void; go: (edition: number) => void }) {
   const { stat, points } = h
   const at = points.find((p) => p.number === shown)
   const [every, setEvery] = useState(false)
@@ -563,7 +563,7 @@ function Drill({ headline: h, shown, source, hasRows, onRows, onClose, go }: { h
         {source && (
           <span className="rr-drill-go">
             {hasRows && <button type="button" className="btn btn-ghost" onClick={() => onRows(source.data)}><Table2 aria-hidden className="size-4" /> Rows this edition kept</button>}
-            {source.query && <Link to={{ page: 'query', id: source.query }} className="rq"><ListFilter aria-hidden className="size-4" /> Open its query</Link>}
+            {source.query && <Link to={{ page: 'query', id: source.query, ...(period ? { period } : {}) }} className="rq"><ListFilter aria-hidden className="size-4" /> Open its query</Link>}
           </span>
         )}
         <button type="button" className="rr-sq" aria-label="Close" onClick={onClose}><X aria-hidden className="size-4" /></button>

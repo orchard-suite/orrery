@@ -3,14 +3,14 @@ import { describe, expect, it } from 'vitest'
 import { buildContent, cellOf, timeText, withTableSources, changeOf, draftOf, leadOf, signedOf, formatNumber, gap, headlineOf, iconsOf, parseLayout, printLayout, sectionOf, tableOf, toneOf, writerData, WRITER_DATA_MAX, type DataSet, type EditionBlock } from './report.ts'
 import { axisLabels, coversOf, drawEdition, drawMarkdown, endLabelsAt, GRID_OPEN_MAX, GRID_OPEN_MIN, GRID_ROWS_WHOLE, GRID_WANT_MAX, gridWidth, headChars, headWidth, labelledPoints, numberWidth, periodHead, whenOf } from './report-draw.ts'
 
-const front = '---\nwriter: write_prose\ndata:\n  runs: { query: q1 }\n  flaky: { tool: flaky_tests, entity: repo:api, inputs: { days: 7 } }\n---\n'
+const front = '---\nwriter: write_prose\ndata:\n  runs: { query: q1 }\n  flaky: { tool: flaky_tests, entity: repo:api, inputs: { days: 7 }, behind: q2 }\n---\n'
 
 describe('a layout', () => {
   it('reads front matter, headings, paragraphs, and each kind of block, with the line each starts on', () => {
     const { layout, issues } = parseLayout(`${front}# Tests\n\nHow the week went.\nTwo lines.\n\n\`\`\`stats\ndata: runs\nitems:\n  - { name: passed, title: Passed, of: sum, column: passed, better: up }\n  - { name: runs, of: count }\n\`\`\`\n\`\`\`chart\ntype: trend\ndata: runs\nx: day\ny: [passed, failed]\n\`\`\`\n\`\`\`table\ndata: flaky\nlimit: 5\n\`\`\`\n\`\`\`narrative\ndata: [runs, flaky]\ninstruction: Say what changed.\n\`\`\`\n`)
     expect(issues).toEqual([])
     expect(layout!.writer).toBe('write_prose')
-    expect(layout!.data).toEqual({ runs: { query: 'q1' }, flaky: { tool: 'flaky_tests', entity: 'repo:api', inputs: { days: 7 } } })
+    expect(layout!.data).toEqual({ runs: { query: 'q1' }, flaky: { tool: 'flaky_tests', entity: 'repo:api', inputs: { days: 7 }, behind: 'q2' } })
     expect(layout!.blocks.map((b) => [b.kind, b.line])).toEqual([['heading', 7], ['text', 9], ['stats', 12], ['chart', 18], ['table', 24], ['narrative', 28]])
     expect(layout!.blocks[3]).toMatchObject({ type: 'trend', x: 'day', y: ['passed', 'failed'] })
   })

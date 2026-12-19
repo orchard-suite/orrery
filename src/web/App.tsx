@@ -121,7 +121,7 @@ export function App() {
                 {route.page === 'ground' && <GroundPage blueprint={route.blueprint} entityKey={route.key} />}
                 {route.page === 'map' && <MapPage blueprint={route.blueprint} entityKey={route.key ?? null} at={route.at} plot={route.plot} kind={route.kind} />}
                 {route.page === 'activity' && <Activity />}
-                {route.page === 'query' && <QueryPage id={route.id} />}
+                {route.page === 'query' && <QueryPage id={route.id} {...(route.period ? { period: route.period } : {})} />}
                 {route.page === 'load' && <Load />}
                 {route.page === 'access' && <Access />}
                 {route.page === 'security' && <Security />}

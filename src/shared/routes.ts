@@ -15,7 +15,8 @@ export type Route =
   | { page: 'inventory'; blueprint: string | null }
   | { page: 'entity'; blueprint: string; key: string }
   | { page: 'activity' }
-  | { page: 'query'; id: string | null }
+  /** The Query page, on a saved query; `period` reads it for a report's period, as a report's Open query link opens it. */
+  | { page: 'query'; id: string | null; period?: string }
   | { page: 'load' }
   | { page: 'access' }
   | { page: 'security' }
@@ -64,8 +65,10 @@ export function parseRoute({ pathname, search }: { pathname: string; search: str
     case 'activity':
     case 'timeline':
       return { page: 'activity' }
-    case 'query':
-      return { page: 'query', id: parts[1] ?? null }
+    case 'query': {
+      const period = new URLSearchParams(search).get('period')
+      return { page: 'query', id: parts[1] ?? null, ...(period && parts[1] ? { period } : {}) }
+    }
     case 'load':
       return { page: 'load' }
     case 'access':
@@ -146,7 +149,8 @@ export function href(route: Route): string {
     case 'activity':
       return '/activity'
     case 'query':
-      return route.id ? `/query/${encodeURIComponent(route.id)}` : '/query'
+      if (!route.id) return '/query'
+      return `/query/${encodeURIComponent(route.id)}${route.period ? `?period=${encodeURIComponent(route.period)}` : ''}`
     case 'load':
       return '/load'
     case 'access':

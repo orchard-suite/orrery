@@ -92,5 +92,17 @@ export function changeSpan(asked: QueryRange | undefined, period: { start: Date;
   return { from: new Date(from), to: new Date(to) }
 }
 
+/**
+ * The range a dataset that takes one reads when its query is read for a
+ * report's period: up to the period's end, from the query's own `from` (a
+ * time, or a span back from the end, such as the 12 weeks a number is worked
+ * over) else from the period's start, at the query's own step. Read for no
+ * period, it is the query's own.
+ */
+export function periodRange(asked: QueryRange | undefined, period: { start: Date; end: Date } | undefined): QueryRange | undefined {
+  if (!period) return asked
+  return { from: asked?.from ?? period.start.toISOString(), to: period.end.toISOString(), ...(asked?.step ? { step: asked.step } : {}) }
+}
+
 /** The name a range's answer is kept under. */
 export const rangeKey = (r: ReadRange): string => `${r.from}/${r.to}/${r.step}`

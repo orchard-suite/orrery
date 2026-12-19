@@ -19,6 +19,7 @@ import { askedView, columnFormat, columnKind, keptRows, shape, spread, type Colu
 import { conditionsFilter, typesIn } from '../../shared/clauses.ts'
 import { parseQuery, printQuery } from '../../shared/query-text.ts'
 import { numberText } from '../../shared/currency.ts'
+import { periodWords } from '../../shared/period.ts'
 import { ACTION_RUN_STATES, datasetOf, ENTITY_STATES, isDerived, STATUS_LEVELS, TITLE_FIELD, valueColor, type ActionView, type Blueprint, type EntityState, type FieldDef, type FieldFormat, type Home } from '../../shared/model.ts'
 import { exportQuery, useBlueprintName, useDatasets, useQueryKinds, useRefreshDataset, useDeleteQuery, useQueryAnswer, useQueryAudiences, useSaveQuery, useSavedQueries, useSavedQuery, useViewingAs, useWhoAmI } from '../api.ts'
 import { conditionFields, opsFor } from '../conditions.ts'
@@ -42,9 +43,9 @@ import { Button, Empty, ErrorNote, Link, swatch, useNarrow, input } from './ui.t
 /** How long the page waits after a change before it reads the query again. */
 const SETTLE_MS = 350
 
-export function QueryPage({ id }: { id: string | null }) {
+export function QueryPage({ id, period }: { id: string | null; period?: string }) {
   const { tabs, active } = useTabs()
-  useEffect(() => openQuery(id), [id])
+  useEffect(() => openQuery(id, period ?? null), [id, period])
   const tab = tabs.find((t) => t.key === active) ?? null
   return (
     <div className="flex h-full min-h-0 flex-col pt-4 pb-3 max-md:h-auto">
@@ -122,7 +123,7 @@ function Workbench({ tab }: { tab: Tab }) {
   const save = useSaveQuery()
   const remove = useDeleteQuery()
   const draft = tab.draft
-  const answer = useQueryAnswer(tab.ran, tab.asOf, tab.carry)
+  const answer = useQueryAnswer(tab.ran, tab.asOf, tab.carry, tab.period)
   const [mode, setMode] = useState<'simple' | 'text'>('simple')
   const [shown, setShown] = useState<'table' | 'chart'>('table')
   const [side, setSide] = useState<Side>(null)
@@ -193,7 +194,7 @@ function Workbench({ tab }: { tab: Tab }) {
     )
   const doExport = () => {
     setExporting(true)
-    exportQuery(specOf(draft), draft.title.trim() || 'Query', tab.asOf, tab.carry).then(
+    exportQuery(specOf(draft), draft.title.trim() || 'Query', tab.asOf, tab.carry, tab.period).then(
       () => setExporting(null),
       (e: unknown) => setExporting(e),
     )
@@ -301,6 +302,7 @@ function Workbench({ tab }: { tab: Tab }) {
                 <ShowTab on={shown === 'chart'} onClick={() => setShown('chart')} icon={<BarChart3 aria-hidden className="size-3.5" />} label="Chart" />
               </div>
               {draft.view?.group?.length ? <GroupChips view={draft.view} columns={result?.columns ?? []} onView={setView} /> : null}
+              {tab.period && <ForPeriod period={tab.period} onClear={() => updateTab(tab.key, { period: null })} />}
               <AsOf value={tab.asOf} onChange={(asOf) => updateTab(tab.key, { asOf })} carry={tab.carry} onCarry={(carry) => updateTab(tab.key, { carry })} />
               {result && tab.ran !== reads && <span className="text-[13px] text-ink-400">Reading the change…</span>}
               {result?.spans && <ChangeSpans spans={result.spans} />}
@@ -1201,6 +1203,18 @@ const localOf = (iso: string): string => {
   const d = new Date(iso)
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+/** The report period the answer is read for, as a report's Open query link opened it, and a way back to reading it for none. */
+function ForPeriod({ period, onClear }: { period: string; onClear: () => void }) {
+  return (
+    <span className="inline-flex items-center gap-1 rounded-md border border-ink-700 py-0.5 pr-1 pl-2 text-[13px] text-ink-200" title="Read for the report's period: its period names, and the time a dataset is read over">
+      For {periodWords(period)}
+      <button type="button" aria-label="Read it for no period" className="rounded p-0.5 text-ink-400 hover:text-ink-100" onClick={onClear}>
+        <X aria-hidden className="size-3.5" />
+      </button>
+    </span>
+  )
 }
 
 /** When the answer reads the catalog: now, or as it stood at a moment the person picks (ORY-3004), estimated from the earliest the hub knew where its history began later unless they say not (ORY-3005). */
