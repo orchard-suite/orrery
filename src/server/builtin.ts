@@ -129,7 +129,7 @@ const HUB_BLUEPRINTS: BlueprintSpec[] = [
     fields: {
       number: { type: 'number', title: 'Edition', overridable: false },
       published_at: { type: 'datetime', title: 'Published', overridable: false },
-      summary: { type: 'string', title: 'Summary', description: 'What the edition says, in a line: its first narrative\'s opening, else its headline numbers.', overridable: false },
+      summary: { type: 'string', title: 'Summary', description: 'What the edition says, in a line: its first narrative\'s opening, else its headline numbers, else the first words of its text.', overridable: false },
       headline: { type: 'object', title: 'Headline', description: 'Its headline numbers, by stat name, as published.', overridable: false },
       layout_version: { type: 'number', title: 'Layout version', overridable: false },
       period: { type: 'string', title: 'Period', description: 'The period it covers, such as 2026-03, when its report covers a kind of period.', overridable: false },

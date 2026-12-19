@@ -220,7 +220,8 @@ describe('an edition\'s one line', () => {
   it('is the first sentence a writer wrote, without the marks it may use', () => {
     const said = (text: string) => summaryOf({ title: 'T', number: 1, publishedAt: '2026-11-18T12:00:00Z', blocks: [{ kind: 'narrative', text }] })
     expect(said('## How the week went\n\nBoth **API** pipelines held, see [the runs](https://ci.example.org). More.\n\n- one')).toBe('Both API pipelines held, see the runs.')
-    expect(said('- only a list\n- of things')).toBe('- only a list - of things')
+    expect(said('- only a list\n- of things')).toBe('only a list')
+    expect(said('1. **The hours agree.** The percentage does not.\n2. The next point.')).toBe('The hours agree.')
     expect(said('## Ships today\nNothing ships today.')).toBe('Nothing ships today.')
     expect(said('# Week 50\n## Ships today\nTwo builds ship. One waits.')).toBe('Two builds ship.')
   })
