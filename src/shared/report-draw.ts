@@ -754,7 +754,7 @@ function webBlock(b: EditionBlock, at: number, zone: string | undefined, icons: 
     case 'narrative':
       return `${section}${webTitle(b.title)}${b.text ? `<div class="rp-prose${b.lead ? ' rp-lead' : ''}">${prose(b.text, WEB_PROSE)}</div>` : ''}${webGap(b.gap)}</section>`
     case 'table':
-      return `${section}${webTableHead(b.title, download)}${b.columns.length ? `${webGrid(b.columns, b.rows.map((r, i) => r.map((c, k) => { const links = b.links?.[i]?.[k]; return links ? { html: links.map((l) => webLink(l, icons)).join(' '), text: links.map((l) => l.label).join(', ') } : { ...tableCell(c, b.tones?.[i]?.[k], b.cells?.[k], b.drawn?.[i]?.[k]), ...(b.dashes?.[k] && !c ? { blank: true } : {}) } })), b.title ?? 'Table', { ...(b.groups ? { groups: b.groups } : {}), ...(b.totals ? { totals: b.totals.cells } : {}) })}${webCellKeys(b.cells, b.columns)}${b.total > b.rows.length ? `<p class="rp-note">${b.rows.length} of ${b.total.toLocaleString('en-US')} rows</p>` : ''}` : ''}${webGap(b.gap)}</section>`
+      return `${section}${webTableHead(b.title, download)}${b.columns.length ? `${webGrid(b.columns, b.rows.map((r, i) => r.map((c, k) => { const links = b.links?.[i]?.[k]; return links ? { html: links.map((l) => webLink(l, icons)).join(' '), text: links.map((l) => l.label).join(', ') } : { ...tableCell(c, b.tones?.[i]?.[k], b.cells?.[k], b.drawn?.[i]?.[k]), ...(b.dashes?.[k] && !c ? { blank: true } : {}) } })), b.title ?? 'Table', { ...(b.groups ? { groups: b.groups } : {}), ...(b.totals ? { totals: b.totals.cells } : {}) })}${webCellKeys(b.cells, b.columns)}${emptyOf(b) ? `<p class="rp-note">${emptyOf(b)}</p>` : ''}${b.total > b.rows.length ? `<p class="rp-note">${b.rows.length} of ${b.total.toLocaleString('en-US')} rows</p>` : ''}` : ''}${webGap(b.gap)}</section>`
     case 'scorecard':
       return `${section}${webTitle(b.title)}${b.rows.length ? webScorecard(b) : ''}${webGap(b.gap)}</section>`
     case 'chart':
@@ -762,6 +762,11 @@ function webBlock(b: EditionBlock, at: number, zone: string | undefined, icons: 
     case 'flow':
       return `${section}${webTitle(b.title)}${b.links.length ? webFlow(b) : ''}${webGap(b.gap)}${b.below ? `<p class="rp-note">${b.below === 1 ? 'One row flows' : `${b.below.toLocaleString('en-US')} rows flow`} less than nothing and ${b.below === 1 ? 'is' : 'are'} not drawn.</p>` : ''}</section>`
   }
+}
+
+/** What a table with no rows says under its headers; nothing where it has rows, or a gap says why it has none. */
+function emptyOf(b: { rows: readonly unknown[]; gap?: string }): string {
+  return !b.rows.length && !b.gap ? 'No rows this edition.' : ''
 }
 
 /** The series' colours, by token, in the order a chart's lines take them. */
@@ -1322,7 +1327,7 @@ function mailBlock(b: EditionBlock, zone?: string, download: string | null = nul
       const more = b.total > b.rows.length ? `${b.rows.length} of ${b.total.toLocaleString('en-US')} rows` : ''
       // A mail can offer the download only as a link: it opens in the hub, signed in, for whoever may read the edition.
       const get = download ? `<a href="${escapeHtml(download)}" style="color:${MAIL.accent}">Download as Excel</a>` : ''
-      const note = more || get ? `<p style="margin:4px 0;font-size:12px;color:${MAIL.soft}">${[more, get].filter(Boolean).join(' · ')}</p>` : ''
+      const note = emptyOf(b) || more || get ? `<p style="margin:4px 0;font-size:12px;color:${MAIL.soft}">${[emptyOf(b), more, get].filter(Boolean).join(' · ')}</p>` : ''
       return `${mailTitle(b.title)}<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%">${groupRow}<tr>${th}</tr>${trs}${foot}</table>${mailCellKeys(b.cells, b.columns)}${note}${mailGap(b.gap)}`
     }
     case 'scorecard':
@@ -1398,7 +1403,7 @@ function mdBlock(b: EditionBlock, zone: string | undefined, top: number): string
     case 'table': {
       if (!b.columns.length) return `${title}${gap}`.trim()
       const rows = b.rows.map((r, i) => r.map((c, k) => { const links = b.links?.[i]?.[k]; const tone = b.tones?.[i]?.[k]; const said = mdDrawn(c, b.cells?.[k]); return links ? links.map(mdLink).join(', ') : tone ? `${MARK[tone].shape} ${said}` : said }))
-      return `${title}${mdTable(b.columns, b.totals ? [...rows, b.totals.cells] : rows)}${mdRows(b.rows.length, b.total)}${gap}`
+      return `${title}${mdTable(b.columns, b.totals ? [...rows, b.totals.cells] : rows)}${emptyOf(b) ? `\n${emptyOf(b)}\n` : ''}${mdRows(b.rows.length, b.total)}${gap}`
     }
     case 'scorecard':
       if (!b.rows.length) return `${title}${gap}`.trim()
