@@ -623,7 +623,10 @@ never restate it.
     `HUB_ACTIONS`: the ones its reports are made and changed with. A report links to its home through one relation
     per blueprint a home is in, `home_<blueprint>` (`reportRelations`), and
     is seen by whoever sees its home until an admin says otherwise; an
-    edition is always seen by whoever sees its report (`subjects`). A
+    edition is always seen by whoever sees its report (`subjects`). Whatever
+    an admin opens, `ruleOf` names the report's `owner` in its rule's `named`
+    and closes it by its `closed` field (`closedBy`, ORY-2009), so its owner
+    always sees it and a closed one is seen by its owner and admins alone. A
     new hub holds nothing else. `schedule-records.ts` writes the schedule
     entities from the schedules table, which stays the truth. A schedule
     links to what it runs on (`hits` on its row: what it names, or what its
@@ -805,6 +808,17 @@ never restate it.
     point at what the reader sees whole, owns, or sees as about something,
     and `oneByOne` is the one set every list, count, link, and the summary
     filter by. It is read again when an entity of such a blueprint moves.
+    A rule's `named` (user fields) opens each entity to the people it names,
+    and its `closedBy` (a boolean field) closes one to everyone it does not
+    name, whatever else opens it (ORY-2009). Whom each entity names and
+    whether it is closed is read once for every reader (`readNaming`, its
+    values resolved through `resolve` in `values.ts`), again when an entity
+    of such a blueprint moves; per reader it is `Closes`: what is named to
+    them joins `oneByOne`, and what is closed to them joins `withheld`, so
+    every path that leaves out what is held leaves it out too, and nothing
+    about it opens (`aboutMany` reads a target past what is withheld). Both
+    fields are in `accessNames`. `viewNamed` is the view a person would have
+    were an entity to name them.
     A held blueprint (ORY-2005, `holds` in the policy) keeps its unvetted
     entities from everyone but its vetting audience: `withheld` on the view
     is the set kept from this reader, the entities that wait and those
@@ -1000,7 +1014,11 @@ never restate it.
     `orrery_report`, and each edition one of `orrery_report_edition`, written
     by the hub alone. A report changes only through a run of an action with
     the `report` backend, judged there as the person who ran it (its owner,
-    someone who owns its home, or an admin); the `/v1/reports` routes read.
+    someone who owns its home while it is not closed, or an admin); the
+    `/v1/reports` routes read. Who sees a report, closed or open, is the
+    view's alone (ORY-2009): `reports.ts` lets nobody round it but a named
+    reader in `readable`, and a hand-over judges the new owner through
+    `viewNamed`, as the report will name them.
     Every layout is kept in `report_versions`; an edition's blocks and data
     in `report_editions`, let go once its record expires; a preview's in
     `report_previews`, with its run. An edition may cover a period

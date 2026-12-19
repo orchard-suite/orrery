@@ -183,7 +183,7 @@ function Head({ data, entity, run, ahead }: { data: ReportPageData; entity: Enti
       <div className="rr-titles">
         <p className="rr-kicker">
           {home ? <Link to={{ page: 'entity', blueprint: home.blueprint, key: home.key }}>{home.title ?? home.key}</Link> : reader ? 'Shared with you' : null}
-          {!reader && <>{home ? ' · ' : ''}{rhythm.id === 'demand' ? (data.editions.length ? 'Published on demand' : 'Not published yet') : `${rhythm.name} report`}</>}
+          {!reader && <>{home ? ' · ' : ''}{rhythm.id === 'demand' ? (data.editions.length ? 'Published on demand' : 'Not published yet') : `${rhythm.name} report`}{report.fields.closed === true ? ' · Closed to its home' : ''}</>}
         </p>
         <h1>{report.title}</h1>
         {!reader && (

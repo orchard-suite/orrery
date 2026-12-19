@@ -1304,16 +1304,17 @@ az account get-access-token --tenant <tenant> --scope "$(curl -s $ORRERY_URL/v1/
 An action with the `report` backend makes, changes, previews, or publishes
 one of the hub's reports (docs/modelling.md, Reports). It acts as the
 person who ran it, judged as theirs: the report's owner, someone who owns
-the report's home, or an admin. Anyone else gets a failed run that says
+the report's home while it is open, or an admin. Anyone else gets a failed run that says
 why. Each verb reads its inputs by fixed names, and the action is refused
 when it lacks one or names it with another kind:
 
 | Verb | Runs on | Inputs |
 | --- | --- | --- |
-| `create` | nothing | `title` (string or text), `home` (entity, or a string holding `blueprint:key`), `layout` (markdown), `recipients` (email, many; optional), `note` (optional) |
+| `create` | nothing | `title` (string or text), `home` (entity, or a string holding `blueprint:key`), `layout` (markdown), `recipients` (email, many; optional), `note` (optional), `closed` (boolean; optional): made closed to its home |
 | `edit` | `orrery_report` | `layout` (markdown), or `version` (number) to put that version back; `version` wins when both are sent; `note` (optional) |
 | `recipients` | `orrery_report` | `recipients` (email, many) |
 | `readers` | `orrery_report` | `readers` (email, many): the whole list of named readers; empty names none |
+| `close` | `orrery_report` | `closed` (boolean): on closes the report to its home, off opens it again; it must be given |
 | `hand` | `orrery_report` | `owner` (email): the new owner's sign-in address |
 | `preview` | `orrery_report` | `fresh` (boolean; optional): read every tool again; `period` (string; optional), as for publish |
 | `publish` | `orrery_report` | `period` (string; optional): the period the edition covers, such as `2026-03-05`, `2026-W10`, `2026-03`, or `2026-Q1`. Left out, a layout that covers a kind of period publishes the one that last closed, and one that covers days reads today |
@@ -1325,7 +1326,7 @@ A layout that does not read is refused before the run is written, naming
 The hub brings a whole set itself, under ids no estate may take:
 `orrery_report_new`, `orrery_report_edit`, `orrery_report_restore`,
 `orrery_report_preview`, `orrery_report_publish`, `orrery_report_recipients`,
-`orrery_report_readers`, `orrery_report_hand`, and `orrery_report_remove`. Each is open to everyone,
+`orrery_report_readers`, `orrery_report_close`, `orrery_report_hand`, and `orrery_report_remove`. Each is open to everyone,
 since the backend judges who may change the report, and none is a tile on
 the self-service page: the Reports page and a report's own page offer them.
 Nobody else changes or removes one, and no other action takes an id
@@ -1387,6 +1388,13 @@ they lack, such as an approval. The same set, as an estate would write it:
   access: { everyone: true }
   inputs: { readers: { type: email, many: true, current: "{{ entity.fields.readers }}" } }
   backend: { type: report, verb: readers }
+- id: close_report
+  title: Close or open
+  blueprint: orrery_report
+  listed: false
+  access: { everyone: true }
+  inputs: { closed: { type: boolean, required: true } }
+  backend: { type: report, verb: close }
 ```
 
 Approvals, rules, and quorums work as on any action: put `approval: true`

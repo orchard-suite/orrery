@@ -280,8 +280,9 @@ export interface AccessGrant {
  * Who may see a blueprint or a field: anyone any grant lets in, and anyone in
  * a named audience (`src/shared/policy.ts`). An admin and a machine token see
  * everything. A rule with neither lets in admins alone. A blueprint's rule
- * may also open each entity to the people who own it (`owners`), and to the
- * people who may see what it is about (`subjects`).
+ * may also open each entity to the people who own it (`owners`), to the
+ * people who may see what it is about (`subjects`), and to the people it
+ * names (`named`), and close one to all but those it names (`closedBy`).
  */
 export interface AccessRule {
   grants: AccessGrant[]
@@ -295,6 +296,20 @@ export interface AccessRule {
    * would. They never change what they read this way.
    */
   subjects?: string[]
+  /**
+   * On a blueprint's rule: `user` fields of the blueprint. Each entity is
+   * opened, one by one, to the people its named fields name, whatever else
+   * the rule says, and through `closedBy` too. They read it as anyone the rule
+   * lets in would, and never change what they read this way.
+   */
+  named?: string[]
+  /**
+   * On a blueprint's rule: a `boolean` field of the blueprint. While it is
+   * true on an entity, the entity is closed: only an admin and the people its
+   * `named` fields name see it. Nothing else the rule says opens it: no grant,
+   * audience, owner, or subject.
+   */
+  closedBy?: string
 }
 
 /**
@@ -1464,7 +1479,7 @@ export type ActionBackend =
    * the newest data and keeps it with the run alone. `readers` names the
    * people who read its published editions without seeing its home.
    */
-  | { type: 'report'; verb: 'create' | 'edit' | 'recipients' | 'readers' | 'hand' | 'remove' | 'publish' | 'preview' }
+  | { type: 'report'; verb: 'create' | 'edit' | 'recipients' | 'readers' | 'close' | 'hand' | 'remove' | 'publish' | 'preview' }
   /**
    * Sends the rendered `body`, or the run payload when there is none. `secretRef` names a hub secret sent as a bearer
    * token. `onBehalf` names a delegate the hub is set up with instead: the call then carries a token the issuer made

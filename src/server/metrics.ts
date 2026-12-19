@@ -65,6 +65,7 @@ export type Task =
   | 'ownership.build'
   | 'ownership.read'
   | 'visibility.about'
+  | 'visibility.named'
   | 'stars.read'
   | 'history.seed'
   | 'history.compact'

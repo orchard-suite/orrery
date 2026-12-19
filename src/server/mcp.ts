@@ -845,7 +845,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
       inputSchema: { layout: z.string().optional() },
     },
     async ({ layout }) => {
-      if (!layout) return text({ error: 'layout is the Markdown document to check: front matter naming data and writer, then headings, paragraphs, and fenced stats, chart, flow, table, scorecard, and narrative blocks. A stats item may name its own data set with data, so one block shows numbers from several data sets as one grid. A stats item, and a column under health in a table or a scorecard, takes good and bad: the two marks its number is judged by.' })
+      if (!layout) return text({ error: 'layout is the Markdown document to check: front matter naming data and writer, then headings, paragraphs, and fenced stats, chart, flow, table, scorecard, and narrative blocks. A stats item may name its own data set with data, so one block shows numbers from several data sets as one grid. A stats item, and a column under health in a table or a scorecard, takes good and bad: the two marks its number is judged by. A stats item takes spark, a column drawn as a small line under its number; a trend, and bars with direction: columns, take lines, each { y, label } across at a value or { x, label } at one point; a table and a scorecard take cells, by column { as: bar, max, target }, { as: split, from }, { as: spark, from }, or { as: code }.' })
       return text({ issues: await deps.reports.problems(layout, identity) })
     },
   )

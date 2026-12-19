@@ -18,6 +18,11 @@
 // edition's record, and writes the activity row the notice forwarder tells
 // the recipients from, each only while they may see the report.
 //
+// A report is seen by whoever sees its home, and always by its owner. A closed
+// report (ORY-2009) keeps its home but is seen only by its owner and admins,
+// and changed only by them: the report blueprint's rule says so, so the view
+// decides it on every path, and nothing here lets anyone round it.
+//
 // A report may name readers (ORY-2007): people who read its published editions though
 // they may not see its home or the data behind it. The edition is the
 // boundary: a reader is shown the editions as published, and the report's
@@ -100,6 +105,8 @@ export interface ReportsDeps {
   /** Who an address would be on signing in for the first time: a person with no role, judged by the access rules alone. */
   arriving: (address: string) => Identity
   viewOf: (identity: Identity) => Promise<View>
+  /** What a person would see were this report to name them as its owner: for a hand-over, checked before it. */
+  viewNamed: (identity: Identity, report: EntityRef) => Promise<View>
   /** The time zone a person keeps their day in, or null when they set none. */
   zoneOf: (person: string) => Promise<string | null>
   /** Whether the person owns this entity, in any way the person setting's `owns` paths say. */
@@ -214,19 +221,15 @@ export class Reports {
   }
 
   /**
-   * A report as this person reads it: whole when their view sees it or they may
-   * change it (its owner, or someone who owns its home), else, when the report
-   * names them as a reader, cut to what its editions already say.
+   * A report as this person reads it: whole when their view sees it, which it
+   * always does for its owner, else, when the report names them as a reader,
+   * cut to what its editions already say.
    */
   private async readable(key: string, who: Identity): Promise<{ report: Entity; reader: boolean }> {
     const e = await this.deps.reader.get({ blueprint: REPORT_BLUEPRINT, key })
     if (!e || e.state === 'deleted') throw new ReportError(`Unknown report "${key}"`, 404)
     const shown = (await this.deps.viewOf(who)).entity(e)
     if (shown) return { report: shown, reader: false }
-    if (await this.mayChange(e, who)) {
-      this.deps.log.debug('report read by who may change it, though their view does not show it', { report: key, by: who.name })
-      return { report: e, reader: false }
-    }
     if (namesReader(e, who.kind === 'user' ? who.name : null)) {
       this.deps.log.debug('report read by a named reader: editions alone', { report: key, by: who.name })
       return { report: asReader(e), reader: true }
@@ -241,11 +244,13 @@ export class Reports {
     return null
   }
 
-  /** Whether the person may change and publish a report: its owner, someone who owns its home, or an admin. */
+  /** Whether the person may change and publish a report: its owner, someone who owns its home while it is open, or an admin. */
   async mayChange(e: Entity, who: Identity): Promise<boolean> {
     if (who.admin) return true
     if (who.kind !== 'user') return false
     if (String(e.fields.owner ?? '').toLowerCase() === who.name.toLowerCase()) return true
+    // A closed report is its owner's and the admins' alone to change.
+    if (e.fields.closed === true) return false
     const home = this.homeOf(e)
     return !!home && (await this.deps.owns(who, home))
   }
@@ -253,8 +258,8 @@ export class Reports {
   private async changeable(key: string, who: Identity): Promise<Entity> {
     const e = await this.seen(key, who)
     if (!(await this.mayChange(e, who))) {
-      this.deps.log.warn('report change refused: not its owner, nor of its home', { report: key, by: who.name })
-      throw new ReportError(`Only the owner of report "${key}", the people who own its home, or an admin change it`, 403)
+      this.deps.log.warn('report change refused: not its owner, nor of its home', { report: key, by: who.name, closed: e.fields.closed === true })
+      throw new ReportError(e.fields.closed === true ? `Report "${key}" is closed: only its owner or an admin changes it` : `Only the owner of report "${key}", the people who own its home, or an admin change it`, 403)
     }
     return e
   }
@@ -277,7 +282,7 @@ export class Reports {
   }
 
   /** Makes a report owned by the person who asked, at its first version. */
-  async create(input: { title: string; home: string; layout: string; recipients: string[]; note?: string | null }, who: Identity): Promise<string> {
+  async create(input: { title: string; home: string; layout: string; recipients: string[]; note?: string | null; closed?: boolean }, who: Identity): Promise<string> {
     if (who.kind !== 'user') throw new ReportError('A report belongs to a person: a machine makes none', 403)
     const issues = await this.problems(input.layout, who)
     if (issues.length) throw new ReportError(issues.map((i) => `line ${i.line}: ${i.message}`).join('\n'), 400, 'layout')
@@ -295,9 +300,9 @@ export class Reports {
     const key = await this.freeKey(input.title)
     const { layout } = parseLayout(input.layout)
     await this.deps.db.query('INSERT INTO report_versions (report, version, layout, note, by) VALUES ($1, 1, $2, $3, $4)', [key, input.layout, input.note ?? null, who.name])
-    await this.write(key, input.title, { owner: who.name, layout: input.layout, version: 1, ...this.shapeOf(layout!), recipients: input.recipients, editions: 0, status: 'grey', status_reason: 'never published', created_at: new Date().toISOString(), url: this.pageUrl(key) }, { [`${HOME_OF}${homeEntity.blueprint}`]: [homeEntity.id] })
-    await record(this.deps.db, 'report.created', { blueprint: REPORT_BLUEPRINT, key }, null, who.name, { report: key, home: homeEntity.id, version: 1 })
-    this.deps.log.info('report created', { report: key, by: who.name, home: homeEntity.id })
+    await this.write(key, input.title, { owner: who.name, layout: input.layout, version: 1, ...this.shapeOf(layout!), recipients: input.recipients, ...(input.closed ? { closed: true } : {}), editions: 0, status: 'grey', status_reason: 'never published', created_at: new Date().toISOString(), url: this.pageUrl(key) }, { [`${HOME_OF}${homeEntity.blueprint}`]: [homeEntity.id] })
+    await record(this.deps.db, 'report.created', { blueprint: REPORT_BLUEPRINT, key }, null, who.name, { report: key, home: homeEntity.id, version: 1, ...(input.closed ? { closed: true } : {}) })
+    this.deps.log.info('report created', { report: key, by: who.name, home: homeEntity.id, closed: !!input.closed })
     return key
   }
 
@@ -375,9 +380,28 @@ export class Reports {
   }
 
   /**
+   * Closes a report to its home, or opens it again (ORY-2009): while closed,
+   * only its owner, its readers (its editions alone), and admins see it. It
+   * keeps its home either way. Only who may change it now says so, so a home
+   * owner opens or closes an open report and nobody but its owner or an admin
+   * opens a closed one. Nothing changes when it already is so.
+   */
+  async setClosed(key: string, closed: boolean, who: Identity): Promise<boolean> {
+    const e = await this.changeable(key, who)
+    if ((e.fields.closed === true) === closed) {
+      this.deps.log.info('report closed unchanged', { report: key, by: who.name, closed })
+      return false
+    }
+    await this.write(key, undefined, { closed })
+    await record(this.deps.db, 'report.changed', { blueprint: REPORT_BLUEPRINT, key }, null, who.name, { report: key, closed })
+    this.deps.log.info(closed ? 'report closed to its home' : 'report opened to its home again', { report: key, by: who.name })
+    return true
+  }
+
+  /**
    * Hands a report to a new owner, with every schedule that publishes it: its
-   * data is read as them from then on. Refused, saying what, when they may not
-   * see the report or cannot read something its layout names.
+   * data is read as them from then on. Refused, saying what, when they cannot
+   * read something its layout names, as its owner would.
    */
   async hand(key: string, to: string, who: Identity): Promise<{ changed: boolean; schedules: number }> {
     const e = await this.changeable(key, who)
@@ -388,8 +412,8 @@ export class Reports {
       this.deps.log.info('report hand over changed nothing: they own it already', { report: key, by: who.name, owner: next.name })
       return { changed: false, schedules: 0 }
     }
-    const view = await this.deps.viewOf(next)
-    if (!view.entity(e)) throw new ReportError(`${next.name} may not see report "${key}": open its home to them first`, 400, 'owner')
+    // Its owner always sees it, closed or open, so they are judged as they will be once it is theirs.
+    const view = await this.deps.viewNamed(next, { blueprint: REPORT_BLUEPRINT, key })
     const text = String(e.fields.layout ?? '')
     const issues = [...(await this.problems(text, next)), ...(await this.uncallable(text, e, next, view))]
     if (issues.length) {
@@ -441,8 +465,8 @@ export class Reports {
   async change(verb: Exclude<ReportVerb, 'publish' | 'preview'>, run: ActionRun, who: Identity): Promise<ReportDone> {
     const inputs = run.inputs
     if (verb === 'create') {
-      const key = await this.create({ title: String(inputs.title ?? '').trim(), home: String(inputs.home ?? ''), layout: String(inputs.layout ?? ''), recipients: listOf(inputs.recipients), note: textOrNull(inputs.note) }, who)
-      return { summary: `created report ${key}`, link: this.pageUrl(key) }
+      const key = await this.create({ title: String(inputs.title ?? '').trim(), home: String(inputs.home ?? ''), layout: String(inputs.layout ?? ''), recipients: listOf(inputs.recipients), note: textOrNull(inputs.note), closed: inputs.closed === true }, who)
+      return { summary: `created report ${key}${inputs.closed === true ? ', closed to its home' : ''}`, link: this.pageUrl(key) }
     }
     const key = run.entity?.blueprint === REPORT_BLUEPRINT ? run.entity.key : null
     if (!key) throw new ReportError('this is not one of the hub\'s reports')
@@ -458,6 +482,12 @@ export class Reports {
       const { added, removed } = await this.setReaders(key, listOf(inputs.readers), who)
       const said = [added.length ? `added ${added.length}` : '', removed.length ? `removed ${removed.length}` : ''].filter(Boolean).join(' and ')
       return { summary: said ? `report ${key} readers: ${said}` : `report ${key} already had those readers`, link: this.pageUrl(key) }
+    }
+    if (verb === 'close') {
+      if (typeof inputs.closed !== 'boolean') throw new ReportError('say whether the report is closed or open', 400, 'closed')
+      const changed = await this.setClosed(key, inputs.closed, who)
+      const now = inputs.closed ? 'closed to its home' : 'open to its home'
+      return { summary: changed ? `report ${key} is ${now}` : `report ${key} was already ${now}`, link: this.pageUrl(key) }
     }
     if (verb === 'hand') {
       const { changed, schedules } = await this.hand(key, String(inputs.owner ?? ''), who)

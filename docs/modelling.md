@@ -229,6 +229,16 @@ follow when access to the resource narrows. Never open such records to
 everyone so the people who must act on them can read them. Leave out a
 relation that names no subject, such as the pillar a finding sits under.
 
+**Let a record name the people it is for, and close it to everyone else.**
+A blueprint's rule may name `user` fields in `named`: each entity is open to
+the people those fields name, whatever else the rule says. With `closedBy`,
+a `boolean` field, an entity whose field is on is closed: only admins and the
+people it names see it, and no grant, audience, owner, or subject opens it.
+Use it for a record about a group's own people that only a few of them may
+read; never invent an empty group to hold it. Both fields are what access is
+decided from, so only an admin or the source that owns the entity changes
+them.
+
 **Open what belongs to a thing to the people of that thing.** When each
 kind that sits under a program (repositories, issues, pipelines, findings)
 is for the program's people alone, keep one ownership path that reaches the
@@ -550,7 +560,7 @@ its own blueprints:
 
 - **Report** (`orrery_report`), inventory: one report people own. It holds
   its owner, its layout and the layout's version, its data sets, its
-  writer, its recipients, its readers, and the newest edition's summary and headline
+  writer, its recipients, its readers, whether it is closed to its home, and the newest edition's summary and headline
   numbers. It belongs to one home, usually a team, through a
   `home_<blueprint>` relation. Its schedules are the schedules of its
   publish action, under **Schedules** on its page.
@@ -563,10 +573,22 @@ its own blueprints:
 A run is noise, and never an entity. An edition is something people read
 and compare, as a release is.
 
-Whoever may see a report's home sees the report, and whoever sees a report
-sees its editions. Its owner, the people who own its home, and admins change
-and publish it. An admin may widen who sees reports under Access, as for the
-hub's other blueprints.
+Whoever may see a report's home sees the report, its owner always sees it,
+and whoever sees a report sees its editions. Its owner, the people who own
+its home, and admins change and publish it. An admin may widen who sees
+reports under Access, as for the hub's other blueprints.
+
+A report may be **closed to its home** (ORY-2009), for a report about a
+home's own people that only a few of them may read. It keeps its home, but
+nobody sees it for seeing or owning the home: only its owner, its readers
+(its editions alone), and admins see it, and only its owner and admins change
+it. Whatever an admin opens the report blueprint to, a closed report stays
+closed. Its owner closes or opens it with **Close or open**
+(`orrery_report_close`), which must be told which, or makes it closed from
+the start with **New report**'s `closed`, so it is never open for a moment.
+Opening it again gives its home back what it had. Each change is in the
+report's history with who made it, and the access review counts how many
+reports are closed.
 
 A report may also name **readers** (ORY-2007): people, by sign-in address, who read
 that one report's published editions though they may not see its home or
@@ -709,15 +731,51 @@ totals:
   columns: { passed: sum, failed: sum, runs: { ratio: { of: passed, over: runs } } }
 blanks: dash                   # an empty number reads as a dash
 ```
+
+```stats
+data: weekly
+items:
+  - { name: open, title: Open, of: last, column: open, spark: open }   # a small line of the column, row by row
+```
+
+```chart
+type: trend
+data: weekly
+x: week
+y: [rate]
+lines:
+  - { y: 0.75, label: Target }           # dashed, across at a value
+  - { x: 2026-03-02, label: New intake } # dashed, upright at the point whose x says it
+```
+
+```chart
+type: bars
+direction: columns             # one upright column a row, time along the bottom
+data: weekly
+x: week
+y: [built, fixed]              # stacked; stack: false stands them side by side
+lines: [{ y: 40, label: Capacity }]
+```
+
+```table
+data: teams
+columns: [team, code, used, build, trend]
+cells:
+  code: { as: code }                                # a short id in a monospace chip
+  used: { as: bar, max: 1, target: 0.8 }            # a bar, a tick at its target
+  build: { as: split, from: [build, run, idle] }    # one bar of several columns, a key under the table
+  trend: { as: spark, from: [w1, w2, w3, w4] }      # a small line; left out, the cell's own list
+```
 ````
 
 | Block | What it shows |
 | --- | --- |
-| `stats` | Headline numbers. Each item's `of` is `count`, `sum`, `avg`, `min`, `max`, `first`, or `last` of a `column`. Its `name` is the number every edition keeps; `title`, `unit`, `decimals` (0 to 4), and `better` (`up` or `down`) say how it reads. An item counts the block's `data` unless it names its own `data`, so one block shows numbers from several data sets side by side, as one grid; a block whose every item names its own needs no `data`. Each shows its change since the edition before. With no `items`, it shows what its data set brings: each total its saved query adds up (kept as `<data set>_<column>`), or how many rows it holds. A number over a column shown as money, or a total of one, is said as money, and so is its change; a `count` is a plain number, and an item's own `unit` wins over its column's format. An item's `note` names a text column (of the item's own `data`, else the block's) whose value in the first row is written small under its title, such as `4 of 21 resolved`; it is words only, and the number is unchanged. A judged tile with a note wears its mark along its left edge. |
-| `chart` | `trend`: a line for each `y` column along `x`, in the rows' order. `bars`: one bar a row. `delta`: each row's `y` beside the same `x` in the edition before. What it leaves out it takes from its data set: a grouped query's groups and the column its own chart adds up, else bars of the first number column by the first column. Where every `y` column is shown in one money format, its values, axis, and labels are said as money; columns of mixed formats are plain numbers. A time along `x` is drawn as a date, and as a month (Jan 2026) where every point is the first of a month at midnight UTC. A trend's line breaks where a point is missing. **Stacked bars**: `type: bars` with `y` a list (up to 8 columns) draws one bar a row, its parts end to end in the series colours, every row on the scale of the largest row's whole, with a key under it naming each part by its column's title; a part that is zero or empty draws nothing. **Grouped bars**: `stack: false` on the same chart draws each `y` column as its own bar, side by side under the row's label, which is written once to the left of the group; every bar is on the scale of the largest bar and says its own amount at its right. A grouped chart takes no `note`, since a note is one a row and each bar already says its amount. A column that is zero or empty in every row draws no bar. **The key** under bars of several columns names only the columns that are above zero in at least one row the chart draws, and every chart's key ends its block with a paragraph's room under it. `colors`, one a `y` column, names each column's colour, stacked or grouped: `series`, the palette's colour at the column's place; a mark, `good`, `watch`, `bad`, or `plain` (`grey`, `gray`), so parts read as passed, failed, and not run; or a hue of the palette by name, `blue`, `orange`, `green`, `purple`, `teal`, `pink`, or `gold`, the same colour `series` gives the column at that hue's place, so `purple` is always the palette's purple. `note` on a stacked chart or a chart of one column names a text column written after each bar in place of its amount, such as `87 of 91 passed, 96%`. **A trend's axis**: `max` fixes the top of its axis (100 for a percentage) and `min` the bottom, from 0 where no value is below it; `axes: full` draws five even gridlines with their values and up to seven labels along the bottom, spread evenly; `ends: true` names each line at its right end with its last value, the names kept apart, in place of the key. |
+| `stats` | Headline numbers. Each item's `of` is `count`, `sum`, `avg`, `min`, `max`, `first`, or `last` of a `column`. Its `name` is the number every edition keeps; `title`, `unit`, `decimals` (0 to 4), and `better` (`up` or `down`) say how it reads. An item counts the block's `data` unless it names its own `data`, so one block shows numbers from several data sets side by side, as one grid; a block whose every item names its own needs no `data`. Each shows its change since the edition before. With no `items`, it shows what its data set brings: each total its saved query adds up (kept as `<data set>_<column>`), or how many rows it holds. A number over a column shown as money, or a total of one, is said as money, and so is its change; a `count` is a plain number, and an item's own `unit` wins over its column's format. An item's `note` names a text column (of the item's own `data`, else the block's) whose value in the first row is written small under its title, such as `4 of 21 resolved`; it is words only, and the number is unchanged. A judged tile with a note wears its mark along its left edge. An item's `spark` names a number column of its data set: its values row by row, the last 24, are drawn as a small line under the number, its last point a dot in the tile's mark, so order the query oldest first. |
+| `chart` | `trend`: a line for each `y` column along `x`, in the rows' order. `bars`: one bar a row. `delta`: each row's `y` beside the same `x` in the edition before. What it leaves out it takes from its data set: a grouped query's groups and the column its own chart adds up, else bars of the first number column by the first column. Where every `y` column is shown in one money format, its values, axis, and labels are said as money; columns of mixed formats are plain numbers. A time along `x` is drawn as a date, and as a month (Jan 2026) where every point is the first of a month at midnight UTC. A trend's line breaks where a point is missing. **Stacked bars**: `type: bars` with `y` a list (up to 8 columns) draws one bar a row, its parts end to end in the series colours, every row on the scale of the largest row's whole, with a key under it naming each part by its column's title; a part that is zero or empty draws nothing. **Grouped bars**: `stack: false` on the same chart draws each `y` column as its own bar, side by side under the row's label, which is written once to the left of the group; every bar is on the scale of the largest bar and says its own amount at its right. A grouped chart takes no `note`, since a note is one a row and each bar already says its amount. A column that is zero or empty in every row draws no bar. **The key** under bars of several columns names only the columns that are above zero in at least one row the chart draws, and every chart's key ends its block with a paragraph's room under it. `colors`, one a `y` column, names each column's colour, stacked or grouped: `series`, the palette's colour at the column's place; a mark, `good`, `watch`, `bad`, or `plain` (`grey`, `gray`), so parts read as passed, failed, and not run; or a hue of the palette by name, `blue`, `orange`, `green`, `purple`, `teal`, `pink`, or `gold`, the same colour `series` gives the column at that hue's place, so `purple` is always the palette's purple. `note` on a stacked chart or a chart of one column names a text column written after each bar in place of its amount, such as `87 of 91 passed, 96%`. **A trend's axis**: `max` fixes the top of its axis (100 for a percentage) and `min` the bottom, from 0 where no value is below it; `axes: full` draws five even gridlines with their values and up to seven labels along the bottom, spread evenly; `ends: true` names each line at its right end with its last value, the names kept apart, in place of the key. **Columns**: `direction: columns` on `bars` stands each row's bar upright over a bottom axis, as one a week or a month, with even gridlines and their values from zero; it stacks, groups (`stack: false`), and takes `colors` and the key as bars of rows do, and `max` fixes the top of its axis. It takes no `note`. **Lines**: `lines` on a trend or on columns is a list of dashed lines, at most 6: `{ y: <number>, label }` across at a value, such as a target, its label at its right (left out, the value), and `{ x: <value>, label }` upright at the point whose `x` is that value, as written or as shown, with a few words at its top, such as the week a change began. A line at a point an edition does not hold is left out of that edition. Bars drawn as rows have no axis and take no lines. |
 | `flow` | One graph of bands, left to right, from `links`: a list of maps, each `{ data, from, to, value }`. Each row of `data` is one link from `from` to `to`, as wide as its `value`, a number column. A bare `from` or `to` is a column, whose value in the row names the node; a quoted one is a node's own name, the same for every row. A column whose name would read otherwise is spelled out as `{ column: "Team, name" }`. Nodes of one name are one node, and links between the same two nodes add up, across lists too. Each node stands in the column of its longest way from a node nothing flows into. A row whose ends or value are empty, or whose value is zero, is no link; one below zero is left out and counted under the flow. Links between quoted nodes that loop are refused with the line of the link that closes the loop; a loop only the rows make, or more than 80 nodes, is a gap. Where every list's `value` is shown as money, every amount is. A flow reads up to 24 lists. |
 | `table` | The rows of a data set, the first `limit`. `health` judges a shown column's numbers by two marks. A column of a datetime field reads as a date and time on the report's clock (`Nov 30, 2026, 9:09 AM CST`), here and in a `scorecard`. Each table downloads as an Excel workbook of every row its edition kept, in its columns, a datetime as a date-time value on the same clock. Its first column stays put while it scrolls sideways. `groups`, a list of `{ title, columns }`, heads columns that stand side by side with a header row above theirs, each group drawn with a line at its edges. `totals: { title, columns }` adds a bold last row: its first cell says `title` (Total where left out), and each column it names shows `sum`, `avg`, `min`, or `max` over every row the data set kept, not only the first `limit`, or `{ ratio: { of: <column>, over: <column> } }`, the sum of one over the sum of the other as a percentage. A total is said as the cells above it where its column names a unit or places, and a ratio otherwise as a percentage to one place. The totals row is the download's last row too. `blanks: dash` writes a dash in an empty cell of a number column. |
 | `scorecard` | One row a thing: its name, a mark for the worst of its judged numbers, its `columns`, and its `trend` as small bars, one a column, oldest first (at most 12). `health` judges a column, shown or not: one it does not show marks the row and colours no cell. `good` and `bad` on `trend` judge each bar; a zero stands as a line on the floor, and a week not read as nothing. `as: line` on `trend` draws each row's trend as a small line, broken where a point is missing, its last point a dot in that point's mark; a mail draws it as bars. `mark: { title, names: { good, watch, bad } }` draws each row's mark as its own last column, a pill with the mark's shape and that word (left out, Health and the mark's own names), in place of the mark beside its name. |
+| `cells` | On a `table` or a `scorecard`, by a column it shows, how that column's cells draw: `{ as: bar, max, target }` a bar up to `max` (left out, the largest it shows) in the cell's mark, a tick at `target`, and its value beside it; `{ as: split, from: [<column>, ...], colors }` one bar of several number columns of the same row, each piece as long as its share, in `colors` as a stacked chart's, with a key under the block naming each; `{ as: spark, from: [<column>, ...] }` a small line of those columns, oldest first, or, left out, of the cell's own list of numbers; `{ as: code }` the value in a small monospace chip, for a short id. A scorecard's `label` column is its row's name and draws as text. The cell's value is still its plain value: its tooltip, the download, and Markdown say that. |
 | `narrative` | Prose written by the writer from the data sets it names, and the headline numbers. The writer may use a little Markdown, which the hub draws: headings, lists, tables, bold, italic, code, and links to an http address. Everything else is shown as text. A later block that says only `rest: true` goes on from it: the narrative then stands as its first paragraph alone, set apart as the lead, and the rest of its prose is drawn where that block stands. |
 
 The shortest block names only its data: `data: cost` under `stats`,
@@ -738,6 +796,17 @@ A `flow` in a mail is its links as bars, read left to right: each node that
 flows on is a line with its amount, and under it a bar for each link it
 sends on, as long as that link's share of it, with the amount and the share.
 On the page a flow also folds its links into a table under the picture.
+
+Every chart part draws on the page in both themes and at a phone's width.
+Where a place cannot draw one, it says the plain value instead:
+
+| Part | Page | Mail | Excel download | Markdown section |
+| --- | --- | --- | --- | --- |
+| A stat's `spark` | A small line | Small columns of table cells | Not in it: stats have no download | The number alone |
+| A chart's `lines` | Dashed lines with their words | Said in words under the chart | Not in it: charts have no download | Said in words under its table |
+| `direction: columns` | Upright columns | Upright columns of table cells | Not in it | The chart's table of values |
+| `cells` `bar`, `split`, `spark` | Drawn in the cell | Drawn in table cells | The plain value | The plain value |
+| `cells` `code` | A monospace chip | A monospace chip | The plain value | Code |
 
 A plain paragraph of a layout may hold links, bold, italic, and code, as a
 writer's prose does. A paragraph that is one link alone is drawn as a
@@ -835,10 +904,10 @@ on the report: the publish action carries it (`access.tiers: [read]`).
 
 Everything a report does is an action with the `report` backend
 (docs/actions.md, Reports): create, edit, put an older version back,
-preview, publish, change recipients, change readers, and remove. An edit form fills the
+preview, publish, change recipients, change readers, close or open, and remove. An edit form fills the
 current layout in with `default: "{{ entity.fields.layout }}"`. The hub
 brings these actions itself (`orrery_report_new`, `_edit`, `_restore`,
-`_preview`, `_publish`, `_recipients`, `_readers`, `_hand`, `_remove`), so an estate
+`_preview`, `_publish`, `_recipients`, `_readers`, `_close`, `_hand`, `_remove`), so an estate
 defines none to start; it defines its own beside them only to add an
 approval or a rule.
 
@@ -854,8 +923,9 @@ report; run now, pause, and resume are the schedule's.
 
 **Hand over** gives a report to a new owner, with every schedule that
 publishes it. Its data is read as them from then on, so the hub refuses the
-move unless they sign in, may see the report, and can read every saved query
-and call every tool its layout names.
+move unless they sign in and can read every saved query and call every tool
+its layout names, as its owner. An owner always sees their report, closed or
+open.
 
 ### Periods
 

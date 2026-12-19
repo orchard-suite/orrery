@@ -75,7 +75,7 @@ const ownersSchema = z.object({ roles: z.array(z.string().min(1)).min(1), fields
 /** A timeline's rule names who reads it, by grants and audiences; owners and subjects open entities, not their history. */
 export const timelineRuleSchema = z.object({ grants: z.array(grantSchema).default([]), audiences: z.array(z.string().min(1)).optional() }).strict()
 
-export const accessRuleSchema = z.object({ grants: z.array(grantSchema).default([]), audiences: z.array(z.string().min(1)).optional(), owners: ownersSchema.optional(), subjects: z.array(z.string().min(1)).min(1).optional() }).refine((r) => r.grants.length > 0 || (r.audiences?.length ?? 0) > 0 || !!r.owners || !!r.subjects, 'A rule names a grant, an audience, owners, or subjects')
+export const accessRuleSchema = z.object({ grants: z.array(grantSchema).default([]), audiences: z.array(z.string().min(1)).optional(), owners: ownersSchema.optional(), subjects: z.array(z.string().min(1)).min(1).optional(), named: z.array(z.string().min(1)).min(1).optional(), closedBy: z.string().min(1).optional() }).refine((r) => r.grants.length > 0 || (r.audiences?.length ?? 0) > 0 || !!r.owners || !!r.subjects || !!r.named || !!r.closedBy, 'A rule names a grant, an audience, owners, subjects, the people it names, or what closes it')
 
 export const handOverSchema = z.object({ source: z.string().min(1), fields: z.array(z.string().min(1)).max(500).default([]), status: z.boolean().default(false) })
 

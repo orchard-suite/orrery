@@ -4,6 +4,7 @@
 
 import { useState, type ReactNode } from 'react'
 import { changeOf, type EditionStat } from '../../shared/report.ts'
+import { sparkGeometry } from '../../shared/report-draw.ts'
 import { Popover } from './Popover.tsx'
 
 /** How a number moved, as its colour reads it: better, worse, or only moved. */
@@ -12,17 +13,14 @@ export type Way = 'good' | 'bad' | 'flat'
 /** A number's values across editions as a small line, oldest first, its newest a dot; one value says it is the first. */
 export function Spark({ values, way = 'flat', width = 76, height = 22 }: { values: readonly number[]; way?: Way; width?: number; height?: number }) {
   if (values.length < 2) return <span className="rs-one" style={{ width }}>1 edition</span>
-  const lo = Math.min(...values)
-  const span = Math.max(...values) - lo || 1
-  const x = (i: number) => 2 + (i / (values.length - 1)) * (width - 6)
-  const y = (v: number) => height - 3 - ((v - lo) / span) * (height - 7)
-  const line = values.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join(' ')
-  const area = `${line} L${x(values.length - 1).toFixed(1)} ${height} L${x(0).toFixed(1)} ${height} Z`
+  // The same line the drawn report puts in a tile or a cell.
+  const drawn = sparkGeometry(values, width, height)!
+  const area = `${drawn.path}L${drawn.end.x.toFixed(1)},${height}L3,${height}Z`
   return (
     <svg className={`rs-spark rs-${way}`} width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden>
       <path d={area} className="rs-area" />
-      <path d={line} className="rs-line" />
-      <circle cx={x(values.length - 1)} cy={y(values.at(-1)!)} r={2.5} className="rs-dot" />
+      <path d={drawn.path} className="rs-line" />
+      <circle cx={drawn.end.x} cy={drawn.end.y} r={2.5} className="rs-dot" />
     </svg>
   )
 }
