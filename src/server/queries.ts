@@ -65,7 +65,7 @@ export interface ReadSource {
  * only a reader who sees everything is told a blueprint is unknown, since
  * for them it is.
  */
-export function sourcesOf(spec: QuerySpec, view: View, blueprints: Pick<Blueprints, 'get'>, log?: Pick<Logger, 'debug'>): ReadSource[] {
+export function sourcesOf(spec: QuerySpec, view: View, blueprints: Pick<Blueprints, 'get'> & Partial<Pick<Blueprints, 'narrowed'>>, log?: Pick<Logger, 'debug'>): ReadSource[] {
   return spec.sources.flatMap((s): ReadSource[] => {
     // Runs are filtered by their own columns, and each reader sees the runs the runs list shows them.
     if (s.blueprint === RUNS_SOURCE) return [{ blueprint: RUNS_SOURCE, runClauses: s.clauses.filter((c) => c.field) }]
@@ -80,18 +80,21 @@ export function sourcesOf(spec: QuerySpec, view: View, blueprints: Pick<Blueprin
       const filter = conditionsFilter(s.clauses, s.search, typesIn(data, (id) => blueprints.get(id)))
       return [{ blueprint: s.blueprint, ...(filter ? { filter } : {}), ...(spec.range ? { range: spec.range } : {}) }]
     }
-    if (!blueprints.get(s.blueprint) || !view.seesSome(s.blueprint)) {
+    // A source may name a blueprint by an id it had before: it is read, and judged against the reader's view, by the id it has now.
+    const bp = blueprints.get(s.blueprint)
+    if (!bp || !view.seesSome(bp.id)) {
       if (view.all) throw new QueryError(`Unknown blueprint "${s.blueprint}"`, 404)
       log?.debug('query source left out: not seen by the reader', { blueprint: s.blueprint })
       return []
     }
-    log?.debug('query source read', { blueprint: s.blueprint })
-    // A value is read as the field it tests holds it, along a relation's own conditions too.
-    const bp = blueprints.get(s.blueprint)
-    const filter = conditionsFilter(s.clauses, s.search, bp ? typesIn(bp, (id) => blueprints.get(id)) : undefined)
-    const read = filter ? view.refusedQuery(s.blueprint, filter) : null
+    log?.debug('query source read', { blueprint: bp.id })
+    // A value is read as the field it tests holds it, along a relation's own conditions too. A source that names a
+    // kind folded into another reads only what the fold marked, as the reader's own condition.
+    const asked = conditionsFilter(s.clauses, s.search, typesIn(bp, (id) => blueprints.get(id)))
+    const filter = blueprints.narrowed ? blueprints.narrowed(s.blueprint, asked) : asked
+    const read = filter ? view.refusedQuery(bp.id, filter) : null
     if (read) throw new QueryError(`The filter reads "${read}", which you cannot see`, 403)
-    return [{ blueprint: s.blueprint, ...(filter ? { filter } : {}), ...(s.states ? { states: s.states } : {}), ...(s.hidden ? { hidden: true } : {}), ...(s.changes ? { changes: { ...(s.changes.fields ? { fields: [...new Set(s.changes.fields)] } : {}) }, ...(spec.range ? { range: spec.range } : {}) } : {}) }]
+    return [{ blueprint: bp.id, ...(filter ? { filter } : {}), ...(s.states ? { states: s.states } : {}), ...(s.hidden ? { hidden: true } : {}), ...(s.changes ? { changes: { ...(s.changes.fields ? { fields: [...new Set(s.changes.fields)] } : {}) }, ...(spec.range ? { range: spec.range } : {}) } : {}) }]
   })
 }
 
@@ -226,7 +229,7 @@ export class Queries {
 
   /** A query's sources as the hub reads them, through `sourcesOf`. */
   sources(spec: QuerySpec, view: View): ReadSource[] {
-    return sourcesOf(spec, view, { get: (id) => this.kind(id) }, this.deps.log)
+    return sourcesOf(spec, view, { get: (id) => this.kind(id), narrowed: (id, filter) => this.deps.blueprints.narrowed(id, filter) }, this.deps.log)
   }
 
   /** A blueprint, or a dataset read as one, by the id a source names; undefined when there is neither. */

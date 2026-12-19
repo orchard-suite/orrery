@@ -2567,11 +2567,16 @@ class Restricted implements View {
   }
 
   refusedFilter(blueprint: string | undefined, f: Filter): string | null {
-    return this.refused(blueprint, f, false)
+    return this.refused(this.now(blueprint), f, false)
   }
 
   refusedQuery(blueprint: string | undefined, f: Filter): string | null {
-    return this.refused(blueprint, f, true)
+    return this.refused(this.now(blueprint), f, true)
+  }
+
+  /** The id a blueprint has today. A caller may name one by an id it had before, and what is kept from a reader is kept by the id it has now. */
+  private now(blueprint: string | undefined): string | undefined {
+    return blueprint === undefined ? undefined : this.v.blueprintsModel().resolve(blueprint)
   }
 
   private refused(blueprint: string | undefined, f: Filter, perRow: boolean): string | null {

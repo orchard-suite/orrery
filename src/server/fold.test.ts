@@ -125,7 +125,8 @@ describe('a fold that cannot be done', () => {
     expect(saved.id).toBeTruthy()
     const { plan } = await fold({ from: 'department', into: 'team', keys: ASKED.keys }, true)
     expect(plan.problems).toHaveLength(1)
-    expect(plan.problems[0]).toMatch(/^4 things ask for every entity of "department" .*give the fold a mark/)
+    // The id itself is one of them: whoever lists departments from outside the hub asks for every one.
+    expect(plan.problems[0]).toMatch(/^5 things ask for every entity of "department" .*reads of department.*give the fold a mark/)
     // A mark tells the folded from the rest, so every one of them holds it and no other does.
     expect((await fold({ ...ASKED, mark: { field: 'level', value: 'team' } }, true)).plan.problems.join('\n')).toMatch(/2 of "department" do not hold "team" in "level"[\s\S]*1 of "team" already hold "team" in "level" \(web\)/)
   })
@@ -142,7 +143,7 @@ describe('a fold', () => {
       merged: [{ from: '1', into: 'platform' }],
       rekeyed: 2,
       retargeted: ['orrery_schedule.on_department', 'person.department', 'service.sponsor', 'team.department'],
-      narrowed: ['action department_review', 'input department_review.other', 'scorecard department_ready', expect.stringMatching(/^query /)],
+      narrowed: ['action department_review', 'input department_review.other', 'scorecard department_ready', expect.stringMatching(/^query /), 'reads of department'],
     })
     expect(plan.stands).toEqual([{ key: 'platform', fields: ['notes', 'title'] }])
     expect((await entity('department:2')).id).toBe('department:2')
@@ -236,6 +237,59 @@ describe('a fold', () => {
     expect(query.spec.sources).toEqual([{ blueprint: 'team', clauses: [leaf] }])
     const rows = await json<{ rows: { values: unknown[] }[] }>(await admin(`/v1/queries/${query.id}/run`))
     expect(rows.rows.map((r) => r.values[0]).sort()).toEqual(['Payments', 'Platform team'])
+  })
+
+  it('reads the old id as the teams that hold the mark, and the new one as every team', async () => {
+    expect((await json<Blueprint>(await admin('/v1/blueprints/team'))).folded).toEqual({ department: [MARK] })
+    const listed = async (ask: typeof admin, query: string): Promise<string[]> => (await json<{ entities: { id: string }[] }>(await ask(`/v1/entities?${query}`))).entities.map((e) => e.id).sort()
+    expect(await listed(admin, 'blueprint=department')).toEqual(['team:payments', 'team:platform'])
+    expect(await listed(bob, 'blueprint=department')).toEqual(['team:payments', 'team:platform'])
+    expect(await listed(admin, 'blueprint=team')).toEqual(['team:payments', 'team:platform', 'team:web'])
+    // A caller's own filter narrows it further, and the count is of what it names.
+    expect(await listed(admin, `blueprint=department&filter=${encodeURIComponent(JSON.stringify({ field: 'cost_center', op: 'eq', value: 'CC-20' }))}`)).toEqual(['team:payments'])
+    expect((await json<{ total: number }>(await admin('/v1/entities?blueprint=department&limit=1'))).total).toBe(2)
+    // An agent, and a query that names the old kind, read the same.
+    expect((await tool<{ total: number }>('search_entities', { blueprint: 'department' })).total).toBe(2)
+    expect((await tool<{ total: number }>('search_entities', { blueprint: 'team' })).total).toBe(3)
+    const rows = await json<{ rows: { key: string }[] }>(await admin('/v1/query', post({ sources: [{ blueprint: 'department', clauses: [] }], columns: ['title'] })))
+    expect(rows.rows.map((r) => r.key).sort()).toEqual(['payments', 'platform'])
+  })
+
+  it('holds a read by the old id to what the reader may see', async () => {
+    const team = await json<Blueprint>(await admin('/v1/blueprints/team'))
+    const hidden = { access: { grants: [{ values: ['ada@example.com'] }] } }
+    await ok(admin('/v1/blueprints/team', put({ ...team, fields: { ...team.fields, cost_center: { ...team.fields.cost_center, ...hidden } } })))
+    const probe = encodeURIComponent(JSON.stringify({ field: 'cost_center', op: 'eq', value: 'CC-20' }))
+    expect((await bob(`/v1/entities?blueprint=team&filter=${probe}`)).status).toBe(404)
+    expect((await bob(`/v1/entities?blueprint=department&filter=${probe}`)).status).toBe(404)
+    expect((await bob('/v1/query', post({ sources: [{ blueprint: 'department', clauses: [{ field: 'cost_center', op: 'eq', value: 'CC-20' }] }], columns: ['title'] }))).status).toBe(403)
+    // The mark is a condition like any other: a reader who may not see its field is not told which teams hold it.
+    await ok(admin('/v1/blueprints/team', put({ ...team, fields: { ...team.fields, level: { ...team.fields.level, ...hidden } } })))
+    expect((await bob('/v1/entities?blueprint=department')).status).toBe(404)
+    expect((await bob('/v1/entities?blueprint=team')).status).toBe(200)
+    await ok(admin('/v1/blueprints/team', put(team)))
+    expect((await bob('/v1/entities?blueprint=department')).status).toBe(200)
+  })
+
+  it('keeps what an old id names through a save, and lets it go when asked', async () => {
+    const team = await json<Blueprint>(await admin('/v1/blueprints/team'))
+    const { folded: _folded, ...plain } = team
+    // A writer that never heard of the fold says nothing of it, and it stands.
+    await ok(admin('/v1/blueprints/team', put(plain)))
+    expect((await json<Blueprint>(await admin('/v1/blueprints/team'))).folded).toEqual({ department: [MARK] })
+    const refused = async (folded: unknown): Promise<string> => {
+      const res = await admin('/v1/blueprints/team', put({ ...plain, folded }))
+      expect(res.status).toBe(400)
+      return (await json<{ error: string }>(res)).error
+    }
+    expect(await refused({ squad: [MARK] })).toMatch(/"folded" names "squad", which "team" was never known by/)
+    expect(await refused({ department: [{ field: 'headcount', value: 'department' }] })).toMatch(/a mark is a stored field of "team"/)
+    // An empty list lets it go, and the old id names every team again.
+    await ok(admin('/v1/blueprints/team', put({ ...plain, folded: { department: [] } })))
+    expect((await json<Blueprint>(await admin('/v1/blueprints/team'))).folded).toBeUndefined()
+    expect((await json<{ total: number }>(await admin('/v1/entities?blueprint=department&limit=1'))).total).toBe(3)
+    await ok(admin('/v1/blueprints/team', put({ ...plain, folded: { department: [MARK] } })))
+    expect((await json<{ total: number }>(await admin('/v1/entities?blueprint=department&limit=1'))).total).toBe(2)
   })
 
   it('carries the history, the timeline, and the stars', async () => {

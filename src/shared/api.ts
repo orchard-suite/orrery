@@ -1,5 +1,5 @@
 import type { LayoutColumn } from './columns.ts'
-import type { AccessGrant, DatasetColumn, FILTER_OPS, ScorecardOrigin, FieldFormat, FieldType, ActionInputDef, ActionRun, ActionRunState, ActionTrigger, ActionView, Blueprint, Change, Entity, EntityDetail, EntityRef, EntityState, Filter, Finding, Home, Identity, PersonSetting, PersonShown, Pin, RelationRule, RoleDef, Run, RunError, Source, StatusLevel, ToolTier, User } from './model.ts'
+import type { AccessGrant, DatasetColumn, FILTER_OPS, ScorecardOrigin, FieldFormat, FieldType, FoldMark, ActionInputDef, ActionRun, ActionRunState, ActionTrigger, ActionView, Blueprint, Change, Entity, EntityDetail, EntityRef, EntityState, Filter, Finding, Home, Identity, PersonSetting, PersonShown, Pin, RelationRule, RoleDef, Run, RunError, Source, StatusLevel, ToolTier, User } from './model.ts'
 import type { CustomIconType } from './icons.ts'
 import type { OutputValue } from './run-marks.ts'
 import type { BatchEstimate } from './estimate.ts'
@@ -2302,9 +2302,11 @@ export interface FoldRequest {
    * entity of `into` does. Whatever asked for every entity of `from` (an
    * action, an input, a scorecard, a saved query, a schedule) asks for the
    * entities of `into` that hold it from then on, so each still reads exactly
-   * what it read.
+   * what it read. So does a list or a query that names `from` by its id:
+   * the mark is kept on `into` as `folded`. A fold into a blueprint that
+   * holds other entities needs one.
    */
-  mark?: { field: string; value: string }
+  mark?: FoldMark
 }
 
 /** What a fold does, worked out before anything moves. With `problems`, it is refused and nothing moves. */
