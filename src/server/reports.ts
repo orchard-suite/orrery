@@ -1033,7 +1033,7 @@ export function editionKey(report: string, number: number): string {
   return `${report}/${String(number).padStart(4, '0')}`
 }
 
-/** What an edition says in a line: its first narrative's opening, else its headline numbers. */
+/** What an edition says in a line: its first narrative's opening, else its headline numbers, else the first words of its text. */
 export function summaryOf(content: EditionContent): string {
   for (const b of content.blocks) if (b.kind === 'narrative' && b.text) return firstSentence(b.text)
   const stats = content.blocks.flatMap((b) => (b.kind === 'stats' ? b.items : []))
@@ -1047,7 +1047,8 @@ export function summaryOf(content: EditionContent): string {
 function plainProse(text: string): string {
   // A heading written straight above its paragraph is no part of it.
   const paras = text.trim().split(/\n\s*\n/).map((p) => p.trim().replace(/^(#{1,6}\s[^\n]*(\n|$))+/, '').trim())
-  const first = paras.find((p) => p && !/^(#{1,6}\s|[-*+]\s|\d+[.)]\s|\|)/.test(p)) ?? text.trim().split(/\n\s*\n/)[0]!.trim().replace(/^#{1,6}\s+/, '')
+  // Words that are only a list say its first item, without the item's mark.
+  const first = paras.find((p) => p && !/^(#{1,6}\s|[-*+]\s|\d+[.)]\s|\|)/.test(p)) ?? text.trim().split(/\n\s*\n/)[0]!.trim().replace(/^#{1,6}\s+/, '').split('\n')[0]!.replace(/^([-*+]|\d+[.)])\s+/, '')
   return first.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\*\*([^*]+)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1')
 }
 
