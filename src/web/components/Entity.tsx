@@ -373,6 +373,8 @@ function Provenance({ p, onRevert }: { p: FieldProvenance; onRevert?: () => void
   if (p.file) parts.push(p.file)
   if (p.replaced !== undefined) parts.push(`replaces ${short(p.replaced, 200)}`)
   if (p.override && p.layer !== 'override') parts.push(`override ${short(p.override.value)} by ${p.override.by}`)
+  // Where the blueprint ranks its sources: what each says, in the order they rank.
+  if (p.sources?.length) parts.push(['Sources, highest first:', ...p.sources.map((s) => `${s.rank ? `${s.rank}.` : 'unranked:'} ${s.source}: ${s.value === null || s.value === undefined || s.value === '' ? 'nothing' : short(s.value, 80)}${s.shown ? ' (shows)' : ''}`)].join('\n'))
   return (
     <span className="inline-flex items-center gap-1">
       {onRevert && (

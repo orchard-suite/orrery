@@ -289,8 +289,20 @@ export function FieldForm({ def, onChange, className = '' }: { def: FieldDef; on
       <label className={`md:col-span-2 flex items-center gap-2 text-sm ${def.overridable === false ? 'text-ink-500' : ''}`} title={def.overridable === false ? 'A locked field takes no change from a person, so there is nothing to keep' : "Left clear, a person's change gives way when the source pushes a different value"}>
         <input type="checkbox" className="shrink-0" checked={!!def.sticky} disabled={def.overridable === false} onChange={(e) => onChange({ ...def, sticky: e.target.checked || undefined })} /> <span><span className="font-medium text-ink-100">Sticky</span>: a person's change stays when a source pushes a different value</span>
       </label>
+      {!def.calculation && !def.mirror && !def.aggregation && (
+        <label className="md:col-span-2 block" title="Left empty, this field follows the blueprint's order of sources">
+          <Kicker>Sources, highest first</Kicker>
+          <ParsedInput className={`${input} mt-1 w-full font-mono`} value={(def.sources ?? []).join(', ')} onChange={(text) => onChange({ ...def, sources: sourceList(text) })} placeholder="the blueprint's order" />
+        </label>
+      )}
     </div>
   )
+}
+
+/** An order of sources as typed, one id after another split by commas, or undefined when it names none. */
+export function sourceList(text: string): string[] | undefined {
+  const ids = [...new Set(text.split(',').map((s) => s.trim()).filter(Boolean))]
+  return ids.length ? ids : undefined
 }
 
 /**

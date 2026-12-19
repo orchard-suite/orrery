@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { healthcheckSchema } from './checks.ts'
 import { trendSchema } from './trend.ts'
 import { stable } from '../shared/filter.ts'
-import { isDerived, type FieldDef, type FieldProvenance, type Layer } from '../shared/model.ts'
+import { isDerived, type FieldDef, type FieldProvenance, type Layer, type RankedValue } from '../shared/model.ts'
 
 export { stable }
 
@@ -42,6 +42,68 @@ export interface Layers {
   pushed: Record<string, PushedEntry>
   override: Record<string, OverrideEntry>
   git: Record<string, GitEntry>
+}
+
+/**
+ * What one source holds of an entity whose blueprint ranks its sources: its
+ * last value of each field it wrote, and whether it keeps the entity alive
+ * (`holds`: it writes it in full, not as an enricher) and under which of its
+ * scopes, so its own snapshot lets go of it when it stops seeing it.
+ */
+export interface SourceHold {
+  fields: Record<string, PushedEntry>
+  holds?: true
+  scope?: string | null
+}
+
+/** Every source's hold on one entity, by source id: the `ranked` column. The `pushed` layer is what it shows. */
+export type Ranked = Record<string, SourceHold>
+
+/** Whether a value says nothing: a source that holds only this gives way to the next one. */
+export function blank(value: unknown): boolean {
+  return value === null || value === undefined || value === '' || (Array.isArray(value) && value.length === 0)
+}
+
+/**
+ * Which source's value of a field shows (source precedence). The first source
+ * of `order` that holds a value that is not empty; else, of the sources the
+ * order does not name, the one that last changed its value; else, when every
+ * value is empty, the highest that holds the field at all. Null when no source
+ * holds it. Precedence between layers is `resolve`'s; this picks the pushed one.
+ */
+export function rankedWinner(field: string, ranked: Ranked, order: readonly string[]): { source: string; entry: PushedEntry } | null {
+  let first: { source: string; entry: PushedEntry } | null = null
+  for (const source of order) {
+    const entry = ranked[source]?.fields[field]
+    if (!entry) continue
+    if (!blank(entry.value)) return { source, entry }
+    first ??= { source, entry }
+  }
+  let latest: { source: string; entry: PushedEntry } | null = null
+  let latestBlank: { source: string; entry: PushedEntry } | null = null
+  for (const source of Object.keys(ranked).sort()) {
+    if (order.includes(source)) continue
+    const entry = ranked[source]!.fields[field]
+    if (!entry) continue
+    const later = (than: { entry: PushedEntry } | null) => !than || Date.parse(entry.at) > Date.parse(than.entry.at)
+    if (!blank(entry.value)) {
+      if (later(latest)) latest = { source, entry }
+    } else if (later(latestBlank)) latestBlank = { source, entry }
+  }
+  return latest ?? first ?? latestBlank
+}
+
+/** What each source holds of a field, in the order they rank, and which shows: for provenance. */
+export function rankedValues(field: string, ranked: Ranked, order: readonly string[]): RankedValue[] {
+  const won = rankedWinner(field, ranked, order)
+  const rank = (source: string) => {
+    const i = order.indexOf(source)
+    return i < 0 ? null : i + 1
+  }
+  return Object.entries(ranked)
+    .filter(([, hold]) => field in hold.fields)
+    .map(([source, hold]) => ({ source, value: hold.fields[field]!.value, at: hold.fields[field]!.at, rank: rank(source), shown: won?.source === source }))
+    .sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity) || Date.parse(b.at) - Date.parse(a.at) || a.source.localeCompare(b.source))
 }
 
 export function equal(a: unknown, b: unknown): boolean {

@@ -208,6 +208,12 @@ export interface FieldDef {
    * value moves.
    */
   sticky?: boolean
+  /**
+   * The sources whose value this field shows, highest first, in place of the
+   * blueprint's `sources` for this field alone. Only an admin or the model's
+   * own editors set it; a pusher's offer never carries it.
+   */
+  sources?: string[]
   /** For a `url`: the icon from the set its links are drawn as, in place of the address. Left out, a link wears the logo of the site it points into when the hub knows the site; `false` always shows the address. */
   icon?: string | false
   /** An expression over the entity's own fields, its `key` and its `title`, e.g. `days_until(cert_expires)` or `ready / replicas * 100`. */
@@ -634,6 +640,17 @@ export interface Blueprint {
   /** `grace` is how long an entity a snapshot stopped mentioning is kept. `expire` removes entities by age, for things that happened rather than things that exist. */
   /** `keepDeleted`: how long a deleted entity is kept for a return, e.g. `1d`; without it, the hub's `TOMBSTONE_DAYS`. */
   lifecycle?: { grace?: GracePolicy; expire?: ExpirePolicy; keepDeleted?: string }
+  /**
+   * The sources that write its entities, highest first (source precedence).
+   * The hub keeps each source's last value of every field, `title` and
+   * `icon` included, and shows the value of the highest source that holds
+   * one that is not empty; a source left out ranks below every one named,
+   * and among those the last to write wins. A person's change still stands
+   * over all of them. Every source that writes an entity in full keeps it
+   * alive until its own snapshot stops seeing it. A field's own `sources`
+   * ranks that field alone. A pusher's offer never carries it.
+   */
+  sources?: string[]
   status?: StatusRollup
   /** What the ground view reads of the blueprint (`GroundDef`). Left out, it has no ground view. */
   ground?: GroundDef
@@ -754,6 +771,34 @@ export interface FieldProvenance {
   locked: boolean
   /** Read from the past and given by its source after the fact, not seen as it happened (ORY-3004). */
   backfilled?: true
+  /**
+   * On a blueprint that ranks its sources: what each source holds for the
+   * field, in the order they rank, the one that shows marked `shown`.
+   */
+  sources?: RankedValue[]
+}
+
+/** One source's last value of a field, where its blueprint ranks its sources. */
+export interface RankedValue {
+  source: string
+  value: unknown
+  at: string
+  /** Its place in the order, from 1; null for a source the order does not name. */
+  rank: number | null
+  /** Whether this is the value the entity shows, a person's change aside. */
+  shown: boolean
+}
+
+/** The order of the sources a field of a blueprint shows, highest first, or null where it ranks none. */
+export function rankingOf(bp: Pick<Blueprint, 'sources' | 'fields'>, field: string): string[] | null {
+  const own = bp.fields[field]?.sources
+  if (own?.length) return own
+  return bp.sources?.length ? bp.sources : null
+}
+
+/** Whether a blueprint ranks the sources of any of its fields. */
+export function ranksSources(bp: Pick<Blueprint, 'sources' | 'fields'>): boolean {
+  return !!bp.sources?.length || Object.values(bp.fields).some((f) => !!f.sources?.length)
 }
 
 export interface EntityStatus {
@@ -800,6 +845,8 @@ export interface Entity extends EntityRef {
   incomingCount?: Record<string, number>
   /** The layer that won for each field, `title` and `icon` included. Present when the list asked for it. */
   layers?: Record<string, Layer>
+  /** The source, or the person, whose value shows for each field, beside `layers`. Present when the list asked for layers. */
+  layerSources?: Record<string, string | null>
   /** The layer that won for each relation that is set. Present when the list asked for it. */
   relationLayers?: Record<string, Layer>
   /** The actions the reader may run on this entity, by id. Present where a grid block or an entity page is read. */
@@ -977,7 +1024,8 @@ export interface Run {
   startedAt: string
   finishedAt: string | null
   /** `received` counts what was sent in full, and `sighted` what was named by a sighting and taken; both are in `unchanged` when nothing moved. */
-  counts: { received: number; created: number; updated: number; unchanged: number; rejected: number; missing: number; deleted: number; sighted: number }
+  /** `released`: entities a snapshot did not see that another source still keeps alive, which it let go of rather than marking missing. */
+  counts: { received: number; created: number; updated: number; unchanged: number; rejected: number; missing: number; deleted: number; sighted: number; released?: number }
   errors: RunError[]
   massDrop: boolean
 }

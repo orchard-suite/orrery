@@ -81,9 +81,21 @@ never restate it.
     values it replaced (`was`, `wasRelations`), so it can be put back. A
     hand edit of a relation also drops a source's links of it to what does
     not exist (`dangling` on the row): nothing else removes one a source
-    stopped writing.
+    stopped writing. Where a blueprint ranks its sources (`sources` on it or
+    on a field, `rankingOf` in `src/shared/model.ts`), a pushed write lands
+    in the writer's hold in the `ranked` column (each source's last value of
+    every field, whether it keeps the entity alive, and its scope), and
+    `settle` works the `pushed` layer out again from every hold: `pushed`
+    is only ever what shows, so the history, the changes, the SQL, and every
+    reader stay as they are. A hold that moved under what shows is stored and
+    never recorded. An entity written before its blueprint ranked anything
+    is read into holds from its pushed layer (`rankedOf`). `letGo` drops a
+    source's hold when its snapshot no longer sees an entity another source
+    keeps alive, and `rerank` works every entity out again when an order
+    moves (`onRanked` in `blueprints.ts`).
   - `values.ts` resolves the winning value for a field. Precedence lives
-    there and nowhere else. A field the hub computes (`isDerived`) has no
+    there and nowhere else: between layers in `resolve`, and between the
+    sources of a ranked field in `rankedWinner`. A field the hub computes (`isDerived`) has no
     stored winner: a value kept from before it was computed is neither shown
     nor named as where the value came from.
   - `read.ts` turns rows into entities: relations in both directions, derived
@@ -2162,7 +2174,8 @@ never restate it.
   exists, and never touches a blueprint defined in git or by the hub.
 - Any source registered for a blueprint may write any of its fields. A write
   over a value another source wrote is accepted, logged as a warning, and
-  raised as a finding. Do not add field ownership to refuse it. The one
+  raised as a finding, but where the blueprint's order of sources decides
+  between them: a ranked source over or under another is no finding. Do not add field ownership to refuse it. The one
   exception is what access is decided from (`accessNames` and
   `refusesForeignWrite` in `visibility.ts`): a blueprint only an admin
   changes, a field marked so, and what a grant's path reads. A source may
@@ -2170,7 +2183,10 @@ never restate it.
   may. `entities.ts` asks before every write.
 - A source may only write the blueprints it is registered for, and only the
   owning source (or a delete grant) can delete. Enrichers never keep an entity
-  alive. Keep those checks in `entities.ts` and `runs.ts`. Ownership moves
+  alive. Where a blueprint ranks its sources, every source that writes an
+  entity in full keeps it alive: a snapshot that does not see one another
+  source keeps alive lets go of it (`letGo`), and the last of them to stop
+  seeing it marks it missing, in its own commit (`commitRun` in `runs.ts`). Keep those checks in `entities.ts` and `runs.ts`. Ownership moves
   only when a person hands one pusher's entities to another, or to people
   (`release`), in `sources.ts`. An entity people keep is never missing:
   `release` brings back what the source had stopped seeing, and

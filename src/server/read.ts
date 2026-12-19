@@ -3,7 +3,7 @@
 // comes through here.
 
 import { compare, fieldOf, matches, nextChange, parsePath, soonest, splitMirror, type Hop, usesIncoming } from '../shared/filter.ts'
-import { AGGREGATION_PERIODS, calculationOf, checksOf, ICON_FIELD, isDerived, isTrendHistory, SOURCE_BLUEPRINT, SOURCE_STANDING, TITLE_FIELD, entityId, parseDuration, parseEntityId, type AggregationDef, type Blueprint, type Change, type Entity, type EntityDetail, type EntityRef, type EntityState, type EntityStatus, type FieldProvenance, type Filter, isSpread, SHARED_LIST_MAX, type Layer, type RelatedRef, type RelationEnd, type StatusLevel } from '../shared/model.ts'
+import { AGGREGATION_PERIODS, calculationOf, checksOf, ICON_FIELD, isDerived, isTrendHistory, SOURCE_BLUEPRINT, SOURCE_STANDING, TITLE_FIELD, entityId, parseDuration, parseEntityId, type AggregationDef, type Blueprint, type Change, type Entity, type EntityDetail, type EntityRef, type EntityState, type EntityStatus, type FieldProvenance, type Filter, isSpread, rankingOf, ranksSources, SHARED_LIST_MAX, type Layer, type RelatedRef, type RelationEnd, type StatusLevel } from '../shared/model.ts'
 import { listActivity } from './activity.ts'
 import type { Blueprints } from './blueprints.ts'
 import type { EntityHead, EntityRow, RelationRow } from './entities.ts'
@@ -18,7 +18,7 @@ import { compile, type Expr, readsClock } from '../shared/expr.ts'
 import { seriesFor, spanEnd, trendOf, type HistoryPoint } from './history.ts'
 import type { Alert, CheckResult, ColumnDistribution, Scorecard } from '../shared/api.ts'
 import { partFilters, partsOf, reached, scoreEntity, scorecardUsesIncoming } from '../shared/scorecard.ts'
-import { resolve, type Layers } from './values.ts'
+import { rankedValues, resolve, type Layers } from './values.ts'
 import { rollupSources, type View } from './visibility.ts'
 
 /** Higher wins. UI relations act as overrides; git always wins. */
@@ -579,7 +579,10 @@ export class Reader {
     const layers = layersOf(row)
     for (const name of fieldNames(bp, layers)) {
       const r = resolve(name, layers, bp ? this.blueprints.fieldDef(bp, name) : undefined)
-      if (r) provenance[name] = r.provenance
+      if (!r) continue
+      // Where the blueprint ranks its sources, what each holds of the field, the one that shows marked.
+      const held = bp && row.ranked && ranksSources(bp) ? rankedValues(name, row.ranked, rankingOf(bp, name) ?? []) : []
+      provenance[name] = held.length ? { ...r.provenance, sources: held } : r.provenance
     }
     const outgoing = await this.outgoing([row])
     const peeked = opts.most === undefined ? null : await this.incomingPeek([ref], opts.most, [])
@@ -792,9 +795,12 @@ export class Reader {
       const bp = this.blueprints.get(e.blueprint)
       const layers = layersOf(row)
       e.layers = {}
+      e.layerSources = {}
       for (const name of fieldNames(bp, layers)) {
         const won = resolve(name, layers, bp ? this.blueprints.fieldDef(bp, name) : undefined)
-        if (won) e.layers[name] = won.provenance.layer
+        if (!won) continue
+        e.layers[name] = won.provenance.layer
+        e.layerSources[name] = won.provenance.source
       }
       e.relationLayers = Object.fromEntries((outgoing.get(e.id) ?? []).map((end) => [end.relation, end.layer]))
     }

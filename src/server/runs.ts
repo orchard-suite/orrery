@@ -2,7 +2,7 @@
 // grace periods, the mass-drop guard, expiry by age, tombstones, and purge.
 
 import { randomBytes } from 'node:crypto'
-import { DEFAULT_GRACE, MASS_DROP_THRESHOLD, RUNNER_BLUEPRINT, SOURCE_BLUEPRINT, parseDuration, type Blueprint, type EntityRef, type Run, type RunError as RunErrorRecord, type Source } from '../shared/model.ts'
+import { DEFAULT_GRACE, MASS_DROP_THRESHOLD, RUNNER_BLUEPRINT, SOURCE_BLUEPRINT, entityId, parseDuration, type Blueprint, type EntityRef, type Run, type RunError as RunErrorRecord, type Source } from '../shared/model.ts'
 import type { Blueprints } from './blueprints.ts'
 import type { LoadHeld, LoadHeldBlueprint } from '../shared/api.ts'
 import type { Db } from './db.ts'
@@ -209,14 +209,42 @@ export class Runs {
         const inScope = `owner = $1 AND scope = $2 AND state IN ('active','missing') ${blueprintFilter}`
         const owned = Number((await client.query<{ n: string }>(`SELECT count(*)::text AS n FROM entities WHERE ${inScope}`, params)).rows[0]!.n)
         // What the run did not see: no batch of it noted the entity.
-        const unseen = (
-          await client.query<Pick<EntityRow, 'blueprint' | 'key' | 'state'>>(
-            `SELECT e.blueprint, e.key, e.state FROM entities e WHERE ${inScope}
-               AND NOT EXISTS (SELECT 1 FROM run_seen s, unnest(s.blueprints, s.keys) AS n(blueprint, key) WHERE s.run_id = $${params.length + 1} AND n.blueprint = e.blueprint AND n.key = e.key)
+        const seenBy = (n: number) => `NOT EXISTS (SELECT 1 FROM run_seen s, unnest(s.blueprints, s.keys) AS n(blueprint, key) WHERE s.run_id = $${n} AND n.blueprint = e.blueprint AND n.key = e.key)`
+        const owns = (
+          await client.query<Pick<EntityRow, 'blueprint' | 'key' | 'state' | 'ranked'>>(
+            `SELECT e.blueprint, e.key, e.state, e.ranked FROM entities e WHERE ${inScope} AND ${seenBy(params.length + 1)}
              ORDER BY e.blueprint, e.key FOR UPDATE OF e`,
             [...params, runId],
           )
         ).rows
+        // Where a blueprint ranks its sources, every source that writes an entity in full keeps it alive (source
+        // precedence): what this run did not see, another source may still send. The run lets go of those, and only
+        // what nobody else keeps alive goes missing. Git's own entities go as git says.
+        const ranked = source.class === 'git' ? [] : this.entities.rankedBlueprints(source)
+        // People keep what they own, whatever a source sees.
+        const keptElsewhere = (e: Pick<EntityRow, 'ranked'> & { owner?: string }) => e.owner === 'ui' || Object.entries(e.ranked ?? {}).some(([id, hold]) => id !== source.id && hold.holds)
+        const released: EntityRef[] = owns.filter((e) => e.state === 'active' && ranked.includes(e.blueprint) && keptElsewhere(e))
+        if (ranked.length) {
+          // What it keeps alive of another source's entities, under this scope, and did not see.
+          const held = (
+            await client.query<Pick<EntityRow, 'blueprint' | 'key' | 'state' | 'ranked' | 'owner'>>(
+              `SELECT e.blueprint, e.key, e.state, e.ranked, e.owner FROM entities e
+               WHERE e.blueprint = ANY($3) AND e.owner <> $1 AND e.state = 'active' AND e.ranked -> $1 ->> 'holds' = 'true' AND e.ranked -> $1 ->> 'scope' = $2 AND ${seenBy(4)}
+               ORDER BY e.blueprint, e.key FOR UPDATE OF e`,
+              [source.id, row.scope, ranked, runId],
+            )
+          ).rows
+          for (const e of held) {
+            if (keptElsewhere(e)) released.push(e)
+            else owns.push(e)
+          }
+          this.log.info(released.length ? 'snapshot lets go of what other sources keep alive' : 'snapshot lets go of nothing: no other source keeps alive what it did not see', { run: runId, source: source.id, scope: row.scope, released: released.length, heldUnseen: held.length })
+        }
+        const letGo = new Set(released.map((e) => entityId(e)))
+        const unseen = owns.filter((e) => !letGo.has(entityId(e)))
+        const shownMoved = await this.entities.letGo(client, released, source.id, runId, now)
+        for (const e of shownMoved) missed.add(e.blueprint)
+        if (released.length) counts.released = released.length
         const newlyMissing = unseen.filter((e) => e.state === 'active')
         const share = owned ? newlyMissing.length / owned : 0
         massDrop = newlyMissing.length > 0 && share > MASS_DROP_THRESHOLD

@@ -2453,6 +2453,7 @@ class Restricted implements View {
       ...(incomingRefs ? { incomingRefs } : {}),
       ...(e.incomingCount ? { incomingCount: Object.fromEntries(Object.keys(e.incomingCount).flatMap((k) => (counted(k) ? [[k, counted(k)!]] : []))) } : {}),
       ...(e.layers ? { layers: Object.fromEntries(Object.entries(e.layers).filter(([k]) => !hidden.has(k))) } : {}),
+      ...(e.layerSources ? { layerSources: Object.fromEntries(Object.entries(e.layerSources).filter(([k]) => !hidden.has(k))) } : {}),
       ...(e.levels ? { levels: Object.fromEntries(Object.entries(e.levels).filter(([id]) => !this.levelWithheld(id, new Set()))) } : {}),
       status: { level: e.status.level, reasons: this.reasons(e, hidden) },
     }

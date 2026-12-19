@@ -56,6 +56,12 @@ const timelineSchema = accessSchema.pick({ grants: true, audiences: true }).stri
 /** An amount a budget reads: a number, or a number field of the same entity with the number that stands where it holds none. */
 const budgetAmount = z.union([z.number().finite(), z.object({ field: z.string().min(1), default: z.number().finite().optional() }).strict()])
 
+/** An order of sources, highest first: each a source id, named once. */
+const sourceOrder = z
+  .array(z.string().min(1))
+  .min(1)
+  .refine((ids) => new Set(ids).size === ids.length, 'a source is named once in an order')
+
 const fieldSchema = z.object({
   type: z.enum(FIELD_TYPES),
   access: accessSchema.optional(),
@@ -70,6 +76,7 @@ const fieldSchema = z.object({
   pivot: z.boolean().optional(),
   many: z.boolean().optional(),
   sticky: z.boolean().optional(),
+  sources: sourceOrder.optional(),
   pivoted: z.object({ field: z.string().min(1), key: z.string().min(1) }).optional(),
   offered: z.object({ source: z.string().min(1), hash: z.string().min(1) }).optional(),
   chip: z.boolean().optional(),
@@ -168,6 +175,7 @@ export const blueprintSchema = z.object({
   wall: z.boolean().optional(),
   standalone: z.boolean().optional(),
   lifecycle: z.object({ grace: graceSchema.optional(), expire: z.object({ after: z.string().min(1), field: z.string().optional() }).optional(), keepDeleted: z.string().min(1).optional() }).optional(),
+  sources: sourceOrder.optional(),
   status: z.object({ relations: z.array(z.string()).optional(), field: z.string().optional(), offered: z.object({ source: z.string().min(1), hash: z.string().min(1) }).optional() }).optional(),
   ground: groundSchema.optional(),
   map: mapSchema.optional(),
@@ -200,6 +208,8 @@ export class BlueprintError extends Error {
 export class Blueprints {
   /** Told the ids of blueprints whose model changed, renamed to, or removed, so what their entities derive is derived again. The hub wires it. */
   onChanged: (ids: string[]) => Promise<void> = async () => undefined
+  /** Told a blueprint whose order of sources moved, so what its entities show follows the new order. The hub wires it. */
+  onRanked: (id: string, actor: string) => Promise<void> = async () => undefined
   private cache = new Map<string, Blueprint>()
   /** When each blueprint first appeared, by id. */
   private created = new Map<string, string>()
@@ -507,6 +517,7 @@ export class Blueprints {
         if (def.type !== 'number' && def.type !== 'trend' && def.aggregation.fn !== 'checks') throw new BlueprintError(`Field "${name}": a summary is a number, a trend, or checks, and this is a ${def.type}`)
         if (def.aggregation.fn === 'count' && def.type !== 'number') throw new BlueprintError(`Field "${name}": a count is a number, and this is a ${def.type}`)
       }
+      if (def.sources && isDerived(def)) throw new BlueprintError(`Field "${name}": the hub works this field out, so no source writes it to rank`)
       if (def.budget) checkBudget(spec.fields, name, def)
       if (def.light !== undefined) checkLight(spec.fields, name, def)
     }
@@ -595,6 +606,8 @@ export class Blueprints {
     this.log.info('blueprint saved', { blueprint: spec.id, origin: origin.kind, created: !existing, changed, reshaped })
     // Only a save that moved what derivation reads derives anything again: a description, a format, or a ground moves nothing stored.
     if (reshaped) await this.onChanged([spec.id])
+    if (existing && !equal(orders(existing), orders(spec))) await this.onRanked(spec.id, actor)
+    else this.log.debug('order of sources as it was', { blueprint: spec.id })
     return bp
   }
 
@@ -1340,9 +1353,9 @@ export function pivotPath(fields: Record<string, FieldDef>, name: string, seen: 
  * it is not an edit of the definition.
  */
 /** What derivation never reads of a blueprint: who sees and changes it, how it is grouped and drawn, and what it was called. */
-const UNREAD_OF_BLUEPRINT = ['description', 'group', 'ground', 'map', 'access', 'timeline', 'adminEdit', 'formerly', 'origin', 'updatedAt', 'restricted', 'noTimeline', 'onlyYours', 'onlyAbout', 'decides'] as const
+const UNREAD_OF_BLUEPRINT = ['description', 'group', 'ground', 'map', 'access', 'timeline', 'adminEdit', 'formerly', 'origin', 'updatedAt', 'restricted', 'noTimeline', 'onlyYours', 'onlyAbout', 'decides', 'sources'] as const
 /** What derivation never reads of a field: how it is named, explained, and shown, its range on a ground, and who sees it. */
-const UNREAD_OF_FIELD = ['title', 'description', 'format', 'chip', 'spread', 'colors', 'metric', 'offered', 'access', 'adminEdit', 'summary', 'restricted'] as const
+const UNREAD_OF_FIELD = ['title', 'description', 'format', 'chip', 'spread', 'colors', 'metric', 'offered', 'access', 'adminEdit', 'summary', 'restricted', 'sources'] as const
 /** What derivation never reads of a relation: how it is named, explained, and drawn, and what it was called. */
 const UNREAD_OF_RELATION = ['title', 'inverseTitle', 'description', 'display', 'formerly'] as const
 
@@ -1373,8 +1386,13 @@ export function fingerprint(def: FieldDef): string {
  * field. A budget goes when the field stops being a number, and the summary
  * mark when it stops being an aggregation that can be one.
  */
-function estateOwn(before: FieldDef, next: Pick<FieldDef, 'type' | 'aggregation'>): Pick<FieldDef, 'budget' | 'access' | 'adminEdit' | 'summary'> {
-  return { budget: next.type === 'number' ? before.budget : undefined, access: before.access, adminEdit: before.adminEdit, summary: next.aggregation && (next.type === 'number' || next.type === 'trend') ? before.summary : undefined }
+function estateOwn(before: FieldDef, next: Pick<FieldDef, 'type' | 'aggregation'>): Pick<FieldDef, 'budget' | 'access' | 'adminEdit' | 'summary' | 'sources'> {
+  return { budget: next.type === 'number' ? before.budget : undefined, access: before.access, adminEdit: before.adminEdit, summary: next.aggregation && (next.type === 'number' || next.type === 'trend') ? before.summary : undefined, sources: before.sources }
+}
+
+/** Every order of sources a blueprint names, its own and each field's: what moves what its entities show. */
+function orders(spec: Pick<BlueprintInput, 'sources' | 'fields'>): unknown {
+  return { sources: spec.sources ?? null, fields: Object.fromEntries(Object.entries(spec.fields).flatMap(([name, def]) => (def.sources ? [[name, def.sources]] : []))) }
 }
 
 /** A model part as JSON with the entity ids of `from` that its filters name (`target`, `relatedTo`) and its incoming hops (`<-from:`) under `to`. */
@@ -1392,11 +1410,11 @@ function markOffer(input: unknown, source: string): unknown {
   return { ...bp, ...(fields ? { fields } : {}), ...(status ? { status } : {}) }
 }
 
-/** An offer from a pusher: who may see or change something is an admin's to say, so an offered rule, lock, or summary mark is dropped. */
+/** An offer from a pusher: who may see or change something, or which source's value shows, is the estate's to say, so an offered rule, lock, summary mark, or order of sources is dropped. */
 function withoutLocks(input: unknown): unknown {
   if (!input || typeof input !== 'object') return input
-  const { access: _a, timeline: _t, adminEdit: _e, fields, status, ...raw } = input as Record<string, unknown>
+  const { access: _a, timeline: _t, adminEdit: _e, sources: _o, fields, status, ...raw } = input as Record<string, unknown>
   const rest = status && typeof status === 'object' ? { ...raw, status: (({ offered: _s, ...st }) => st)(status as Record<string, unknown>) } : raw
   if (!fields || typeof fields !== 'object') return rest
-  return { ...rest, fields: Object.fromEntries(Object.entries(fields as Record<string, unknown>).map(([k, f]) => [k, f && typeof f === 'object' ? (({ access: _x, adminEdit: _y, summary: _w, offered: _z, ...def }) => def)(f as Record<string, unknown>) : f])) }
+  return { ...rest, fields: Object.fromEntries(Object.entries(fields as Record<string, unknown>).map(([k, f]) => [k, f && typeof f === 'object' ? (({ access: _x, adminEdit: _y, summary: _w, offered: _z, sources: _v, ...def }) => def)(f as Record<string, unknown>) : f])) }
 }

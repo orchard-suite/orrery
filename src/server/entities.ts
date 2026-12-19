@@ -2,7 +2,7 @@
 // override), and the winning value is resolved at read time in read.ts.
 
 import type pg from 'pg'
-import { DELETE_BLOCK_WINDOW, ICON_FIELD, TITLE_FIELD, entityId, isDerived, parseDuration, parseEntityId, type Blueprint, type EntityRef, type EntityState, type RunError, type Source } from '../shared/model.ts'
+import { DELETE_BLOCK_WINDOW, ICON_FIELD, TITLE_FIELD, entityId, isDerived, parseDuration, parseEntityId, rankingOf, ranksSources, type Blueprint, type EntityRef, type EntityState, type RunError, type Source } from '../shared/model.ts'
 import type { BulkEditResponse, EntityPatch } from '../shared/api.ts'
 import { Recording, record } from './activity.ts'
 import type { Blueprints } from './blueprints.ts'
@@ -11,7 +11,7 @@ import type { Events } from './events.ts'
 import { NO_QUEUE, type Queue } from './derive.ts'
 import type { Load } from './load.ts'
 import type { Logger } from './log.ts'
-import { emptyLayers, equal, resolve, stable, validateValue, type Layers } from './values.ts'
+import { blank, emptyLayers, equal, rankedWinner, resolve, stable, validateValue, type Layers, type Ranked } from './values.ts'
 import { recordRefusal, timed } from './metrics.ts'
 import { tally, type Writes } from './writes.ts'
 
@@ -27,6 +27,8 @@ export interface EntityRow {
   pushed: Layers['pushed']
   override: Layers['override']
   git: Layers['git']
+  /** Each source's hold on the entity, where its blueprint ranks its sources; `{}` elsewhere. */
+  ranked?: Ranked
   created_at: Date
   updated_at: Date
   last_seen_at: Date | null
@@ -38,7 +40,7 @@ export interface EntityRow {
 }
 
 /** An entity row without its layers: who it is, its state, and its times. */
-export type EntityHead = Omit<EntityRow, 'ui' | 'pushed' | 'override' | 'git'>
+export type EntityHead = Omit<EntityRow, 'ui' | 'pushed' | 'override' | 'git' | 'ranked'>
 
 export interface RelationRow {
   blueprint: string
@@ -90,10 +92,16 @@ interface Checked {
   vet?: boolean
 }
 
-/** An entity a write left as it was: `pushed` is its layer with newer observation times, when any moved, and `alive` says its owner saw it. */
+/**
+ * An entity a write left as it was: `pushed` is its layer with newer observation times, when any moved, and `ranked`
+ * what each source holds, when a source's hidden value moved. `alive` says a source that keeps it alive saw it, and
+ * `owns` that the source is its owner, whose scope the entity is kept under.
+ */
 interface Seen extends EntityRef {
   pushed: string | null
+  ranked: string | null
   alive: boolean
+  owns: boolean
 }
 
 /** A new entity's row, held to be inserted with the rest of its batch. */
@@ -101,6 +109,7 @@ interface Created extends EntityRef {
   title: string
   pushed: string
   git: string
+  ranked: string
 }
 
 /** What a batch writes in a few statements at its end: new rows, new relations, the entities it only saw, and its activity rows. */
@@ -161,9 +170,7 @@ const NO_NAMES: ReadonlySet<string> = new Set()
 const WAS_LIMIT = 4000
 
 /** Whether a source's value says nothing: unset, empty text, or an empty list. */
-export function blank(value: unknown): boolean {
-  return value === null || value === undefined || value === '' || (Array.isArray(value) && value.length === 0)
-}
+export { blank }
 
 /**
  * When an entity stops being kept under its blueprint's expiry: `after` past
@@ -227,6 +234,11 @@ export class Entities {
   /** The estate's approvals blueprint, which an approvals source writes beside what it is registered for (ORY-2004). */
   approvalsBlueprint(): string | null {
     return this.inboxOf()
+  }
+
+  /** The blueprints a source may write that rank their sources: where every source that writes an entity in full keeps it alive. */
+  rankedBlueprints(source: Source): string[] {
+    return this.blueprints.list().filter((bp) => ranksSources(bp) && this.allowed(source, bp.id)).map((bp) => bp.id)
   }
 
   allowed(source: Source, blueprint: string): boolean {
@@ -365,8 +377,8 @@ export class Entities {
    * nothing, without a value of it read. Every other sighting is wanted in full.
    */
   private async sight(client: pg.PoolClient, sightings: { index: number; ref: EntityRef; bp: Blueprint; digest: string }[], opts: WriteOptions, now: Date, held: Held, results: WriteResult[]): Promise<void> {
-    const res = await client.query<Pick<EntityRow, 'blueprint' | 'key' | 'state' | 'owner' | 'scope' | 'last_seen_at' | 'updated_at'> & { digest: string; digest_at: Date }>(
-      `SELECT e.blueprint, e.key, e.state, e.owner, e.scope, e.last_seen_at, e.updated_at, d.digest, d.at AS digest_at
+    const res = await client.query<Pick<EntityRow, 'blueprint' | 'key' | 'state' | 'owner' | 'scope' | 'last_seen_at' | 'updated_at'> & { digest: string; digest_at: Date; holds: boolean }>(
+      `SELECT e.blueprint, e.key, e.state, e.owner, e.scope, e.last_seen_at, e.updated_at, d.digest, d.at AS digest_at, COALESCE(e.ranked -> $3 ->> 'holds' = 'true', false) AS holds
        FROM unnest($1::text[], $2::text[]) AS v(blueprint, key)
        JOIN ingest_digests d ON d.source = $3 AND d.blueprint = v.blueprint AND d.key = v.key
        JOIN entities e ON e.blueprint = v.blueprint AND e.key = v.key`,
@@ -380,9 +392,11 @@ export class Entities {
         results[s.index] = { outcome: 'wanted', errors: [] }
         continue
       }
-      const keepsAlive = opts.mode === 'upsert' && row.owner === opts.source.id
+      const owns = row.owner === opts.source.id
+      // Where the blueprint ranks its sources, every source that writes the entity in full keeps it alive.
+      const keepsAlive = opts.mode === 'upsert' && (owns || (ranksSources(s.bp) && row.holds))
       if (opts.snapshot && keepsAlive) held.noted.push(s.ref)
-      if (keepsAlive && !markedSeen(row, opts, now)) held.seen.push({ ...s.ref, pushed: null, alive: true })
+      if (keepsAlive && !markedSeen(row, opts, now, owns)) held.seen.push({ ...s.ref, pushed: null, ranked: null, alive: true, owns })
       results[s.index] = { outcome: 'unchanged', errors: [], sighted: true }
     }
   }
@@ -495,7 +509,55 @@ export class Entities {
     const overwrote: Record<string, string> = {}
     const clearedOverrides: { field: string; basis: unknown; pushed: unknown; override: unknown }[] = []
 
-    if (opts.layer === 'pushed') {
+    /** Where the blueprint ranks its sources, what each holds of the entity, this write's included. */
+    const ranked = opts.layer === 'pushed' && ranksSources(bp) ? rankedOf(row) : null
+    /** A source's hold moved, or what shows was said by another source, while what shows stayed as it was: stored, never recorded. */
+    let heldMoved = false
+    if (ranked) {
+      const hold = (ranked[source.id] ??= { fields: {} })
+      if (opts.mode === 'upsert' && (!hold.holds || (opts.scope !== undefined && hold.scope !== opts.scope))) {
+        hold.holds = true
+        if (opts.scope !== undefined) hold.scope = opts.scope
+        heldMoved = true
+      }
+      if (opts.replace) {
+        for (const [name, entry] of Object.entries(hold.fields)) {
+          if (!(name in fields) && !earlier(opts.observedAt, entry.observedAt)) {
+            delete hold.fields[name]
+            heldMoved = true
+          }
+        }
+      }
+      for (const [name, value] of Object.entries(fields)) {
+        const current = hold.fields[name]
+        if (earlier(opts.observedAt, current?.observedAt)) {
+          this.log.debug('field skipped: older than stored observation', { ...ref, field: name, observedAt: opts.observedAt, stored: current?.observedAt })
+          continue
+        }
+        if (current && equal(current.value, value)) {
+          if (!opts.snapshot && opts.observedAt && current.observedAt !== opts.observedAt) {
+            current.observedAt = opts.observedAt
+            heldMoved = true
+          }
+          continue
+        }
+        hold.fields[name] = { value, source: source.id, at, ...(opts.observedAt !== undefined ? { observedAt: opts.observedAt } : {}) }
+        heldMoved = true
+      }
+      const shown = this.settle(bp, ranked, layers, at)
+      changedFields.push(...shown.moved)
+      Object.assign(overwrote, shown.overwrote)
+      clearedOverrides.push(...shown.cleared)
+      for (const [name, previous] of Object.entries(shown.overwrote)) this.log.warn('field written by one source overwritten by another', { ...ref, field: name, source: source.id, previous })
+      if (shown.quiet) heldMoved = true
+      if (heldMoved && !shown.moved.length) this.log.debug('ranked write moved only what a source holds: what shows stands', { ...ref, source: source.id })
+      observed = heldMoved
+    } else if (opts.layer === 'pushed') {
+      if (row && Object.keys(row.ranked ?? {}).length) {
+        // The blueprint ranks its sources no longer: what each held would come back stale if it ranked them again.
+        this.log.info('ranked holds dropped: the blueprint ranks its sources no longer', { ...ref, source: source.id })
+        observed = true
+      }
       if (opts.replace) {
         for (const [name, entry] of Object.entries(layers.pushed)) {
           // A field a later reading wrote stays: this write saw the entity before it.
@@ -593,18 +655,21 @@ export class Entities {
     const title = String(resolve(TITLE_FIELD, layers, undefined)?.value ?? ref.key)
     const changed = changedFields.length > 0 || changedRelations.size > 0
     const isOwner = !row || row.owner === source.id
-    const keepsAlive = opts.mode === 'upsert' && isOwner
+    // Where the blueprint ranks its sources, every source that writes the entity in full keeps it alive, not only its owner.
+    const keepsAlive = opts.mode === 'upsert' && (isOwner || !!ranked)
+    const rankedOut = JSON.stringify(ranked ?? {})
     let outcome: WriteOutcome = row ? (changed ? 'updated' : 'unchanged') : 'created'
     if (row && keepsAlive && row.state !== 'active') outcome = 'restored'
     if (opts.snapshot && keepsAlive) held.noted.push(ref)
 
     if (!row) {
-      held.created.push({ ...ref, title, pushed: JSON.stringify(layers.pushed), git: JSON.stringify(layers.git) })
+      held.created.push({ ...ref, title, pushed: JSON.stringify(layers.pushed), git: JSON.stringify(layers.git), ranked: rankedOut })
     } else if (outcome !== 'unchanged' || title !== row.title) {
       await client.query(
         `UPDATE entities SET title = $3, pushed = $4, override = $5, git = $6, updated_at = CASE WHEN $7 THEN $8 ELSE updated_at END,
+             ranked = $11,
              last_seen_at = CASE WHEN $9 THEN $8 ELSE last_seen_at END,
-             scope = CASE WHEN $9 THEN COALESCE($10, scope) ELSE scope END,
+             scope = CASE WHEN $9 AND $12 THEN COALESCE($10, scope) ELSE scope END,
              state = CASE WHEN $9 THEN 'active' ELSE state END,
              missing_since = CASE WHEN $9 THEN NULL ELSE missing_since END,
              missing_runs = CASE WHEN $9 THEN 0 ELSE missing_runs END,
@@ -612,10 +677,10 @@ export class Entities {
              deleted_at = CASE WHEN $9 THEN NULL ELSE deleted_at END,
              blocked_until = CASE WHEN $9 THEN NULL ELSE blocked_until END
            WHERE blueprint = $1 AND key = $2`,
-        [ref.blueprint, ref.key, title, JSON.stringify(layers.pushed), JSON.stringify(layers.override), JSON.stringify(layers.git), changed, now, keepsAlive, opts.scope ?? null],
+        [ref.blueprint, ref.key, title, JSON.stringify(layers.pushed), JSON.stringify(layers.override), JSON.stringify(layers.git), changed, now, keepsAlive, opts.scope ?? null, rankedOut, isOwner],
       )
-    } else if (observed || (keepsAlive && !markedSeen(row, opts, now))) {
-      held.seen.push({ ...ref, pushed: observed ? JSON.stringify(layers.pushed) : null, alive: keepsAlive })
+    } else if (observed || (keepsAlive && !markedSeen(row, opts, now, isOwner))) {
+      held.seen.push({ ...ref, pushed: observed ? JSON.stringify(layers.pushed) : null, ranked: observed ? rankedOut : null, alive: keepsAlive, owns: isOwner })
     }
 
     // A new entity of a held blueprint waits to be vetted; so does a change its source marks to vet again (ORY-2005).
@@ -636,6 +701,142 @@ export class Entities {
       this.log.info('override cleared: pushed value moved away from its basis', { ...ref, field: c.field })
     }
     return { outcome, errors: [], titled: !!row && title !== row.title, linked: changedRelations.size > 0 }
+  }
+
+  /**
+   * Works out again what a ranked entity shows (source precedence): each
+   * field's pushed value is the one `rankedWinner` picks from what the sources
+   * hold. `moved` names the fields whose shown value moved, and a person's
+   * change over one gives way as it does when a pushed value moves; `quiet`
+   * says the layer moved only in who says what stands; `overwrote` names a
+   * shown value taken over by another source the order does not name, which is
+   * the last-writer-wins the hub has always said out loud.
+   */
+  private settle(bp: Blueprint, ranked: Ranked, layers: Layers, at: string): { moved: string[]; quiet: boolean; overwrote: Record<string, string>; cleared: { field: string; basis: unknown; pushed: unknown; override: unknown }[] } {
+    const moved: string[] = []
+    const overwrote: Record<string, string> = {}
+    const cleared: { field: string; basis: unknown; pushed: unknown; override: unknown }[] = []
+    let quiet = false
+    const names = new Set([...Object.keys(layers.pushed), ...Object.values(ranked).flatMap((h) => Object.keys(h.fields))])
+    for (const name of names) {
+      const order = rankingOf(bp, name) ?? []
+      const won = rankedWinner(name, ranked, order)
+      const current = layers.pushed[name]
+      if (!won) {
+        if (!current) continue
+        delete layers.pushed[name]
+        moved.push(name)
+        continue
+      }
+      if (current && equal(current.value, won.entry.value)) {
+        if (current.source !== won.source || current.observedAt !== won.entry.observedAt) {
+          const { observedAt: _o, ...rest } = current
+          layers.pushed[name] = { ...rest, source: won.source, ...(won.entry.observedAt !== undefined ? { observedAt: won.entry.observedAt } : {}) }
+          quiet = true
+        }
+        continue
+      }
+      if (current && current.source !== won.source && !order.includes(current.source) && !order.includes(won.source) && ranked[current.source]?.fields[name] && !blank(ranked[current.source]!.fields[name]!.value)) overwrote[name] = current.source
+      const value = won.entry.value
+      layers.pushed[name] = { value, source: won.source, at, ...(won.entry.observedAt !== undefined ? { observedAt: won.entry.observedAt } : {}), prev: current?.value }
+      moved.push(name)
+      const override = layers.override[name]
+      if (override && !equal(override.basis, value)) {
+        if (this.blueprints.fieldDef(bp, name)?.sticky) {
+          override.basis = value
+          this.log.info('override kept: the field is sticky, so a moved pushed value does not clear it', { blueprint: bp.id, field: name })
+        } else {
+          delete layers.override[name]
+          cleared.push({ field: name, basis: override.basis, pushed: value, override: override.value })
+        }
+      }
+    }
+    return { moved, quiet, overwrote, cleared }
+  }
+
+  /**
+   * A source's snapshot no longer sees entities another source still keeps
+   * alive: it lets go of them, inside the commit's transaction, which holds
+   * their rows. What it held leaves, and the next source's value shows where
+   * its own showed. Answers the entities whose shown values or title moved.
+   */
+  async letGo(client: pg.PoolClient, refs: EntityRef[], source: string, runId: string, now: Date): Promise<(EntityRef & { titled: boolean })[]> {
+    if (!refs.length) return []
+    const rows = await lockRows(client, refs)
+    const moved: (EntityRef & { titled: boolean })[] = []
+    const recording = new Recording()
+    for (const row of rows.values()) {
+      const bp = this.blueprints.get(row.blueprint)
+      if (!bp || !row.ranked?.[source]) continue
+      const ranked = structuredClone(row.ranked)
+      delete ranked[source]
+      const was = await this.reshow(client, row, bp, ranked, now, recording, source, { letGo: source, run: runId })
+      if (was) moved.push({ blueprint: row.blueprint, key: row.key, titled: was.titled })
+    }
+    // What this source said of them is gone, so a sighting of what it last sent no longer stands for them.
+    await client.query('DELETE FROM ingest_digests WHERE source = $1 AND (blueprint, key) IN (SELECT * FROM unnest($2::text[], $3::text[]))', [source, refs.map((r) => r.blueprint), refs.map((r) => r.key)])
+    await recording.flush(client)
+    this.log.info('source let go of entities another source keeps alive', { source, run: runId, entities: refs.length, moved: moved.length })
+    return moved
+  }
+
+  /**
+   * Works out again what every entity of a blueprint shows from what its
+   * sources hold, after its order moved: what shows follows the new order at
+   * once, never only when each source next sends. A batch at a time.
+   */
+  async rerank(blueprint: string, actor: string | null): Promise<number> {
+    const bp = this.blueprints.get(blueprint)
+    if (!bp) return 0
+    let after = ''
+    let total = 0
+    for (;;) {
+      const batch = await this.db.tx(async (client) => {
+        const rows = (await client.query<EntityRow>(`SELECT * FROM entities WHERE blueprint = $1 AND key > $2 AND ranked <> '{}'::jsonb AND state <> 'deleted' ORDER BY key LIMIT 500 FOR UPDATE`, [blueprint, after])).rows
+        const recording = new Recording()
+        const moved: (EntityRef & { titled: boolean })[] = []
+        const now = new Date()
+        for (const row of rows) {
+          const was = await this.reshow(client, row, bp, structuredClone(row.ranked ?? {}), now, recording, null, { reranked: true }, actor)
+          if (was) moved.push({ blueprint: row.blueprint, key: row.key, titled: was.titled })
+        }
+        await recording.flush(client)
+        return { last: rows.at(-1)?.key ?? null, moved, count: rows.length }
+      })
+      for (const ref of batch.moved) this.events.emit({ type: 'entity', ...ref })
+      await this.queue.inline(batch.moved, batch.moved.filter((m) => m.titled))
+      total += batch.moved.length
+      if (batch.last === null || batch.count < 500) break
+      after = batch.last
+    }
+    this.log.info(total ? 'order of sources moved: what shows was worked out again' : 'order of sources moved: nothing shows otherwise', { blueprint, moved: total })
+    return total
+  }
+
+  /** Stores what a ranked entity shows from `ranked`, inside the caller's transaction. Null when no shown value moved. */
+  private async reshow(client: pg.PoolClient, row: EntityRow, bp: Blueprint, ranked: Ranked, now: Date, recording: Recording, source: string | null, detail: Record<string, unknown>, actor: string | null = null): Promise<{ titled: boolean } | null> {
+    const layers: Layers = { ui: row.ui, pushed: structuredClone(row.pushed), override: structuredClone(row.override), git: row.git }
+    const shown = this.settle(bp, ranked, layers, now.toISOString())
+    const title = String(resolve(TITLE_FIELD, layers, undefined)?.value ?? row.key)
+    const changed = shown.moved.length > 0
+    if (!changed && !shown.quiet && equal(ranked, row.ranked ?? {})) return null
+    await client.query('UPDATE entities SET pushed = $3, override = $4, ranked = $5, title = $6, updated_at = CASE WHEN $7 THEN $8 ELSE updated_at END WHERE blueprint = $1 AND key = $2', [
+      row.blueprint,
+      row.key,
+      JSON.stringify(layers.pushed),
+      JSON.stringify(layers.override),
+      JSON.stringify(ranked),
+      title,
+      changed,
+      now,
+    ])
+    if (!changed) return null
+    const ref = { blueprint: row.blueprint, key: row.key }
+    recording.add('entity.updated', ref, source, actor, { fields: shown.moved, relations: [], layer: 'pushed', ...detail }, now)
+    for (const c of shown.cleared) recording.add('override.cleared', ref, source, actor, c, now)
+    await this.queue.enqueue(client, [ref])
+    if (title !== row.title) await this.queue.enqueueReaders(client, [ref])
+    return { titled: title !== row.title }
   }
 
   /** Create an entity from the web app. It is owned by the `ui` source and only a person deletes it. */
@@ -901,6 +1102,26 @@ export class Entities {
   }
 }
 
+/**
+ * What each source holds of an entity whose blueprint ranks its sources, as a
+ * copy to change. An entity written before its blueprint ranked them holds
+ * what its pushed layer says, each value by the source that wrote it, and its
+ * owner keeps it alive under its scope as before.
+ */
+function rankedOf(row: EntityRow | undefined): Ranked {
+  if (!row) return {}
+  if (row.ranked && Object.keys(row.ranked).length) return structuredClone(row.ranked)
+  const ranked: Ranked = {}
+  for (const [name, entry] of Object.entries(row.pushed)) {
+    const { prev: _p, ...kept } = entry
+    ;(ranked[entry.source] ??= { fields: {} }).fields[name] = kept
+  }
+  const owner = (ranked[row.owner] ??= { fields: {} })
+  owner.holds = true
+  owner.scope = row.scope
+  return ranked
+}
+
 /** Postgres JSON cannot hold U+0000; a device name with one would fail the whole batch. */
 function stripNul(value: unknown): unknown {
   if (typeof value === 'string') return value.includes('\0') ? value.replaceAll('\0', '') : value
@@ -954,10 +1175,10 @@ async function flush(client: pg.PoolClient, held: Held, now: Date, opts: WriteOp
   const created = held.created.splice(0)
   if (created.length) {
     await client.query(
-      `INSERT INTO entities (blueprint, key, title, state, owner, scope, ui, pushed, override, git, created_at, updated_at, last_seen_at)
-       SELECT v.blueprint, v.key, v.title, 'active', $6, $7, '{}', v.pushed::jsonb, '{}', v.git::jsonb, $8, $8, $8
-       FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[]) AS v(blueprint, key, title, pushed, git)`,
-      [created.map((c) => c.blueprint), created.map((c) => c.key), created.map((c) => c.title), created.map((c) => c.pushed), created.map((c) => c.git), opts.source.id, opts.scope ?? null, now],
+      `INSERT INTO entities (blueprint, key, title, state, owner, scope, ui, pushed, override, git, ranked, created_at, updated_at, last_seen_at)
+       SELECT v.blueprint, v.key, v.title, 'active', $6, $7, '{}', v.pushed::jsonb, '{}', v.git::jsonb, v.ranked::jsonb, $8, $8, $8
+       FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $9::text[]) AS v(blueprint, key, title, pushed, git, ranked)`,
+      [created.map((c) => c.blueprint), created.map((c) => c.key), created.map((c) => c.title), created.map((c) => c.pushed), created.map((c) => c.git), opts.source.id, opts.scope ?? null, now, created.map((c) => c.ranked)],
     )
   }
   const relations = held.relations.splice(0)
@@ -989,8 +1210,9 @@ const SEEN_EVERY_MS = 15 * 60_000
  * says once, for the scope, that every entity it left active was seen. Any
  * other write stores the sighting once every `SEEN_EVERY_MS`.
  */
-function markedSeen(row: Pick<EntityRow, 'scope' | 'last_seen_at'>, opts: WriteOptions, now: Date): boolean {
-  if (opts.scope !== undefined && opts.scope !== row.scope) return false
+function markedSeen(row: Pick<EntityRow, 'scope' | 'last_seen_at'>, opts: WriteOptions, now: Date, owns: boolean): boolean {
+  // The entity is kept under its owner's scope; another source that keeps it alive keeps its own scope on its hold.
+  if (owns && opts.scope !== undefined && opts.scope !== row.scope) return false
   if (opts.snapshot) return true
   return row.last_seen_at !== null && now.getTime() - row.last_seen_at.getTime() < SEEN_EVERY_MS
 }
@@ -999,12 +1221,12 @@ function markedSeen(row: Pick<EntityRow, 'scope' | 'last_seen_at'>, opts: WriteO
 async function markSeen(client: pg.PoolClient, seen: Seen[], now: Date, opts: WriteOptions): Promise<void> {
   if (!seen.length) return
   await client.query(
-    `UPDATE entities e SET pushed = COALESCE(v.pushed::jsonb, e.pushed),
+    `UPDATE entities e SET pushed = COALESCE(v.pushed::jsonb, e.pushed), ranked = COALESCE(v.ranked::jsonb, e.ranked),
        last_seen_at = CASE WHEN v.alive THEN $5::timestamptz ELSE e.last_seen_at END,
-       scope = CASE WHEN v.alive THEN COALESCE($6::text, e.scope) ELSE e.scope END
-     FROM unnest($1::text[], $2::text[], $3::text[], $4::boolean[]) AS v(blueprint, key, pushed, alive)
+       scope = CASE WHEN v.alive AND v.owns THEN COALESCE($6::text, e.scope) ELSE e.scope END
+     FROM unnest($1::text[], $2::text[], $3::text[], $4::boolean[], $7::text[], $8::boolean[]) AS v(blueprint, key, pushed, alive, ranked, owns)
      WHERE e.blueprint = v.blueprint AND e.key = v.key`,
-    [seen.map((s) => s.blueprint), seen.map((s) => s.key), seen.map((s) => s.pushed), seen.map((s) => s.alive), now, opts.scope ?? null],
+    [seen.map((s) => s.blueprint), seen.map((s) => s.key), seen.map((s) => s.pushed), seen.map((s) => s.alive), now, opts.scope ?? null, seen.map((s) => s.ranked), seen.map((s) => s.owns)],
   )
 }
 
