@@ -798,7 +798,8 @@ overwrote which, so the field can be given to one of them.
 - **The side bar.** The fire mode switch and the light theme sit at its top, beside
   the button that folds it. Reports, Self-service, and Favorites (once you
   star something) are its rows. Now, Ground, Scorecards, and Model are tiles under
-  them. The catalog's kinds fill the rest. At its foot, your
+  them. The catalog's kinds fill the rest. Folded, it keeps its icons and
+  leaves out the switches. At its foot, your
   name opens your menu, and **Hub** opens every page that runs the hub: Query, Status, Activity,
   Load, Sources, Access, and Security, each shown to whoever may open it.
 - **Your trail.** Every page shows Back and Forward and the places that

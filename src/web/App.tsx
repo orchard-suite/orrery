@@ -374,11 +374,8 @@ function Rail({ route, folded, fold }: { route: Route; folded: boolean; fold: (f
         <Link start to={{ page: 'reports' }} label="orrery" className="grid size-10 place-items-center rounded-lg">
           {mark}
         </Link>
-        <div className="mt-1 flex flex-col items-center gap-1 text-ink-400">
-          {toggle}
-          <FireSwitch />
-          <ThemeSwitch />
-        </div>
+        {/* Folded, the rail keeps only the way to open it: fire mode and the theme wait in the open rail. */}
+        <div className="mt-1 flex flex-col items-center gap-1 text-ink-400">{toggle}</div>
         <nav aria-label="Pages" className="mt-3 flex flex-col items-center gap-px">
           {daily.map((p) => page(p))}
           {whole.map((p) => page(p))}

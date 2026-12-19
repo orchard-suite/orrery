@@ -1918,8 +1918,8 @@ never restate it.
   account and `HubMenu`, every other page in one panel. Fire mode and the
   theme are switches at its top, beside the fold. Search is never in the rail: on a desk it
   is `FindButton` at the right end of the strip above every page, and on a
-  phone the Search tab and Now's own box. It folds to its icons: the switches,
-  the daily pages, the tiles, the catalog, and its foot, without the kinds. Whether it
+  phone the Search tab and Now's own box. It folds to its icons: the daily
+  pages, the tiles, the catalog, and its foot, without the switches and the kinds. Whether it
   is folded is `useRail` in `rail.ts`, kept per browser like the theme; the
   model page brings its own blueprint list, so the rail folds each time a
   person arrives there, and opening it there lasts the visit. Its width is
