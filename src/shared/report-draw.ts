@@ -100,7 +100,7 @@ const MAIL_SERIES = ['#0969da', '#bc4c00', '#1a7f37', '#8250df', '#1b7c83', '#bf
 const MAIL = { plain: '#8c959f', ink: '#1f2328', soft: '#57606a', edge: '#d0d7de', panel: '#f6f8fa', accent: '#0969da', good: '#1a7f37', warn: '#9a6700', bad: '#cf222e', band: '#14213d', onBand: '#ffffff', onBandSoft: '#c5d0e0', lead: '#fff8e1', leadEdge: '#e6c66a' }
 
 /** How a tone is marked: a shape of its own and a name, so it is never colour alone. */
-const MARK: Record<Tone, { shape: string; name: string }> = { good: { shape: '●', name: 'On track' }, warn: { shape: '▲', name: 'Watch' }, bad: { shape: '■', name: 'Off track' } }
+const MARK: Record<Tone, { shape: string; name: string }> = { good: { shape: '●', name: 'On track' }, warn: { shape: '◆', name: 'Watch' }, bad: { shape: '■', name: 'Off track' } }
 
 /** When an edition was published, said in its own time zone. */
 export function whenOf(content: Pick<EditionContent, 'publishedAt' | 'zone'>): string {

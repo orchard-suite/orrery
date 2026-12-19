@@ -497,6 +497,11 @@ function liftedOf(blocks: ReportEditionRead['content']['blocks']): Set<number> {
 function Drill({ headline: h, shown, source, hasRows, onRows, onClose, go }: { headline: Headline; shown: number; source: BlockSource | null; hasRows: boolean; onRows: (data: string) => void; onClose: () => void; go: (edition: number) => void }) {
   const { stat, points } = h
   const at = points.find((p) => p.number === shown)
+  const [every, setEvery] = useState(false)
+  // Folded, the table keeps the editions around the one shown; the chart above holds them all.
+  const i = points.findIndex((p) => p.number === shown)
+  const from = Math.max(0, Math.min(points.length - FOLDED, (i < 0 ? points.length : i) - Math.floor(FOLDED / 2)))
+  const rows = every ? points.map((p, k) => [p, k] as const) : points.slice(from, from + FOLDED).map((p, k) => [p, from + k] as const)
   return (
     <div className="rr-drill" role="region" aria-label={`${stat.title}, across editions`}>
       <header>
@@ -515,8 +520,8 @@ function Drill({ headline: h, shown, source, hasRows, onRows, onClose, go }: { h
         <table>
           <thead><tr><th scope="col">Edition</th><th scope="col" className="rp-num">{stat.title}</th><th scope="col" className="rp-num">Change</th></tr></thead>
           <tbody>
-            {points.map((p, i) => {
-              const before = points[i - 1]
+            {rows.map(([p, k]) => {
+              const before = points[k - 1]
               return (
                 <tr key={p.number} className={p.number === shown ? 'rr-cur' : ''}>
                   <td><button type="button" onClick={() => go(p.number)}>{p.label}</button></td>
@@ -527,10 +532,20 @@ function Drill({ headline: h, shown, source, hasRows, onRows, onClose, go }: { h
             })}
           </tbody>
         </table>
+        {points.length > FOLDED && (
+          <button type="button" className="rq rr-drill-more" aria-expanded={every} onClick={() => setEvery(!every)}>
+            {every ? 'Fewer editions' : `Every edition (${points.length})`}
+            <ChevronDown aria-hidden className={`size-4 ${every ? 'rotate-180' : ''}`} />
+          </button>
+        )}
       </div>
     </div>
   )
 }
+
+/** How many editions the drill's line names at most, and its table shows folded. */
+const LABELLED = 12
+const FOLDED = 6
 
 /** A number's line across editions, large: each point its value, the edition shown filled. */
 function BigChart({ points, stat, shown }: { points: Headline['points']; stat: EditionStat; shown: number }) {
@@ -543,6 +558,9 @@ function BigChart({ points, stat, shown }: { points: Headline['points']; stat: E
   const x = (i: number) => 76 + (i / Math.max(1, points.length - 1)) * (w - 100)
   const y = (v: number) => ht - 26 - ((v - lo) / (hi - lo || 1)) * (ht - 44)
   const d = points.map((p, i) => `${i ? 'L' : 'M'}${x(i)} ${y(p.value)}`).join(' ')
+  // Past a dozen editions the line names every few, counted back from the newest, and always the one shown.
+  const every = Math.ceil(points.length / LABELLED)
+  const said = (i: number) => points[i]!.number === shown || (points.length - 1 - i) % every === 0
   return (
     <svg className="rr-big" viewBox={`0 0 ${w} ${ht}`} role="img" aria-label={`${stat.title} across editions: ${points.map((p) => `${p.label} ${amountOf(p.value, stat)}`).join(', ')}`}>
       {ticks.map((t, i) => (
@@ -555,8 +573,8 @@ function BigChart({ points, stat, shown }: { points: Headline['points']; stat: E
       {points.map((p, i) => (
         <g key={p.number}>
           <circle cx={x(i)} cy={y(p.value)} r={p.number === shown ? 4.5 : 3} className={`rr-big-pt${p.number === shown ? ' rr-cur' : ''}`} />
-          <text x={x(i)} y={ht - 6} className="rr-big-ax" textAnchor="middle">{p.label}</text>
-          <text x={x(i)} y={y(p.value) - 9} className="rr-big-vl" textAnchor="middle">{amountOf(p.value, stat)}</text>
+          {said(i) && <text x={x(i)} y={ht - 6} className="rr-big-ax" textAnchor="middle">{p.label}</text>}
+          {said(i) && <text x={x(i)} y={y(p.value) - 9} className="rr-big-vl" textAnchor="middle">{amountOf(p.value, stat)}</text>}
         </g>
       ))}
     </svg>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ReportEditionLine, ReportEditionRead, ReportLine, ReportSchedule } from '../shared/api.ts'
 import { parseLayout, draftOf, type EditionContent, type EditionStat } from '../shared/report.ts'
-import { blockLine, blockSources, briefOf, byWhen, compareEditions, editionName, editionOfPeriod, freeName, levelOf, movedByReport, niceTicks, movedMost, nextOf, periodShort, periodSpan, rhythmOf, rowNumbers, trendsOf, untilWords, withoutData } from './report.ts'
+import { blockLine, blockSources, briefOf, byWhen, compareEditions, editionName, editionOfPeriod, freeName, levelOf, movedByReport, newsOf, niceTicks, movedMost, nextOf, periodShort, periodSpan, rhythmOf, rowNumbers, trendsOf, untilWords, withoutData } from './report.ts'
 
 const edition = (number: number, open: number | null, rows: unknown[][]): ReportEditionRead => ({
   content: { title: 'R', number, publishedAt: `2026-11-0${number}T12:00:00Z`, blocks: [{ kind: 'stats', items: [{ name: 'open', title: 'Open', value: open, was: null, better: 'down' }] }] },
@@ -176,10 +176,25 @@ describe('briefOf', () => {
     )
   })
   it('lists several numbers that moved the wrong way', () => {
-    expect(text(briefOf([stat('a', 3, 1, 'down'), stat('b', 3, 1, 'down'), stat('c', 3, 1, 'down')], 'May'))).toBe('Since May, [A], [B], and [C] moved the wrong way.')
+    expect(text(briefOf([stat('a', 3, 1, 'down'), stat('b', 3, 1, 'down'), stat('c', 3, 1, 'down')], 'May'))).toBe('Since May, [A] rose 2 and [B] rose 2, the wrong way, and so did one more.')
   })
   it('says nothing moved, and nothing at all with no edition before', () => {
     expect(text(briefOf([stat('a', 3, 3)], 'May'))).toBe('Since May, no number moved.')
     expect(briefOf([stat('a', 3, null)], 'May')).toBeNull()
+  })
+})
+
+describe('newsOf', () => {
+  const stat = (value: number, was: number | null, better?: 'up' | 'down') => ({ name: 'n', title: 'N', value, was, ...(better ? { better } : {}) })
+  const latest = (stats: ReturnType<typeof stat>[]) => ({ number: 2, publishedAt: '2026-12-18T12:00:00Z', stats }) as unknown as ReportLine['latest']
+  it('counts what moved the wrong way, and says so when nothing did', () => {
+    expect(newsOf(latest([stat(3, 1, 'down'), stat(3, 1, 'down'), stat(1, 3, 'down')]))).toBe('2 moved the wrong way')
+    expect(newsOf(latest([stat(3, 1, 'down')]))).toBe('one moved the wrong way')
+    expect(newsOf(latest([stat(1, 3, 'down'), stat(5, 1)]))).toBe('nothing moved the wrong way')
+  })
+  it('names a first edition, and says nothing of prose', () => {
+    expect(newsOf(latest([stat(3, null)]))).toBe('its first numbers')
+    expect(newsOf(latest([]))).toBeNull()
+    expect(newsOf(null)).toBeNull()
   })
 })

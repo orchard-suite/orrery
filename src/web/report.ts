@@ -273,6 +273,15 @@ export function byWhen(reports: readonly ReportLine[], now: Date): { name: strin
   ].filter((g) => g.reports.length)
 }
 
+/** What a report's newest edition says at a glance beside its name: how many numbers moved the wrong way; null for prose or nothing judged. */
+export function newsOf(latest: ReportLine['latest']): string | null {
+  if (!latest || !latest.stats.length) return null
+  const read = latest.stats.map((s) => changeOf(s)).filter((c) => !!c)
+  if (!read.length) return 'its first numbers'
+  const worse = read.filter((c) => c.tone === 'bad').length
+  return worse ? `${worse === 1 ? 'one' : worse} moved the wrong way` : 'nothing moved the wrong way'
+}
+
 /** Whether an edition's one line is prose a writer wrote, not its headline numbers said again. */
 export function isProse(latest: NonNullable<ReportLine['latest']>): boolean {
   const first = latest.stats[0]
@@ -361,7 +370,11 @@ export function briefOf(stats: readonly EditionStat[], since: string): BriefPart
   const moved = read.filter((r) => r.change.tone === 'flat' && r.change.text !== 'no change').map((r) => r.s)
   const parts: BriefPart[][] = []
   if (worse.length === 1) parts.push([...name(worse[0]!), ` ${by(worse[0]!)} to ${amountOf(worse[0]!.value, worse[0]!)}, the wrong way.`])
-  else if (worse.length) parts.push([...joined(worse.map(name)), ' moved the wrong way.'])
+  else if (worse.length) {
+    // The first two say by how much; the rest are counted.
+    const rest = worse.length - 2
+    parts.push([...joined(worse.slice(0, 2).map((s) => [...name(s), ` ${by(s)}`])), `, the wrong way${rest ? `, and so did ${rest === 1 ? 'one more' : `${rest} more`}` : ''}.`])
+  }
   if (better.length) parts.push([...joined(better.map(name)), ` moved the right way.`])
   if (moved.length) parts.push([...joined(moved.map((s) => [...name(s), ` ${by(s)}`])), '.'])
   if (!parts.length) return [`Since ${since}, no number moved.`]

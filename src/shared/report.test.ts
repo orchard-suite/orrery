@@ -251,7 +251,7 @@ describe('health', () => {
     expect(web).not.toMatch(/#[0-9a-f]{6}/i)
     expect(web).not.toContain('<b>')
     const mail = drawEdition(content, 'email')
-    expect(mail).toContain('<span title="Watch" style="color:#9a6700">▲</span>')
+    expect(mail).toContain('<span title="Watch" style="color:#9a6700">◆</span>')
     expect(mail).not.toContain('<b>')
     expect(mail).not.toContain('class=')
   })

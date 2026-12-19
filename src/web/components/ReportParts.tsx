@@ -32,7 +32,7 @@ export function Change({ stat }: { stat: Pick<EditionStat, 'value' | 'was' | 'be
   return <span className={`rs-chip rs-${change.tone}`}>{change.text}</span>
 }
 
-const MARKS = { good: ['●', 'On track'], warn: ['▲', 'Watch'], bad: ['■', 'Off track'] } as const
+const MARKS = { good: ['●', 'On track'], warn: ['◆', 'Watch'], bad: ['■', 'Off track'] } as const
 
 /** The mark a judged number wears: a shape and a name for its tone. */
 export function ToneMark({ tone }: { tone: EditionStat['tone'] }) {

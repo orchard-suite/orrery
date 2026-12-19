@@ -212,7 +212,7 @@ function Editor({ page, from }: { page: ReportPage | null; from: string | null }
           <div className="re-fl">
             <span id="report-home">Home</span>
             <div aria-labelledby="report-home"><HomePicker value={home} blueprints={(blueprints.data?.blueprints ?? []).filter((b) => !b.id.startsWith(RESERVED_PREFIX))} onChange={setHome} /></div>
-            <small>Usually a team. Whoever owns it may change the report, and whoever sees it reads it.</small>
+            <small>Whoever owns it may change the report, and whoever sees it reads it.</small>
           </div>
         </div>
       )}

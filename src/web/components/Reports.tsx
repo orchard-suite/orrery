@@ -15,7 +15,7 @@ import { REPORT_BLUEPRINT } from '../../shared/model.ts'
 import { amountOf } from '../../shared/report.ts'
 import { useReports, useStarredKeys, useWhoAmI } from '../api.ts'
 import { ago } from '../format.ts'
-import { byWhen, editionName, isProse, movedByReport, movedMost, periodName, RHYTHMS, rhythmOf, rowNumbers, type Moved, type Rhythm } from '../report.ts'
+import { byWhen, editionName, isProse, movedByReport, newsOf, movedMost, periodName, RHYTHMS, rhythmOf, rowNumbers, type Moved, type Rhythm } from '../report.ts'
 import { navigate } from '../router.ts'
 import { useVisit } from '../trail.ts'
 import { PhoneBar } from './PhoneBar.tsx'
@@ -164,7 +164,6 @@ export function ReportsPage() {
               <section key={g.name} aria-labelledby={`rl-${g.name}`}>
                 <h2 className="rl-day" id={`rl-${g.name}`}>
                   {g.name}<span>{g.reports.length}</span>
-                  {g.name === 'Today' && <NewToday reports={g.reports} />}
                 </h2>
                 <div className="rl-rows">{g.reports.map((r) => <Row key={r.key} report={r} starred={stars.has(r.key)} today={midnight} />)}</div>
               </section>
@@ -204,20 +203,10 @@ function Named({ reports }: { reports: ReportLine[] }) {
   return (
     <>
       {named.map((r, i) => (
-        <Fragment key={r.key}>{i ? (i === named.length - 1 && reports.length === named.length ? (named.length > 2 ? ', and ' : ' and ') : ', ') : ''}<Link to={{ page: 'report', key: r.key }}>{r.title}</Link></Fragment>
+        <Fragment key={r.key}>{i ? (i === named.length - 1 && reports.length === named.length ? (named.length > 2 ? ', and ' : ' and ') : ', ') : ''}<Link to={{ page: 'report', key: r.key }}>{r.title}</Link>{newsOf(r.latest) ? ` (${newsOf(r.latest)})` : ''}</Fragment>
       ))}
       {reports.length > named.length ? <>, and <a href="#rl-Today">{reports.length - named.length} more</a></> : ''}
     </>
-  )
-}
-
-/** Today's new editions, named: the first few by their reports, and how many more. */
-function NewToday({ reports }: { reports: ReportLine[] }) {
-  return (
-    <em className="rl-day-new">
-      {'new: '}
-      <Named reports={reports} />
-    </em>
   )
 }
 
@@ -259,7 +248,7 @@ function Band({ moved, all, setAll, today }: { moved: Moved[]; all: boolean; set
             <p className="rl-bd-h">
               <Link to={{ page: 'report', key: g.report.key }}>{g.report.title}</Link>
               {g.report.latest && new Date(g.report.latest.publishedAt) >= today && <span className="rl-fresh">New</span>}
-              <span>{[g.report.home?.title, g.report.latest ? editionName(g.report.latest) : null].filter(Boolean).join(' · ')}</span>
+              <span>{[g.report.home?.title, g.report.latest ? (g.report.latest.period ? periodName(g.report.latest.period) : editionName(g.report.latest)) : null].filter(Boolean).join(' · ')}</span>
             </p>
             <ol>
               {g.moved.map((m) => (
@@ -270,7 +259,7 @@ function Band({ moved, all, setAll, today }: { moved: Moved[]; all: boolean; set
                     <b className="rl-bd-v">{amountOf(m.stat.value, m.stat)}</b>
                     <Change stat={m.stat} />
                     <Spark values={m.report.latest?.trends?.[m.stat.name] ?? []} way={m.change.tone} width={84} />
-                    <span className="rl-bd-go" aria-hidden>Drill <ChevronRight className="size-3.5" /></span>
+                    <span className="rl-bd-go" aria-hidden>Trend <ChevronRight className="size-3.5" /></span>
                   </Link>
                 </li>
               ))}
@@ -331,10 +320,10 @@ function Row({ report: r, starred, today }: { report: ReportLine; starred: boole
             <span key={s.name} className="rl-num">
               {s.tone && <ToneMark tone={s.tone} />}
               <span className="rl-num-t">{s.title}</span> <b>{amountOf(s.value, s)}</b> <Change stat={s} />
+              {s === lead && <span className="rl-trend"><Spark values={l?.trends?.[s.name] ?? []} way={wayOf(s)} width={56} /></span>}
             </span>
           )) : l && isProse(l) ? <span className="rl-said">{l.summary}</span> : !l ? <span className="rl-said">{next ? `First edition ${new Date(next).toLocaleString(undefined, { weekday: 'long', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })}` : 'No schedule publishes it'}</span> : null}
         </span>
-        <span className="rl-trend">{lead ? <Spark values={l?.trends?.[lead.name] ?? []} way={wayOf(lead)} width={64} /> : null}</span>
         <button type="button" className="rl-open-b" aria-expanded={open} aria-controls={body} aria-label={open ? `Fold ${r.title}` : `Open ${r.title} here`} onClick={() => setOpen(!open)}>
           <ChevronDown aria-hidden className="size-4" />
         </button>
