@@ -969,9 +969,9 @@ describe('the drawings a layout opts into', () => {
     expect(web.match(/<svg class="rp-spark-line" width="90" height="22"/g)).toHaveLength(2)
     expect(web).toContain('rp-spark-dot rp-dot-good')
     expect(web).toContain('rp-spark-dot rp-dot-bad')
-    expect(web).toContain('<th>Health</th>')
+    expect(web).toContain('title="Health"><span class="rp-cut">Health</span>')
     expect(web).toContain('<span class="rp-pill rp-tone-good"><span aria-hidden="true">●</span> Healthy</span>')
-    expect(web).toContain('<th scope="row">north</th>')
+    expect(web).toMatch(/<th scope="row"[^>]*><div class="rp-cut">north<\/div><\/th>/)
     const mail = drawEdition(c, 'email')
     expect(mail).toContain('■ Act</span>')
     expect(mail).not.toContain('<svg')
@@ -1042,7 +1042,7 @@ describe('the period a layout names in its words', () => {
       expect(drawn).toContain('Passed in November')
       expect(drawn).toContain('All of 2026')
       expect(drawn).toContain('Fine in November')
-      expect(drawn).toMatch(/>2026<\/th>/)
+      expect(drawn).toMatch(/>2026<\/(th|span)>/)
     }
   })
 
@@ -1362,6 +1362,27 @@ describe('the chart parts of a second round', () => {
     expect(drawMarkdown([b])).toContain('`ATL-1`, `ATL-2`')
   })
 
+  it('never lets a code column give back past its widest chip, nor a wrapped column past its longest word', () => {
+    const b = built(fence('table', 'data: teams', 'columns: [team, codes, about]', 'cells:', '  codes: { as: code, split: ", " }', 'wrap: [team, codes, about]'))
+    const page = drawEdition({ ...head, blocks: [b] }, 'web')
+    const floors = [...page.matchAll(/title="([^"]+)"><span class="rp-cut">/g)].map((m) => m[1])
+    expect(floors).toEqual(['Team', 'Codes', 'About'])
+    const floor = (name: string) => Number(new RegExp(`data-floor="(\\d+)"[^>]*title="${name}"`).exec(page)?.[1])
+    // A chip of five characters, in its face, its padding, and the cell's.
+    expect(floor('Codes')).toBeGreaterThanOrEqual(5 * 7 + 8 + 18)
+    // A wrapped column gives back to its longest word, never a fixed width.
+    const longest = Math.max(...(b.kind === 'table' ? b.rows : []).flatMap((r) => (r[2] ?? '').split(/\s+/).map((w) => w.length)))
+    expect(floor('About')).toBe(Math.round(longest * 7.2) + 18)
+  })
+
+  it('fits a scorecard as a table: its label names each row, and its trend keeps its width', () => {
+    const b = built(fence('scorecard', 'data: teams', 'label: team', 'columns: [hours]', 'trend: { columns: [hours, hours], as: line }'))
+    const page = drawEdition({ ...head, blocks: [b] }, 'web')
+    expect(page).toContain('<table class="rp-table rp-grid rp-score"')
+    expect(page).toMatch(/<th scope="row"[^>]*tabindex="0"><div class="rp-cut">/)
+    expect(page).toMatch(/data-give="draw" data-floor="108"/)
+  })
+
   it('draws a square of the row\'s colour before a plain cell\'s words, none where the row names no colour', () => {
     const b = built(fence('table', 'data: teams', 'columns: [team, hours]', 'cells:', '  team: { dot: tint }'))
     expect(b).toMatchObject({ tints: [['blue', null], ['plain', null], [null, null]] })
@@ -1439,7 +1460,7 @@ describe('the chart parts of a third round', () => {
   it('draws a chip after a scorecard\'s label, which takes nothing else', () => {
     const b = built(fence('scorecard', 'data: teams', 'label: team', 'columns: [about]', 'cells:', '  team: { tag: stage }'))
     expect(b).toMatchObject({ rows: [{ label: 'Atlas', tag: 'Pilot' }, { label: 'Borealis' }] })
-    expect(drawEdition({ ...head, blocks: [b] }, 'web')).toContain('Atlas <span class="rp-tag">Pilot</span></th>')
+    expect(drawEdition({ ...head, blocks: [b] }, 'web')).toContain('Atlas <span class="rp-tag">Pilot</span></div></th>')
     expect(problems(fence('scorecard', 'data: teams', 'label: team', 'columns: [about]', 'cells:', '  team: { dot: tint }'))).toEqual([expect.stringContaining('takes only { tag: <column> }')])
   })
 

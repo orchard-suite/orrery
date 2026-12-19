@@ -53,7 +53,7 @@ function toggle(td: HTMLTableCellElement): void {
 
 /** Makes `cell` its table's one tab stop. */
 function rove(cell: HTMLTableCellElement): void {
-  for (const was of cell.closest('tbody')?.querySelectorAll<HTMLTableCellElement>('td[tabindex="0"]') ?? []) was.tabIndex = -1
+  for (const was of cell.closest('tbody')?.querySelectorAll<HTMLTableCellElement>('td[tabindex="0"], th[tabindex="0"]') ?? []) was.tabIndex = -1
   cell.tabIndex = 0
 }
 
@@ -68,7 +68,8 @@ function wire(root: HTMLElement): () => void {
   const click = (e: MouseEvent) => {
     const target = e.target as HTMLElement
     if (target.closest('a, .rp-resize')) return
-    const td = target.closest<HTMLTableCellElement>('.rp-grid td')
+    // A row's own name, as a scorecard's label, is a cell like the rest.
+    const td = target.closest<HTMLTableCellElement>('.rp-grid td, .rp-grid tbody th')
     if (!td || !root.contains(td)) return
     // A reader selecting text to copy it is not asking the cell to open.
     if (window.getSelection()?.toString()) return
@@ -86,7 +87,7 @@ function wire(root: HTMLElement): () => void {
       setWidth(th, (parseFloat(th.style.width) || th.offsetWidth) + step)
       return
     }
-    if (target.tagName !== 'TD' || !target.closest('.rp-grid')) return
+    if (!(target.tagName === 'TD' || (target.tagName === 'TH' && target.closest('tbody'))) || !target.closest('.rp-grid')) return
     const td = target as HTMLTableCellElement
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault()
@@ -174,8 +175,8 @@ function level(at: (l: number) => number[], lo: number, hi: number, room: number
  * text column a value would cut grows toward its whole width with the room
  * to spare. Where they do not, the drawn columns give back width first, the
  * widest first, each down to its floor; then the text columns do. Where the
- * floors still do not fit, every column stands at its floor and the table
- * scrolls.
+ * floors still do not fit, the table scrolls: every column stands at its
+ * floor but one that wraps, which keeps a width to read at.
  */
 export function fitted(columns: readonly FitColumn[], room: number): number[] {
   let widths = columns.map((c) => c.width)
@@ -185,7 +186,8 @@ export function fitted(columns: readonly FitColumn[], room: number): number[] {
     const open = widths
     return level((l) => open.map((w, k) => (grows(k) ? Math.min(columns[k]!.want!, Math.max(w, l)) : w)), 0, Math.max(...columns.map((c) => c.want ?? c.width)) + 1, room)
   }
-  const floorOf = (c: FitColumn) => (c.give === 'draw' ? c.floor ?? c.width : c.give === 'wrap' ? GRID_WRAP_FLOOR : GRID_FIT_FLOOR)
+  // A column says its own least where it knows it: a drawn cell's, a wrapped column's longest word, a code chip.
+  const floorOf = (c: FitColumn) => c.floor ?? (c.give === 'draw' ? c.width : c.give === 'wrap' ? GRID_WRAP_FLOOR : GRID_FIT_FLOOR)
   for (const tier of [['draw'], ['cut', 'wrap']] as const) {
     const was = widths
     const at = (l: number) => was.map((w, k) => ((tier as readonly Give[]).includes(columns[k]!.give) && w > floorOf(columns[k]!) ? Math.min(w, Math.max(floorOf(columns[k]!), l)) : w))
@@ -195,7 +197,8 @@ export function fitted(columns: readonly FitColumn[], room: number): number[] {
     }
     return level(at, 0, Math.max(...was) + 1, room)
   }
-  return widths
+  // The table scrolls whatever it gives: a column that wraps then keeps a width to read at, never one word a line.
+  return widths.map((w, k) => (columns[k]!.give === 'wrap' ? Math.max(w, Math.min(columns[k]!.width, GRID_WRAP_FLOOR)) : w))
 }
 
 /** Which edges of a box `width` wide, scrolled `left` along `full`, have more beyond them. */

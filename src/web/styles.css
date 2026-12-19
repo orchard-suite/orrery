@@ -561,7 +561,6 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
 .rp-ink-good { color: var(--color-green); }
 .rp-ink-warn { color: var(--color-amber); }
 .rp-ink-bad { color: var(--color-red); }
-.rp-score th[scope="row"] { color: var(--color-ink-50); font-weight: 600; border-bottom: 1px solid var(--color-ink-700); white-space: nowrap; }
 .rp-spark { display: inline-flex; align-items: flex-end; gap: 2px; height: 18px; vertical-align: middle; }
 .rp-spark-bar { width: 7px; border-radius: 1px; background: var(--color-orbit); }
 .rp-table-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
@@ -592,7 +591,9 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
   background-color: var(--color-ink-900);
 }
 .rp-grid { table-layout: fixed; min-width: 100%; border-collapse: separate; border-spacing: 0; }
-.rp-grid th { position: sticky; top: 0; z-index: 1; background: var(--color-ink-900); padding: 6px 10px 6px 8px; vertical-align: bottom; }
+.rp-grid thead th { position: sticky; top: 0; z-index: 1; background: var(--color-ink-900); padding: 6px 10px 6px 8px; vertical-align: bottom; }
+/* A row's own name, as a scorecard's label, reads as a cell, in bold. */
+.rp-grid tbody th { border-bottom: 1px solid var(--color-ink-700); padding: 6px 8px; vertical-align: top; color: var(--color-ink-50); font-weight: 600; white-space: normal; cursor: pointer; }
 /* A header wraps at its spaces, up to three lines, so its column is as wide as what it holds. */
 .rp-grid thead th .rp-cut { white-space: normal; overflow-wrap: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-height: 1.3; }
 /* On a phone a text column too narrow for its words wraps them. */
@@ -605,13 +606,16 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
 .rp-grid .rp-meter-text { flex: none; }
 .rp-grid .rp-num { text-align: right; }
 .rp-grid td { cursor: pointer; vertical-align: top; }
+/* A code chip never breaks; where its column is narrow the chips stack, one a line. */
+.rp-grid .rp-code { display: inline-block; max-width: none; }
+.rp-grid td.rp-drawn > .rp-cut:has(> .rp-code) { white-space: normal; overflow: visible; }
 /* An edge with more beyond it fades, over the header too, so a cut column reads as more to scroll to. */
 .rp-grid-box[data-more='right'] { mask-image: linear-gradient(to left, transparent, #000 40px); }
 .rp-grid-box[data-more='left'] { mask-image: linear-gradient(to right, transparent, #000 40px); }
 .rp-grid-box[data-more='left right'] { mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent); }
-.rp-grid td:focus-visible { outline-offset: -2px; }
+.rp-grid td:focus-visible, .rp-grid tbody th:focus-visible { outline-offset: -2px; }
 .rp-grid tbody tr:hover td { background: var(--color-ink-850); }
-.rp-grid tbody tr:last-child td { border-bottom: 0; }
+.rp-grid tbody tr:last-child > * { border-bottom: 0; }
 .rp-cut { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rp-grid td[aria-expanded='true'] .rp-cut { white-space: normal; overflow-wrap: anywhere; }
 .rp-grid td[aria-expanded='true'] .rp-link { white-space: normal; }
@@ -624,7 +628,7 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
 @media print {
   .rp-grid-box { max-height: none; overflow: visible; border: 0; mask-image: none !important; }
   .rp-grid { width: 100% !important; table-layout: auto; }
-  .rp-grid th { position: static; width: auto !important; }
+  .rp-grid thead th { position: static; width: auto !important; }
   .rp-grid .rp-cut { white-space: normal; overflow: visible; overflow-wrap: break-word; }
   .rp-grid .rp-tag-words { white-space: normal; overflow: visible; overflow-wrap: break-word; }
   .rp-grid .rp-link { white-space: normal; }
@@ -667,9 +671,8 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
 .rp-drawn { white-space: nowrap; }
 .rp-grid td.rp-drawn { text-align: left; }
 /* A column a layout asks to wrap shows its whole text, on as many lines as it takes. */
-.rp-grid td.rp-wrap { cursor: default; }
-.rp-grid td.rp-wrap .rp-cut, .rp-wrap.rp-drawn { white-space: normal; overflow: visible; overflow-wrap: break-word; }
-.rp-score td.rp-wrap { min-width: 200px; max-width: 360px; white-space: normal; overflow-wrap: break-word; }
+.rp-grid .rp-wrap { cursor: default; }
+.rp-grid .rp-wrap .rp-cut, .rp-wrap.rp-drawn { white-space: normal; overflow: visible; overflow-wrap: break-word; }
 .rp-dot { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; vertical-align: 0; background: var(--color-ink-500); }
 .rp-dot-hollow { fill: var(--color-ink-950); stroke-width: 1.5; }
 .rp-grid .rp-tagged { display: flex; align-items: baseline; min-width: 0; }
