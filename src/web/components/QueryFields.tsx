@@ -129,7 +129,8 @@ function Range({ column, kind, format, range, where, onWhere }: { column: string
   const most = Math.max(...range.bins)
   const step = (range.max - range.min) / range.bins.length
   const text = (n: number) => (time ? new Date(n).toISOString().slice(0, 10) : String(Math.round(n * 100) / 100))
-  const said = (n: number) => (time ? when(new Date(n).toISOString()) : numberText(n, format))
+  // A column of days says its bounds as days: the moment of a day is midnight UTC, the evening before in the Americas.
+  const said = (n: number) => (time ? when(range.days ? new Date(n).toISOString().slice(0, 10) : new Date(n).toISOString()) : numberText(n, format))
   const keep = () => {
     const lo = min ? storedText(min, format) : { value: '' }
     const hi = max ? storedText(max, format) : { value: '' }

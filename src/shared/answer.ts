@@ -427,9 +427,12 @@ export interface Spread {
   buckets: { key: string | null; value: unknown; label: string; count: number }[]
   /** Rows whose value is not among the buckets. */
   other: number
-  /** For numbers and times: the lowest and highest, and how many rows fall in each of `BINS` equal steps between them. */
-  range: { min: number; max: number; bins: number[] } | null
+  /** For numbers and times: the lowest and highest, and how many rows fall in each of `BINS` equal steps between them. `days` when every time is a day with no time of its own, such as 2026-09-07. */
+  range: { min: number; max: number; bins: number[]; days?: true } | null
 }
+
+/** A time written as a day alone. */
+const DAY = /^\d{4}-\d{2}-\d{2}$/
 
 /** How many steps a range is drawn in. */
 export const BINS = 16
@@ -472,7 +475,8 @@ export function spread(rows: readonly QueryRow[], index: number, kind: ColumnKin
       const max = Math.max(...points)
       const bins = new Array<number>(BINS).fill(0)
       for (const p of points) bins[max === min ? 0 : Math.min(BINS - 1, Math.floor(((p - min) / (max - min)) * BINS))]!++
-      range = { min, max, bins }
+      const days = kind === 'datetime' && rows.every((r) => cells(r.values[index]).every((v) => typeof v === 'string' && DAY.test(v)))
+      range = { min, max, bins, ...(days ? { days: true as const } : {}) }
     }
   }
   return { buckets, other: sorted.slice(limit).reduce((s, [, b]) => s + b.count, 0), range }
