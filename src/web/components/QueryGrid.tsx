@@ -71,7 +71,7 @@ export function QueryGrid({ result, shaped, view, kinds, formats, hues, fromWord
         return route ? href(route) : undefined
       }}
       onOpenRow={(_row, event) => onLinkClick(event)}
-      renderDetail={(row, room) => <Detail row={row} room={room} />}
+      renderDetail={(row, room) => <Detail row={row} room={room} columns={result.columns} kinds={kinds} />}
       renderCell={(value, _row, column, fallback) => (column.id === '$status' && typeof value === 'string' && LEVELS.has(value) ? <StatusCell level={value as StatusLevel} /> : fallback())}
       {...(onNarrow ? { onNarrow } : {})}
       {...(onRemove ? { onRemove } : {})}
@@ -91,14 +91,15 @@ function StatusCell({ level }: { level: StatusLevel }) {
 }
 
 /** A row opened in place: everything its entity holds that the reader may see, and where to go from it. */
-function Detail({ row, room }: { row: GridRow; room: number }) {
+function Detail({ row, room, columns, kinds }: { row: GridRow; room: number; columns: readonly QueryColumn[]; kinds: readonly ColumnKind[] }) {
   if (row.blueprint === RUNS_SOURCE)
     return (
       <p className="text-[13px] text-ink-300">
         A run of an action. <Link to={{ page: 'action-run', id: row.key }}>Open its page</Link> for its log, its steps, and what it ended with.
       </p>
     )
-  if (datasetOf(row.blueprint) !== null) return <p className="text-[13px] text-ink-300">A row of a dataset: everything it holds is in its columns.</p>
+  // A dataset's row has no page: opened, it says each of its values whole, which its cells may cut short.
+  if (datasetOf(row.blueprint) !== null) return <Values rows={columns.map((c, i) => ({ name: c.title, text: kinds[i] === 'datetime' && typeof row.values[i] === 'string' ? when(row.values[i] as string) : cellText(row.values[i]) }))} room={room} />
   return <EntityDetail blueprint={row.blueprint} entityKey={row.key} room={room} />
 }
 
@@ -117,15 +118,7 @@ function EntityDetail({ blueprint, entityKey, room }: { blueprint: string; entit
   ]
   return (
     <div className="space-y-3">
-      {/* As many columns as hold a name and a value side by side, each at least 340 wide. */}
-      <dl className="grid gap-x-8 gap-y-1 text-[13px]" style={{ gridTemplateColumns: `repeat(${Math.max(1, Math.min(3, Math.floor(room / 380)))}, minmax(0, 1fr))` }}>
-        {rows.map((r) => (
-          <div key={r.name} className="flex min-w-0 gap-3 border-b border-dashed border-ink-800 py-1">
-            <dt className="w-36 shrink-0 break-words text-ink-400">{r.name}</dt>
-            <dd className="min-w-0 text-ink-100">{r.text}</dd>
-          </div>
-        ))}
-      </dl>
+      <Values rows={rows} room={room} />
       <div className="flex flex-wrap gap-2">
         <Link to={{ page: 'entity', blueprint, key: entityKey }} className="btn btn-ghost">
           Open its page
@@ -135,5 +128,19 @@ function EntityDetail({ blueprint, entityKey, room }: { blueprint: string; entit
         </button>
       </div>
     </div>
+  )
+}
+
+/** A row's values, each name beside its whole value: as many columns as hold them side by side, each at least 340 wide. */
+function Values({ rows, room }: { rows: readonly { name: string; text: ReactNode }[]; room: number }) {
+  return (
+    <dl className="grid gap-x-8 gap-y-1 text-[13px]" style={{ gridTemplateColumns: `repeat(${Math.max(1, Math.min(3, Math.floor(room / 380)))}, minmax(0, 1fr))` }}>
+      {rows.map((r) => (
+        <div key={r.name} className="flex min-w-0 gap-3 border-b border-dashed border-ink-800 py-1">
+          <dt className="w-36 shrink-0 break-words text-ink-400">{r.name}</dt>
+          <dd className="min-w-0 break-words text-ink-100">{r.text}</dd>
+        </div>
+      ))}
+    </dl>
   )
 }

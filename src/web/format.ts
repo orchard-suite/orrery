@@ -1,3 +1,6 @@
+import { when as gridWhen } from '@orchard-suite/ui'
+
+
 /** A time as a span from now: `5m ago`, or `in 6d` for one still to come. A time under a minute ahead is the clock being off, and reads as now. */
 export function ago(iso: string | null | undefined, now = Date.now()): string {
   if (!iso) return 'never'
@@ -27,9 +30,7 @@ export function short(value: unknown, max = 80): string {
 }
 
 export function when(iso: string | null | undefined): string {
-  if (!iso) return ''
-  const d = new Date(iso)
-  return `${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`
+  return iso ? gridWhen(iso) : ''
 }
 
 /** A moment as a sentence says it, in the reader's own time and zone: "Dec 17 at 9:10 PM CST". */
