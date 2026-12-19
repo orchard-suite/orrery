@@ -47,6 +47,18 @@ describe('a report table on the page', () => {
     expect(widths[0]).toBeGreaterThan(GRID_FIT_FLOOR)
   })
 
+  it('lets a wrapped text column give back to its longest word, so the nine columns fit the reading column', () => {
+    const table = cols([160, 89, 142, 64, 72, 79, 82, 148, 82], ['wrap', 'keep', 'draw', 'keep', 'keep', 'keep', 'keep', 'draw', 'keep'], [{ floor: 97 }, {}, { floor: 142 }, {}, {}, {}, {}, { floor: 148 }])
+    const widths = fitted(table, 906)
+    expect(widths.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(906)
+    expect(widths[0]).toBeGreaterThanOrEqual(97)
+  })
+
+  it('keeps a wrapped column at a width to read at once the table must scroll anyway', () => {
+    // Its longest word would let it give back to 90; the table still cannot fit, so it reads at the wrap floor.
+    expect(fitted(cols([300, 200], ['wrap', 'draw'], [{ floor: 90 }, { floor: 200 }]), 250)).toEqual([GRID_WRAP_FLOOR, 200])
+  })
+
   it('never narrows a number or a column a person dragged', () => {
     expect(fitted(cols([90, 320, 140], ['keep', 'cut', 'keep']), 400)).toEqual([90, 170, 140])
   })
@@ -61,7 +73,7 @@ describe('a report table on the page', () => {
     const block = print.slice(0, print.indexOf('\n}\n'))
     expect(block).toMatch(/\.rp-grid-box \{[^}]*max-height: none;[^}]*overflow: visible;/)
     expect(block).toMatch(/\.rp-grid \.rp-cut \{[^}]*white-space: normal;[^}]*overflow: visible;/)
-    expect(block).toMatch(/\.rp-grid th \{[^}]*width: auto !important;/)
+    expect(block).toMatch(/\.rp-grid thead th \{[^}]*width: auto !important;/)
     expect(block).toMatch(/\.rp-resize \{ display: none; \}/)
   })
 })

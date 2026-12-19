@@ -533,6 +533,10 @@ export interface GridExtras {
   totals?: readonly string[]
   /** The columns whose cells show their whole text on as many lines as it takes, never cut. */
   wraps?: readonly boolean[]
+  /** The first column names each row, as a scorecard's label does. */
+  rowHead?: boolean
+  /** A class the table wears beside its own, such as a scorecard's. */
+  kind?: string
 }
 
 /** The narrowest and the widest a column that wraps opens at: wider than a number, never the whole table. */
@@ -604,6 +608,16 @@ function wantWidth(texts: readonly string[]): number {
 /** The width a drawn cell's own words take beside its picture. */
 const wordsWidth = (words: string) => Math.round(words.length * 7.2)
 
+/** The width a cell's longest word takes, with the cell's padding: the least a column that wraps gives back to, so no word breaks. */
+function wordWidth(texts: readonly string[]): number {
+  let longest = 0
+  for (const t of texts.slice(0, 500)) for (const w of t.split(/\s+/)) longest = Math.max(longest, w.length)
+  return Math.round(longest * 7.2) + 18
+}
+
+/** The width a code chip takes in its own face, with its padding and the cell's: a chip never breaks, so its column never stands narrower. */
+const chipWidth = (code: string) => Math.round(code.length * 7) + 8 + 18
+
 /** How many rows a table shows whole before its box holds them under a header that stays put and scrolls. */
 export const GRID_ROWS_WHOLE = 40
 
@@ -648,7 +662,13 @@ export function webGrid(columns: readonly string[], rows: readonly (readonly Gri
   // How a column meets a box too narrow for the table: a number keeps its width, a drawn cell gives some back first, then text.
   const gives = columns.map((_c, k) => (numeric.has(k) ? 'keep' : rows.some((r) => r[k]?.drawn || r[k]?.min) ? 'draw' : wraps[k] ? 'wrap' : 'cut'))
   // The least a drawn column gives back to, and the most a text column grows to where there is room to spare.
-  const floors = columns.map((c, k) => (gives[k] === 'draw' ? Math.min(widths[k]!, Math.max(headWidth(c), ...rows.map((r) => r[k]?.floor ?? 0))) : 0))
+  // A wrapped text column gives back to its longest word, never breaking one; a cell may ask more, as a code chip does.
+  const floors = columns.map((c, k) => {
+    const cells = Math.max(0, ...rows.map((r) => r[k]?.floor ?? 0))
+    if (gives[k] === 'draw') return Math.min(widths[k]!, Math.max(headWidth(c), cells))
+    if (gives[k] === 'wrap') return Math.min(widths[k]!, Math.max(headWidth(c), wordWidth(rows.map((r) => r[k]?.text ?? '')), cells))
+    return 0
+  })
   const wants = columns.map((_c, k) => (gives[k] === 'cut' || gives[k] === 'wrap' ? Math.max(widths[k]!, wantWidth(rows.map((r) => r[k]?.text ?? ''))) : widths[k]!))
   const head = columns.map((c, k) => `<th scope="col"${classed(k)} style="width:${widths[k]}px" data-width="${widths[k]}" data-give="${gives[k]}"${floors[k] ? ` data-floor="${floors[k]}"` : ''}${wants[k]! > widths[k]! ? ` data-want="${wants[k]}"` : ''} title="${escapeHtml(c)}"><span class="rp-cut">${escapeHtml(c)}</span><span class="rp-resize" role="separator" aria-orientation="vertical" aria-label="${escapeHtml(`Width of ${c}`)}" aria-valuemin="${GRID_DRAG_MIN}" aria-valuemax="1600" aria-valuenow="${widths[k]}" tabindex="0"></span></th>`).join('')
   let first = true
@@ -660,13 +680,14 @@ export function webGrid(columns: readonly string[], rows: readonly (readonly Gri
     const tone = [cell.tone ? `rp-tone-${cell.tone}` : cell.blank && !cell.text ? 'rp-blank' : '', cell.drawn ? 'rp-drawn' : '', wraps[k] ? 'rp-wrap' : ''].filter(Boolean).join(' ')
     // A cell that wraps is whole already: there is nothing for it to open.
     const said = cell.text && !wraps[k] ? ` title="${escapeHtml(cell.text)}" aria-expanded="false"` : ''
-    return `<td${classed(k, tone)}${said} tabindex="${focus}"><div class="rp-cut">${cell.html}</div></td>`
+    const tag = k === 0 && extras.rowHead ? 'th scope="row"' : 'td'
+    return `<${tag}${classed(k, tone)}${said} tabindex="${focus}"><div class="rp-cut">${cell.html}</div></${tag.slice(0, 2)}>`
   }).join('')}</tr>`).join('')
   const foot = extras.totals ? `<tfoot><tr class="rp-totals">${columns.map((_c, k) => {
     const text = extras.totals![k] ?? ''
     return `<td${classed(k)}${text ? ` title="${escapeHtml(text)}"` : ''}><div class="rp-cut">${escapeHtml(text)}</div></td>`
   }).join('')}</tr></tfoot>` : ''
-  return `<div class="rp-grid-box${rows.length > GRID_ROWS_WHOLE ? ' rp-grid-long' : ''}"><table class="rp-table rp-grid${groupRow ? ' rp-grid-grouped' : ''}" role="grid" aria-label="${escapeHtml(label)}" style="width:${total}px"><thead>${groupRow}<tr>${head}</tr></thead><tbody>${body}</tbody>${foot}</table></div>`
+  return `<div class="rp-grid-box${rows.length > GRID_ROWS_WHOLE ? ' rp-grid-long' : ''}"><table class="rp-table rp-grid${extras.kind ? ` ${extras.kind}` : ''}${groupRow ? ' rp-grid-grouped' : ''}" role="grid" aria-label="${escapeHtml(label)}" style="width:${total}px"><thead>${groupRow}<tr>${head}</tr></thead><tbody>${body}</tbody>${foot}</table></div>`
 }
 
 /** A cell, marked and coloured where it was judged. */
@@ -762,8 +783,12 @@ function webDrawn(plan: EditionCell, values: readonly (number | null)[] | null |
       // A chip after the words says one more thing of the row; the cell still reads as its words, and its tooltip says both.
       // A cell too narrow cuts its words and never its chip.
       return { html: tag ? `<span class="rp-tagged">${plan.dot && tint ? webDot(tint) : ''}<span class="rp-tag-words">${words}</span>${webTag(tag)}</span>` : `${plan.dot && tint ? webDot(tint) : ''}${words}`, text: tag ? `${text} (${tag})` : text, ...(tone ? { tone } : {}) }
-    case 'code':
-      return { html: codesOf(text, plan.split).map((c) => `<code class="rp-code">${escapeHtml(c)}</code>`).join(' '), text, ...toned }
+    case 'code': {
+      // Each chip stays whole; where the column is narrow they stack, one a line, so the column never stands narrower than its widest.
+      const codes = codesOf(text, plan.split)
+      const widest = Math.max(0, ...codes.map(chipWidth))
+      return { html: codes.map((c) => `<code class="rp-code">${escapeHtml(c)}</code>`).join(' '), text, ...(widest ? { min: widest, floor: widest } : {}), ...toned }
+    }
     case 'bar': {
       const v = values?.[0] ?? null
       const share = v === null ? 0 : Math.min(1, Math.max(0, v / plan.max))
@@ -833,20 +858,21 @@ function webScorecard(b: Extract<EditionBlock, { kind: 'scorecard' }>): string {
   const values = b.rows.flatMap((r) => (r.trend ?? []).map((t) => t.value)).filter((v): v is number => v !== null)
   const lo = Math.min(0, ...values)
   const hi = Math.max(0, ...values) || 1
-  const rows = b.rows.map((r) => {
-    const trend = !b.trend ? '' : b.line ? `<td>${webSparkLine(r, lo, hi)}</td>` : `<td><span class="rp-spark" role="img" aria-label="${escapeHtml(bars(r).map((t) => `${t.label}: ${formatNumber(t.value)}`).join(', '))}">${bars(r).map((t) => `<span class="rp-spark-bar${t.tone ? ` rp-fill-${t.tone}` : ''}" style="height:${Math.max(t.value === null ? 0 : 8, Math.round(t.share * 100))}%" title="${escapeHtml(`${t.label}: ${formatNumber(t.value)}`)}"></span>`).join('')}</span></td>`
-    const mark = b.mark ? `<td>${webPill(r.tone, b.mark.names)}</td>` : ''
-    const cells = r.cells.map((c, k) => {
-      const plan = b.cells?.[k]
-      const wrap = b.wraps?.[k] ? 'rp-wrap' : ''
-      if (!plan) return webCell(c.text, c.tone, wrap, c.look)
-      const drawn = webDrawn(plan, c.values, c.text, c.tone, c.tint, c.tag, c.look)
-      const names = [c.tone ? `rp-tone-${c.tone}` : '', drawn.drawn ? 'rp-drawn' : '', wrap].filter(Boolean).join(' ')
-      return `<td${names ? ` class="${names}"` : ''} title="${escapeHtml(drawn.text)}">${drawn.html}</td>`
-    })
-    return `<tr><th scope="row">${r.tone && !b.mark ? `${webMark(r.tone)} ` : ''}${escapeHtml(r.label)}${r.tag ? ` ${webTag(r.tag)}` : ''}</th>${cells.join('')}${trend}${mark}</tr>`
+  const width = b.trend ? (b.line ? SPARK_W : Math.max(0, ...b.rows.map((r) => (r.trend ?? []).length)) * 9) + 18 : 0
+  // A scorecard is a table whose first column names each row: it fits its box the same way, and its trend and mark are drawn cells that keep their width.
+  const rows = b.rows.map((r): GridCell[] => {
+    const label: GridCell = { html: `${r.tone && !b.mark ? `${webMark(r.tone)} ` : ''}${escapeHtml(r.label)}${r.tag ? ` ${webTag(r.tag)}` : ''}`, text: r.tag ? `${r.label} (${r.tag})` : r.label }
+    const cells = r.cells.map((c, k) => tableCell(c.text, c.tone, b.cells?.[k], c.values, c.tint, c.tag, c.look))
+    const said = bars(r).map((t) => `${t.label}: ${formatNumber(t.value)}`).join(', ')
+    const trend: GridCell[] = !b.trend ? [] : [{ html: b.line ? webSparkLine(r, lo, hi) : `<span class="rp-spark" role="img" aria-label="${escapeHtml(said)}">${bars(r).map((t) => `<span class="rp-spark-bar${t.tone ? ` rp-fill-${t.tone}` : ''}" style="height:${Math.max(t.value === null ? 0 : 8, Math.round(t.share * 100))}%" title="${escapeHtml(`${t.label}: ${formatNumber(t.value)}`)}"></span>`).join('')}</span>`, text: said, drawn: true, min: width, floor: width }]
+    const name = r.tone && b.mark ? (b.mark.names[r.tone] ?? MARK[r.tone].name) : ''
+    const mark: GridCell[] = !b.mark ? [] : [{ html: b.mark ? webPill(r.tone, b.mark.names) : '', text: name, drawn: true, min: wordsWidth(name) + 44, floor: wordsWidth(name) + 44 }]
+    return [label, ...cells, ...trend, ...mark]
   })
-  return `<div class="rp-scroll"><table class="rp-table rp-score"><thead><tr><th>${escapeHtml(b.label)}</th>${b.columns.map((c) => `<th>${escapeHtml(c)}</th>`).join('')}${b.trend ? `<th>${escapeHtml(b.trend)}</th>` : ''}${b.mark ? `<th>${escapeHtml(b.mark.title)}</th>` : ''}</tr></thead><tbody>${rows.join('')}</tbody></table></div>${webCellKeys(b.cells, b.columns)}${b.total > b.rows.length ? `<p class="rp-note">${b.rows.length} of ${b.total.toLocaleString('en-US')} rows</p>` : ''}`
+  const columns = [b.label, ...b.columns, ...(b.trend ? [b.trend] : []), ...(b.mark ? [b.mark.title] : [])]
+  // A row's name wraps rather than cut: it is what the row is.
+  const wraps = [true, ...b.columns.map((_c, k) => b.wraps?.[k] ?? false), ...(b.trend ? [false] : []), ...(b.mark ? [false] : [])]
+  return `${webGrid(columns, rows, b.title ?? b.label, { wraps, rowHead: true, kind: 'rp-score' })}${webCellKeys(b.cells, b.columns)}${b.total > b.rows.length ? `<p class="rp-note">${b.rows.length} of ${b.total.toLocaleString('en-US')} rows</p>` : ''}`
 }
 
 /** The small icon a download wears: an arrow into a tray, in the text's colour. */
