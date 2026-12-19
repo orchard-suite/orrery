@@ -540,6 +540,11 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
 .rp-stat { min-width: 0; padding: 14px 16px; border-right: 1px solid var(--color-ink-700); border-bottom: 1px solid var(--color-ink-700); margin: 0 -1px -1px 0; }
 .rp-stat-name { color: var(--color-ink-300); font-size: 12px; line-height: 1.25; min-height: 2.5em; }
 .rp-stat-value { font-size: 26px; font-weight: 600; color: var(--color-ink-50); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; margin-top: 2px; }
+.rp-stat-value { overflow-wrap: anywhere; }
+/* A second number follows the first after a soft slash, smaller and quieter, and goes to its own line where the tile is narrow. */
+.rp-stat-also { display: inline-block; margin-left: 0.3em; font-size: 0.62em; font-weight: 500; color: var(--color-ink-300); letter-spacing: 0; white-space: nowrap; }
+/* The lead number stands in the same cell as the rest, so the panel's columns hold; only its figure is larger. */
+.rp-stat-lead .rp-stat-value { font-size: 38px; line-height: 1.05; }
 .rp-change { font-size: 12px; color: var(--color-ink-300); }
 .rp-good { color: var(--color-green); }
 .rp-bad { color: var(--color-red); }
@@ -550,7 +555,7 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
 .rp-fill-warn { background: var(--color-amber); }
 .rp-fill-bad { background: var(--color-red); }
 .rp-mark { font-size: max(11px, 0.8em); }
-.rp-table td[class^="rp-tone-"] { font-weight: 600; }
+.rp-table td[class^="rp-tone-"] { font-weight: 600; white-space: nowrap; }
 .rp-score th[scope="row"] { color: var(--color-ink-50); font-weight: 600; border-bottom: 1px solid var(--color-ink-700); white-space: nowrap; }
 .rp-spark { display: inline-flex; align-items: flex-end; gap: 2px; height: 18px; vertical-align: middle; }
 .rp-spark-bar { width: 7px; border-radius: 1px; background: var(--color-orbit); }
@@ -638,6 +643,13 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
 .rp-code { font-family: var(--font-mono); font-size: 11px; white-space: nowrap; padding: 1px 4px; border-radius: 3px; background: var(--color-ink-800); color: var(--color-ink-100); }
 .rp-drawn { white-space: nowrap; }
 .rp-grid td.rp-drawn { text-align: left; }
+/* A column a layout asks to wrap shows its whole text, on as many lines as it takes. */
+.rp-grid td.rp-wrap { cursor: default; }
+.rp-grid td.rp-wrap .rp-cut, .rp-wrap.rp-drawn { white-space: normal; overflow: visible; overflow-wrap: break-word; }
+.rp-score td.rp-wrap { min-width: 200px; max-width: 360px; white-space: normal; overflow-wrap: break-word; }
+.rp-dot { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; vertical-align: 0; background: var(--color-ink-500); }
+.rp-dot-hollow { fill: var(--color-ink-950); stroke-width: 1.5; }
+.rp-key-line { display: inline-block; vertical-align: -1px; }
 .rp-flow { display: block; width: 100%; min-width: 520px; height: auto; }
 .rp-flow-label { fill: var(--color-ink-200); font-size: 11px; }
 .rp-flow-value { fill: var(--color-ink-400); font-variant-numeric: tabular-nums; }
