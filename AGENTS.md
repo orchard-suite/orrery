@@ -1042,7 +1042,13 @@ never restate it.
     names the period (`namesPeriod`) reads live with it filled in
     (`withPeriod`), any other reads as of the period's end through
     `past.ts`, and publishing a period again keeps the next `revision`, the
-    newest standing for the period. A table's download (`workbookOf`) is
+    newest standing for the period. Which edition stands for a report is
+    `src/shared/editions.ts` alone: the newest revision of its newest period
+    where it covers periods, however late an older period was published,
+    else its highest number; it is also the order editions are listed in,
+    and every reader of the newest edition (the page, the list, the editor,
+    the section, `get_report`, the report's own record) asks it. An edition
+    names the edition its changes are against (`before`). A table's download (`workbookOf`) is
     the rows its edition or preview kept, never a query run again: a table
     names the data set and the columns it shows (`tableSource` in
     `src/shared/report.ts`), and an edition kept before tables said so reads
@@ -1070,9 +1076,11 @@ never restate it.
     for another product's page, `section` in `reports.ts`, read through
     `readable` like the edition. A table of rows on the page is
     `webGrid` there, the one table every report table and the comparison of
-    two editions draw: one line a cell, the whole value in the markup and its
-    tooltip, in a box that scrolls under a sticky header, and whole again in
-    print (`@media print` in `styles.css`). What it does in the browser (fit
+    two editions draw: a reader never loses a word, so a text cell wraps its
+    whole value, its column giving back no further than its longest word, a
+    number stands as wide as its widest value, and a drawn cell no narrower
+    than its picture and its words, in a box that scrolls under a sticky
+    header only when that still does not fit, and whole again in print (`@media print` in `styles.css`). What it does in the browser (fit
     its box as it opens, widen a column, open a cell, walk by key) is
     `src/web/report-grid.ts`, wired once on the element the markup is drawn
     into. The mail draws every value whole and never cuts one. A number is judged by two marks,

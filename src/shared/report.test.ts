@@ -630,14 +630,15 @@ describe('a table of rows on the page', () => {
   const groups = Array.from({ length: 60 }, (_, i) => `group-${i}`).join(', ')
   const review = buildContent(parseLayout('---\ndata:\n  d: { query: q }\n---\n```table\ndata: d\n```').layout!, { d: set(['account', 'admin', 'access'], [['a.user', 'No', groups], ['b.user & co', 'Yes', 'one']]) }, new Map(), null, { title: 'Review', number: 1, publishedAt: '2026-11-18T12:00:00Z' })
 
-  it('cuts each cell to one line and carries its whole value in the cell and its tooltip', () => {
+  it('wraps every text cell whole, so a reader never loses a word, with nothing to open', () => {
     const web = drawEdition(review, 'web')
     expect(web).toContain('<div class="rp-grid-box"><table class="rp-table rp-grid" role="grid"')
-    expect(web).toContain(`<td title="${groups}" aria-expanded="false" tabindex="-1"><div class="rp-cut">${groups}</div></td>`)
-    expect(web).toContain('<td title="b.user &amp; co" aria-expanded="false" tabindex="-1"><div class="rp-cut">b.user &amp; co</div></td>')
+    expect(web).toContain(`<td class="rp-wrap" tabindex="-1"><div class="rp-cut">${groups}</div></td>`)
+    expect(web).toContain('<td class="rp-wrap" tabindex="-1"><div class="rp-cut">b.user &amp; co</div></td>')
+    expect(web).not.toContain('aria-expanded')
     // One cell is the table's tab stop: the first; the arrow keys walk the rest.
     expect(web.match(/<td[^>]*tabindex="0"/g)).toHaveLength(1)
-    expect(web).toMatch(/<td title="a\.user" aria-expanded="false" tabindex="0">/)
+    expect(web).toMatch(/<td class="rp-wrap" tabindex="0">/)
   })
 
   it('opens a short column to fit what it holds, and a long one at a width a reader may widen', () => {
@@ -645,7 +646,8 @@ describe('a table of rows on the page', () => {
     expect(gridWidth('access', [groups])).toBe(GRID_OPEN_MAX)
     expect(gridWidth('account', ['a.user', 'b.user & co'])).toBeGreaterThan(GRID_OPEN_MIN)
     const web = drawEdition(review, 'web')
-    expect(web).toContain(`<th scope="col" style="width:${GRID_OPEN_MAX}px" data-width="${GRID_OPEN_MAX}" data-give="cut" data-want="${GRID_WANT_MAX}" title="access">`)
+    // It gives back no further than its longest word, here the widest of 'group-59,'.
+    expect(web).toMatch(new RegExp(`<th scope="col" style="width:${GRID_OPEN_MAX}px" data-width="${GRID_OPEN_MAX}" data-give="wrap" data-floor="\\d+" data-want="${GRID_WANT_MAX}" title="access">`))
     expect(web).toMatch(/role="separator" aria-orientation="vertical" aria-label="Width of access"/)
   })
 
@@ -1391,12 +1393,12 @@ describe('the chart parts of a second round', () => {
     expect(drawEdition({ ...head, blocks: [b] }, 'email')).toContain('width:9px;height:9px')
   })
 
-  it('wraps the columns a layout names, whole and wider, and cuts every other', () => {
+  it('opens the columns a layout names to wrap wider, and wraps every other text column too', () => {
     const b = built(fence('table', 'data: teams', 'columns: [team, about]', 'wrap: [about]'))
     expect(b).toMatchObject({ wraps: [false, true] })
     const page = drawEdition({ ...head, blocks: [b] }, 'web')
-    expect(page.match(/class="rp-wrap"/g)).toHaveLength(3)
-    expect(page.match(/aria-expanded/g)).toHaveLength(3)
+    expect(page.match(/class="rp-wrap"/g)).toHaveLength(6)
+    expect(page).not.toContain('aria-expanded')
     const width = Number(page.match(/data-width="(\d+)"/g)![1]!.match(/\d+/)![0])
     expect(width).toBeGreaterThanOrEqual(200)
     expect(width).toBeLessThanOrEqual(360)
@@ -1425,7 +1427,7 @@ describe('the chart parts of a second round', () => {
     const b = built(fence('table', 'data: teams', 'columns: [team, about]'))
     expect(b).not.toHaveProperty('wraps')
     expect(b).not.toHaveProperty('tints')
-    expect(drawEdition({ ...head, blocks: [b] }, 'web')).not.toMatch(/rp-wrap|rp-dot/)
+    expect(drawEdition({ ...head, blocks: [b] }, 'web')).not.toMatch(/rp-dot/)
   })
 })
 
@@ -1485,10 +1487,10 @@ describe('the chart parts of a third round', () => {
     expect(draftOf(parseLayout(printLayout(draftOf(first))).layout!)).toEqual(draftOf(first))
   })
 
-  it('tells the page which columns of a table give width back to fit it: a drawn cell down to its floor, then text, never a number', () => {
+  it('tells the page which columns of a table give width back to fit it: a drawn cell down to its floor, then text, which wraps, never a number', () => {
     const b = built(fence('table', 'data: teams', 'columns: [team, approved, about, waiting]', 'cells:', '  waiting: { as: bar }', 'wrap: [about]'))
     const page = drawEdition({ ...head, blocks: [b] }, 'web')
-    expect([...page.matchAll(/data-give="(\w+)"/g)].map((m) => m[1])).toEqual(['cut', 'keep', 'wrap', 'draw'])
+    expect([...page.matchAll(/data-give="(\w+)"/g)].map((m) => m[1])).toEqual(['wrap', 'keep', 'wrap', 'draw'])
     expect(page).toMatch(/data-give="draw" data-floor="\d+"/)
   })
 

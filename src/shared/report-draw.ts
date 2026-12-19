@@ -536,7 +536,7 @@ export interface GridCell {
 export interface GridExtras {
   groups?: readonly { title: string | null; span: number }[]
   totals?: readonly string[]
-  /** The columns whose cells show their whole text on as many lines as it takes, never cut. */
+  /** The columns a layout asks to wrap, which open wider for it: every text column wraps its whole text, never cut. */
   wraps?: readonly boolean[]
   /** The first column names each row, as a scorecard's label does. */
   rowHead?: boolean
@@ -627,11 +627,12 @@ const chipWidth = (code: string) => Math.round(code.length * 7) + 8 + 18
 export const GRID_ROWS_WHOLE = 40
 
 /**
- * The one table of rows on the page: every cell one line, cut with an
- * ellipsis and whole in its tooltip, inside a box that scrolls both ways
- * under a header that stays put. A column widens by its header's edge, and a
- * cell opens whole in place; `src/web/report-grid.ts` is what does both.
- * Every value is in the markup whole, so a printed page shows it whole.
+ * The one table of rows on the page, inside a box that scrolls both ways
+ * under a header that stays put. A reader never loses a word: a number stands
+ * as wide as its widest value, a drawn cell gives back no further than its
+ * picture and its words, and a text column wraps its whole text, giving back
+ * no further than its longest word. A column widens by its header's edge;
+ * `src/web/report-grid.ts` fits the table to its box.
  */
 export function webGrid(columns: readonly string[], rows: readonly (readonly GridCell[])[], label: string, extras: GridExtras = {}): string {
   const wraps = extras.wraps ?? []
@@ -643,7 +644,7 @@ export function webGrid(columns: readonly string[], rows: readonly (readonly Gri
     const drawn = rows.some((r) => r[k]?.drawn)
     // A drawn column opens at what its cells ask, its header beside it; its tooltip's words are not what it shows.
     const fit = numeric.has(k) ? numberWidth(c, texts) : drawn ? headWidth(c) : gridWidth(c, texts)
-    // A column that wraps opens as wide as its longest value up to its most, and its text goes on to further lines.
+    // A column a layout asks to wrap opens as wide as its longest value up to its most, and its text goes on to further lines.
     const wide = wraps[k] ? Math.min(GRID_WRAP_MAX, Math.max(GRID_WRAP_MIN, Math.round(Math.max(...rows.map((r) => (r[k]?.text ?? '').length), 0) * 7.2) + 24)) : fit
     return Math.max(wide, ...rows.map((r) => r[k]?.min ?? 0))
   })
@@ -664,8 +665,9 @@ export function webGrid(columns: readonly string[], rows: readonly (readonly Gri
       return cell
     }).join('')
   })()}</tr>` : ''
-  // How a column meets a box too narrow for the table: a number keeps its width, a drawn cell gives some back first, then text.
-  const gives = columns.map((_c, k) => (numeric.has(k) ? 'keep' : rows.some((r) => r[k]?.drawn || r[k]?.min) ? 'draw' : wraps[k] ? 'wrap' : 'cut'))
+  // How a column meets a box too narrow for the table: a number keeps its width, a drawn cell gives some back first, then text, which wraps.
+  const gives = columns.map((_c, k) => (numeric.has(k) ? 'keep' : rows.some((r) => r[k]?.drawn || r[k]?.min) ? 'draw' : 'wrap'))
+  const wrapping = (k: number) => gives[k] === 'wrap'
   // The least a drawn column gives back to, and the most a text column grows to where there is room to spare.
   // A wrapped text column gives back to its longest word, never breaking one; a cell may ask more, as a code chip does.
   const floors = columns.map((c, k) => {
@@ -674,7 +676,7 @@ export function webGrid(columns: readonly string[], rows: readonly (readonly Gri
     if (gives[k] === 'wrap') return Math.min(widths[k]!, Math.max(headWidth(c), wordWidth(rows.map((r) => r[k]?.text ?? '')), cells))
     return 0
   })
-  const wants = columns.map((_c, k) => (gives[k] === 'cut' || gives[k] === 'wrap' ? Math.max(widths[k]!, wantWidth(rows.map((r) => r[k]?.text ?? ''))) : widths[k]!))
+  const wants = columns.map((_c, k) => (gives[k] === 'wrap' ? Math.max(widths[k]!, wantWidth(rows.map((r) => r[k]?.text ?? ''))) : widths[k]!))
   const head = columns.map((c, k) => `<th scope="col"${classed(k)} style="width:${widths[k]}px" data-width="${widths[k]}" data-give="${gives[k]}"${floors[k] ? ` data-floor="${floors[k]}"` : ''}${wants[k]! > widths[k]! ? ` data-want="${wants[k]}"` : ''} title="${escapeHtml(c)}"><span class="rp-cut">${escapeHtml(c)}</span><span class="rp-resize" role="separator" aria-orientation="vertical" aria-label="${escapeHtml(`Width of ${c}`)}" aria-valuemin="${GRID_DRAG_MIN}" aria-valuemax="1600" aria-valuenow="${widths[k]}" tabindex="0"></span></th>`).join('')
   let first = true
   const body = rows.map((r) => `<tr>${columns.map((_c, k) => {
@@ -682,15 +684,15 @@ export function webGrid(columns: readonly string[], rows: readonly (readonly Gri
     const focus = first ? '0' : '-1'
     first = false
     // A cell that draws reads from its left as a picture does, whatever its value says.
-    const tone = [cell.tone ? `rp-tone-${cell.tone}` : cell.blank && !cell.text ? 'rp-blank' : '', cell.drawn ? 'rp-drawn' : '', wraps[k] ? 'rp-wrap' : ''].filter(Boolean).join(' ')
+    const tone = [cell.tone ? `rp-tone-${cell.tone}` : cell.blank && !cell.text ? 'rp-blank' : '', cell.drawn ? 'rp-drawn' : '', wrapping(k) || (k === 0 && extras.rowHead) ? 'rp-wrap' : ''].filter(Boolean).join(' ')
     // A cell that wraps is whole already: there is nothing for it to open.
-    const said = cell.text && !wraps[k] ? ` title="${escapeHtml(cell.text)}" aria-expanded="false"` : ''
+    const said = cell.text && !wrapping(k) ? ` title="${escapeHtml(cell.text)}" aria-expanded="false"` : ''
     const tag = k === 0 && extras.rowHead ? 'th scope="row"' : 'td'
     return `<${tag}${classed(k, tone)}${said} tabindex="${focus}"><div class="rp-cut">${cell.html}</div></${tag.slice(0, 2)}>`
   }).join('')}</tr>`).join('')
   const foot = extras.totals ? `<tfoot><tr class="rp-totals">${columns.map((_c, k) => {
     const text = extras.totals![k] ?? ''
-    return `<td${classed(k)}${text ? ` title="${escapeHtml(text)}"` : ''}><div class="rp-cut">${escapeHtml(text)}</div></td>`
+    return `<td${classed(k, wrapping(k) ? 'rp-wrap' : '')}${text ? ` title="${escapeHtml(text)}"` : ''}><div class="rp-cut">${escapeHtml(text)}</div></td>`
   }).join('')}</tr></tfoot>` : ''
   return `<div class="rp-grid-box${rows.length > GRID_ROWS_WHOLE ? ' rp-grid-long' : ''}"><table class="rp-table rp-grid${extras.kind ? ` ${extras.kind}` : ''}${groupRow ? ' rp-grid-grouped' : ''}" role="grid" aria-label="${escapeHtml(label)}" style="width:${total}px"><thead>${groupRow}<tr>${head}</tr></thead><tbody>${body}</tbody>${foot}</table></div>`
 }

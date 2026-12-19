@@ -4529,7 +4529,7 @@
     },
     "/v1/reports/{key}": {
       "get": {
-        "summary": "A report as the caller may see it: {report, canChange, versions: [{version, note, by, at, restoredFrom}], editions: [{number, publishedAt, summary, headline}], stats: [{name, title, unit, decimals, better}], schedules: [{id, title, when, state, nextAt, owner}]}, newest first. A report is changed only by running an action with the report backend. A report closed to its home (ORY-2009) answers 404 to whoever sees or owns its home: only its owner and admins read it whole and change it, and its readers read its editions alone",
+        "summary": "A report as the caller may see it: {report, canChange, versions: [{version, note, by, at, restoredFrom}], editions: [{number, publishedAt, summary, headline, period, revision, replaced}] newest first (by the period each covers, a period's older revisions under it; by number where it covers none), stats: [{name, title, unit, decimals, better}], schedules: [{id, title, when, state, nextAt, owner}]}, newest first. A report is changed only by running an action with the report backend. A report closed to its home (ORY-2009) answers 404 to whoever sees or owns its home: only its owner and admins read it whole and change it, and its readers read its editions alone",
         "security": [
           {
             "bearerAuth": []

@@ -1629,6 +1629,8 @@ export interface EditionContent {
   period?: string
   /** Which publish of its period it is: the first is 1, and publishing the period again makes the next. */
   revision?: number
+  /** The edition its numbers' changes are against, as it was when this one was published: for a period, the standing revision of the period before (ORY-5012). Absent where none was, and on an edition kept before it said so. */
+  before?: { number: number; period?: string; revision?: number }
   blocks: EditionBlock[]
   /** The pictures its links wear, by icon name, so drawing reads nothing again. */
   icons?: Record<string, EditionIcon>
@@ -1662,6 +1664,10 @@ export function sectionOf(blocks: readonly EditionBlock[], name: string): { titl
 
 /** What the edition before this one kept, for a change since then. */
 export interface Before {
+  /** Which edition it is, so the edition kept names what its changes are against; absent for a draft's numbers before. */
+  number?: number
+  period?: string
+  revision?: number
   headline: Record<string, number | null>
   data: Record<string, DataSet>
 }
@@ -1826,7 +1832,7 @@ export function buildContent(written: ReportLayout, data: Record<string, DataSet
       }
     }
   })
-  return { ...head, ...(layout.covers ? { covers: layout.covers } : {}), blocks: blocks.map((b, i) => estimatedIn(b, layout.blocks[i]!, data)) }
+  return { ...head, ...(layout.covers ? { covers: layout.covers } : {}), ...(before?.number ? { before: { number: before.number, ...(before.period ? { period: before.period, ...(before.revision ? { revision: before.revision } : {}) } : {}) } } : {}), blocks: blocks.map((b, i) => estimatedIn(b, layout.blocks[i]!, data)) }
 }
 
 /** A stats item's small line: its `spark` column, row by row, the last `SPARK_MAX`. */

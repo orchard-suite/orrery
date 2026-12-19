@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ReportEditionLine, ReportEditionRead, ReportLine, ReportSchedule } from '../shared/api.ts'
 import { parseLayout, draftOf, type EditionContent, type EditionStat } from '../shared/report.ts'
-import { blockLine, blockSources, briefOf, byWhen, compareEditions, editionName, editionOfPeriod, freeName, headlineBlocks, levelOf, movedByReport, newsOf, niceTicks, movedMost, nextOf, periodShort, periodSpan, rhythmOf, ribbonRows, rowNumbers, trendsOf, untilWords, withoutData } from './report.ts'
+import { blockLine, blockSources, briefOf, byWhen, compareEditions, editionBefore, editionName, editionOfPeriod, freeName, headlineBlocks, levelOf, movedByReport, newsOf, niceTicks, movedMost, nextOf, periodShort, periodSpan, rhythmOf, ribbonRows, rowNumbers, trendsOf, untilWords, withoutData } from './report.ts'
 
 const edition = (number: number, open: number | null, rows: unknown[][]): ReportEditionRead => ({
   content: { title: 'R', number, publishedAt: `2026-11-0${number}T12:00:00Z`, blocks: [{ kind: 'stats', items: [{ name: 'open', title: 'Open', value: open, was: null, better: 'down' }] }] },
@@ -35,6 +35,21 @@ describe('a report page', () => {
     expect(trendsOf([{ name: 'open', title: 'Open' }], editions)[0]!.trend.points.map((p) => p.value)).toEqual([9, 4])
     const period = (number: number, key: string, open: number) => ({ ...edition(number, open, []), content: { ...edition(number, open, []).content, period: key } })
     expect(compareEditions(period(5, '2026-04', 4), period(6, '2026-03', 9))).toMatchObject({ older: 'March 2026', newer: 'April 2026', stats: [{ older: 9, newer: 4 }] })
+  })
+
+  it('says the numbers moved since the period before, not since the edition published before', () => {
+    // Week 50, then week 49, then week 48 published late: 48 took the highest number.
+    const line = (number: number, period: string, revision = 1, replaced = false): ReportEditionLine => ({ number, publishedAt: `2026-12-1${number}T00:00:00Z`, summary: '', headline: {}, period, revision, ...(replaced ? { replaced: true as const } : {}) })
+    const editions = [line(4, '2026-W48'), line(3, '2026-W50', 2), line(2, '2026-W49'), line(1, '2026-W50', 1, true)]
+    // An edition names what it was compared with as it was published.
+    expect(editionBefore(editions, { number: 3, period: '2026-W50', before: { number: 2, period: '2026-W49' } })?.number).toBe(2)
+    // One kept before it said so is read against the period before, which stands however late it came.
+    expect(editionBefore(editions, { number: 2, period: '2026-W49' })?.number).toBe(4)
+    expect(editionBefore(editions, { number: 4, period: '2026-W48' })).toBeNull()
+    // Where no edition covers a period, the one before is the next older.
+    const plain: ReportEditionLine[] = [3, 2, 1].map((number) => ({ number, publishedAt: '2026-12-01T00:00:00Z', summary: '', headline: {} }))
+    expect(editionBefore(plain, { number: 3 })?.number).toBe(2)
+    expect(editionBefore(plain, { number: 1 })).toBeNull()
   })
 })
 
