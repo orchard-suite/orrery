@@ -1076,9 +1076,11 @@ never restate it.
     for another product's page, `section` in `reports.ts`, read through
     `readable` like the edition. A table of rows on the page is
     `webGrid` there, the one table every report table and the comparison of
-    two editions draw: one line a cell, the whole value in the markup and its
-    tooltip, in a box that scrolls under a sticky header, and whole again in
-    print (`@media print` in `styles.css`). What it does in the browser (fit
+    two editions draw: a reader never loses a word, so a text cell wraps its
+    whole value, its column giving back no further than its longest word, a
+    number stands as wide as its widest value, and a drawn cell no narrower
+    than its picture and its words, in a box that scrolls under a sticky
+    header only when that still does not fit, and whole again in print (`@media print` in `styles.css`). What it does in the browser (fit
     its box as it opens, widen a column, open a cell, walk by key) is
     `src/web/report-grid.ts`, wired once on the element the markup is drawn
     into. The mail draws every value whole and never cuts one. A number is judged by two marks,
