@@ -708,6 +708,7 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
 .rl-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; flex-wrap: wrap; margin-bottom: 24px; }
 .rl-head h1 { font: 400 40px/1 var(--font-serif); margin: 0; color: var(--color-ink-50); letter-spacing: -0.01em; }
 .rl-head p { margin: 8px 0 0; color: var(--color-ink-300); }
+.rl-head p a { color: var(--color-orbit); text-decoration: underline; text-underline-offset: 3px; }
 .rl-tools { display: flex; flex-wrap: wrap; gap: 10px; max-width: 100%; }
 .rl-head > .rl-tools { flex: none; }
 .rl-head > * { min-width: 0; }
@@ -1126,7 +1127,7 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
   /* Coming up sits under the shelves, so the list a person scans keeps the width. */
   .rl-body { grid-template-columns: 200px minmax(0, 1fr); grid-template-rows: auto 1fr; row-gap: 0; }
   .rl-shelf { grid-row: 1; }
-  .rl-next { display: block; grid-column: 1; grid-row: 2; position: static; border-left: 0; padding: 0 8px; margin-top: 4px; }
+  .rl-next { display: block; grid-column: 1; grid-row: 2; position: static; border-left: 0; padding: 0 8px; margin-top: 18px; }
   .rl-feed { grid-column: 2; grid-row: 1 / span 2; }
 }
 @container (max-width: 699px) {
