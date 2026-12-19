@@ -2000,7 +2000,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const body = z.object({ spec: querySchema, title: z.string().max(120).optional() }).parse(await c.req.json())
     const spec = ranged(body.spec, c)
     const title = body.title?.trim() || 'Query'
-    return xlsx(c, await queries.export(readSources(view, spec), spec.columns, view, title, person, spec.view, asOfAsked(c)), title)
+    return xlsx(c, await queries.export(readSources(view, spec), spec.columns, view, title, person, spec.view, { ...asOfAsked(c), ...(await periodAsked(c, person)) }), title)
   })
   app.get('/v1/queries', async (c) => c.json({ queries: await queries.list((await queryReader(c)).person, c.req.query('home') || undefined) } satisfies SavedQueriesResponse))
   app.get('/v1/queries/audiences', async (c) => c.json({ audiences: await queries.audiences(c.get('identity')) } satisfies QueryAudiencesResponse))
@@ -2023,7 +2023,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const { person, view } = await queryReader(c)
     const saved = await queries.get(c.req.param('id'), person)
     const spec = ranged(saved.spec, c)
-    return xlsx(c, await queries.export(readSources(view, spec), spec.columns, view, saved.title, person, spec.view, asOfAsked(c)), saved.title)
+    return xlsx(c, await queries.export(readSources(view, spec), spec.columns, view, saved.title, person, spec.view, { ...asOfAsked(c), ...(await periodAsked(c, person)) }), saved.title)
   })
   // What self-service was used for, and what it cost each runner: who ran what is the activity log's to show, so it needs audit.view.
   app.get('/v1/action-insights', allow('audit.view'), async (c) => c.json((await actionInsights(db, actions, Math.min(Math.max(Math.trunc(Number(c.req.query('days'))) || 30, 1), 365))) satisfies ActionInsights))

@@ -26,7 +26,7 @@ import type { Logger } from './log.ts'
 import { keysNamed, PastTooLarge, type Carried, type Past, type PastBuilt, type PastMoment } from './past.ts'
 import { winningLayer, type Reader } from './read.ts'
 import { inOrder, linkChanges, valueChanges, type Change } from './changes.ts'
-import { BadRange, changeSpan } from '../shared/range.ts'
+import { BadRange, changeSpan, periodRange } from '../shared/range.ts'
 import { SpanTooLarge, type ValueHistory } from './value-history.ts'
 import type { View, Visibility } from './visibility.ts'
 import { cellValue, workbook, type Sheet } from './xlsx.ts'
@@ -349,7 +349,7 @@ export class Queries {
         }
         let read: DatasetRead
         try {
-          read = await this.deps.datasets.read(dataset, identity, view, false, source.range)
+          read = await this.deps.datasets.read(dataset, identity, view, false, periodRange(source.range, at.period))
         } catch (error) {
           if (error instanceof DatasetError) throw new QueryError(error.message, error.status === 409 ? 400 : error.status)
           throw error

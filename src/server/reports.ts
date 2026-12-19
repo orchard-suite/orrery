@@ -143,6 +143,13 @@ export class Reports {
     if (!layout) return issues
     const out: LayoutIssue[] = []
     for (const [name, def] of Object.entries(layout.data)) {
+      if (def.behind) {
+        try {
+          await this.deps.queries.get(def.behind, who)
+        } catch {
+          out.push({ line: 1, message: `data set "${name}": behind names no saved query "${def.behind}" that the report's owner may read` })
+        }
+      }
       if ('query' in def) {
         try {
           await this.deps.queries.get(def.query, who)

@@ -163,5 +163,11 @@ describe('a dataset', () => {
     expect(day.ranges?.['$data:trend']).toEqual({ from: '2026-11-16T00:00:00.000Z', to: '2026-11-17T00:00:00.000Z', step: '15m' })
     expect((await ada('/v1/query?from=2026-11-17T00:00:00Z&to=2026-11-16T00:00:00Z', post(week))).status).toBe(400)
     expect((await ada('/v1/query?from=2026-01-01T00:00:00Z&to=2026-11-17T00:00:00Z&step=10s', post(week))).status).toBe(400)
+    // Read for a report's period, as its Open query link opens it, it reads up to the period's end: from the query's own span back, else from the period's start.
+    const trend = { sources: [{ blueprint: '$data:trend', clauses: [] }], columns: [] }
+    const back = await json<QueryResult>(await played(ada('/v1/query?period=2026-11', post({ ...trend, range: { from: '7d', step: '1d' } }))))
+    expect(back.ranges?.['$data:trend']).toEqual({ from: '2026-11-24T00:00:00.000Z', to: '2026-12-01T00:00:00.000Z', step: '1d' })
+    const whole = await json<QueryResult>(await played(ada('/v1/query?period=2026-11', post({ ...trend, range: { step: '1d' } }))))
+    expect(whole.ranges?.['$data:trend']).toEqual({ from: '2026-11-01T00:00:00.000Z', to: '2026-12-01T00:00:00.000Z', step: '1d' })
   })
 })

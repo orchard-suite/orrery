@@ -130,3 +130,12 @@ describe('the report route', () => {
     expect(href({ page: 'report', key: 'ops-weekly', period: '2026-W50', number: 'missed' })).toBe('/reports/ops-weekly?period=2026-W50&number=missed')
   })
 })
+
+describe('the Query page', () => {
+  it('keeps the report period an Open query link reads the saved query for', () => {
+    const link = href({ page: 'query', id: 'q_8f2c', period: '2026-11' })
+    expect(link).toBe('/query/q_8f2c?period=2026-11')
+    expect(at(link)).toEqual({ page: 'query', id: 'q_8f2c', period: '2026-11' })
+    expect(at('/query?period=2026-11')).toEqual({ page: 'query', id: null })
+  })
+})

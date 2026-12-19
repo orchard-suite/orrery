@@ -325,7 +325,7 @@ export function isProse(latest: NonNullable<ReportLine['latest']>): boolean {
   return !!latest.summary && !(first && latest.summary.startsWith(`${first.title} `))
 }
 
-/** What each block of an edition reads, by its index: the data sets it shows and the saved query behind the first, where the layout it was drawn from still says so. */
+/** What each block of an edition reads, by its index: the data set it shows and the saved query that holds the rows behind it (its `behind`, else its own query), where the layout it was drawn from still says so. */
 export interface BlockSource {
   data: string
   query: string | null
@@ -345,7 +345,7 @@ export function blockSources(content: EditionContent, layout: ReportLayout | nul
     const name = b.kind === 'table' && b.data ? b.data : lines ? readsOf(drawn)[0] : undefined
     if (!name) return
     const def = layout?.data[name]
-    out.set(i, { data: name, query: def && 'query' in def ? def.query : null })
+    out.set(i, { data: name, query: def?.behind ?? (def && 'query' in def ? def.query : null) })
   })
   return out
 }

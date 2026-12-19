@@ -34,8 +34,14 @@ import { PERIOD_KINDS, PERIOD_WORDS, periodSaid, type PeriodKind, type PeriodWor
 /** An id of a data set, a stat, or a column a layout names. */
 const NAME = /^[a-z][a-z0-9_]*$/
 
-/** Where a data set's rows come from: a saved query, read as the report's owner, or a runner tool's answer, called as them. */
-export type DataSetDef = { query: string } | { tool: string; entity?: string; inputs?: Record<string, unknown> }
+/**
+ * Where a data set's rows come from: a saved query, read as the report's
+ * owner, or a runner tool's answer, called as them. `behind` names the saved
+ * query that holds the rows its numbers are worked out from, which a reader
+ * opens on the Query page for the edition's period; a query data set's rows
+ * are its own query's unless it names another.
+ */
+export type DataSetDef = ({ query: string } | { tool: string; entity?: string; inputs?: Record<string, unknown> }) & { behind?: string }
 
 export const STAT_OF = ['count', 'sum', 'avg', 'min', 'max', 'first', 'last'] as const
 export type StatOf = (typeof STAT_OF)[number]
@@ -601,18 +607,21 @@ function readFront(body: string[], first: number, layout: ReportLayout, say: Say
       continue
     }
     const d = def as Record<string, unknown>
-    onlyKeys(d, ['query', 'tool', 'entity', 'inputs'], `data set "${name}"`, () => line, say)
+    onlyKeys(d, ['query', 'tool', 'entity', 'inputs', 'behind'], `data set "${name}"`, () => line, say)
     const query = named(['data', name, 'query'])
     const tool = named(['data', name, 'tool'])
+    const behind = named(['data', name, 'behind'])
+    if (d.behind !== undefined && !behind) say(line, `data set "${name}": behind names the saved query that holds the rows behind its numbers`)
+    const rows = behind ? { behind } : {}
     if (!!query === !!tool) say(line, `data set "${name}" names one query or one tool`)
     else if (query) {
       if (d.entity !== undefined || d.inputs !== undefined) say(line, `data set "${name}": a query takes no entity or inputs; its view is saved with it`)
-      layout.data[name] = { query }
+      layout.data[name] = { query, ...rows }
     } else {
       const entity = named(['data', name, 'entity'])
       if (d.entity !== undefined && (!entity || !/^[^:]+:.+$/.test(entity))) say(line, `data set "${name}": entity is blueprint:key`)
       if (d.inputs !== undefined && (!d.inputs || typeof d.inputs !== 'object' || Array.isArray(d.inputs))) say(line, `data set "${name}": inputs is a map of the tool's inputs`)
-      layout.data[name] = { tool: tool!, ...(entity ? { entity } : {}), ...(d.inputs && typeof d.inputs === 'object' ? { inputs: d.inputs as Record<string, unknown> } : {}) }
+      layout.data[name] = { tool: tool!, ...(entity ? { entity } : {}), ...(d.inputs && typeof d.inputs === 'object' ? { inputs: d.inputs as Record<string, unknown> } : {}), ...rows }
     }
   }
 }

@@ -1104,7 +1104,10 @@ never restate it.
     `components/Report.tsx` (one report, its edition first), and
     `components/ReportCompose.tsx` (the form, which writes a layout only
     through `printLayout`); what they work out is `src/web/report.ts`,
-    pure and tested alone. A report's record draws its layout as an outline
+    pure and tested alone. A data set's `behind` names the saved query of
+    the rows its numbers come from; the edition's **Open query** opens it
+    on the Query page for the edition's period (`period` on the route, held
+    on the query's tab). A report's record draws its layout as an outline
     (`components/ReportOutline.tsx`), never as a field of text.
   - `datasets.ts` reads published datasets: a read tool with a `dataset`
     block answers one table, which a saved query reads as the source
@@ -1123,7 +1126,9 @@ never restate it.
     `to`, and `step` on its address, is rounded out to whole steps by
     `readRange` in `src/shared/range.ts`, the tool is called with it as its
     `from`, `to`, and `step` inputs, and each rounded range is its own row
-    of `dataset_answers`. That range is the only input a query gives a
+    of `dataset_answers`. A query read for a report's period reads up to
+    the period's end, from its own `from` else the period's start
+    (`periodRange`). That range is the only input a query gives a
     dataset. Never join a dataset to the catalog, give it any other input
     from a query, or let a layout carry a statement for one.
   - `writes.ts` is the write ledger: per source, the entities it wrote by

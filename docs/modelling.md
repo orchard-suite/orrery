@@ -646,7 +646,7 @@ writer: write_prose            # a runner tool on orrery_report; needed only for
 covers: 7                      # the days each edition covers, its publish day the last; or day, week, month, or quarter (Periods, below)
 data:
   suites: { query: q_8f2c }    # a saved query, read as the report's owner
-  flaky: { tool: flaky_tests, entity: repo:api, inputs: { days: 7 } }   # a runner tool, called as the owner
+  flaky: { tool: flaky_tests, entity: repo:api, inputs: { days: 7 }, behind: q_3e07 }   # a runner tool, called as the owner; behind: the saved query of the rows its numbers come from
   by_stage: { query: q_51d0 }  # grouped by stage, adding up minutes
   by_suite: { query: q_7a19 }  # one row a suite: its stage and its minutes
 ---
@@ -915,6 +915,17 @@ runner tool that prints a table as JSON: a list of objects, or
 `{ columns, rows }`. It runs on `entity`, or on the report when it is a
 tool on `orrery_report` and names none. A report reads at most 24 data
 sets, and a data set keeps at most 5,000 rows.
+
+A data set's **`behind`** names the saved query that holds the rows its
+numbers are worked out from, such as one row a person a week behind a
+median of projects a week. A reader opens it from the edition with **Open
+query**, beside the block's **Rows** and **Excel**, and from a headline
+number's trend, and the Query page reads it for the edition's period. A
+query data set's rows are its own query's unless it names another. The
+check refuses a `behind` the report's owner may not read; a reader who may
+not read it is refused by the Query page, as anywhere else. The report
+still composes: the rows are worked over on the Query page, never on the
+report.
 
 A saved query's conditions, and its view's, may say `@me` and the day names
 (`@today`, `@yesterday`, `@tomorrow`, `@now`), as an agent's filter does: the
@@ -1240,7 +1251,9 @@ backend:
 - **A dataset over time takes a range.** One that reads a time series, the
   way a dashboard panel does, declares `range`, and the tool is called with
   the span a query reads as three string inputs it declares: `from` and
-  `to`, ISO times, and `step`, a duration. It answers one row a step.
+  `to`, ISO times, and `step`, a duration. A series answers one row a
+  step; a table at a coarser grain, such as one row a person a week,
+  answers its rows inside the span.
 
   ```yaml
   inputs:
@@ -1260,6 +1273,12 @@ backend:
   share one call, and keeps each rounded range's answer for `fresh`. The
   answer names the range it read under `ranges`. A range is refused when it
   ends before it starts or is cut into more than 2000 steps.
+
+  A query read for a report's period (`?period=2026-11`, as a report reads
+  it and its **Open query** link opens it) reads up to the period's end:
+  from the query's own `from` when it names one, a time or a span back
+  such as `84d` for the 12 weeks a number is worked over, else from the
+  period's start.
 - **Its columns are declared**, each a `string`, `number`, `boolean`, or
   `datetime`, so a column sorts, filters, and adds up as its type before any
   row is read. A column the tool does not answer is empty; one the dataset
