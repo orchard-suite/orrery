@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { buildContent, cellOf, timeText, withTableSources, changeOf, draftOf, leadOf, formatNumber, gap, headlineOf, iconsOf, parseLayout, printLayout, sectionOf, tableOf, toneOf, writerData, WRITER_DATA_MAX, type DataSet, type EditionBlock } from './report.ts'
-import { axisLabels, coversOf, drawEdition, drawMarkdown, endLabelsAt, GRID_OPEN_MAX, GRID_OPEN_MIN, gridWidth, labelledPoints, periodHead, whenOf } from './report-draw.ts'
+import { axisLabels, coversOf, drawEdition, drawMarkdown, endLabelsAt, GRID_OPEN_MAX, GRID_OPEN_MIN, gridWidth, labelledPoints, numberWidth, periodHead, whenOf } from './report-draw.ts'
 
 const front = '---\nwriter: write_prose\ndata:\n  runs: { query: q1 }\n  flaky: { tool: flaky_tests, entity: repo:api, inputs: { days: 7 } }\n---\n'
 
@@ -645,7 +645,7 @@ describe('a table of rows on the page', () => {
     expect(gridWidth('access', [groups])).toBe(GRID_OPEN_MAX)
     expect(gridWidth('account', ['a.user', 'b.user & co'])).toBeGreaterThan(GRID_OPEN_MIN)
     const web = drawEdition(review, 'web')
-    expect(web).toContain(`<th scope="col" style="width:${GRID_OPEN_MAX}px" data-width="${GRID_OPEN_MAX}" title="access">`)
+    expect(web).toContain(`<th scope="col" style="width:${GRID_OPEN_MAX}px" data-width="${GRID_OPEN_MAX}" data-give="cut" title="access">`)
     expect(web).toMatch(/role="separator" aria-orientation="vertical" aria-label="Width of access"/)
   })
 
@@ -1195,8 +1195,8 @@ describe('the chart parts a layout draws', () => {
       '18: chart block: lines: line 2: a line at a point along the bottom says why with a label',
       '19: chart block: lines: line 3 names one place: y, a value its axis reads, or x, the point along the bottom whose x says it',
       '25: table block: cells: "used" is not among the columns the block shows: team',
-      '26: table block: cells: "team": as is bar, split, spark, code; or leave as out and name dot, for plain words after a coloured square',
-      '32: scorecard block: cells: "team" is the scorecard\'s label, which names each row; draw a column it shows',
+      '26: table block: cells: "team": as is bar, split, spark, code; or leave as out and name dot, for plain words after a coloured square, or tag, for a chip after them',
+      '32: scorecard block: cells: "team" is the scorecard\'s label, which names each row; it takes only { tag: <column> }, a chip after its words',
       '33: scorecard block: cells: "used": from is a list of at least two number columns of the same row, the parts of its bar',
       '34: scorecard block: cells: "run": max is the number a full bar stands for, above zero; left out, the column\'s largest shown',
       '38: stats item 1: spark names a number column of its data set, drawn as a small line under the number, oldest row first',
@@ -1389,5 +1389,73 @@ describe('the chart parts of a second round', () => {
     expect(b).not.toHaveProperty('wraps')
     expect(b).not.toHaveProperty('tints')
     expect(drawEdition({ ...head, blocks: [b] }, 'web')).not.toMatch(/rp-wrap|rp-dot/)
+  })
+})
+
+describe('the chart parts of a third round', () => {
+  const teams: DataSet = {
+    columns: [{ id: 'team', title: 'Team' }, { id: 'stage', title: 'Stage' }, { id: 'tint', title: 'Tint' }, { id: 'approved', title: 'Approved' }, { id: 'waiting', title: 'Waiting' }, { id: 'about', title: 'About' }],
+    rows: [['Atlas', 'Pilot', 'blue', 400, 30, 'Builds the north wing'], ['Borealis', null, 'teal', 12, 1, 'Runs the south yard']],
+    total: 2,
+    truncated: false,
+  }
+  const head = { title: 'T', number: 1, publishedAt: '2026-03-20T12:00:00Z' }
+  const declared = '---\ndata:\n  teams: { query: q1 }\n---\n'
+  const fence = (kind: string, ...lines: string[]) => ['```' + kind, ...lines, '```'].join('\n')
+  const built = (text: string) => {
+    const { layout, issues } = parseLayout(declared + text)
+    expect(issues).toEqual([])
+    return buildContent(layout!, { teams }, new Map(), null, head).blocks[0]!
+  }
+  const problems = (text: string) => parseLayout(declared + text).issues.map((i) => i.message)
+
+  it('draws a chip of the row\'s words after a cell\'s own, beside its dot, and none where the row holds none', () => {
+    const b = built(fence('table', 'data: teams', 'columns: [team, about]', 'cells:', '  team: { dot: tint, tag: stage }'))
+    expect(b).toMatchObject({ cells: [{ as: 'tag', dot: true }, null], tags: [['Pilot', null], [null, null]] })
+    const page = drawEdition({ ...head, blocks: [b] }, 'web')
+    expect(page.match(/class="rp-tag"/g)).toHaveLength(1)
+    expect(page).toContain('<span class="rp-tag-words">Atlas</span><span class="rp-tag">Pilot</span>')
+    expect(page.match(/class="rp-dot/g)).toHaveLength(2)
+    expect(drawEdition({ ...head, blocks: [b] }, 'email')).toContain('>Pilot</span>')
+    expect(drawMarkdown([b])).toContain('| Atlas | Builds the north wing |')
+  })
+
+  it('draws a chip after a scorecard\'s label, which takes nothing else', () => {
+    const b = built(fence('scorecard', 'data: teams', 'label: team', 'columns: [about]', 'cells:', '  team: { tag: stage }'))
+    expect(b).toMatchObject({ rows: [{ label: 'Atlas', tag: 'Pilot' }, { label: 'Borealis' }] })
+    expect(drawEdition({ ...head, blocks: [b] }, 'web')).toContain('Atlas <span class="rp-tag">Pilot</span></th>')
+    expect(problems(fence('scorecard', 'data: teams', 'label: team', 'columns: [about]', 'cells:', '  team: { dot: tint }'))).toEqual([expect.stringContaining('takes only { tag: <column> }')])
+  })
+
+  it('writes each part\'s total after its name in a stacked chart\'s key, when the layout asks', () => {
+    const b = built(fence('chart', 'type: bars', 'data: teams', 'x: team', 'y: [approved, waiting]', 'key: amounts'))
+    expect(b).toMatchObject({ amounts: [412, 31] })
+    const page = drawEdition({ ...head, blocks: [b] }, 'web')
+    expect(page).toContain('Approved <b class="rp-key-amount">412</b>')
+    expect(page).toContain('Waiting <b class="rp-key-amount">31</b>')
+    expect(drawEdition({ ...head, blocks: [b] }, 'email')).toMatch(/Approved <b[^>]*>412<\/b> &nbsp;·&nbsp; /)
+    expect(drawEdition({ ...head, blocks: [built(fence('chart', 'type: bars', 'data: teams', 'x: team', 'y: [approved, waiting]'))] }, 'web')).not.toContain('rp-key-amount')
+  })
+
+  it('refuses a key of amounts on bars of one column, and any other key', () => {
+    expect(problems(fence('chart', 'type: bars', 'data: teams', 'x: team', 'y: approved', 'key: amounts'))).toEqual([expect.stringContaining('key goes on bars of several y columns')])
+    expect(problems(fence('chart', 'type: bars', 'data: teams', 'x: team', 'y: [approved, waiting]', 'key: totals'))).toEqual([expect.stringContaining('key is amounts')])
+  })
+
+  it('reads back every new option as it was written', () => {
+    const text = declared + [fence('table', 'data: teams', 'columns: [team, about]', 'cells:', '  team: { dot: tint, tag: stage }'), fence('chart', 'type: bars', 'data: teams', 'x: team', 'y: [approved, waiting]', 'key: amounts')].join('\n\n')
+    const first = parseLayout(text).layout!
+    expect(draftOf(parseLayout(printLayout(draftOf(first))).layout!)).toEqual(draftOf(first))
+  })
+
+  it('tells the page which columns of a table give width back to fit it: text, never a number or a drawn cell', () => {
+    const b = built(fence('table', 'data: teams', 'columns: [team, approved, about, waiting]', 'cells:', '  waiting: { as: bar }', 'wrap: [about]'))
+    const page = drawEdition({ ...head, blocks: [b] }, 'web')
+    expect([...page.matchAll(/data-give="(\w+)"/g)].map((m) => m[1])).toEqual(['cut', 'keep', 'wrap', 'keep'])
+  })
+
+  it('opens a column of numbers wide enough for its widest value and its name', () => {
+    expect(numberWidth('Hours', ['1,234,567.89', '3'])).toBeGreaterThanOrEqual(12 * 8)
+    expect(numberWidth('Hours approved this week', ['3'])).toBeGreaterThanOrEqual(24 * 7)
   })
 })

@@ -20,6 +20,26 @@ export function editionOfPeriod(editions: readonly ReportEditionLine[], period: 
   return editions.find((e) => e.period === period && !e.replaced)?.number ?? null
 }
 
+/**
+ * The stats blocks that are an edition's headline numbers, by index: those
+ * before its first heading, past the headings that open it (its title). A
+ * stats block under a later heading stays in its section. A block that drew
+ * nothing (a gap, or no items) is no headline.
+ */
+export function headlineBlocks(blocks: readonly EditionContent['blocks'][number][]): Set<number> {
+  const out = new Set<number>()
+  let begun = false
+  for (const [i, b] of blocks.entries()) {
+    if (b.kind === 'heading') {
+      if (begun) break
+      continue
+    }
+    begun = true
+    if (b.kind === 'stats' && !b.gap && b.items.length > 0) out.add(i)
+  }
+  return out
+}
+
 /** Where an edition lies in time: the start of the period it covers, else when it was published. */
 const placeOf = (e: { publishedAt: string; period?: string }): string => (e.period ? (parsePeriod(e.period, 'UTC')?.start.toISOString() ?? e.publishedAt) : e.publishedAt)
 

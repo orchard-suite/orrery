@@ -2,9 +2,10 @@
 // publishes, and what may be done with it), its editions on a timeline that
 // stays in view, and the edition picked (the newest unless the address names
 // one by number or by the period it covers, or the preview a run drew). The
-// edition's headline numbers stand first as a ribbon, each with its trend
-// across the editions; opening one draws it across them with the query behind
-// it and the rows this edition kept (ORY-5005). Then the rest of the edition,
+// edition's headline numbers (its stats before its first heading) stand
+// first as a ribbon, each with its trend across the editions; opening one
+// draws it across them with the query behind it and the rows this edition
+// kept (ORY-5005). Then the rest of the edition,
 // drawn by the hub's one drawer, with its contents beside it and, on each
 // block, its query, its rows, and its workbook. Picking a second edition lays
 // the two side by side. Every change to a report is one of its actions; its
@@ -18,7 +19,7 @@ import { amountOf, parseLayout, type EditionStat } from '../../shared/report.ts'
 import { drawEdition, periodHead, textCell, webGrid } from '../../shared/report-draw.ts'
 import { useReportGrids } from '../report-grid.ts'
 import { useActions, useEntity, useReport, useReportEdition, useReportPreview, useSavedQueries } from '../api.ts'
-import { blockLine, blockSources, briefOf, compareEditions, editionName, editionOfPeriod, niceTicks, periodName, periodShort, periodSpan, RHYTHMS, rhythmOf, trendsOf, untilWords, type BlockSource, type ComparedData } from '../report.ts'
+import { blockLine, blockSources, briefOf, headlineBlocks, compareEditions, editionName, editionOfPeriod, niceTicks, periodName, periodShort, periodSpan, RHYTHMS, rhythmOf, trendsOf, untilWords, type BlockSource, type ComparedData } from '../report.ts'
 import { navigate } from '../router.ts'
 import { useHere } from '../trail.ts'
 import { RunDrawer } from './ActionForm.tsx'
@@ -351,8 +352,9 @@ function Edition({ read, page, reportKey, preview, open, go }: { read: ReportEdi
   const headlines = useMemo((): Headline[] => {
     const trends = new Map(trendsOf(page.stats, page.editions).map((t) => [t.stat.name, t.trend]))
     const byPlace = page.editions.filter((e) => !e.replaced).slice().reverse()
+    const head = headlineBlocks(read.content.blocks)
     return read.content.blocks.flatMap((b, block) =>
-      b.kind === 'stats'
+      b.kind === 'stats' && head.has(block)
         ? b.items.map((stat) => ({
             stat,
             block,
@@ -364,7 +366,7 @@ function Edition({ read, page, reportKey, preview, open, go }: { read: ReportEdi
         : [],
     )
   }, [read, page])
-  // The numbers stand in the ribbon, so the drawn edition leaves their blocks empty, each block keeping its place, and a heading over nothing but them goes with them.
+  // The headline numbers stand in the ribbon, so the drawn edition leaves their blocks empty, each block keeping its place, and a heading over nothing but them goes with them. A stats block under a later heading is drawn in its section.
   const lifted = useMemo(() => liftedOf(read.content.blocks), [read])
   const html = useMemo(() => {
     const content = { ...read.content, blocks: read.content.blocks.map((b, i) => (lifted.has(i) ? { kind: 'text' as const, text: '' } : b)) }
@@ -445,14 +447,15 @@ function Edition({ read, page, reportKey, preview, open, go }: { read: ReportEdi
         {n > 0 && (
           <section id="rr-numbers" className="rr-ribbon" aria-label="Headline numbers" data-n={n <= 6 ? n : Math.ceil(n / 2)} style={{ '--h': Math.ceil(n / 2) } as React.CSSProperties}>
             {headlines.map((h) => (
-              <button key={h.stat.name} type="button" className="rr-hl" aria-expanded={open === h.stat.name} onClick={() => setOpen(open === h.stat.name ? null : h.stat.name)}>
+              <button key={h.stat.name} type="button" className={`rr-hl${h.stat.lead ? ' rr-hl-lead' : ''}`} aria-expanded={open === h.stat.name} onClick={() => setOpen(open === h.stat.name ? null : h.stat.name)}>
                 <span className="rr-hl-top">
                   <span className="rr-hl-name">{h.stat.tone && <ToneMark tone={h.stat.tone} />} {h.stat.title}</span>
                   <span className="rr-hl-go" aria-hidden>Trend <ChevronRight className="size-3.5" /></span>
                 </span>
-                <span className="rr-hl-val">{amountOf(h.stat.value, h.stat)}</span>
+                <span className="rr-hl-val"><span className="rr-hl-amt">{amountOf(h.stat.value, h.stat)}</span>{h.stat.also && <span className="rr-hl-also">/ {amountOf(h.stat.also.value, h.stat.also)}</span>}</span>
                 {h.stat.note && <span className="rr-hl-note">{h.stat.note}</span>}
-                <span className="rr-hl-foot"><Change stat={h.stat} /><Spark values={h.points.map((p) => p.value)} way={wayOf(h.stat)} width={64} height={20} /></span>
+                {/* A spark the layout names is the item's own rows; else the number across the editions. */}
+                <span className="rr-hl-foot"><Change stat={h.stat} /><Spark values={h.stat.spark ? h.stat.spark.filter((v): v is number => v !== null) : h.points.map((p) => p.value)} way={wayOf(h.stat)} width={64} height={20} /></span>
               </button>
             ))}
           </section>
@@ -484,12 +487,11 @@ function contentsOf(blocks: ReportEditionRead['content']['blocks']): { at: numbe
 }
 
 /** Whether the edition's ribbon draws any headline number. */
-const hasNumbers = (blocks: ReportEditionRead['content']['blocks']) => blocks.some((b) => b.kind === 'stats' && !b.gap && b.items.length > 0)
+const hasNumbers = (blocks: ReportEditionRead['content']['blocks']) => headlineBlocks(blocks).size > 0
 
-/** The blocks the ribbon takes from the drawn edition: each stats block that drew, and a heading whose part holds nothing else. */
+/** The blocks the ribbon takes from the drawn edition: its headline numbers, and a heading whose part holds nothing else. */
 function liftedOf(blocks: ReportEditionRead['content']['blocks']): Set<number> {
-  const out = new Set<number>()
-  blocks.forEach((b, i) => { if (b.kind === 'stats' && !b.gap) out.add(i) })
+  const out = headlineBlocks(blocks)
   blocks.forEach((b, i) => {
     if (b.kind !== 'heading') return
     let j = i + 1

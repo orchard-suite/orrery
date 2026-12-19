@@ -82,6 +82,7 @@ function wire(root: HTMLElement): () => void {
       const th = target.closest('th')
       if (!step || !th) return
       e.preventDefault()
+      th.dataset.dragged = 'true'
       setWidth(th, (parseFloat(th.style.width) || th.offsetWidth) + step)
       return
     }
@@ -107,7 +108,10 @@ function wire(root: HTMLElement): () => void {
     const from = e.clientX
     const start = parseFloat(th.style.width) || th.offsetWidth
     handle.setPointerCapture(e.pointerId)
-    const move = (m: PointerEvent) => setWidth(th, start + m.clientX - from)
+    const move = (m: PointerEvent) => {
+      th.dataset.dragged = 'true'
+      setWidth(th, start + m.clientX - from)
+    }
     const up = () => {
       handle.removeEventListener('pointermove', move)
       handle.removeEventListener('pointerup', up)
@@ -119,7 +123,10 @@ function wire(root: HTMLElement): () => void {
   }
   const reset = (e: MouseEvent) => {
     const th = (e.target as HTMLElement).closest('.rp-grid .rp-resize')?.closest('th')
-    if (th?.dataset.width) setWidth(th, Number(th.dataset.width))
+    if (!th?.dataset.width) return
+    // Put back, a column stands where the table's fit puts it.
+    delete th.dataset.dragged
+    fit(root)
   }
   root.addEventListener('click', click)
   root.addEventListener('keydown', key)
@@ -133,20 +140,34 @@ function wire(root: HTMLElement): () => void {
   }
 }
 
-/** The least a long column gives up to so the whole table fits its box as it opens. */
-export const GRID_FIT_FLOOR = 160
+/** How a column meets a box too narrow for the table: a text column that cuts or one that wraps gives back width; a number, a drawn cell, and a column a person dragged keep theirs. */
+export type Give = 'cut' | 'wrap' | 'keep'
+
+/** The least a text column that cuts gives back to, and the least one that wraps does, so neither is squeezed past reading. */
+export const GRID_FIT_FLOOR = 120
+export const GRID_WRAP_FLOOR = 160
 
 /**
- * The widths columns open at inside a box `room` wide: as drawn when they
- * fit, else each column wider than `GRID_FIT_FLOOR` gives up its share of
- * what overflows, by how far it is over the floor, and never goes under it.
+ * The widths columns stand at inside a box `room` wide: as drawn when they
+ * fit, else the text columns give back width, the widest first, each down to
+ * its floor, until the table fits. Where the floors still do not fit, every
+ * text column stands at its floor and the table scrolls.
  */
-export function fitted(widths: readonly number[], room: number): number[] {
-  const over = widths.reduce((a, b) => a + b, 0) - room
-  const slack = widths.reduce((a, w) => a + Math.max(0, w - GRID_FIT_FLOOR), 0)
-  if (over <= 0 || slack <= 0) return [...widths]
-  const give = Math.min(1, over / slack)
-  return widths.map((w) => Math.floor(w - Math.max(0, w - GRID_FIT_FLOOR) * give))
+export function fitted(widths: readonly number[], gives: readonly Give[], room: number): number[] {
+  const sum = (ws: readonly number[]) => ws.reduce((a, b) => a + b, 0)
+  if (sum(widths) <= room) return [...widths]
+  const floor = (k: number) => (gives[k] === 'wrap' ? GRID_WRAP_FLOOR : GRID_FIT_FLOOR)
+  // Every text column wider than `level` comes down to it, never under its floor nor over what it was drawn at.
+  const at = (level: number) => widths.map((w, k) => (gives[k] === 'keep' || w <= floor(k) ? w : Math.min(w, Math.max(floor(k), level))))
+  let lo = 0
+  let hi = Math.max(...widths)
+  if (sum(at(lo)) > room) return at(lo)
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2)
+    if (sum(at(mid)) <= room) lo = mid
+    else hi = mid
+  }
+  return at(lo)
 }
 
 /** Which edges of a box `width` wide, scrolled `left` along `full`, have more beyond them. */
@@ -163,7 +184,9 @@ function mark(box: HTMLElement): void {
 function fit(root: HTMLElement): void {
   for (const box of root.querySelectorAll<HTMLElement>('.rp-grid-box')) {
     const heads = [...box.querySelectorAll<HTMLTableCellElement>('thead th[data-width]')]
-    const widths = fitted(heads.map((th) => Number(th.dataset.width)), box.clientWidth - 2)
+    // A column a person dragged keeps the width they gave it.
+    const gives = heads.map((th): Give => (th.dataset.dragged ? 'keep' : th.dataset.give === 'wrap' ? 'wrap' : th.dataset.give === 'keep' ? 'keep' : 'cut'))
+    const widths = fitted(heads.map((th) => (th.dataset.dragged ? parseFloat(th.style.width) || th.offsetWidth : Number(th.dataset.width))), gives, box.clientWidth - 2)
     heads.forEach((th, k) => setWidth(th, widths[k]!))
     mark(box)
   }
@@ -179,7 +202,8 @@ export function useReportGrids(ref: RefObject<HTMLElement | null>, html: string)
       const box = e.target instanceof HTMLElement && e.target.classList.contains('rp-grid-box') ? e.target : null
       if (box) mark(box)
     }
-    const sized = new ResizeObserver(() => { for (const box of root.querySelectorAll<HTMLElement>('.rp-grid-box')) mark(box) })
+    // A box that changes width fits its table again.
+    const sized = new ResizeObserver(() => fit(root))
     sized.observe(root)
     root.addEventListener('scroll', scrolled, true)
     return () => {

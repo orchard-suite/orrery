@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ReportEditionLine, ReportEditionRead, ReportLine, ReportSchedule } from '../shared/api.ts'
 import { parseLayout, draftOf, type EditionContent, type EditionStat } from '../shared/report.ts'
-import { blockLine, blockSources, briefOf, byWhen, compareEditions, editionName, editionOfPeriod, freeName, levelOf, movedByReport, newsOf, niceTicks, movedMost, nextOf, periodShort, periodSpan, rhythmOf, rowNumbers, trendsOf, untilWords, withoutData } from './report.ts'
+import { blockLine, blockSources, briefOf, byWhen, compareEditions, editionName, editionOfPeriod, freeName, headlineBlocks, levelOf, movedByReport, newsOf, niceTicks, movedMost, nextOf, periodShort, periodSpan, rhythmOf, rowNumbers, trendsOf, untilWords, withoutData } from './report.ts'
 
 const edition = (number: number, open: number | null, rows: unknown[][]): ReportEditionRead => ({
   content: { title: 'R', number, publishedAt: `2026-11-0${number}T12:00:00Z`, blocks: [{ kind: 'stats', items: [{ name: 'open', title: 'Open', value: open, was: null, better: 'down' }] }] },
@@ -201,5 +201,20 @@ describe('newsOf', () => {
     expect(newsOf(latest([stat(3, null)]))).toBe('its first numbers')
     expect(newsOf(latest([]))).toBeNull()
     expect(newsOf(null)).toBeNull()
+  })
+})
+
+describe('the headline numbers', () => {
+  const stats = (name: string): EditionContent['blocks'][number] => ({ kind: 'stats', items: [{ name, title: name, value: 1, was: null }] })
+  const heading = (text: string, level: 1 | 2 = 2): EditionContent['blocks'][number] => ({ kind: 'heading', text, level })
+
+  it('are the stats blocks before the first heading, past the title that opens the edition', () => {
+    expect([...headlineBlocks([heading('Pulse', 1), stats('a'), stats('b'), heading('Teams'), stats('c')])]).toEqual([1, 2])
+    expect([...headlineBlocks([stats('a'), { kind: 'text', text: 'Calm week.' }, stats('b'), heading('Teams'), stats('c')])]).toEqual([0, 2])
+  })
+
+  it('leave a stats block under a later heading, or one that drew nothing, where it stands', () => {
+    expect([...headlineBlocks([{ kind: 'text', text: 'Hello' }, heading('Teams'), stats('c')])]).toEqual([])
+    expect([...headlineBlocks([{ kind: 'stats', items: [], gap: 'no rows' }, heading('Teams')])]).toEqual([])
   })
 })

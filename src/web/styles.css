@@ -609,6 +609,7 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
   .rp-grid { width: 100% !important; table-layout: auto; }
   .rp-grid th { position: static; width: auto !important; }
   .rp-grid .rp-cut { white-space: normal; overflow: visible; overflow-wrap: break-word; }
+  .rp-grid .rp-tag-words { white-space: normal; overflow: visible; overflow-wrap: break-word; }
   .rp-grid .rp-link { white-space: normal; }
   .rp-resize { display: none; }
 }
@@ -649,6 +650,11 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
 .rp-score td.rp-wrap { min-width: 200px; max-width: 360px; white-space: normal; overflow-wrap: break-word; }
 .rp-dot { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; vertical-align: 0; background: var(--color-ink-500); }
 .rp-dot-hollow { fill: var(--color-ink-950); stroke-width: 1.5; }
+.rp-grid .rp-tagged { display: flex; align-items: baseline; min-width: 0; }
+.rp-grid .rp-tagged > * { flex: none; }
+.rp-grid .rp-tagged > .rp-tag-words { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-grid td[aria-expanded='true'] .rp-tag-words, .rp-grid td.rp-wrap .rp-tag-words { white-space: normal; overflow-wrap: anywhere; }
+.rp-tag { display: inline-block; margin-left: 4px; padding: 0 6px; border: 1px solid var(--color-ink-700); border-radius: 9px; font-size: 11px; font-weight: 400; line-height: 16px; color: var(--color-ink-300); background: var(--color-ink-850); white-space: nowrap; vertical-align: 1px; }
 .rp-key-line { display: inline-block; vertical-align: -1px; }
 .rp-flow { display: block; width: 100%; min-width: 520px; height: auto; }
 .rp-flow-label { fill: var(--color-ink-200); font-size: 11px; }
@@ -675,6 +681,8 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
 .rp-seg { display: block; height: 100%; }
 .rp-legend-item { display: inline-flex; align-items: center; gap: 4px; margin-right: 10px; }
 .rp-legend-item .rp-key { margin: 0; }
+.rp-key-amount { font-weight: 600; color: var(--color-ink-100); font-variant-numeric: tabular-nums; }
+.rp-key-sep { margin-right: 10px; color: var(--color-ink-500); }
 /* A chart's key ends its block with a paragraph's room under it. */
 .rp-legend { margin-bottom: 10px; }
 /* Grouped bars: a bar a series under each label, the groups set apart. */
@@ -930,6 +938,10 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
 .rr-hl-name { font-size: 12px; color: var(--color-ink-300); line-height: 1.25; min-height: 2.5em; overflow-wrap: anywhere; }
 .rr-hl-val { font-size: 26px; font-weight: 600; color: var(--color-ink-50); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; line-height: 1.1; overflow-wrap: anywhere; }
 .rr-hl-note { font-size: 12px; color: var(--color-ink-400); }
+.rr-hl-also { margin-left: 0.3em; font-size: 0.6em; font-weight: 500; color: var(--color-ink-300); letter-spacing: 0; white-space: nowrap; }
+.rr-hl-lead .rr-hl-val { font-size: 36px; }
+/* A number and its unit never part; the second number moves whole to the next line where there is no room. */
+.rr-hl-amt { white-space: nowrap; }
 .rr-hl-foot { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: auto; }
 .rr-drill { margin: 10px 0 0; border: 1px solid var(--color-ink-600); border-radius: 14px; background: var(--color-ink-900); padding: 14px 18px 16px; box-shadow: 0 18px 40px var(--color-shade); }
 .rr-drill > header { display: flex; gap: 6px 10px; align-items: baseline; flex-wrap: wrap; }
@@ -998,6 +1010,9 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
   .rr-compare { display: none; }
   .rr-ribbon { grid-template-columns: 1fr 1fr; }
   .rr-hl-val { font-size: 24px; }
+  .rr-hl-lead .rr-hl-val { font-size: 32px; }
+  /* On a phone the lead number takes a whole row of the ribbon. */
+  .rr-hl-lead { grid-column: 1 / -1; }
   .rr-say { font-size: 19px; }
 }
 
