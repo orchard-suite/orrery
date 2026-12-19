@@ -202,6 +202,18 @@ All notable changes to this project will be documented in this file. See [standa
 * hide a column on a grid with no saved layout ([bf0b005](https://github.com/orchard-suite/orrery/commit/bf0b005b3df3da0a23aeab19002eefe03cf68a9c))
 * keep blueprint fields in the order written ([4606692](https://github.com/orchard-suite/orrery/commit/460669295d0c49554ce15b4d3a42a6f1b8c648f0))
 
+## [3.61.0](https://github.com/orchard-suite/orrery/compare/v3.60.1...v3.61.0) (2026-12-19)
+
+### Features
+
+* **orrery:** redesign the reports pages ([42c5650](https://github.com/orchard-suite/orrery/commit/42c56507299f215464f3232acf664fbd7f2971dc))
+* **orrery:** round 4 reports changes ([c10f4bc](https://github.com/orchard-suite/orrery/commit/c10f4bcfa3148d855fb19e2fb779850b544aae64))
+
+### Bug Fixes
+
+* **orrery:** link today's reports in the masthead ([a63d1f5](https://github.com/orchard-suite/orrery/commit/a63d1f5eb25336dcb64934e36a769b59b3b5c402))
+* **orrery:** fit report rows, strip, and drill chart ([102aff1](https://github.com/orchard-suite/orrery/commit/102aff11186e00c379ed385807de9d765a8e2de2))
+
 ## [3.60.1](https://github.com/orchard-suite/orrery/compare/v3.60.0...v3.60.1) (2026-12-18)
 
 ### Bug Fixes
