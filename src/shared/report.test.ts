@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { buildContent, cellOf, timeText, withTableSources, changeOf, draftOf, leadOf, signedOf, formatNumber, gap, headlineOf, iconsOf, parseLayout, printLayout, sectionOf, tableOf, toneOf, writerData, WRITER_DATA_MAX, type DataSet, type EditionBlock } from './report.ts'
-import { axisLabels, coversOf, drawEdition, drawMarkdown, endLabelsAt, GRID_OPEN_MAX, GRID_OPEN_MIN, gridWidth, labelledPoints, numberWidth, periodHead, whenOf } from './report-draw.ts'
+import { axisLabels, coversOf, drawEdition, drawMarkdown, endLabelsAt, GRID_OPEN_MAX, GRID_OPEN_MIN, GRID_ROWS_WHOLE, GRID_WANT_MAX, gridWidth, headChars, headWidth, labelledPoints, numberWidth, periodHead, whenOf } from './report-draw.ts'
 
 const front = '---\nwriter: write_prose\ndata:\n  runs: { query: q1 }\n  flaky: { tool: flaky_tests, entity: repo:api, inputs: { days: 7 } }\n---\n'
 
@@ -645,7 +645,7 @@ describe('a table of rows on the page', () => {
     expect(gridWidth('access', [groups])).toBe(GRID_OPEN_MAX)
     expect(gridWidth('account', ['a.user', 'b.user & co'])).toBeGreaterThan(GRID_OPEN_MIN)
     const web = drawEdition(review, 'web')
-    expect(web).toContain(`<th scope="col" style="width:${GRID_OPEN_MAX}px" data-width="${GRID_OPEN_MAX}" data-give="cut" title="access">`)
+    expect(web).toContain(`<th scope="col" style="width:${GRID_OPEN_MAX}px" data-width="${GRID_OPEN_MAX}" data-give="cut" data-want="${GRID_WANT_MAX}" title="access">`)
     expect(web).toMatch(/role="separator" aria-orientation="vertical" aria-label="Width of access"/)
   })
 
@@ -894,6 +894,22 @@ describe('the drawings a layout opts into', () => {
     expect(drawEdition(c, 'email')).not.toContain('<svg')
   })
 
+  it('draws a chart as wide as the page says, its words at their own size, and names a narrow trend\'s lines in a key under it', () => {
+    const months = Array.from({ length: 26 }, (_v, i) => `w${i + 1}`)
+    const c = build(fronted('```chart\ntype: trend\ndata: runs\nx: month\ny: [rate, other]\nends: true\naxes: full\n```\n```chart\ntype: bars\ndirection: columns\ndata: runs\nx: month\ny: [rate, other]\n```'), { runs: set(['month', 'rate', 'other'], months.map((m, i) => [m, 80 + i, 50 + i])) })
+    const wide = drawEdition(c, 'web', undefined, undefined, false, 910)
+    expect(wide.match(/<svg class="rp-chart" viewBox="0 0 910 \d+" width="910" height="\d+"/g)).toHaveLength(2)
+    expect(wide).toContain('class="rp-end"')
+    const narrow = drawEdition(c, 'web', undefined, undefined, false, 358)
+    expect(narrow).toContain('viewBox="0 0 358 200" width="358" height="200"')
+    expect(narrow).not.toContain('class="rp-end"')
+    expect(narrow).toMatch(/<span class="rp-legend-item">[^]*?rate 105<\/span>/)
+    // Labels along the bottom are as many as fit side by side.
+    expect(narrow.match(/y="192" text-anchor="(start|middle|end)" class="rp-axis"/g)!.length).toBeLessThan(wide.match(/y="192" text-anchor="(start|middle|end)" class="rp-axis"/g)!.length + 1)
+    // With no width a chart is drawn as before, and scales to its box.
+    expect(drawEdition(c, 'web')).toContain('<svg class="rp-chart" viewBox="0 0 640 200" role="img"')
+  })
+
   it('keeps a trend that asks for none of it as it was: its two ends labelled, two gridlines', () => {
     const c = build(fronted('```chart\ntype: trend\ndata: runs\nx: day\ny: n\n```'), { runs: set(['day', 'n'], [['a', 1], ['b', 2], ['c', 3]]) })
     const web = drawEdition(c, 'web')
@@ -961,15 +977,15 @@ describe('the drawings a layout opts into', () => {
     expect(mail).not.toContain('<svg')
   })
 
-  it('writes a stat\'s note under its title, and a judged tile with a note wears its tone on its left edge', () => {
+  it('writes a stat\'s note under its number, as the ribbon does, and a judged tile with a note wears its tone on its left edge', () => {
     const c = build('---\ndata:\n  runs: { query: q }\n  said: { query: q2 }\n---\n```stats\ndata: runs\nitems:\n  - { name: resolved, of: sum, column: n, good: 10, bad: 2, note: words, data: said }\n  - { name: plain, of: sum, column: n }\n```', { runs: set(['n'], [[3]]), said: set(['n', 'words'], [[5, '4 of 21 resolved'], [1, 'later']]) })
     expect((c.blocks[0] as Extract<EditionBlock, { kind: 'stats' }>).items).toMatchObject([{ name: 'resolved', value: 6, note: '4 of 21 resolved', tone: 'warn' }, { name: 'plain', value: 3 }])
     const web = drawEdition(c, 'web')
     expect(web).toContain('rp-stat rp-stat-edge rp-stat-edge-warn')
-    expect(web).toContain('<div class="rp-stat-note">4 of 21 resolved</div>')
+    expect(web).toMatch(/<div class="rp-stat-value">6<\/div><div class="rp-stat-note">4 of 21 resolved<\/div>/)
     const mail = drawEdition(c, 'email')
     expect(mail).toContain('border-left:3px solid #9a6700')
-    expect(mail).toContain('4 of 21 resolved')
+    expect(mail.indexOf('4 of 21 resolved')).toBeGreaterThan(mail.indexOf('>6<'))
   })
 })
 
@@ -1233,7 +1249,7 @@ describe('the chart parts a layout draws', () => {
     expect(page).toMatch(/<span class="rp-meter-fill" style="width:90\.0%"><\/span><span class="rp-meter-tick" style="left:80\.0%"><\/span>/)
     expect(page).toMatch(/class="rp-split" role="img" aria-label="Build: 30, Run: 10"/)
     expect(page).toContain('<span class="rp-legend-item"><span class="rp-key" style="background:')
-    expect(page).toMatch(/<svg class="rp-spark-line" width="88"/)
+    expect(page).toMatch(/<svg class="rp-spark-line" width="64"/)
   })
 
   it('draws every part in a mail as table cells, its lines in words, and in Markdown as plain values', () => {
@@ -1448,15 +1464,29 @@ describe('the chart parts of a third round', () => {
     expect(draftOf(parseLayout(printLayout(draftOf(first))).layout!)).toEqual(draftOf(first))
   })
 
-  it('tells the page which columns of a table give width back to fit it: text, never a number or a drawn cell', () => {
+  it('tells the page which columns of a table give width back to fit it: a drawn cell down to its floor, then text, never a number', () => {
     const b = built(fence('table', 'data: teams', 'columns: [team, approved, about, waiting]', 'cells:', '  waiting: { as: bar }', 'wrap: [about]'))
     const page = drawEdition({ ...head, blocks: [b] }, 'web')
-    expect([...page.matchAll(/data-give="(\w+)"/g)].map((m) => m[1])).toEqual(['cut', 'keep', 'wrap', 'keep'])
+    expect([...page.matchAll(/data-give="(\w+)"/g)].map((m) => m[1])).toEqual(['cut', 'keep', 'wrap', 'draw'])
+    expect(page).toMatch(/data-give="draw" data-floor="\d+"/)
   })
 
-  it('opens a column of numbers wide enough for its widest value and its name', () => {
-    expect(numberWidth('Hours', ['1,234,567.89', '3'])).toBeGreaterThanOrEqual(12 * 8)
-    expect(numberWidth('Hours approved this week', ['3'])).toBeGreaterThanOrEqual(24 * 7)
+  it('opens a column of numbers as wide as its widest value or its header\'s widest word, the header wrapping at its spaces', () => {
+    expect(numberWidth('Hours', ['1,234,567.89', '3'])).toBeGreaterThanOrEqual(12 * 7)
+    expect(numberWidth('Four weeks before', ['3'])).toBe(headWidth('Four weeks before'))
+    expect(headWidth('Four weeks before')).toBeLessThan(72)
+    expect(headChars('Four weeks before')).toBe(6)
+    // A header of many short words wraps to three lines at most.
+    expect(headChars('a b c d e f g h i j k l')).toBe(8)
+  })
+
+  it('shows every row of a table up to forty, and holds a longer one in a box that scrolls under its header', () => {
+    const short = built(fence('table', 'data: teams', 'columns: [team, approved]')) as Extract<EditionBlock, { kind: 'table' }>
+    expect(drawEdition({ ...head, blocks: [short] }, 'web')).toContain('<div class="rp-grid-box"><table')
+    const long = { ...short, rows: Array.from({ length: GRID_ROWS_WHOLE + 1 }, (_v, i) => [`Team ${i}`, String(i)]) }
+    expect(drawEdition({ ...head, blocks: [long] }, 'web')).toContain('<div class="rp-grid-box rp-grid-long"><table')
+    const whole = { ...short, rows: Array.from({ length: GRID_ROWS_WHOLE }, (_v, i) => [`Team ${i}`, String(i)]) }
+    expect(drawEdition({ ...head, blocks: [whole] }, 'web')).not.toContain('rp-grid-long')
   })
 })
 

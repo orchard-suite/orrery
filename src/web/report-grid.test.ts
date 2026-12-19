@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { GRID_DRAG_MIN } from '../shared/report-draw.ts'
-import { fitted, GRID_FIT_FLOOR, GRID_WRAP_FLOOR, moreAt, moveFrom, widthOf } from './report-grid.ts'
+import { fitted, GRID_FIT_FLOOR, GRID_WRAP_FLOOR, moreAt, moveFrom, widthOf, type FitColumn, type Give } from './report-grid.ts'
 
 describe('a report table on the page', () => {
   it('walks its cells by key and stops at its edges', () => {
@@ -19,21 +19,40 @@ describe('a report table on the page', () => {
     expect(widthOf(400.4)).toBe(400)
   })
 
+  const cols = (widths: number[], gives: Give[], more: Partial<FitColumn>[] = []): FitColumn[] => widths.map((width, k) => ({ width, give: gives[k]!, ...more[k] }))
+
   it('opens a table that fits as drawn', () => {
-    expect(fitted([100, 320], ['keep', 'cut'], 600)).toEqual([100, 320])
+    expect(fitted(cols([100, 320], ['keep', 'cut']), 600)).toEqual([100, 320])
+  })
+
+  it('grows a text column its words would cut with the room to spare, never past its whole width', () => {
+    expect(fitted(cols([100, 320], ['keep', 'cut'], [{}, { want: 500 }]), 600)).toEqual([100, 500])
+    expect(fitted(cols([100, 320], ['keep', 'cut'], [{}, { want: 900 }]), 600)).toEqual([100, 500])
   })
 
   it('takes what overflows from its text columns, the widest first', () => {
-    expect(fitted([300, 200, 100], ['cut', 'cut', 'cut'], 500)).toEqual([200, 200, 100])
-    expect(fitted([300, 200, 100], ['cut', 'cut', 'cut'], 440)).toEqual([170, 170, 100])
+    expect(fitted(cols([300, 200, 100], ['cut', 'cut', 'cut']), 500)).toEqual([200, 200, 100])
+    expect(fitted(cols([300, 200, 100], ['cut', 'cut', 'cut']), 440)).toEqual([170, 170, 100])
   })
 
-  it('never narrows a number, a drawn cell, or a column a person dragged', () => {
-    expect(fitted([90, 320, 140], ['keep', 'cut', 'keep'], 400)).toEqual([90, 170, 140])
+  it('takes width from its drawn columns, down to their floors, before its text', () => {
+    expect(fitted(cols([200, 200, 90], ['cut', 'draw', 'keep'], [{}, { floor: 120 }]), 450)).toEqual([200, 160, 90])
+    expect(fitted(cols([200, 200, 90], ['cut', 'draw', 'keep'], [{}, { floor: 120 }]), 350)).toEqual([140, 120, 90])
   })
 
-  it('stops a text column at its floor, a wrapping one higher, and lets the table scroll past that', () => {
-    expect(fitted([90, 320, 320], ['keep', 'cut', 'wrap'], 300)).toEqual([90, GRID_FIT_FLOOR, GRID_WRAP_FLOOR])
+  it('fits a nine-column table of numbers, bars, a split, and a small line in a reading column', () => {
+    const table = cols([182, 89, 158, 60, 67, 82, 82, 186, 84], ['cut', 'keep', 'draw', 'keep', 'keep', 'keep', 'keep', 'draw', 'keep'], [{ want: 200 }, {}, { floor: 118 }, {}, {}, {}, {}, { floor: 146 }])
+    const widths = fitted(table, 906)
+    expect(widths.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(906)
+    expect(widths[0]).toBeGreaterThan(GRID_FIT_FLOOR)
+  })
+
+  it('never narrows a number or a column a person dragged', () => {
+    expect(fitted(cols([90, 320, 140], ['keep', 'cut', 'keep']), 400)).toEqual([90, 170, 140])
+  })
+
+  it('stops a text column at its floor, a wrapping one higher, a drawn one at its own, and lets the table scroll past that', () => {
+    expect(fitted(cols([90, 320, 320, 200], ['keep', 'cut', 'wrap', 'draw'], [{}, {}, {}, { floor: 130 }]), 300)).toEqual([90, GRID_FIT_FLOOR, GRID_WRAP_FLOOR, 130])
   })
 
   it('prints every value whole: nothing cut, no box to scroll', () => {

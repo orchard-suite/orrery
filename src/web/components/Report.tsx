@@ -17,9 +17,9 @@ import type { ReportEditionLine, ReportEditionRead, ReportPage as ReportPageData
 import { REPORT_BLUEPRINT, type ActionView, type Entity } from '../../shared/model.ts'
 import { amountOf, parseLayout, type EditionStat } from '../../shared/report.ts'
 import { drawEdition, periodHead, textCell, webGrid } from '../../shared/report-draw.ts'
-import { useReportGrids } from '../report-grid.ts'
+import { useColumnWidth, useReportGrids } from '../report-grid.ts'
 import { useActions, useEntity, useReport, useReportEdition, useReportPreview, useSavedQueries } from '../api.ts'
-import { blockLine, blockSources, briefOf, headlineBlocks, compareEditions, editionName, editionOfPeriod, niceTicks, periodName, periodShort, periodSpan, RHYTHMS, rhythmOf, trendsOf, untilWords, type BlockSource, type ComparedData } from '../report.ts'
+import { blockLine, blockSources, briefOf, headlineBlocks, compareEditions, ribbonRows, editionName, editionOfPeriod, niceTicks, periodName, periodShort, periodSpan, RHYTHMS, rhythmOf, trendsOf, untilWords, type BlockSource, type ComparedData } from '../report.ts'
 import { navigate } from '../router.ts'
 import { useHere } from '../trail.ts'
 import { RunDrawer } from './ActionForm.tsx'
@@ -368,11 +368,13 @@ function Edition({ read, page, reportKey, preview, open, go }: { read: ReportEdi
   }, [read, page])
   // The headline numbers stand in the ribbon, so the drawn edition leaves their blocks empty, each block keeping its place, and a heading over nothing but them goes with them. A stats block under a later heading is drawn in its section.
   const lifted = useMemo(() => liftedOf(read.content.blocks), [read])
+  const drawn = useRef<HTMLDivElement>(null)
+  // Charts are drawn as wide as the reading column, so their words stand at their own size at every width.
+  const width = useColumnWidth(drawn)
   const html = useMemo(() => {
     const content = { ...read.content, blocks: read.content.blocks.map((b, i) => (lifted.has(i) ? { kind: 'text' as const, text: '' } : b)) }
-    return drawEdition(content, 'web', undefined, (block, data) => `${kept}/data/${encodeURIComponent(data)}/export?table=${block}`, preview !== null)
-  }, [read, kept, preview, lifted])
-  const drawn = useRef<HTMLDivElement>(null)
+    return drawEdition(content, 'web', undefined, (block, data) => `${kept}/data/${encodeURIComponent(data)}/export?table=${block}`, preview !== null, width)
+  }, [read, kept, preview, lifted, width])
   useReportGrids(drawn, html)
   const setOpen = (name: string | null) => go({ number: name })
   const [rows, setRows] = useState<string | null>(null)
@@ -445,8 +447,11 @@ function Edition({ read, page, reportKey, preview, open, go }: { read: ReportEdi
           </p>
         )}
         {n > 0 && (
-          <section id="rr-numbers" className="rr-ribbon" aria-label="Headline numbers" data-n={n <= 6 ? n : Math.ceil(n / 2)} style={{ '--h': Math.ceil(n / 2) } as React.CSSProperties}>
-            {headlines.map((h) => (
+          <section id="rr-numbers" className="rr-ribbon" aria-label="Headline numbers">
+            {/* Each stats block the ribbon lifts is a row of its own, as its layout drew it. */}
+            {ribbonRows(headlines).map((row) => (
+              <div key={row[0]!.block} className="rr-ribbon-row" data-n={row.length <= 6 ? row.length : Math.ceil(row.length / 2)} style={{ '--h': Math.ceil(row.length / 2) } as React.CSSProperties}>
+            {row.map((h) => (
               <button key={h.stat.name} type="button" className={`rr-hl${h.stat.lead ? ' rr-hl-lead' : ''}`} aria-expanded={open === h.stat.name} onClick={() => setOpen(open === h.stat.name ? null : h.stat.name)}>
                 <span className="rr-hl-top">
                   <span className="rr-hl-name">{h.stat.tone && <ToneMark tone={h.stat.tone} />} {h.stat.title}</span>
@@ -457,6 +462,8 @@ function Edition({ read, page, reportKey, preview, open, go }: { read: ReportEdi
                 {/* A spark the layout names is the item's own rows; else the number across the editions. */}
                 <span className="rr-hl-foot"><Change stat={h.stat} /><Spark values={h.stat.spark ? h.stat.spark.filter((v): v is number => v !== null) : h.points.map((p) => p.value)} way={wayOf(h.stat)} width={64} height={20} /></span>
               </button>
+            ))}
+              </div>
             ))}
           </section>
         )}

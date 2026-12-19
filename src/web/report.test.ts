@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ReportEditionLine, ReportEditionRead, ReportLine, ReportSchedule } from '../shared/api.ts'
 import { parseLayout, draftOf, type EditionContent, type EditionStat } from '../shared/report.ts'
-import { blockLine, blockSources, briefOf, byWhen, compareEditions, editionName, editionOfPeriod, freeName, headlineBlocks, levelOf, movedByReport, newsOf, niceTicks, movedMost, nextOf, periodShort, periodSpan, rhythmOf, rowNumbers, trendsOf, untilWords, withoutData } from './report.ts'
+import { blockLine, blockSources, briefOf, byWhen, compareEditions, editionName, editionOfPeriod, freeName, headlineBlocks, levelOf, movedByReport, newsOf, niceTicks, movedMost, nextOf, periodShort, periodSpan, rhythmOf, ribbonRows, rowNumbers, trendsOf, untilWords, withoutData } from './report.ts'
 
 const edition = (number: number, open: number | null, rows: unknown[][]): ReportEditionRead => ({
   content: { title: 'R', number, publishedAt: `2026-11-0${number}T12:00:00Z`, blocks: [{ kind: 'stats', items: [{ name: 'open', title: 'Open', value: open, was: null, better: 'down' }] }] },
@@ -216,5 +216,13 @@ describe('the headline numbers', () => {
   it('leave a stats block under a later heading, or one that drew nothing, where it stands', () => {
     expect([...headlineBlocks([{ kind: 'text', text: 'Hello' }, heading('Teams'), stats('c')])]).toEqual([])
     expect([...headlineBlocks([{ kind: 'stats', items: [], gap: 'no rows' }, heading('Teams')])]).toEqual([])
+  })
+})
+
+describe('the ribbon of headline numbers', () => {
+  it('stands each stats block it lifts in a row of its own', () => {
+    const at = (block: number, name: string) => ({ block, name })
+    expect(ribbonRows([at(0, 'a'), at(0, 'b'), at(0, 'c'), at(2, 'd'), at(2, 'e'), at(2, 'f')]).map((r) => r.map((h) => h.name))).toEqual([['a', 'b', 'c'], ['d', 'e', 'f']])
+    expect(ribbonRows([at(1, 'a'), at(1, 'b'), at(1, 'c'), at(1, 'd'), at(1, 'e'), at(1, 'f')])).toHaveLength(1)
   })
 })

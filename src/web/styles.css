@@ -579,7 +579,9 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
 .rp-table th { text-align: left; color: var(--color-ink-300); font-weight: 500; border-bottom: 1px solid var(--color-edge); padding: 6px 8px; white-space: nowrap; }
 .rp-table td { border-bottom: 1px solid var(--color-ink-700); padding: 6px 8px; font-variant-numeric: tabular-nums; }
 /* A table of rows: one line a cell, cut and whole in its tooltip, in a box that scrolls both ways under a header that stays put (`webGrid`). */
-.rp-grid-box { overflow: auto; max-height: min(70vh, 640px); border: 1px solid var(--color-ink-700); border-radius: 10px; }
+.rp-grid-box { overflow: auto; border: 1px solid var(--color-ink-700); border-radius: 10px; }
+/* Only a long table holds its rows in a box that scrolls under its header; a short one shows every row, however tall they wrap. */
+.rp-grid-box.rp-grid-long { max-height: min(70vh, 640px); }
 /* A box that scrolls says so: a shade at each edge with more beyond it. */
 .rp-scroll, .rp-grid-box {
   background:
@@ -590,7 +592,17 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
   background-color: var(--color-ink-900);
 }
 .rp-grid { table-layout: fixed; min-width: 100%; border-collapse: separate; border-spacing: 0; }
-.rp-grid th { position: sticky; top: 0; z-index: 1; background: var(--color-ink-900); padding: 6px 10px 6px 8px; }
+.rp-grid th { position: sticky; top: 0; z-index: 1; background: var(--color-ink-900); padding: 6px 10px 6px 8px; vertical-align: bottom; }
+/* A header wraps at its spaces, up to three lines, so its column is as wide as what it holds. */
+.rp-grid thead th .rp-cut { white-space: normal; overflow-wrap: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-height: 1.3; }
+/* On a phone a text column too narrow for its words wraps them. */
+.rp-grid td.rp-fold .rp-cut, .rp-grid td.rp-fold .rp-tag-words { white-space: normal; overflow-wrap: break-word; }
+/* A drawn cell's picture gives back width down to its least, its words beside it never cut. */
+.rp-grid td.rp-drawn > .rp-cut:has(> .rp-meter, > .rp-split) { display: flex; align-items: center; }
+.rp-grid .rp-meter { flex: 0 1 120px; width: auto; min-width: 80px; }
+.rp-grid .rp-split { flex: 0 1 140px; width: auto; min-width: 100px; }
+.rp-grid .rp-meter:last-child, .rp-grid .rp-split:last-child { margin-right: 0; }
+.rp-grid .rp-meter-text { flex: none; }
 .rp-grid .rp-num { text-align: right; }
 .rp-grid td { cursor: pointer; vertical-align: top; }
 /* An edge with more beyond it fades, over the header too, so a cut column reads as more to scroll to. */
@@ -615,17 +627,17 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
   .rp-grid th { position: static; width: auto !important; }
   .rp-grid .rp-cut { white-space: normal; overflow: visible; overflow-wrap: break-word; }
   .rp-grid .rp-tag-words { white-space: normal; overflow: visible; overflow-wrap: break-word; }
-  .rp-bar-tagged .rp-bar-words { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
   .rp-grid .rp-link { white-space: normal; }
   .rp-resize { display: none; }
 }
 .rp-bars { display: grid; gap: 6px; padding-right: 8px; max-width: 860px; }
 .rp-bar-row { display: grid; grid-template-columns: minmax(80px, 30%) 1fr auto; gap: 8px; align-items: center; font-size: 13px; }
 .rp-bar-label { min-width: 0; overflow-wrap: anywhere; line-height: 1.3; }
-/* A row's chip stands before its label and never cuts; the label cuts with an ellipsis, whole in its title. */
-.rp-bar-tagged { display: flex; align-items: center; gap: 6px; min-width: 0; }
+/* A row's chip stands before its label and never cuts; the label wraps, and never cuts. */
+.rp-bar-tagged { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; }
 .rp-bar-tagged > .rp-tag { flex: none; margin-left: 0; }
-.rp-bar-words { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The words keep room for a few letters beside the chip; where a narrow row has less, they take a line of their own under it, wrapped. */
+.rp-bar-words { flex: 1 1 6em; min-width: 0; overflow-wrap: break-word; }
 .rp-bar-track { position: relative; height: 12px; }
 .rp-bar, .rp-bar-was { position: absolute; left: 0; border-radius: 2px; }
 .rp-bar { top: 2px; height: 8px; background: var(--color-orbit); }
@@ -927,7 +939,9 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
 #rr-numbers { scroll-margin-top: 96px; }
 .rr-doc { container: rrdoc / inline-size; min-width: 0; }
 .rr-drawn .rp-head, .re-pv-doc .rp-head { display: none; }
-.rr-ribbon { display: grid; grid-template-columns: repeat(var(--h), minmax(0, 1fr)); gap: 1px; border: 1px solid var(--color-ink-700); border-radius: 14px; overflow: hidden; background: var(--color-ink-700); }
+.rr-ribbon { display: grid; gap: 1px; border: 1px solid var(--color-ink-700); border-radius: 14px; overflow: hidden; background: var(--color-ink-700); }
+/* Each stats block the ribbon lifts is its own row: two blocks of three stand three over three. */
+.rr-ribbon-row { display: grid; grid-template-columns: repeat(var(--h), minmax(0, 1fr)); gap: 1px; }
 .rr-hl { container-type: inline-size; min-width: 0; display: grid; align-content: start; gap: 4px; text-align: left; padding: 14px 16px 12px; background: var(--color-ink-900); }
 .rr-hl:hover { background: var(--color-ink-850); }
 .rr-hl[aria-expanded='true'] { background: var(--color-ink-850); box-shadow: inset 0 -2px 0 var(--color-orbit); }
@@ -998,16 +1012,16 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
   .rr-grid { grid-template-columns: 210px minmax(0, 1120px); gap: 40px; }
 }
 @container rrdoc (min-width: 420px) {
-  .rr-ribbon[data-n='3'] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .rr-ribbon-row[data-n='3'] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @container rrdoc (min-width: 560px) {
-  .rr-ribbon[data-n='4'] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .rr-ribbon-row[data-n='4'] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @container rrdoc (min-width: 700px) {
-  .rr-ribbon[data-n='5'] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .rr-ribbon-row[data-n='5'] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 }
 @container rrdoc (min-width: 840px) {
-  .rr-ribbon[data-n='6'] { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .rr-ribbon-row[data-n='6'] { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 }
 @container (max-width: 859px) {
   .rr-now small { display: none; }
@@ -1019,7 +1033,7 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
   .rr-edbar { margin: 16px -16px 0; padding: 8px 12px; gap: 4px; }
   .rr-tl-e { padding-inline: 6px; }
   .rr-compare { display: none; }
-  .rr-ribbon { grid-template-columns: 1fr 1fr; }
+  .rr-ribbon-row { grid-template-columns: 1fr 1fr; }
   .rr-hl-val { font-size: 24px; }
   .rr-hl-lead .rr-hl-val { font-size: 32px; }
   /* On a phone the lead number takes a whole row of the ribbon. */
