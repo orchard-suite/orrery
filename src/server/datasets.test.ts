@@ -176,7 +176,8 @@ describe('a dataset', () => {
     const weeks = { sources: [{ blueprint: '$data:weeks', clauses: [] }], columns: [], range: { from: '84d' } }
     const asked = commands.length
     const twelve = await json<QueryResult>(await played(ada('/v1/query?period=2026-11', post(weeks))))
-    const called = commands.slice(asked)
+    // Four weeks are read at once, so the calls arrive in any order.
+    const called = commands.slice(asked).sort((a, b) => String(a[1]).localeCompare(String(b[1])))
     expect(called).toHaveLength(12)
     expect(called[0]).toEqual(['nights', '2026-09-07T00:00:00.000Z', '2026-09-14T00:00:00.000Z', '1w'])
     expect(called.at(-1)).toEqual(['nights', '2026-11-23T00:00:00.000Z', '2026-11-30T00:00:00.000Z', '1w'])
