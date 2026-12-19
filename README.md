@@ -358,12 +358,12 @@ its values the same way.
 **Derived fields** are computed when an entity is read, never stored.
 
 - A **mirror** reads a field through relations, one hop per dot:
-  `mirror: team.department.title`. A hop starting with `<-` follows relations
+  `mirror: team.parent.title`. A hop starting with `<-` follows relations
   that point at the entity: `<-argocd_app:workload.sync_status`.
 - An **aggregation** counts or reduces what a relation path reaches:
 
   ```yaml
-  services:     { type: number, aggregation: { relation: '<-team:department.<-sw_service:team', fn: count } }
+  services:     { type: number, aggregation: { relation: '<-team:parent.<-sw_service:team', fn: count } }
   cost:         { type: number, aggregation: { relation: '<-resource:service', fn: sum, field: monthly_cost } }
   deploys_30d:  { type: number, aggregation: { relation: '<-sw_deployment:service', fn: count, window: { field: deployed_at, last: 30d } } }
   deploys_week: { type: number, aggregation: { relation: '<-sw_deployment:service', fn: count, window: { field: deployed_at, last: 90d }, per: week } }
@@ -564,7 +564,7 @@ A `when` cannot read a scorecard level, a neighbour, or who points at the
 entity. A person's edit to a value a case reads moves the relation at once; a
 pushed one moves it on the next re-link.
 
-**Ownership.** People, teams, departments, and the organization are
+**Ownership.** People, teams, and the organization are
 blueprints like any other, which an estate brings in its own model. In the
 example model ownership is a `team` relation on whatever is owned, set where
 it is known and inherited beneath. An estate with several kinds of
@@ -840,7 +840,7 @@ lets you explore it. Several queries stay open at once, one tab each.
   from Repository
     | where $status != "green" and days_idle > 90
   from Service
-  columns title, $status, language, r:team.department@name
+  columns title, $status, language, r:team.parent@name
   where language in ("Go", "C#")
   sort by days_idle desc
   group by language
@@ -856,8 +856,8 @@ lets you explore it. Several queries stay open at once, one tab each.
   state, source, last seen, last update), or nothing. So one column can read
   a service's open alerts and a repository's Dependabot alerts side by side.
   **Follow a relation** reads a column along relations: the team that owns a
-  repository, that team's department, or a field there, such as the
-  department's cost centre. Each hop reads only what you may see.
+  repository, the team above it, or a field there, such as its cost
+  centre. Each hop reads only what you may see.
 - **The answer** is every row that matched, up to 50,000, as a grid or a
   chart. A column's header sorts it, groups by it, adds it up (rows, rows
   with a value, different values, sum, average, lowest, highest), moves it,
@@ -993,7 +993,8 @@ An agent changes the model as the person it answers for, the way the model
 page does: `get_model_definition` reads a blueprint, a relation rule, a
 scorecard, or an alert rule exactly as it is defined; `edit_model` lays a
 change over it (JSON Merge Patch: an object merges, `null` removes, anything
-else replaces); `delete_from_model` and `rename_blueprint` do the rest. Over
+else replaces); `delete_from_model`, `rename_blueprint`, and `fold_blueprint`
+(one blueprint's entities made another's, `docs/modelling.md`) do the rest. Over
 HTTP the same changes are `PUT` (whole) and `PATCH` (the merge) on
 `/v1/blueprints/{id}`, `/v1/rules/{id}`, `/v1/scorecards/{id}`, and
 `/v1/alert-rules/{id}`, and `GET /v1/model/export` reads the whole model in
@@ -1532,7 +1533,7 @@ Sign-in decides who gets in. The hub decides what they may do.
   - Each line of a rule follows a relation path from that entity, reads a
     field or the key and title where it ends, and lets the person in when the
     value is one it names: `team` is one of `platform-engineering`,
-    `department` is one of `human-resources`, or, with no path, the person's
+    `team.parent` is one of `human-resources`, or, with no path, the person's
     own address. Any line is enough.
   - A rule may also name **audiences** instead of writing lines out by hand.
     An audience is a named set of people: addresses named one by one, plus
@@ -1741,7 +1742,7 @@ Sign-in decides who gets in. The hub decides what they may do.
     run's payload or job leaves out the fields they may not read.
 - **Nobody changes what access is decided from by hand, but an admin or a
   holder of `access.values`.** The person blueprint, and every blueprint a
-  rule's path reads through, such as teams and departments, are guarded
+  rule's path reads through, such as teams, are guarded
   whole: their entities, their values, their relations. So is every field
   and relation an action's filter or rule reads on what it runs on, such as
   an environment, and every relation a person's ownership paths follow once

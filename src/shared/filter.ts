@@ -185,19 +185,29 @@ function relationTargets(e: Entity, spec: string): RelatedRef[] {
 /**
  * The filter with every blueprint it names by id (a target or `relatedTo` as
  * `blueprint:key`, and `<-blueprint:relation`) under the id `now` gives it:
- * a renamed blueprint's former id reaches the blueprint it became. The same
- * object when nothing moved.
+ * a renamed blueprint's former id reaches the blueprint it became. With
+ * `keyNow`, an entity it names by a key it was known by before reaches the
+ * entity that key became. The same object when nothing moved.
  */
-export function renamedIn(f: Filter, now: (blueprint: string) => string): Filter {
-  const id = (ref: string): string => {
+export function renamedIn(f: Filter, now: (blueprint: string) => string, keyNow?: (blueprint: string, key: string) => string): Filter {
+  const hop = (ref: string): string => {
     const at = ref.indexOf(':')
     if (at <= 0) return ref
     const bp = ref.slice(0, at)
     const moved = now(bp)
     return moved === bp ? ref : `${moved}${ref.slice(at)}`
   }
+  const id = (ref: string): string => {
+    const at = ref.indexOf(':')
+    if (at <= 0) return ref
+    const bp = ref.slice(0, at)
+    const key = ref.slice(at + 1)
+    const moved = now(bp)
+    const became = keyNow ? keyNow(moved, key) : key
+    return moved === bp && became === key ? ref : `${moved}:${became}`
+  }
   const each = (list: Filter[]): Filter[] => {
-    const next = list.map((x) => renamedIn(x, now))
+    const next = list.map((x) => renamedIn(x, now, keyNow))
     return next.some((x, i) => x !== list[i]) ? next : list
   }
   if ('and' in f) {
@@ -209,7 +219,7 @@ export function renamedIn(f: Filter, now: (blueprint: string) => string): Filter
     return or === f.or ? f : { or }
   }
   if ('not' in f) {
-    const not = renamedIn(f.not, now)
+    const not = renamedIn(f.not, now, keyNow)
     return not === f.not ? f : { not }
   }
   if ('relatedTo' in f) {
@@ -217,9 +227,9 @@ export function renamedIn(f: Filter, now: (blueprint: string) => string): Filter
     return relatedTo === f.relatedTo ? f : { relatedTo }
   }
   if ('relation' in f) {
-    const relation = f.relation.startsWith('<-') && f.relation.includes(':') ? `<-${id(f.relation.slice(2))}` : f.relation
+    const relation = f.relation.startsWith('<-') && f.relation.includes(':') ? `<-${hop(f.relation.slice(2))}` : f.relation
     const target = f.target === undefined ? undefined : id(f.target)
-    const where = f.where === undefined ? undefined : renamedIn(f.where, now)
+    const where = f.where === undefined ? undefined : renamedIn(f.where, now, keyNow)
     if (relation === f.relation && target === f.target && where === f.where) return f
     return { ...f, relation, ...(target === undefined ? {} : { target }), ...(where === undefined ? {} : { where }) }
   }

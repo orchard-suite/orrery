@@ -280,7 +280,7 @@ export class Entities {
       if (isSighting(input)) {
         // A sighting the hub cannot take is wanted in full, and a full write says what is wrong with it.
         const bp = this.blueprints.get(input.blueprint)
-        if (bp && this.allowed(source, bp.id) && KEY.test(input.key)) sightings.push({ index, ref: { blueprint: bp.id, key: input.key }, bp, digest: input.digest! })
+        if (bp && this.allowed(source, bp.id) && KEY.test(input.key)) sightings.push({ index, ref: this.blueprints.refOf({ blueprint: bp.id, key: input.key }), bp, digest: input.digest! })
         else results[index] = { outcome: 'wanted', errors: [] }
         return
       }
@@ -389,7 +389,7 @@ export class Entities {
 
   /** What can be told about a write without reading the entity: the blueprint takes it, the source may write it, and every value fits. */
   private check(input: WriteInput, source: Source): Checked | WriteResult {
-    const ref = { blueprint: this.blueprints.resolve(input.blueprint), key: input.key }
+    const ref = this.blueprints.refOf({ blueprint: input.blueprint, key: input.key })
     const reject = (reason: string, field?: string): WriteResult => ({ outcome: 'rejected', errors: [{ ...ref, field, reason }] })
     const bp = this.blueprints.get(input.blueprint)
     if (!bp) return reject(`unknown blueprint "${input.blueprint}"`)
@@ -430,7 +430,7 @@ export class Entities {
           errors.push({ ...ref, field: name, reason: 'relation targets are identifiers' })
           continue
         }
-        const parsed = parseEntityId(item) ?? { blueprint: def.target, key: item }
+        const parsed = this.blueprints.refOf(parseEntityId(item) ?? { blueprint: def.target, key: item })
         if (parsed.blueprint !== def.target) {
           errors.push({ ...ref, field: name, reason: `relation "${name}" targets ${def.target}, not ${parsed.blueprint}` })
           continue
@@ -644,6 +644,8 @@ export class Entities {
     const bp = this.blueprints.get(input.blueprint)
     if (!bp) throw new WriteError(`Unknown blueprint "${input.blueprint}"`, 404)
     if (typeof input.key !== 'string' || !KEY.test(input.key)) throw new WriteError('key must be a non-empty string without a leading colon or control characters')
+    const became = this.blueprints.formerKeysOf(input.blueprint).get(input.key)
+    if (became !== undefined) throw new WriteError(`"${input.key}" is a key ${input.blueprint}:${became} was known by before: give the new one another key`, 409)
     const now = new Date()
     const ends = await this.db.tx(async (client) => {
       const row = await lockRow(client, input)
@@ -680,7 +682,7 @@ export class Entities {
    * source says a value, and over one only where the field is sticky.
    */
   async editFromUi(given: EntityRef, patch: EntityPatch, actor: string, authored: ReadonlySet<string> = NO_NAMES): Promise<void> {
-    const ref = { ...given, blueprint: this.blueprints.resolve(given.blueprint) }
+    const ref = this.blueprints.refOf(given)
     const bp = this.blueprints.get(ref.blueprint)
     if (!bp) throw new WriteError(`Unknown blueprint "${ref.blueprint}"`, 404)
     const ends = await this.db.tx((client) => this.applyEdit(client, bp, ref, patch, actor, new Date(), authored))
@@ -746,7 +748,7 @@ export class Entities {
       if (!def) throw new WriteError(`Blueprint "${bp.id}" has no relation "${name}"`)
       const gitRows = await client.query('SELECT 1 FROM relations WHERE blueprint = $1 AND key = $2 AND relation = $3 AND layer = $4 LIMIT 1', [ref.blueprint, ref.key, name, 'git'])
       if (gitRows.rowCount) throw new WriteError(`Relation "${name}" is set in git; edit it there`, 403)
-      const targets = value === null ? [] : (Array.isArray(value) ? value : [value]).map((v) => parseEntityId(v) ?? { blueprint: def.target, key: v })
+      const targets = value === null ? [] : (Array.isArray(value) ? value : [value]).map((v) => this.blueprints.refOf(parseEntityId(v) ?? { blueprint: def.target, key: v }))
       for (const t of targets) if (t.blueprint !== def.target) throw new WriteError(`Relation "${name}" targets ${def.target}, not ${t.blueprint}`)
       if (!def.many && targets.length > 1) throw new WriteError(`Relation "${name}" is to-one`)
       const dropped = await client.query<{ target_blueprint: string; target_key: string }>('DELETE FROM relations WHERE blueprint = $1 AND key = $2 AND relation = $3 AND layer = $4 RETURNING target_blueprint, target_key', [ref.blueprint, ref.key, name, 'ui'])

@@ -473,7 +473,7 @@ export class Actions {
   async homes(identity: Identity, view: View, ids: readonly (string | null | undefined)[]): Promise<Map<string, Home>> {
     const refs = new Map<string, EntityRef>()
     for (const id of ids) {
-      const ref = id ? parseEntityId(id) : null
+      const ref = id ? this.deps.blueprints.parse(id) : null
       if (ref && view.seesBlueprint(ref.blueprint)) refs.set(entityId(ref), ref)
     }
     const out = new Map<string, Home>()
@@ -1055,7 +1055,7 @@ export class Actions {
         const def = defs[name]
         if (!def || INPUT_KINDS[def.type].picks !== 'entity') continue
         for (const id of Array.isArray(value) ? value : [value]) {
-          const ref = typeof id === 'string' ? parseEntityId(id) : null
+          const ref = typeof id === 'string' ? this.deps.blueprints.parse(id) : null
           if (!ref || !view.seesBlueprint(ref.blueprint)) continue
           refs.set(id as string, ref)
           ids.push(id as string)
@@ -2284,7 +2284,7 @@ export class Actions {
     const refused = notServed(action.tool, runner, action.origin)
     if (refused) return refused
     const on = runner.serves?.on
-    const from = action.tool.from ? parseEntityId(action.tool.from) : null
+    const from = action.tool.from ? this.deps.blueprints.parse(action.tool.from) : null
     if (on && !(from && (await this.pick(from, on.where)))) return `runner "${runner.id}" does not serve tools declared from ${action.tool.from}`
     return null
   }
@@ -2335,7 +2335,7 @@ export class Actions {
 
   /** The entity a dataset's tool is called on, or null when it runs on none. */
   private datasetEntity(action: Action): EntityRef | null {
-    return action.dataset?.entity ? parseEntityId(action.dataset.entity) : null
+    return action.dataset?.entity ? this.deps.blueprints.parse(action.dataset.entity) : null
   }
 
   /**
@@ -2958,7 +2958,7 @@ export class Actions {
         const ids = Array.isArray(value) ? value.map(String) : [String(value)]
         const shaped: Scope[] = []
         for (const id of ids) {
-          const ref = parseEntityId(id)
+          const ref = this.deps.blueprints.parse(id)
           const e = ref && (await this.pick(ref, undefined, view))
           if (!e) throw new ActionError(`input "${name}": ${id} no longer exists`, 409)
           shaped.push(scopeEntity(e, this.deps.blueprints.get(e.blueprint)))
@@ -3015,7 +3015,7 @@ export class Actions {
     }
     const id = String(checked.value)
     const where = def.where ? (render(def.where, scope) as Filter) : undefined
-    const e = await this.pick(parseEntityId(id)!, where, view)
+    const e = await this.pick(this.deps.blueprints.parse(id)!, where, view)
     if (!e) throw bad(`${id} does not exist, or is not one the action offers here`)
     return { stored: e.id, inScope: scopeEntity(e, this.deps.blueprints.get(e.blueprint)) }
   }
@@ -3341,7 +3341,7 @@ export class Actions {
     if (target.kind === 'hold') {
       if (!approve) return fail('a held entry is released or left held: it is never declined')
       if (!this.holds) return fail('the hub vets nothing here')
-      const at = parseEntityId(target.id)
+      const at = this.deps.blueprints.parse(target.id)
       if (!at) return fail(`"${target.id}" names no entity`)
       const to = backend.to ? audiencesOf(render(backend.to, scope)) : null
       let done: { released: boolean; to: string[] | null }

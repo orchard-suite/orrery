@@ -55,6 +55,7 @@ import { tiersSchema, triggerSchema } from '../shared/action-spec.ts'
 import type { Logger } from './log.ts'
 import { createMcpHandler } from './mcp.ts'
 import type { Askers } from './askers.ts'
+import { Folds } from './fold.ts'
 import { AdminOnly, Hidden, ModelEdits, accessRuleSchema, grantSchema, handOverSchema, modelRefusal, shown, stableJson, type Caller } from './model-edit.ts'
 import { Posture } from './posture.ts'
 import type { EditsResponse, PolicyPreview, PostureChange, PosturePreview, PostureReach, PostureResponse, PostureTarget, PostureWho } from '../shared/posture.ts'
@@ -320,7 +321,7 @@ const backfillSchema = z.object({
 export function createApp(deps: HttpDeps): Hono<AppEnv> {
   const { config, db, values, blueprints, standards, conventions, entities, reader, runs, rules, sources, writes, access, findings, git, scorecards, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, events, visibility, lists, icons, pictures, pins, stars, walks, log } = deps
   const app = new Hono<AppEnv>()
-  const modelEdits = new ModelEdits({ blueprints, rules, scorecards, alerts, sources, entities, runs, events, visibility, log })
+  const modelEdits = new ModelEdits({ blueprints, folds: new Folds({ db, blueprints, reader, log }), actions, holds: deps.holds, rules, scorecards, alerts, sources, entities, runs, events, visibility, log })
 
   const trust = addressTrust(config)
   log.info(trust.header ? 'caller addresses read from a trusted proxy header' : 'no proxy header is trusted: no caller has an address', { header: trust.header, hops: trust.hops })
@@ -533,7 +534,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   }
   /** A condition whose value names an entity the caller may not see, such as one held from them, is left out with it. */
   const namesUnseen = (view: View, value: unknown) => (Array.isArray(value) ? value : [value]).some((v) => {
-    const r = typeof v === 'string' ? parseEntityId(v) : null
+    const r = typeof v === 'string' ? blueprints.parse(v) : null
     return !!r && !!blueprints.get(r.blueprint) && !view.seesEntity(r)
   })
   /** A grid's shared layout without the conditions the caller may not see, which name a field and a value kept in it, and without a sort on such a field. */
@@ -578,13 +579,13 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
         // A link to an entity held from them is a link to nothing they know of.
         const given = patch?.relations?.[name]
         for (const t of (Array.isArray(given) ? given : [given]).filter((x): x is string => typeof x === 'string')) {
-          if (target && !view.seesEntity(t.includes(':') ? (parseEntityId(t) ?? { blueprint: target, key: t }) : { blueprint: target, key: t })) throw new Hidden(`Unknown entity "${t}"`)
+          if (target && !view.seesEntity(blueprints.refOf((t.includes(':') ? parseEntityId(t) : null) ?? { blueprint: target, key: t }))) throw new Hidden(`Unknown entity "${t}"`)
         }
       }
     }
   }
 
-  const ref = (c: { req: { param: (n: string) => string } }): EntityRef => ({ blueprint: blueprints.resolve(c.req.param('blueprint')), key: c.req.param('key') })
+  const ref = (c: { req: { param: (n: string) => string } }): EntityRef => blueprints.refOf({ blueprint: c.req.param('blueprint'), key: c.req.param('key') })
   /**
    * How a person may change these values on each entity. Whoever holds
    * `entities.edit` changes what the guards on hand edits leave them. Anyone
@@ -1561,6 +1562,13 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const { to } = z.object({ to: z.string().min(1) }).parse(await c.req.json())
     return c.json(await modelEdits.rename(await caller(c), c.req.param('id'), to))
   })
+  // One blueprint folded into another. With `preview`, what that would do, and nothing moves.
+  app.post('/v1/model/fold', model('blueprint.changed'), async (c) => {
+    const preview = c.req.query('preview') === 'true'
+    const plan = await modelEdits.fold(await caller(c), await c.req.json(), preview)
+    if (!preview) log.info('fold asked through the API', { actor: actor(c), from: plan.from, into: plan.into })
+    return c.json(plan)
+  })
   app.post('/v1/blueprints/:id/hand-over', model('blueprint.changed'), async (c) => c.json(await modelEdits.handOver(await caller(c), c.req.param('id'), handOverSchema.parse(await c.req.json()))))
   app.delete('/v1/blueprints/:id/formerly/:name', model('blueprint.changed'), async (c) => c.json(await modelEdits.forget(await caller(c), c.req.param('id'), c.req.param('name'))))
   app.get('/v1/model/templates', allow('model.edit'), async (c) => c.json({ templates: await listTemplates() }))
@@ -1816,7 +1824,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
       if (existing?.home) body.home = existing.home
       else delete body.home
     } else {
-      const home = typeof body.home === 'string' ? parseEntityId(body.home) : null
+      const home = typeof body.home === 'string' ? blueprints.parse(body.home) : null
       if (home && blueprints.get(home.blueprint)) seen(view, home.blueprint)
     }
     if (body.access) {
@@ -1865,7 +1873,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     // Grants judged alone, as every rule is; with an entity, the person must also see it as the hub would show it to them: its blueprint's rule, and no hold on it they are kept from (ORY-2005).
     let letsIn = grants.length ? await visibility.grantsLetIn(address, grants) : true
     if (letsIn && entity) {
-      const at = parseEntityId(entity)
+      const at = blueprints.parse(entity)
       const person = access.find(address)
       const them = await visibility.view(person ? { kind: 'user', name: person.email, admin: person.admin, roles: person.roles, permissions: [] } : { kind: 'user', name: access.address(address), admin: false, roles: [], permissions: [] })
       letsIn = !!at && !!blueprints.get(at.blueprint) && !!(await reader.get(at)) && them.seesEntity(at)
@@ -2188,7 +2196,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   app.get('/v1/action-runs', async (c) => {
     const q = c.req.query()
     const view = await viewOf(c)
-    const entity = q.entity ? (parseEntityId(q.entity) ?? undefined) : undefined
+    const entity = q.entity ? (blueprints.parse(q.entity) ?? undefined) : undefined
     if (entity) seen(view, entity.blueprint)
     // A list that groups batches lists the runs asked alone, and each batch asked over the same span as one line.
     // One that groups by origin also folds what each schedule fired into one line a schedule a day; one that names a schedule lists its firings over a span.
@@ -2284,7 +2292,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   }
   app.get('/v1/tools', async (c) => {
     const q = z.object({ entity: z.string().optional(), for: z.string().optional(), action: z.string().optional(), run: z.string().optional() }).parse(c.req.query())
-    const entity = q.entity ? parseEntityId(q.entity) : null
+    const entity = q.entity ? blueprints.parse(q.entity) : null
     if (q.entity && !entity) return c.json({ error: 'entity is <blueprint>:<key>' }, 400)
     if (q.for && !(q.action && entity)) return c.json({ error: 'A listing for a person names the action they asked for and the entity they asked for it on' }, 400)
     const lent = q.for ? await lentOf(c, { person: q.for, action: q.action!, entity: entity!, ...(q.run ? { run: q.run } : {}) }) : undefined

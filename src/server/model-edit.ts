@@ -6,13 +6,16 @@
 
 import { z } from 'zod'
 import { RESERVED_PREFIX, blueprintNamer, type AccessRule, type Blueprint, type BlueprintInput, type ChangeKind, type FieldDef, type RelationRule, type ScorecardOrigin } from '../shared/model.ts'
-import type { Scorecard } from '../shared/api.ts'
+import type { FoldPlan, Scorecard } from '../shared/api.ts'
 import { partsOf } from '../shared/scorecard.ts'
 import { classFor } from '../shared/policy.ts'
+import type { Actions } from './actions.ts'
+import type { Holds } from './holds.ts'
 import { alertRuleSchema, type Alerts } from './alerts.ts'
 import { BlueprintError, blueprintSchema, type Blueprints } from './blueprints.ts'
 import type { Entities } from './entities.ts'
 import type { Events } from './events.ts'
+import { FoldRefused, type Folds } from './fold.ts'
 import type { Logger } from './log.ts'
 import { ruleSchema, type Rules } from './rules.ts'
 import type { Runs } from './runs.ts'
@@ -61,6 +64,7 @@ export class AdminOnly extends Error {}
  */
 export function modelRefusal(error: unknown): { status: 400 | 403 | 404 | 409; error: string; offenders?: BlueprintError['offenders']; refusal?: 'hidden_field' | 'hand_edit' } | null {
   if (error instanceof BlueprintError) return { status: 400, error: error.message, offenders: error.offenders }
+  if (error instanceof FoldRefused) return { status: 409, error: error.message }
   if (error instanceof Hidden) return { status: 404, error: error.message, refusal: 'hidden_field' }
   if (error instanceof AdminOnly) return { status: 403, error: error.message, refusal: 'hand_edit' }
   if (error instanceof PolicyError) return { status: 400, error: error.message }
@@ -76,6 +80,13 @@ const ownersSchema = z.object({ roles: z.array(z.string().min(1)).min(1), fields
 export const timelineRuleSchema = z.object({ grants: z.array(grantSchema).default([]), audiences: z.array(z.string().min(1)).optional() }).strict()
 
 export const accessRuleSchema = z.object({ grants: z.array(grantSchema).default([]), audiences: z.array(z.string().min(1)).optional(), owners: ownersSchema.optional(), subjects: z.array(z.string().min(1)).min(1).optional(), named: z.array(z.string().min(1)).min(1).optional(), closedBy: z.string().min(1).optional() }).refine((r) => r.grants.length > 0 || (r.audiences?.length ?? 0) > 0 || !!r.owners || !!r.subjects || !!r.named || !!r.closedBy, 'A rule names a grant, an audience, owners, subjects, the people it names, or what closes it')
+
+export const foldSchema = z.object({
+  from: z.string().min(1),
+  into: z.string().min(1),
+  keys: z.record(z.string().min(1), z.string().min(1)).optional(),
+  mark: z.object({ field: z.string().min(1), value: z.string().min(1) }).optional(),
+}).strict()
 
 export const handOverSchema = z.object({ source: z.string().min(1), fields: z.array(z.string().min(1)).max(500).default([]), status: z.boolean().default(false) })
 
@@ -155,6 +166,9 @@ const scorecardDefinition = ({ origin: _o, updatedAt: _u, ...card }: Scorecard):
 
 interface ModelEditDeps {
   blueprints: Blueprints
+  folds: Folds
+  actions: Pick<Actions, 'load'>
+  holds: Pick<Holds, 'load'>
   rules: Rules
   scorecards: Scorecards
   alerts: Alerts
@@ -330,6 +344,27 @@ export class ModelEdits {
     events.emit({ type: 'blueprints' })
     events.emit({ type: 'estate' })
     return renamed
+  }
+
+  /**
+   * Folds one blueprint into another, or with `preview` says what that would
+   * do and moves nothing. An admin's alone: the entities take the access rule
+   * of the blueprint they join.
+   */
+  async fold(caller: Caller, body: unknown, preview: boolean): Promise<FoldPlan> {
+    if (!caller.view.admin) throw new AdminOnly('Only an admin folds one blueprint into another')
+    const { folds, rules, scorecards, alerts, sources, actions, holds, visibility, events } = this.deps
+    const req = foldSchema.parse(body)
+    if (preview) return folds.plan(req)
+    const plan = await folds.apply(req, caller.name)
+    // Rules, scorecards, alert rules, sources, and actions named the blueprint that went, and were rewritten with it;
+    // what is held moved with the entities.
+    await Promise.all([rules.load(), scorecards.load(), alerts.load(), sources.load(), actions.load()])
+    await visibility.load()
+    await holds.load()
+    events.emit({ type: 'blueprints' })
+    events.emit({ type: 'estate' })
+    return plan
   }
 
   /** Forgets a name a blueprint was known by, so another blueprint may take it. */

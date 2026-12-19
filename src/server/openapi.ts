@@ -148,6 +148,7 @@ export function openapi(serverUrl: string, version: string): Record<string, unkn
         patch: { summary: `Change part of a blueprint, or create one: the body is laid over its definition as JSON Merge Patch, where an object merges into what it names, null removes what it names, and anything else, a list included, replaces it whole. {fields: {cost: {calculation: "a + b"}}} changes one field; {fields: {old: null}} removes one; {relations: {team: {target: "team"}}} adds a relation. ${MODEL_SAVE}`, security: bearer, parameters: idParam, requestBody: modelBody },
         delete: { summary: 'Remove a blueprint. Refused while another blueprint\'s relation targets it, and to anyone but an admin when it decides who sees or changes something (needs model.edit)', security: bearer, parameters: idParam },
       },
+      '/v1/model/fold': { post: { summary: 'Fold one blueprint into another: every entity of {from} becomes an entity of {into}, old ids keep answering, and {from} goes; body {from, into, keys?, mark?}; with ?preview=true only the plan, with its problems (admin)', security: bearer, parameters: [{ name: 'preview', in: 'query', schema: { type: 'boolean' } }] } },
       '/v1/blueprints/{id}/rename': { post: { summary: 'Rename a blueprint and everything that names it; body {to} (needs model.edit)', security: bearer, parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }] } },
       '/v1/blueprints/{id}/hand-over': {
         post: {
@@ -226,7 +227,7 @@ export function openapi(serverUrl: string, version: string): Record<string, unkn
         post: { summary: 'Create an entity from the UI (needs entities.edit)', security: bearer, requestBody: { content: { 'application/json': { schema: writeInput } } } },
       },
       '/v1/entities/{blueprint}/{key}': {
-        get: { summary: `One entity; ?provenance=true adds per-field sources. Of each kind of thing that points at it, the first ${ENTITY_LINKS} by title, and incomingCount says how many there are`, security: bearer, parameters: [forPerson('catalog.read')] },
+        get: { summary: `One entity; ?provenance=true adds per-field sources. Of each kind of thing that points at it, the first ${ENTITY_LINKS} by title, and incomingCount says how many there are. An id the entity had before a rename or a fold answers it too, and formerly names every such id`, security: bearer, parameters: [forPerson('catalog.read')] },
         patch: { summary: 'Edit fields (title and icon among them) and relations as a person: soft overrides for pushed values, null clears what a person set (needs entities.edit, or an edit rule that opens every value named to the caller on this entity; an owner let in by a rule writes only where no source says a value)', security: bearer },
         delete: { summary: 'Delete a UI-owned entity (needs entities.edit)', security: bearer },
       },
@@ -673,7 +674,7 @@ How to use it:
 4. GET /v1/summary for an overview of the estate and what is not healthy.
 5. GET /v1/entities?blueprint=<id> to search, /v1/entities/{blueprint}/{key} for one entity, and /v1/entities/{blueprint}/{key}/related to follow relations. One entity carries the first ${ENTITY_LINKS} of each kind of thing that points at it and, in incomingCount, how many there are; read the rest with /v1/entities?blueprint=<that kind>&filter={"relation":"<relation>","target":"<blueprint>:<key>"}, a page at a time.
 
-An MCP server at /mcp (streamable HTTP, same token) offers the same reads as tools, each answer small and saying how to read more: modelling_guide, describe_model, estate_summary, search_entities, run_query, get_entity, traverse, get_status, list_findings, get_changes. It changes the model too, as the person the token is: get_model_definition, edit_model, delete_from_model, rename_blueprint.
+An MCP server at /mcp (streamable HTTP, same token) offers the same reads as tools, each answer small and saying how to read more: modelling_guide, describe_model, estate_summary, search_entities, run_query, get_entity, traverse, get_status, list_findings, get_changes. It changes the model too, as the person the token is: get_model_definition, edit_model, delete_from_model, rename_blueprint, fold_blueprint.
 
 The model is changed where it lives, on the hub: GET /v1/model/export reads it whole, and PUT or PATCH /v1/blueprints/{id}, /v1/rules/{id}, /v1/scorecards/{id}, and /v1/alert-rules/{id} change it, with the checks the model page runs (needs model.edit).
 

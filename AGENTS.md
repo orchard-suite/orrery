@@ -1273,6 +1273,27 @@ never restate it.
     which `/v1/model/export` answers. A new part of the model a person edits
     is a kind in `MODEL_KINDS` and a branch of each method, never a route of
     its own beside them (ORY-5001).
+  - `fold.ts` makes every entity of one blueprint an entity of another and
+    removes the first (ORC-1029): `plan` says what that does and every
+    reason it cannot, and `apply` does it in one transaction from the plan
+    read inside it. It moves entities and what names them, never the
+    model: `into` already holds every field and relation of `from`, made
+    by the ordinary saves, so no access rule is decided by a fold. An
+    entity is added under its new id and the old row removed, never
+    renamed in place, and its history moves with it with the history
+    triggers off; what a merged entity takes is a change of it, written
+    with them on. A new table kept by entity, or a new stored thing that
+    names a blueprint or an entity, is moved in `move` there, as it is in
+    `rename` in `blueprints.ts`. An old id keeps answering: the blueprint's
+    in `into.formerly`, and a key that changed in `entity_formerly`, which
+    every hub keeps in memory with the blueprints. `refOf` and `parse` in
+    `blueprints.ts` are the one reading of the entity an id names now: an
+    id that comes from outside the hub (a route, a tool, a write, a link's
+    target), or from a definition kept as text, is read through them,
+    never with `parseEntityId` alone. A former key is never given to a new
+    entity. `formerIds` there is the other way round: every other id an
+    entity is read by, laid on it as `formerly` as it is read (`lay` in
+    `read.ts`) and stored nowhere, for whatever kept one outside the hub.
   - `activity.ts` is the activity log. `record` in it is the only place a
     row is written, and it names the actor from the request it runs in. A row
     written inside an agent's tool call says so in its detail (`door: mcp`).

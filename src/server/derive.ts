@@ -76,7 +76,7 @@ export function iconOf(stored: string | null, bp: Blueprint | undefined, icons: 
   return stored !== null && (KNOWN_ICONS.has(stored) || icons.has(stored) || isPhoto(stored)) ? stored : (bp?.icon ?? null)
 }
 
-/** What draws an entity: the custom icons the hub holds, and what lays a person's picture over a person entity (`pictures.ts`). */
+/** What draws an entity: the custom icons the hub holds, and what is laid on one as it is read, which no stored row keeps: its person's picture (`pictures.ts`) and the ids it had before. */
 export interface Looks {
   has(name: string): boolean
   lay?(e: Entity): void

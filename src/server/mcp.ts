@@ -116,7 +116,7 @@ Health: get_status and list_findings count first; name a blueprint or a kind to 
 Reports: a report is a kind of thing like any other (Report, with its editions as Report edition). get_report reads one: its newest edition, one by number or by the period it covers (2026-03), or two side by side. A report is made, changed, previewed, and published by running its actions (list_actions on the report); check_report_layout reads a layout and names every problem before you run an edit. A block shows a saved query as the query shapes it, so change a number or a chart by changing its query.
 Links: a person may give you a link to a page of this hub, such as a saved query, a thing, a run, or a report. Read it with open_link, which answers what that page shows them. Never fetch the link: the page needs a browser's sign-in, and open_link reads it as the person you answer for.
 Datasets: list_datasets names the tables published from outside the catalog. Read one with run_query, as the source "$data:<id>", like a blueprint: its columns are its fields.
-Change the model only when the person asks: read the part with get_model_definition, then change it on the hub with edit_model, delete_from_model, or rename_blueprint. A model change goes to the hub, never into a file.`
+Change the model only when the person asks: read the part with get_model_definition, then change it on the hub with edit_model, delete_from_model, rename_blueprint, or fold_blueprint. A model change goes to the hub, never into a file.`
 
 /**
  * What a call that names no thing is answered with. No read tool requires an
@@ -154,7 +154,7 @@ function goesOn(action: Pick<Action, 'backend'>, awaiting: boolean): string {
   return `You do not need to wait or stay connected: ${awaiting ? 'once approved it starts by itself' : 'it goes on by itself'}${action.backend.type === 'job' ? ', as a job of its own' : ''}. Read its state, steps, log, outputs, and link at any time with get_action_run.`
 }
 
-export const AGENT_TOOLS = ['who_am_i', 'modelling_guide', 'describe_model', 'estate_summary', 'search_entities', 'run_query', 'get_entity', 'traverse', 'get_status', 'get_changes', 'get_scorecard', 'list_findings', 'list_actions', 'run_action', 'propose_changes', 'get_action_run', 'list_tools', 'call_tool', 'get_load', 'get_budgets', 'set_budgets', 'get_ground', 'get_map', 'get_model_definition', 'edit_model', 'delete_from_model', 'rename_blueprint', 'get_report', 'check_report_layout', 'list_datasets', 'open_link'] as const
+export const AGENT_TOOLS = ['who_am_i', 'modelling_guide', 'describe_model', 'estate_summary', 'search_entities', 'run_query', 'get_entity', 'traverse', 'get_status', 'get_changes', 'get_scorecard', 'list_findings', 'list_actions', 'run_action', 'propose_changes', 'get_action_run', 'list_tools', 'call_tool', 'get_load', 'get_budgets', 'set_budgets', 'get_ground', 'get_map', 'get_model_definition', 'edit_model', 'delete_from_model', 'rename_blueprint', 'fold_blueprint', 'get_report', 'check_report_layout', 'list_datasets', 'open_link'] as const
 type AgentTool = (typeof AGENT_TOOLS)[number]
 
 export function createMcpHandler(deps: McpDeps): (c: Context<AppEnv>) => Promise<Response> {
@@ -453,7 +453,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
   )
 
   const getEntity = async ({ id, provenance }: { id: string; provenance: boolean }) => {
-    const ref = parseEntityId(id)
+    const ref = blueprints.parse(id)
     if (!ref) return text({ error: `id must be blueprint:key. ${FIND_FIRST}` })
     const read = await reader.get(ref, { most: SHOWN_LINKS })
     const e = read && view.detail(read)
@@ -496,7 +496,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
       },
     },
     async ({ id, direction, depth, blueprints: only }) => {
-      const ref = parseEntityId(id)
+      const ref = blueprints.parse(id)
       if (!ref) return text({ error: `id must be blueprint:key. ${FIND_FIRST}` })
       if (!view.seesEntity(ref)) return text({ error: `no entity ${id}` })
       const result = await reader.related(ref, direction, depth, only, (b) => view.seesBlueprint(b), (r) => view.seesEntity(r))
@@ -619,7 +619,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
       inputSchema: { blueprint: z.string().optional().describe('Only actions on this blueprint'), entity: z.string().optional().describe('blueprint:key: only actions you may run on this entity'), action: z.string().optional().describe('One action id: that action in full, with its inputs') },
     },
     async ({ blueprint, entity, action }) => {
-      const ref = entity ? parseEntityId(entity) : null
+      const ref = entity ? blueprints.parse(entity) : null
       if (entity && !ref) return text({ error: 'entity must be blueprint:key' })
       // A person input names no blueprint of its own: the agent is told the one the estate says a person is.
       const people = deps.visibility.personSetting()?.blueprint
@@ -640,7 +640,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
       inputSchema: { action: z.string(), entity: z.string().optional().describe('blueprint:key'), inputs: z.record(z.string(), z.unknown()).default({}) },
     },
     async ({ action, entity, inputs }) => {
-      const ref = entity ? parseEntityId(entity) : undefined
+      const ref = entity ? (blueprints.parse(entity) ?? undefined) : undefined
       if (entity && !ref) return text({ error: 'entity must be blueprint:key' })
       const a = actions.get(action)
       if (!a || !view.seesAction(a) || (ref && (!view.seesBlueprint(ref.blueprint) || !view.seesEntity(ref)))) return text({ error: `no action ${action}` })
@@ -676,7 +676,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
       const bad = items.flatMap((i, index) => (i.entity && !parseEntityId(i.entity) ? [{ index, action: i.action, error: 'entity must be blueprint:key' }] : []))
       if (bad.length) return text({ error: 'Some entities are not blueprint:key', items: bad.slice(0, SET_REFUSALS_SHOWN) })
       try {
-        const set = await deps.changeSets.create({ title, ...(note?.trim() ? { note } : {}), items: items.map((i) => ({ action: i.action, ...(i.entity ? { entity: parseEntityId(i.entity)! } : {}), inputs: i.inputs })) }, identity, view, { via: 'form' })
+        const set = await deps.changeSets.create({ title, ...(note?.trim() ? { note } : {}), items: items.map((i) => ({ action: i.action, ...(i.entity ? { entity: blueprints.parse(i.entity)! } : {}), inputs: i.inputs })) }, identity, view, { via: 'form' })
         const asPerson = set.actions.some((a) => { const def = actions.get(a.id); return !!def && !!madeAsPerson(def) })
         return text({
           set: set.id,
@@ -869,7 +869,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
       inputSchema: { entity: z.string().optional().describe('blueprint:key') },
     },
     async ({ entity }) => {
-      const ref = entity ? parseEntityId(entity) : null
+      const ref = entity ? blueprints.parse(entity) : null
       if (entity && !ref) return text({ error: 'entity must be blueprint:key' })
       if (ref && (!view.seesBlueprint(ref.blueprint) || !view.seesEntity(ref))) return text([])
       return text(await actions.tools(identity, view, ref))
@@ -883,7 +883,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
       inputSchema: { tool: z.string(), entity: z.string().optional().describe('blueprint:key'), inputs: z.record(z.string(), z.unknown()).default({}) },
     },
     async ({ tool, entity, inputs }) => {
-      const ref = entity ? parseEntityId(entity) : undefined
+      const ref = entity ? (blueprints.parse(entity) ?? undefined) : undefined
       if (entity && !ref) return text({ error: 'entity must be blueprint:key' })
       const a = actions.get(tool)
       if (!a?.tool || !view.seesAction(a) || (ref && (!view.seesBlueprint(ref.blueprint) || !view.seesEntity(ref)))) return text({ error: `no tool ${tool}` })
@@ -995,6 +995,27 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
       inputSchema: { blueprint: z.string(), to: z.string().describe('The new id: lower case letters, digits, and underscores') },
     },
     async ({ blueprint, to }) => changing('rename_blueprint', 'blueprint', blueprint, async () => (await deps.model.rename(caller, blueprint, to), definitionOf('blueprint', to))),
+  )
+
+  server.registerTool(
+    'fold_blueprint',
+    {
+      description:
+        'Make every entity of one blueprint an entity of another, and remove the first blueprint: for one kind of thing an estate modelled as two. The entities keep their values, links both ways, history, and stars, and every old id keeps answering as the entity it became. It moves no model: first give "into" every field and relation "from" has, with edit_model. Without apply it only answers the plan: what would move, and under problems every reason it cannot, each saying what to change. Only an admin folds.',
+      inputSchema: {
+        from: z.string().describe('The blueprint that goes'),
+        into: z.string().describe('The blueprint its entities become'),
+        keys: z.record(z.string(), z.string()).optional().describe('The key an entity has from then on, by its key today, for those that change. A key that names an entity "into" already holds says the two are one thing: that entity keeps its own values and links and takes what it lacked.'),
+        mark: z.object({ field: z.string(), value: z.string() }).optional().describe('A stored field of both blueprints, and the value only the folded entities hold in it. Whatever asked for every entity of "from" (an action, a scorecard, a saved query, a schedule) then asks for the entities of "into" that hold it, so each reads what it read.'),
+        apply: z.boolean().default(false).describe('True to do the fold. Read the plan first, and show the person what it merges and leaves behind.'),
+      },
+    },
+    async ({ from, into, keys, mark, apply }) =>
+      changing('fold_blueprint', 'blueprint', from, async () => {
+        const plan = await deps.model.fold(caller, { from, into, ...(keys ? { keys } : {}), ...(mark ? { mark } : {}) }, !apply)
+        const some = <T>(all: T[]): { count: number; first: T[] } => ({ count: all.length, first: all.slice(0, PAGE) })
+        return { ...plan, applied: apply, problems: plan.problems.slice(0, PAGE), merged: some(plan.merged), stands: some(plan.stands), retargeted: some(plan.retargeted), narrowed: some(plan.narrowed), rules: some(plan.rules) }
+      }),
   )
 
   // The ground is a preview: an agent is given the tool only when its caller is in it.

@@ -365,8 +365,14 @@ export class Reader {
   private readonly icons: { has(name: string): boolean; names(): string[] }
   /** People's pictures, laid over their person entities. The hub wires them. */
   pictures: { lay(e: Entity): void } | null = null
-  /** What draws an entity, as `hydrate` takes it. */
-  private readonly looks: Looks = { has: (name) => this.icons.has(name), lay: (e) => this.pictures?.lay(e) }
+  /** What draws an entity, as `hydrate` takes it, and what is laid on one as it is read and never stored: its person's picture, and the ids it had before. */
+  private readonly looks: Looks = { has: (name) => this.icons.has(name), lay: (e) => this.lay(e) }
+
+  private lay(e: Entity): void {
+    this.pictures?.lay(e)
+    const before = this.blueprints.formerIds(e)
+    if (before.length) e.formerly = [...before]
+  }
 
   constructor(db: Runner, blueprints: Blueprints, sources: Sources, icons: { has(name: string): boolean; names(): string[] }) {
     this.db = db
@@ -568,7 +574,8 @@ export class Reader {
    * how many there are: a busy entity is pointed at by thousands.
    */
   async get(ref: EntityRef, opts: { includeDeleted?: boolean; most?: number } = {}): Promise<EntityDetail | null> {
-    const rows = await this.db.query<JoinedRow>(`SELECT ${JOINED} ${JOIN} WHERE e.blueprint = $1 AND e.key = $2`, [this.blueprints.resolve(ref.blueprint), ref.key])
+    const now = this.blueprints.refOf(ref)
+    const rows = await this.db.query<JoinedRow>(`SELECT ${JOINED} ${JOIN} WHERE e.blueprint = $1 AND e.key = $2`, [now.blueprint, now.key])
     const row = rows.rows[0]
     if (!row || (row.state === 'deleted' && !opts.includeDeleted)) return null
     // A tombstone is read as it stands, never stored.
@@ -1817,7 +1824,7 @@ export class Reader {
       status: { level: 'green', reasons: [] },
     }
     // A person entity stores its person's pick or photo as its icon, so whatever shows it beside another draws it too.
-    this.pictures?.lay(entity)
+    this.lay(entity)
     if (entity.picture) rawIcons.set(entity, entity.icon!)
     else if (typeof icon === 'string') rawIcons.set(entity, icon)
     this.live(entity)
