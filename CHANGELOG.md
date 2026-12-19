@@ -202,6 +202,16 @@ All notable changes to this project will be documented in this file. See [standa
 * hide a column on a grid with no saved layout ([bf0b005](https://github.com/orchard-suite/orrery/commit/bf0b005b3df3da0a23aeab19002eefe03cf68a9c))
 * keep blueprint fields in the order written ([4606692](https://github.com/orchard-suite/orrery/commit/460669295d0c49554ce15b4d3a42a6f1b8c648f0))
 
+## [3.72.0](https://github.com/orchard-suite/orrery/compare/v3.71.2...v3.72.0) (2026-12-19)
+
+### Features
+
+* **orrery:** read a dataset one step at a time ([bc8eac1](https://github.com/orchard-suite/orrery/commit/bc8eac1157238dc03f711d421cb912b99635b10a))
+
+### Bug Fixes
+
+* **orrery:** read a step-at-a-time answer's calls in step order ([4069aca](https://github.com/orchard-suite/orrery/commit/4069acab38ca80935f49565ae58678311a7c4382))
+
 ## [3.71.2](https://github.com/orchard-suite/orrery/compare/v3.71.1...v3.71.2) (2026-12-19)
 
 ### Bug Fixes
