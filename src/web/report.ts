@@ -335,7 +335,9 @@ function readsOf(b: LayoutBlock): string[] {
 export function untilWords(iso: string, now = Date.now()): string {
   const minutes = Math.round((new Date(iso).getTime() - now) / 60_000)
   if (minutes < 1) return 'now'
-  const [n, unit] = minutes < 60 ? [minutes, 'minute'] : minutes < 48 * 60 ? [Math.round(minutes / 60), 'hour'] : [Math.round(minutes / 1440), 'day']
+  // Days are counted on the reader's calendar, so two firings on the same day say the same.
+  const day = (at: number) => new Date(at).setHours(0, 0, 0, 0)
+  const [n, unit] = minutes < 60 ? [minutes, 'minute'] : minutes < 48 * 60 ? [Math.round(minutes / 60), 'hour'] : [Math.round((day(new Date(iso).getTime()) - day(now)) / 86_400_000), 'day']
   return `in ${n} ${unit}${n === 1 ? '' : 's'}`
 }
 
@@ -365,13 +367,15 @@ export function briefOf(stats: readonly EditionStat[], since: string): BriefPart
     const d = Math.round(s.value! * f) / f - Math.round(s.was! * f) / f
     return `${d > 0 ? 'rose' : 'fell'} ${amountOf(Math.abs(d), s)}`
   }
-  const worse = read.filter((r) => r.change.tone === 'bad').map((r) => r.s)
+  // The furthest first, as a share of where it was: the order the library's band lists them in.
+  const share = (x: EditionStat) => Math.abs((x.value! - x.was!) / (x.was || 1))
+  const worse = read.filter((r) => r.change.tone === 'bad').map((r) => r.s).sort((a, b) => share(b) - share(a))
   const better = read.filter((r) => r.change.tone === 'good').map((r) => r.s)
   const moved = read.filter((r) => r.change.tone === 'flat' && r.change.text !== 'no change').map((r) => r.s)
   const parts: BriefPart[][] = []
   if (worse.length === 1) parts.push([...name(worse[0]!), ` ${by(worse[0]!)} to ${amountOf(worse[0]!.value, worse[0]!)}, the wrong way.`])
   else if (worse.length) {
-    // The first two say by how much; the rest are counted.
+    // The two that moved furthest say by how much; the rest are counted.
     const rest = worse.length - 2
     parts.push([...joined(worse.slice(0, 2).map((s) => [...name(s), ` ${by(s)}`])), `, the wrong way${rest ? `, and so did ${rest === 1 ? 'one more' : `${rest} more`}` : ''}.`])
   }

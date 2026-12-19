@@ -161,6 +161,8 @@ describe('untilWords', () => {
   it('says the wait in whole words', () => {
     const now = Date.parse('2026-12-18T12:00:00Z')
     expect(untilWords('2026-12-21T13:30:00Z', now)).toBe('in 3 days')
+    // Two firings on one day say the same, however their hours round.
+    expect(untilWords('2026-12-21T11:00:00Z', Date.parse('2026-12-18T23:30:00Z'))).toBe(untilWords('2026-12-21T12:30:00Z', Date.parse('2026-12-18T23:30:00Z')))
     expect(untilWords('2026-12-18T17:00:00Z', now)).toBe('in 5 hours')
     expect(untilWords('2026-12-18T12:01:00Z', now)).toBe('in 1 minute')
     expect(untilWords('2026-12-18T11:00:00Z', now)).toBe('now')
@@ -174,6 +176,9 @@ describe('briefOf', () => {
     expect(text(briefOf([stat('calls', 1307, 1245), stat('answered', 1210, 1167, 'up'), stat('missed', 97, 78, 'down'), stat('wait', 57, 68, 'down')], 'Week 49'))).toBe(
       'Since Week 49, [Missed] rose 19 to 97, the wrong way. [Answered] and [Wait] moved the right way. [Calls] rose 62.',
     )
+  })
+  it('names the wrong way furthest first, as the band does', () => {
+    expect(text(briefOf([stat('a', 11, 10, 'down'), stat('b', 4, 2, 'down')], 'May'))).toBe('Since May, [B] rose 2 and [A] rose 1, the wrong way.')
   })
   it('lists several numbers that moved the wrong way', () => {
     expect(text(briefOf([stat('a', 3, 1, 'down'), stat('b', 3, 1, 'down'), stat('c', 3, 1, 'down')], 'May'))).toBe('Since May, [A] rose 2 and [B] rose 2, the wrong way, and so did one more.')
