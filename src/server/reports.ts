@@ -1037,7 +1037,10 @@ export function editionKey(report: string, number: number): string {
 export function summaryOf(content: EditionContent): string {
   for (const b of content.blocks) if (b.kind === 'narrative' && b.text) return firstSentence(b.text)
   const stats = content.blocks.flatMap((b) => (b.kind === 'stats' ? b.items : []))
-  return stats.length ? stats.map((s) => `${s.title} ${amountOf(s.value, s)}`).join(' · ') : `${content.title}, edition ${content.number}`
+  if (stats.length) return stats.map((s) => `${s.title} ${amountOf(s.value, s)}`).join(' · ')
+  // An edition of tables and the author's words says its first words; only one with none at all names itself.
+  for (const b of content.blocks) if (b.kind === 'text' && b.text) return firstSentence(b.text)
+  return `${content.title}, edition ${content.number}`
 }
 
 /** Written prose without the marks a writer may use: its first paragraph of words, never a heading, a list, or a table. */

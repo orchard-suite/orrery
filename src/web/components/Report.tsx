@@ -100,7 +100,8 @@ export function ReportPage({ reportKey, edition, compare: compareNumber, period,
 function useOffered(entity: Entity | null) {
   const actions = useActions()
   const offered = (actions.data?.actions ?? []).filter((a) => a.canRun && (entity?.actions ?? []).includes(a.id))
-  return { offered, action: (id: string) => offered.find((a) => a.id === id) }
+  // Known once both the actions and the entity have answered: the head draws its controls together, so none jumps.
+  return { offered, action: (id: string) => offered.find((a) => a.id === id), known: actions.data !== undefined && entity !== null }
 }
 
 /** A report with no edition yet, to someone who sees its layout: what its first edition will hold, block by block, and when it comes. */
@@ -150,7 +151,7 @@ function Ahead({ data, entity, run }: { data: ReportPageData; entity: Entity | n
 function Head({ data, entity, run, ahead }: { data: ReportPageData; entity: Entity | null; run: (a: ActionView) => void; /** Never published, so the page below offers the first edition itself. */ ahead: boolean }) {
   const { report, reader, canChange, schedules } = data
   const home = Object.entries(report.relations).find(([name]) => name.startsWith('home_'))?.[1]?.[0]
-  const { offered, action } = useOffered(entity)
+  const { offered, action, known } = useOffered(entity)
   const rest = offered.filter((a) => !PLACED.includes(a.id))
   const rhythm = RHYTHMS.find((r) => r.id === rhythmOf({ schedules }))!
   const live = schedules.find((s) => s.state === 'active')
@@ -194,7 +195,7 @@ function Head({ data, entity, run, ahead }: { data: ReportPageData; entity: Enti
           </p>
         )}
       </div>
-      {!reader && (
+      {!reader && known && (
         <div className="rr-actions">
           {entity && <EntityStar e={entity} className="rr-star" />}
           <MenuButton label="Share" className="btn btn-ghost rr-btn" items={share}><Share2 aria-hidden className="size-4" /> Share</MenuButton>
@@ -383,7 +384,9 @@ function Edition({ read, page, reportKey, preview, open, go }: { read: ReportEdi
     let frame = 0
     const look = () => {
       frame = 0
-      const line = 120
+      // At the page's foot a last short section never reaches the bar, so any heading in view counts.
+      const foot = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2
+      const line = foot ? window.innerHeight : 120
       const passed = [...root.querySelectorAll<HTMLElement>('h2[data-block], h3[data-block]')].filter((h) => h.getBoundingClientRect().top <= line)
       setHere(passed.length ? Number(passed.at(-1)!.dataset.block) : null)
     }

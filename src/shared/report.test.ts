@@ -1067,6 +1067,22 @@ describe('a section of an edition', () => {
   })
 })
 
+describe('a table with no rows', () => {
+  const empty: EditionBlock = { kind: 'table', title: 'Open', columns: ['Owner', 'Open'], rows: [], total: 0 }
+  const edition = (b: EditionBlock) => ({ title: 'T', number: 1, publishedAt: '2026-12-01T12:00:00Z', blocks: [b] })
+
+  it('says so under its headers on the page, in the mail, and as Markdown', () => {
+    expect(drawEdition(edition(empty), 'web')).toContain('<p class="rp-note">No rows this edition.</p>')
+    expect(drawEdition(edition(empty), 'email')).toContain('No rows this edition.')
+    expect(drawMarkdown([empty])).toContain('| Owner | Open |\n| --- | --- |\nNo rows this edition.')
+  })
+
+  it('says nothing where it has rows, or a gap says why it has none', () => {
+    expect(drawEdition(edition({ ...empty, rows: [['a', '1']], total: 1 }), 'web')).not.toContain('No rows')
+    expect(drawEdition(edition({ ...empty, gap: 'The query failed.' } as EditionBlock), 'web')).not.toContain('No rows')
+  })
+})
+
 describe('the chart parts a layout draws', () => {
   const weeks: DataSet = {
     columns: [{ id: 'week', title: 'Week' }, { id: 'built', title: 'Built' }, { id: 'fixed', title: 'Fixed' }, { id: 'rate', title: 'Rate' }],
