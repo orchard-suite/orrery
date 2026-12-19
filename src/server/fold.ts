@@ -9,7 +9,7 @@
 // `blueprints.ts`), and the blueprint's id as a former id of `into`.
 
 import type { FoldPlan, FoldRequest, GridClause, QuerySpec, ScheduleTarget } from '../shared/api.ts'
-import { type Action, type BlueprintInput, type BlueprintOrigin, type EntityRef, type Filter, isDerived } from '../shared/model.ts'
+import { type Action, type BlueprintInput, type BlueprintOrigin, type EntityRef, type Filter, type FoldMark, isDerived } from '../shared/model.ts'
 import type { AccessPolicy } from '../shared/policy.ts'
 import { record } from './activity.ts'
 import { type Blueprints, renamedIds, retargeted } from './blueprints.ts'
@@ -259,6 +259,8 @@ export class Folds {
     }
     for (const query of stored.queries) if (query.spec.sources?.some((s) => is(s.blueprint))) plan.narrowed.push(`query ${query.id}`)
     for (const s of stored.schedules) if (is(s.target.matching?.blueprint)) plan.narrowed.push(`schedule ${s.id}`)
+    // Whoever reads the kind by its id from outside the hub asks for every entity of it too, and nothing here can see them.
+    for (const id of [from.id, ...(from.formerly ?? [])]) plan.narrowed.push(`reads of ${id}`)
     plan.rules = [...stored.rules.filter((r) => is(r.blueprint) || is(r.target)).map((r) => r.id), ...stored.alertRules.filter((r) => is(r.blueprint)).map((r) => r.id)]
 
     // The mark keeps each of those reading exactly what it read.
@@ -437,7 +439,13 @@ export class Folds {
     for (const row of stored.blueprints) {
       if (row.id === from) continue
       const spec: BlueprintInput = JSON.parse(renamedIds(JSON.stringify(retargeted({ ...row.spec, id: row.id }, from, into)), from, into)) as BlueprintInput
-      if (row.id === into) spec.formerly = [...new Set([...(spec.formerly ?? []), from, ...(blueprints.get(from)?.formerly ?? [])])]
+      if (row.id === into) {
+        const gone = blueprints.get(from)
+        spec.formerly = [...new Set([...(spec.formerly ?? []), from, ...(gone?.formerly ?? [])])]
+        // Each id the folded kind answered to names the entities that hold the mark, and what an earlier fold marked.
+        const folded = Object.fromEntries([from, ...(gone?.formerly ?? [])].map((id) => [id, [...(gone?.folded?.[id] ?? []), ...(mark ? [mark] : [])]] as [string, FoldMark[]]).filter(([, marks]) => marks.length))
+        if (Object.keys(folded).length) spec.folded = { ...spec.folded, ...folded }
+      }
       if (row.origin.kind === 'hub') {
         // The hub's own blueprints link to each kind of thing through a relation named for it.
         for (const [name, rel] of Object.entries(spec.relations)) {

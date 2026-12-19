@@ -188,6 +188,7 @@ export const blueprintSchema = z.object({
   timeline: timelineSchema.optional(),
   adminEdit: z.boolean().optional(),
   formerly: z.array(z.string().regex(ID)).optional(),
+  folded: z.record(z.string().regex(ID), z.array(z.object({ field: z.string().regex(/^[a-z][a-z0-9_]*$/), value: z.string() }))).optional(),
 })
 
 /** What became of each offered blueprint, by id. */
@@ -455,6 +456,30 @@ export class Blueprints {
     return this.formerKeys.get(this.resolve(blueprint)) ?? NO_KEYS
   }
 
+  /**
+   * What a former id still names, where its blueprint was folded into
+   * another with a mark: the entities that hold the mark, as a filter. Any
+   * other id names every entity of its blueprint, and has none.
+   */
+  only(id: string): Filter | undefined {
+    if (this.cache.has(id)) return undefined
+    const marks = this.cache.get(this.aliases.get(id) ?? '')?.folded?.[id]
+    if (!marks?.length) return undefined
+    const leaves = marks.map((m): Filter => ({ field: m.field, op: 'eq', value: m.value }))
+    return leaves.length === 1 ? leaves[0] : { and: leaves }
+  }
+
+  /**
+   * A caller's filter on the blueprint they named, with what a former id
+   * carries (`only`). It is read as the caller's own from there on, so a
+   * reader who may not see a mark's field is refused as for any filter.
+   */
+  narrowed(id: string | undefined, filter: Filter | undefined): Filter | undefined {
+    const only = id === undefined ? undefined : this.only(id)
+    if (!only) return filter
+    return filter ? { and: [only, filter] } : only
+  }
+
   /** A filter with every former id it names, a blueprint's in an entity id or an incoming hop and an entity's own, moved to what it became. */
   current(f: Filter): Filter {
     if (!this.aliases.size && !this.formerKeys.size) return f
@@ -508,6 +533,18 @@ export class Blueprints {
     }
     const existing = this.cache.get(spec.id)
     if (existing?.formerly?.length) spec.formerly = [...new Set([...existing.formerly, ...(spec.formerly ?? [])])]
+    // What a former id names is kept as its ids are: a writer that never heard of a fold says nothing of it, and an
+    // empty list lets one go.
+    const folded = Object.entries({ ...existing?.folded, ...spec.folded }).filter(([, marks]) => marks.length)
+    if (folded.length) spec.folded = Object.fromEntries(folded)
+    else delete spec.folded
+    for (const [old, marks] of folded) {
+      if (!spec.formerly?.includes(old)) throw new BlueprintError(`"folded" names "${old}", which "${spec.id}" was never known by: name it in formerly`)
+      for (const mark of marks) {
+        const def = spec.fields[mark.field]
+        if (!def || isDerived(def)) throw new BlueprintError(`"folded" reads "${mark.field}" for "${old}": a mark is a stored field of "${spec.id}"`)
+      }
+    }
     for (const rel of Object.values(spec.relations)) rel.target = this.resolve(rel.target)
     // A relation that names a former name takes over the links stored under it, and the old relation goes.
     const moves: [string, string][] = []
@@ -1147,6 +1184,11 @@ export class Blueprints {
       const rest = (spec.formerly ?? []).filter((old) => old !== name)
       if (rest.length) spec.formerly = rest
       else delete spec.formerly
+      if (spec.folded?.[name]) {
+        const { [name]: _gone, ...kept } = spec.folded
+        if (Object.keys(kept).length) spec.folded = kept
+        else delete spec.folded
+      }
       await client.query('UPDATE blueprints SET spec = $2, updated_at = now() WHERE id = $1', [id, JSON.stringify(spec)])
       await record(client, 'blueprint.changed', { blueprint: id }, null, actor, { forgot: name })
     })
@@ -1400,7 +1442,7 @@ export function pivotPath(fields: Record<string, FieldDef>, name: string, seen: 
  * it is not an edit of the definition.
  */
 /** What derivation never reads of a blueprint: who sees and changes it, how it is grouped and drawn, and what it was called. */
-const UNREAD_OF_BLUEPRINT = ['description', 'group', 'ground', 'map', 'access', 'timeline', 'adminEdit', 'formerly', 'origin', 'updatedAt', 'restricted', 'noTimeline', 'onlyYours', 'onlyAbout', 'decides', 'sources'] as const
+const UNREAD_OF_BLUEPRINT = ['description', 'group', 'ground', 'map', 'access', 'timeline', 'adminEdit', 'formerly', 'folded', 'origin', 'updatedAt', 'restricted', 'noTimeline', 'onlyYours', 'onlyAbout', 'decides', 'sources'] as const
 /** What derivation never reads of a field: how it is named, explained, and shown, its range on a ground, and who sees it. */
 const UNREAD_OF_FIELD = ['title', 'description', 'format', 'chip', 'spread', 'colors', 'metric', 'offered', 'access', 'adminEdit', 'summary', 'restricted', 'sources'] as const
 /** What derivation never reads of a relation: how it is named, explained, and drawn, and what it was called. */

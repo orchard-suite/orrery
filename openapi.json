@@ -587,7 +587,7 @@
     },
     "/v1/model/fold": {
       "post": {
-        "summary": "Fold one blueprint into another: every entity of {from} becomes an entity of {into}, old ids keep answering, and {from} goes; body {from, into, keys?, mark?}; with ?preview=true only the plan, with its problems (admin)",
+        "summary": "Fold one blueprint into another: every entity of {from} becomes an entity of {into}, old ids keep answering, and {from} goes; body {from, into, keys?, mark?}; with a mark, a list or a query that names {from} reads only the entities that hold it; with ?preview=true only the plan, with its problems (admin)",
         "security": [
           {
             "bearerAuth": []

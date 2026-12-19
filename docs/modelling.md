@@ -1645,6 +1645,17 @@ rest, and worth setting before anyone looks.
     that hold the mark, so each reads what it read. Relation rules and
     alert rules move to `into` whole, and the plan names them under
     `rules`: read each one after.
+  - The old id keeps naming what it named. The fold writes the mark on
+    `into` as `folded`, by the old id, and from then on a list, a count, a
+    search, or a query that names the old id reads only the entities that
+    hold it: whoever still lists the kind that went, from a script, another
+    product, or an agent, gets what it got, and never every entity of
+    `into`. The mark is read as the caller's own condition, so a reader
+    who may not see its field is refused. So a fold into a blueprint that
+    holds other entities always asks for a mark. One entity is still read
+    by any id it had. Saving `into` with an empty list for the old id
+    (`folded: { department: [] }`) lets it go, and so does forgetting the
+    former name.
   - Ask with `?preview=true` first. The plan says what moves, what merges,
     which values stand where both held one, and under `problems` every
     reason the fold cannot be done, each saying what to change. A fold with

@@ -1298,7 +1298,16 @@ never restate it.
     names a blueprint or an entity, is moved in `move` there, as it is in
     `rename` in `blueprints.ts`. An old id keeps answering: the blueprint's
     in `into.formerly`, and a key that changed in `entity_formerly`, which
-    every hub keeps in memory with the blueprints. `refOf` and `parse` in
+    every hub keeps in memory with the blueprints. The old id also keeps
+    naming what it named: the fold's mark is kept on `into` as `folded`, by
+    the old id, and `narrowed` in `blueprints.ts` is the one reading of it.
+    A door that takes a blueprint and a filter from a caller (`listQuery`
+    in `http.ts`, `sourcesOf` in `queries.ts`, the agent's lists in
+    `mcp.ts`) lays it on the caller's filter before the view judges that
+    filter, so the mark is refused to a reader who may not see its field,
+    and reads on by the id the blueprint has now: what a view keeps from a
+    reader is kept by that id. A new door that lists by a blueprint a
+    caller names does both. `refOf` and `parse` in
     `blueprints.ts` are the one reading of the entity an id names now: an
     id that comes from outside the hub (a route, a tool, a write, a link's
     target), or from a definition kept as text, is read through them,

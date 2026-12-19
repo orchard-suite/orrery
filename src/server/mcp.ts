@@ -340,7 +340,9 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
         starred: z.boolean().default(false).describe('Only what the person starred: their favorites, for "my favorites" or "the things I starred"'),
       },
     },
-    async ({ q, blueprint, filter: given, fields, sort, state: states, limit, offset, after, starred }) => {
+    async ({ q, blueprint: named, filter: given, fields, sort, state: states, limit, offset, after, starred }) => {
+      // A blueprint may be named by an id it had before: it is read by the id it has now, and a kind folded into another names only what the fold marked.
+      const blueprint = named === undefined ? undefined : blueprints.resolve(named)
       // A person's favorites are theirs alone: a machine starred nothing.
       if (starred && identity.kind !== 'user') return text({ total: 0, entities: [], why: 'only a person stars things; this caller is not one' })
       const stars = starred ? { starredBy: identity.name, starredOnly: true } : {}
@@ -351,7 +353,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
       let filter: Filter | undefined
       try {
         const asked = readFilter(given)
-        filter = await filterOf(words.length ? { and: [...words, ...(asked ? [asked] : [])] } : asked, blueprint)
+        filter = blueprints.narrowed(named, await filterOf(words.length ? { and: [...words, ...(asked ? [asked] : [])] } : asked, blueprint))
       } catch (error) {
         if (error instanceof FilterError) return text({ error: error.message })
         throw error
@@ -524,7 +526,8 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
       description: `Health. With no blueprint: how many things of each blueprint are red, amber, or grey, and every source that is not green with why, its last run, and the entity it acts for. With a blueprint: its things that are not green, with their reasons, a page of ${PAGE} at a time; page with after. A filter on $status in search_entities narrows to one level.`,
       inputSchema: { blueprint: z.string().optional(), limit: z.number().int().min(1).max(PAGE_MAX).default(PAGE), after: z.string().optional().describe('The next a page answered with: the page after it') },
     },
-    async ({ blueprint, limit, after }) => {
+    async ({ blueprint: named, limit, after }) => {
+      const blueprint = named === undefined ? undefined : blueprints.resolve(named)
       if (!blueprint) {
         const s = await deps.summary(view)
         return text({
@@ -533,7 +536,12 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
         })
       }
       if (!view.seesSome(blueprint)) return text({ error: `no blueprint ${blueprint}` })
-      const filter: Filter = { field: '$status', op: 'neq', value: 'green' }
+      const filter = blueprints.narrowed(named, { field: '$status', op: 'neq', value: 'green' })!
+      const refused = view.refusedQuery(blueprint, filter)
+      if (refused) {
+        recordRefusal('hidden_field')
+        return text({ error: `"${named}" reads "${refused}", which you cannot see` })
+      }
       const asked: CursorQuestion = { blueprint, filter }
       let from: OrderValues | null = null
       try {
@@ -1006,7 +1014,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
         from: z.string().describe('The blueprint that goes'),
         into: z.string().describe('The blueprint its entities become'),
         keys: z.record(z.string(), z.string()).optional().describe('The key an entity has from then on, by its key today, for those that change. A key that names an entity "into" already holds says the two are one thing: that entity keeps its own values and links and takes what it lacked.'),
-        mark: z.object({ field: z.string(), value: z.string() }).optional().describe('A stored field of both blueprints, and the value only the folded entities hold in it. Whatever asked for every entity of "from" (an action, a scorecard, a saved query, a schedule) then asks for the entities of "into" that hold it, so each reads what it read.'),
+        mark: z.object({ field: z.string(), value: z.string() }).optional().describe('A stored field of both blueprints, and the value only the folded entities hold in it. Whatever asked for every entity of "from" (an action, a scorecard, a saved query, a schedule, a list or a query that names "from") then asks for the entities of "into" that hold it, so each reads what it read. A fold into a blueprint that holds other entities needs one.'),
         apply: z.boolean().default(false).describe('True to do the fold. Read the plan first, and show the person what it merges and leaves behind.'),
       },
     },

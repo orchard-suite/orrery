@@ -625,6 +625,12 @@ export function isLocked(origin: BlueprintOrigin): boolean {
   return origin.kind === 'git' || origin.kind === 'hub'
 }
 
+/** A stored field and the value in it that tells the entities a fold brought from the rest of their blueprint. */
+export interface FoldMark {
+  field: string
+  value: string
+}
+
 export interface Blueprint {
   id: string
   title: string
@@ -671,6 +677,14 @@ export interface Blueprint {
   adminEdit?: boolean
   /** Ids this blueprint was known by before a rename. A read, a write, or an offer that names one reaches this blueprint, and a catalog file that renames one of its own blueprints names the old id here. */
   formerly?: string[]
+  /**
+   * Which of its entities a former id names, where another blueprint was
+   * folded into this one (ORC-1029): by the former id, the marks every one
+   * of them holds. A list, a count, or a query that names that id reads
+   * only those, so whatever still asks for the kind that went gets what it
+   * got. A fold with a mark writes it; an empty list lets one go.
+   */
+  folded?: Record<string, FoldMark[]>
   /** Set by the hub for a reader who is not an admin: not everyone may see this blueprint. */
   restricted?: boolean
   /** Set by the hub for a reader who may not read the timeline of its entities. */

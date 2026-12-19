@@ -785,13 +785,16 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   const listQuery = async (c: Context<AppEnv>, q: { blueprint?: string; state?: string; hidden?: string; filter?: string; q?: string; sort?: string; group?: string }) => {
     const states = q.state ? q.state.split(',').filter((s): s is Entity['state'] => (ENTITY_STATES as readonly string[]).includes(s)) : undefined
     const view = await viewOf(c)
-    if (q.blueprint) seenSome(view, q.blueprint)
+    // A caller may name a blueprint by an id it had before. Everything from here reads it by the id it has now.
+    const blueprint = q.blueprint ? blueprints.resolve(q.blueprint) : undefined
+    if (blueprint) seenSome(view, blueprint)
     // `q` is a person's words for the thing, searched as a filter's `search` is, beside any filter.
     const words = q.q?.trim()
     const given = parseFilter(q.filter)
-    const filter = await askedFilter(c, view, words ? (given ? { and: [given, { search: words }] } : { search: words }) : given)
-    refuseFilter(view, q.blueprint, filter, q.sort)
-    if (q.group && q.blueprint) refuseFilter(view, q.blueprint, q.group.startsWith('r:') ? { relation: q.group.slice(2) } : undefined, q.group.startsWith('r:') ? undefined : q.group)
+    // A kind folded into another is asked for by its old id still: that id names only what the fold marked.
+    const filter = blueprints.narrowed(q.blueprint, await askedFilter(c, view, words ? (given ? { and: [given, { search: words }] } : { search: words }) : given))
+    refuseFilter(view, blueprint, filter, q.sort)
+    if (q.group && blueprint) refuseFilter(view, blueprint, q.group.startsWith('r:') ? { relation: q.group.slice(2) } : undefined, q.group.startsWith('r:') ? undefined : q.group)
     if (filter) {
       try {
         scorecards.checkLevels(filter, 'filter')
@@ -799,7 +802,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
         throw new WriteError(error instanceof Error ? error.message : String(error))
       }
     }
-    return { view, states, filter }
+    return { view, states, filter, blueprint }
   }
   /** Who a listing is kept for: what a person sees is their own, and an admin viewing as someone sees what they see. */
   const listedFor = (c: Context<AppEnv>, view: View) => (view.all ? '*' : c.get('identity').name)
@@ -808,27 +811,27 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const q = c.req.query()
     const limit = Math.min(Number(q.limit ?? 200) || 200, 2000)
     const offset = Math.max(0, Number(q.offset ?? 0) || 0)
-    const { view, states, filter } = await listQuery(c, q)
+    const { view, states, filter, blueprint } = await listQuery(c, q)
     // A person's stars lead the order of every catalog grid they read; `starred=true` lists only them. A machine has
     // none, and a grid where the person holds none is ordered, and read, as it was before stars.
     const person = personAsking(c)
     const lookups = performance.now()
-    const held = person ? await timed('stars.read', () => stars.held(person, q.blueprint)) : null
+    const held = person ? await timed('stars.read', () => stars.held(person, blueprint)) : null
     const starredOnly = q.starred === 'true'
     const starredBy = person && held && (held.count > 0 || starredOnly) ? person : undefined
     /** Marks the starred rows of a page, and notes on the load ledger what a grid's stars cost, the count above included. */
     const starsOn = async (page: Entity[]) => {
       if (!starredBy || !held?.count) return
       const marked = await annotateStars(starredBy, page)
-      if (q.blueprint && blueprints.get(q.blueprint)) deps.load.note('star', q.blueprint, { calls: 1, rows: marked, ms: performance.now() - lookups })
+      if (blueprint && blueprints.get(blueprint)) deps.load.note('star', blueprint, { calls: 1, rows: marked, ms: performance.now() - lookups })
     }
     // A page starts at an offset or after a cursor: a cursor reads none of the rows before it, however deep it is.
-    const asked: CursorQuestion = { blueprint: q.blueprint, states, includeHidden: q.hidden === 'true', filter, sort: q.sort, group: q.group || undefined, ...(starredBy ? { starredBy } : {}), ...(starredOnly ? { starredOnly } : {}) }
+    const asked: CursorQuestion = { blueprint, states, includeHidden: q.hidden === 'true', filter, sort: q.sort, group: q.group || undefined, ...(starredBy ? { starredBy } : {}), ...(starredOnly ? { starredOnly } : {}) }
     if (q.after && offset) throw new WriteError('ask with offset or after, not both')
     const after = q.after ? decodeCursor(asked, q.after) : null
     const cursor = (values: OrderValues | null) => (values ? encodeCursor(asked, values) : null)
     // Named before a row is read: a caller whose copy no blueprint the list reads has moved since is answered with nothing.
-    const known = q.blueprint ? reader.known(q.blueprint) : null
+    const known = blueprint ? reader.known(blueprint) : null
     // `incoming=true` names everyone who points at each row; a number names that many under each relation, and counts the rest.
     const most = Number(q.incoming)
     const incoming = q.incoming === 'true' || most > 0
@@ -843,20 +846,20 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     // `distribution=later` reads rows of that listing without waiting for how its columns share out, and `only` reads that alone.
     const shares = q.distribution === 'true' || q.distribution === 'only'
     // Only the stars a grid shapes a listing of: a list of nothing but them is the person's own, and is read whole each time.
-    if (q.blueprint && !starredOnly && (shares || q.distribution === 'later' || q.group)) {
-      const question = { blueprint: q.blueprint, states, includeHidden: q.hidden === 'true', filter, sort: q.sort, group: q.group || undefined, ...(starredBy ? { starredBy } : {}) }
+    if (blueprint && !starredOnly && (shares || q.distribution === 'later' || q.group)) {
+      const question = { blueprint, states, includeHidden: q.hidden === 'true', filter, sort: q.sort, group: q.group || undefined, ...(starredBy ? { starredBy } : {}) }
       // Rows asked without the counts are read beside the listing's count, never after it: a listing built cold costs the slower
       // of the two. A caller who waits for the counts waits for the slowest part anyway, so its rows do not compete with them.
       const read = () => (q.distribution === 'only' ? Promise.resolve({ entities: [], next: null }) : lists.block(question, view, offset, limit, after))
       const [listing, block] = shares ? await lists.get(question, view, listedFor(c, view)).then(async (l) => [l, await read()] as const) : await Promise.all([lists.get(question, view, listedFor(c, view)), read()])
       // A listing given while its next builds is a moment behind the tag named above: the answer carries none, so the next question is answered afresh.
       if (lists.behind(listing)) c.header('etag', undefined)
-      const page = await reader.dress(block.entities, { incoming, layers: q.layers === 'true', view, ...(most > 0 ? { peek: { most, whole: reader.peekWhole(q.blueprint, view) } } : {}) })
+      const page = await reader.dress(block.entities, { incoming, layers: q.layers === 'true', view, ...(most > 0 ? { peek: { most, whole: reader.peekWhole(blueprint, view) } } : {}) })
       await actions.annotate(c.get('identity'), view, page)
       await visibility.annotateEdits(c.get('identity'), view, page)
       await visibility.annotatePeople(view, page)
       await starsOn(page)
-      if (most > 0) peek(page, most, reader.wholeIncoming(q.blueprint))
+      if (most > 0) peek(page, most, reader.wholeIncoming(blueprint))
       return c.json({
         entities: page.map((e) => pick(e, fields, relations)),
         total: listing.total,
@@ -865,16 +868,16 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
         next: cursor(block.next),
         version: listing.version,
         ...(offset === 0 ? { reads: listing.reads } : {}),
-        ...(shares ? { distribution: view.distribution(q.blueprint, await listing.distribution) } : {}),
+        ...(shares ? { distribution: view.distribution(blueprint, await listing.distribution) } : {}),
         ...(listing.groups ? { groups: listing.groups } : {}),
       } as EntitiesResponse)
     }
     // A list of one blueprint reads only the links it shows of each relation pointing in; one across blueprints reads them all.
-    const peeked = most > 0 && q.blueprint ? { peek: { most, whole: reader.peekWhole(q.blueprint, view) } } : {}
+    const peeked = most > 0 && blueprint ? { peek: { most, whole: reader.peekWhole(blueprint, view) } } : {}
     // What is asked is all that is read, beside the person fields the people a row names are drawn from; `pick` cuts those.
-    const only = fields || relations ? { fields: fields ? [...new Set([...fields, ...personFields(q.blueprint)])] : null, relations } : undefined
-    const { entities: list, total, next, distribution } = await reader.list({ blueprint: q.blueprint, states, includeHidden: q.hidden === 'true', filter, limit, offset, after, sort: q.sort, ...(starredBy ? { starredBy } : {}), ...(starredOnly ? { starredOnly } : {}), incoming, ...peeked, layers: q.layers === 'true', distribution: q.distribution === 'true', view, ...(only ? { only } : {}) })
-    if (most > 0) peek(list, most, q.blueprint ? reader.wholeIncoming(q.blueprint) : new Set())
+    const only = fields || relations ? { fields: fields ? [...new Set([...fields, ...personFields(blueprint)])] : null, relations } : undefined
+    const { entities: list, total, next, distribution } = await reader.list({ blueprint, states, includeHidden: q.hidden === 'true', filter, limit, offset, after, sort: q.sort, ...(starredBy ? { starredBy } : {}), ...(starredOnly ? { starredOnly } : {}), incoming, ...peeked, layers: q.layers === 'true', distribution: q.distribution === 'true', view, ...(only ? { only } : {}) })
+    if (most > 0) peek(list, most, blueprint ? reader.wholeIncoming(blueprint) : new Set())
     await visibility.annotatePeople(view, list)
     await starsOn(list)
     return c.json({ entities: list.map((e) => pick(e, fields, relations)), total, limit, offset, next: cursor(next), ...(distribution ? { distribution } : {}) } as EntitiesResponse)
@@ -884,8 +887,8 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   app.get('/v1/entities/refs', async (c) => {
     const q = c.req.query()
     if (!q.blueprint) throw new WriteError('blueprint is required')
-    const { view, states, filter } = await listQuery(c, q)
-    const question = { blueprint: q.blueprint, states, includeHidden: q.hidden === 'true', filter }
+    const { view, states, filter, blueprint } = await listQuery(c, q)
+    const question = { blueprint: blueprint!, states, includeHidden: q.hidden === 'true', filter }
     const listing = await lists.get(question, view, listedFor(c, view))
     const rows = await reader.sql.refs(lists.params(question), view.all ? ALL : view)
     return c.json({ refs: rows.map((e) => ({ blueprint: e.blueprint, key: e.key })), owners: [...new Set(rows.map((e) => e.owner))], hidden: rows.every((e) => e.hidden), version: listing.version })
@@ -1444,11 +1447,11 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   const reached = async (c: Context<AppEnv>, input: z.infer<typeof targetSchema>): Promise<EntityRef[]> => {
     if (input.entities) return input.entities
     const q = input.query!
-    const { view, states, filter } = await listQuery(c, { blueprint: q.blueprint, state: q.states?.join(','), filter: q.filter ? JSON.stringify(q.filter) : undefined, hidden: q.hidden ? 'true' : undefined })
-    const rows = await reader.sql.refs(lists.params({ blueprint: q.blueprint, states, includeHidden: q.hidden, filter }), view.all ? ALL : view)
+    const { view, states, filter, blueprint } = await listQuery(c, { blueprint: q.blueprint, state: q.states?.join(','), filter: q.filter ? JSON.stringify(q.filter) : undefined, hidden: q.hidden ? 'true' : undefined })
+    const rows = await reader.sql.refs(lists.params({ blueprint: blueprint!, states, includeHidden: q.hidden, filter }), view.all ? ALL : view)
     const except = new Set((q.except ?? []).map(entityId))
     const refs = rows.filter((e) => !except.has(entityId(e))).map((e) => ({ blueprint: e.blueprint, key: e.key }))
-    log.info('bulk change reaches every matching row', { blueprint: q.blueprint, rows: refs.length, leftOut: except.size })
+    log.info('bulk change reaches every matching row', { blueprint, rows: refs.length, leftOut: except.size })
     return refs
   }
   app.post('/v1/entities/bulk', allow(null, 'entity.updated', { deep: true }), async (c) => {
