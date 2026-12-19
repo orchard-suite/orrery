@@ -20,6 +20,16 @@ describe('a report page', () => {
     expect(c.data).toEqual([{ name: 'teams', columns: ['Team', 'Open'], older: { rows: [['a', '4'], ['b', '1']], total: 2 }, newer: { rows: [['a', '3']], total: 1 } }])
   })
 
+  it('says how a percent, an hours number, and a count moved between two editions, a percent in points', () => {
+    const of = (number: number, busy: number, hours: number, jobs: number): ReportEditionRead => ({ ...edition(number, null, []), content: { title: 'R', number, publishedAt: `2026-11-0${number}T12:00:00Z`, blocks: [{ kind: 'stats', items: [
+      { name: 'busy', title: 'Busy', value: busy, was: null, unit: '%', decimals: 1, better: 'up' },
+      { name: 'hours', title: 'Hours', value: hours, was: null, unit: 'h' },
+      { name: 'jobs', title: 'Jobs', value: jobs, was: null },
+    ] }] } })
+    const c = compareEditions(of(2, 74.3, 213, 42), of(1, 74.5, 200, 45))
+    expect(c.stats.map((s) => s.change?.text)).toEqual(['▼ 0.2 pt · worse', '▲ 13 h', '▼ 3'])
+  })
+
   it('names an edition by its period, stands a period for its newest revision, and places a late revision in its period', () => {
     expect(editionName({ number: 7, period: '2026-03', revision: 2 })).toBe('March 2026, revision 2')
     expect(editionName({ number: 7, period: '2026-Q1' })).toBe('Q1 2026')
@@ -187,6 +197,13 @@ describe('untilWords', () => {
 describe('briefOf', () => {
   const stat = (name: string, value: number, was: number | null, better?: 'up' | 'down') => ({ name, title: name[0]!.toUpperCase() + name.slice(1), value, was, ...(better ? { better } : {}) })
   const text = (parts: ReturnType<typeof briefOf>) => parts?.map((p) => (typeof p === 'string' ? p : `[${p.title}]`)).join('')
+  it('says a percent moved in points, and hours and a count in their own units', () => {
+    const busy = { name: 'busy', title: 'Busy', value: 74.3, was: 74.5, unit: '%', decimals: 1, better: 'up' as const }
+    const idle = { name: 'idle', title: 'Idle', value: 17, was: 15.6, unit: '%', decimals: 1, better: 'down' as const }
+    const hours = { name: 'hours', title: 'Hours', value: 213, was: 200, unit: 'h' }
+    expect(text(briefOf([busy, idle, hours, stat('jobs', 42, 45)], 'October'))).toBe('Since October, [Idle] rose 1.4 pt and [Busy] fell 0.2 pt, the wrong way. [Hours] rose 13 h and [Jobs] fell 3.')
+  })
+
   it('says the wrong way first, then the right way, then what only moved', () => {
     expect(text(briefOf([stat('calls', 1307, 1245), stat('answered', 1210, 1167, 'up'), stat('missed', 97, 78, 'down'), stat('wait', 57, 68, 'down')], 'Week 49'))).toBe(
       'Since Week 49, [Missed] rose 19 to 97, the wrong way. [Answered] and [Wait] moved the right way. [Calls] rose 62.',

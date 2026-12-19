@@ -2227,13 +2227,32 @@ export function formatNumber(value: number | null, decimals?: number, unit?: str
   return withUnit(value.toLocaleString('en-US', { minimumFractionDigits: decimals ?? 0, maximumFractionDigits: places }), unit)
 }
 
-/** A change since the edition before, said with its sign, and whether it is good, bad, or neither; worked out from the two values as they are shown, so it never disagrees with them. */
-export function changeOf(stat: Pick<EditionStat, 'value' | 'was' | 'better' | 'decimals' | 'unit' | 'format'>): { text: string; tone: 'good' | 'bad' | 'flat' } | null {
+/** A number whose unit is a percent: the difference of two of them is percentage points, never a percent. */
+const PERCENT = new Set(['%', 'percent'])
+
+/**
+ * How far a number moved since the edition before, worked out from the two
+ * values as they are shown, and the amount it moved said without its sign.
+ * The one reading of a change's size: every surface that says one (a tile, the
+ * line over the tiles, a comparison of two editions, the mail) says it from
+ * here. A number in percent moves in points (`pt`), since the difference of two
+ * shares is no share of either; any other keeps its own unit.
+ */
+export function movedOf(stat: Pick<EditionStat, 'value' | 'was' | 'decimals' | 'unit' | 'format'>): { by: number; amount: string } | null {
   if (stat.value === null || stat.was === null) return null
   const f = 10 ** (stat.decimals ?? 2)
-  const d = Math.round(stat.value * f) / f - Math.round(stat.was * f) / f
+  const by = Math.round(stat.value * f) / f - Math.round(stat.was * f) / f
+  const amount = stat.unit !== undefined && PERCENT.has(stat.unit.trim()) && !stat.format ? formatNumber(Math.abs(by), stat.decimals, 'pt') : amountOf(Math.abs(by), stat)
+  return { by, amount }
+}
+
+/** A change since the edition before, said with its sign, and whether it is good, bad, or neither; worked out from the two values as they are shown, so it never disagrees with them. */
+export function changeOf(stat: Pick<EditionStat, 'value' | 'was' | 'better' | 'decimals' | 'unit' | 'format'>): { text: string; tone: 'good' | 'bad' | 'flat' } | null {
+  const moved = movedOf(stat)
+  if (!moved) return null
+  const d = moved.by
   if (d === 0) return { text: 'no change', tone: 'flat' }
   const tone = !stat.better ? 'flat' : (d > 0) === (stat.better === 'up') ? 'good' : 'bad'
   // A change judged better or worse says so in words, so its colour never stands alone.
-  return { text: `${d > 0 ? '▲' : '▼'} ${amountOf(Math.abs(d), stat)}${tone === 'flat' ? '' : ` · ${tone === 'good' ? 'better' : 'worse'}`}`, tone }
+  return { text: `${d > 0 ? '▲' : '▼'} ${moved.amount}${tone === 'flat' ? '' : ` · ${tone === 'good' ? 'better' : 'worse'}`}`, tone }
 }
