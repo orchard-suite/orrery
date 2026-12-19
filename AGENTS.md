@@ -1080,7 +1080,14 @@ never restate it.
     whole value, its column giving back no further than its longest word, a
     number stands as wide as its widest value, and a drawn cell no narrower
     than its picture and its words, in a box that scrolls under a sticky
-    header only when that still does not fit, and whole again in print (`@media print` in `styles.css`). What it does in the browser (fit
+    header only when that still does not fit, and whole again in print (`@media print` in `styles.css`). On the page each heading and
+    everything under it, to the next heading, is one part (`webParts`),
+    which print keeps on one page where it fits; a dashed line's words
+    stand on a shape of the page's ground, never a stroke on the words,
+    which a printed page keeps as a second copy of them in its text.
+    `src/web/report-print.test.ts` prints an edition with a real browser
+    (`ORRERY_CHROME`, else Playwright's or Chrome) over the built styles
+    and reads the PDF back: what lands on which page, and its text. What it does in the browser (fit
     its box as it opens, widen a column, open a cell, walk by key) is
     `src/web/report-grid.ts`, wired once on the element the markup is drawn
     into. The mail draws every value whole and never cuts one. A number is judged by two marks,

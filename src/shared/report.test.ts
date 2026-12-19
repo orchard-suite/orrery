@@ -1101,6 +1101,20 @@ describe('a table with no rows', () => {
   })
 })
 
+describe('the parts of a drawn edition', () => {
+  it('holds each heading with everything under it to the next heading, its note as its lead-in, and nothing before the first heading', () => {
+    const { layout } = parseLayout('---\ndata:\n  a: { query: q }\n---\n```stats\ndata: a\nitems: [{ name: n, of: count }]\n```\n## One\n\nA note.\n\n```table\ndata: a\n```\n\nAfter it.\n\n## Two\n\n```table\ndata: a\n```\n')
+    const page = drawEdition(buildContent(layout!, { a: set(['x'], [[1]]) }, new Map(), null, { title: 'T', number: 1, publishedAt: '2026-11-18T12:00:00Z' }), 'web')
+    const parts = page.split('<div class="rp-part">')
+    expect(parts).toHaveLength(3)
+    expect(parts[0]).toContain('data-kind="stats"')
+    expect(parts[1]).toMatch(/^<h3 [^>]*>One<\/h3>\n<div class="rp-lead-in"><div class="rp-text"[^>]*><p>A note\.<\/p><\/div><\/div>\n<section [^>]*data-kind="table"/)
+    expect(parts[1]).toMatch(/<div class="rp-text"[^>]*><p>After it\.<\/p><\/div><\/div>\n$/)
+    expect(parts[2]).toMatch(/^<h3 [^>]*>Two<\/h3>\n<section [^>]*data-kind="table"/)
+    expect(drawEdition(buildContent(layout!, { a: set(['x'], [[1]]) }, new Map(), null, { title: 'T', number: 1, publishedAt: '2026-11-18T12:00:00Z' }), 'email')).not.toContain('rp-part')
+  })
+})
+
 describe('the chart parts a layout draws', () => {
   const weeks: DataSet = {
     columns: [{ id: 'week', title: 'Week' }, { id: 'built', title: 'Built' }, { id: 'fixed', title: 'Fixed' }, { id: 'rate', title: 'Rate' }],
@@ -1242,7 +1256,7 @@ describe('the chart parts a layout draws', () => {
   it('draws every part on the page, each said in words to a reader who hears it', () => {
     const page = drawEdition(content(), 'web')
     expect(page).toContain('class="rp-stat-spark"')
-    expect(page).toMatch(/<line [^>]*class="rp-ref"\/><text [^>]*class="rp-ref-label">Target<\/text>/)
+    expect(page).toMatch(/<line [^>]*class="rp-ref"\/><rect [^>]*class="rp-ref-ground"\/><text [^>]*class="rp-ref-label">Target<\/text>/)
     expect(page).toContain('>Launch</text>')
     expect(page).toMatch(/aria-label="Rate by Week\. Target at 0\.75\. 2026-03-09: Launch"/)
     expect(page).toContain('>Ceiling</text>')
