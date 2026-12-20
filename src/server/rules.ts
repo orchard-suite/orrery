@@ -682,6 +682,11 @@ export class Rules {
     }
   }
 
+  /** The key a case's fixed target names now: a definition is text, and the entity it names may have been folded or merged since it was written. */
+  private fixedTarget(blueprint: string, key: string): string {
+    return this.blueprints.refOf({ blueprint, key }).key
+  }
+
   /**
    * The keys of the entities whose inherited relation these moves may have
    * changed: the entity itself came, went, or had the relation set or
@@ -698,7 +703,8 @@ export class Rules {
     for (const c of inheritCases(d.def)) {
       if (!c.path) {
         // A fixed target that came or went moves every entity that falls through to it.
-        if (moves.some((m) => m.relation === null && m.blueprint === d.def.target && m.key === c.target)) return null
+        const fixed = this.fixedTarget(d.def.target, c.target!)
+        if (moves.some((m) => m.relation === null && m.blueprint === d.def.target && (m.key === fixed || m.key === c.target))) return null
         continue
       }
       let hops: Hop[]
@@ -814,12 +820,13 @@ export class Rules {
           for (const t of def.many ? targets : targets.slice(0, 1)) wanted.add(`${key}\u0000${t.slice(prefix.length)}`)
         }
       } else if (fits.length && c.target) {
-        const there = (await this.reader.rowsFor([{ blueprint: def.target, key: c.target }], false)).length > 0
+        const target = this.fixedTarget(def.target, c.target)
+        const there = (await this.reader.rowsFor([{ blueprint: def.target, key: target }], false)).length > 0
         if (!there) this.log.warn('inherited relation names a target that does not exist', { blueprint, relation, target: `${def.target}:${c.target}` })
         else
           for (const key of fits) {
             reached.add(key)
-            wanted.add(`${key}\u0000${c.target}`)
+            wanted.add(`${key}\u0000${target}`)
           }
       }
       taken.push(reached.size)

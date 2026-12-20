@@ -117,7 +117,8 @@ Health: get_status and list_findings count first; name a blueprint or a kind to 
 Reports: a report is a kind of thing like any other (Report, with its editions as Report edition). get_report reads one: its newest edition, one by number or by the period it covers (2026-03), or two side by side. A report is made, changed, previewed, and published by running its actions (list_actions on the report); check_report_layout reads a layout and names every problem before you run an edit. A block shows a saved query as the query shapes it, so change a number or a chart by changing its query.
 Links: a person may give you a link to a page of this hub, such as a saved query, a thing, a run, or a report. Read it with open_link, which answers what that page shows them. Never fetch the link: the page needs a browser's sign-in, and open_link reads it as the person you answer for.
 Datasets: list_datasets names the tables published from outside the catalog. Read one with run_query, as the source "$data:<id>", like a blueprint: its columns are its fields.
-Change the model only when the person asks: read the part with get_model_definition, then change it on the hub with edit_model, delete_from_model, rename_blueprint, or fold_blueprint. A model change goes to the hub, never into a file.`
+Change the model only when the person asks: read the part with get_model_definition, then change it on the hub with edit_model, delete_from_model, rename_blueprint, or fold_blueprint. A model change goes to the hub, never into a file.
+Two things of one kind that are one thing are made one with merge_entities, only when the person asks: it answers the plan first, and it is applied only on their word.`
 
 /**
  * What a call that names no thing is answered with. No read tool requires an
@@ -155,7 +156,7 @@ function goesOn(action: Pick<Action, 'backend'>, awaiting: boolean): string {
   return `You do not need to wait or stay connected: ${awaiting ? 'once approved it starts by itself' : 'it goes on by itself'}${action.backend.type === 'job' ? ', as a job of its own' : ''}. Read its state, steps, log, outputs, and link at any time with get_action_run.`
 }
 
-export const AGENT_TOOLS = ['who_am_i', 'modelling_guide', 'describe_model', 'estate_summary', 'search_entities', 'run_query', 'get_entity', 'traverse', 'get_status', 'get_changes', 'get_scorecard', 'list_findings', 'list_actions', 'run_action', 'propose_changes', 'get_action_run', 'list_tools', 'call_tool', 'get_load', 'get_budgets', 'set_budgets', 'get_ground', 'get_map', 'get_model_definition', 'edit_model', 'delete_from_model', 'rename_blueprint', 'fold_blueprint', 'get_report', 'check_report_layout', 'list_datasets', 'open_link'] as const
+export const AGENT_TOOLS = ['who_am_i', 'modelling_guide', 'describe_model', 'estate_summary', 'search_entities', 'run_query', 'get_entity', 'traverse', 'get_status', 'get_changes', 'get_scorecard', 'list_findings', 'list_actions', 'run_action', 'propose_changes', 'get_action_run', 'list_tools', 'call_tool', 'get_load', 'get_budgets', 'set_budgets', 'get_ground', 'get_map', 'get_model_definition', 'edit_model', 'delete_from_model', 'rename_blueprint', 'fold_blueprint', 'merge_entities', 'get_report', 'check_report_layout', 'list_datasets', 'open_link'] as const
 type AgentTool = (typeof AGENT_TOOLS)[number]
 
 export function createMcpHandler(deps: McpDeps): (c: Context<AppEnv>) => Promise<Response> {
@@ -1025,6 +1026,34 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
         const some = <T>(all: T[]): { count: number; first: T[] } => ({ count: all.length, first: all.slice(0, PAGE) })
         return { ...plan, applied: apply, problems: plan.problems.slice(0, PAGE), merged: some(plan.merged), stands: some(plan.stands), retargeted: some(plan.retargeted), narrowed: some(plan.narrowed), rules: some(plan.rules) }
       }),
+  )
+
+  server.registerTool(
+    'merge_entities',
+    {
+      description:
+        'Make two entities of one blueprint one, for one thing an estate kept twice. For each key named, that entity goes; the entity it names keeps its own key, values, and links, and takes what it lacked: the other\'s values, its links both ways, its history, and its stars. The key that went keeps answering as the entity kept, on a read and on a write. Without apply it only answers the plan: what merges, under stands what the kept entity keeps where both held a value or a link that holds one target, how many links follow, and under problems every reason it cannot, each saying what to change. Only an admin merges.',
+      inputSchema: {
+        blueprint: z.string().describe('The blueprint both entities are of'),
+        keys: z.record(z.string(), z.string()).describe('The key of each entity that goes, to the key of the entity it is one thing with'),
+        apply: z.boolean().default(false).describe('True to do the merge. Read the plan first, and show the person what stands and what goes.'),
+      },
+    },
+    async ({ blueprint, keys, apply }) => {
+      const no = await refused('entities.edit', 'merge_entities')
+      if (no) return no
+      try {
+        const plan = await deps.model.merge(caller, { blueprint, keys }, !apply)
+        const some = <T>(all: T[]): { count: number; first: T[] } => ({ count: all.length, first: all.slice(0, PAGE) })
+        return text({ ...plan, applied: apply, problems: plan.problems.slice(0, PAGE), merged: some(plan.merged), stands: some(plan.stands), rules: some(plan.rules) })
+      } catch (error) {
+        const why = modelRefusal(error)
+        if (!why) throw error
+        if (why.refusal) recordRefusal(why.refusal)
+        await record(db, 'entity.merged', { blueprint }, null, null, { tool: 'merge_entities', status: why.status, error: why.error }, new Date(), 'failed')
+        return text({ error: why.error })
+      }
+    },
   )
 
   // The ground is a preview: an agent is given the tool only when its caller is in it.

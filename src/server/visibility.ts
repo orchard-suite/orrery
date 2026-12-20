@@ -1575,7 +1575,7 @@ export class Visibility {
       for (const address of todo) {
         const me = refs.get(address) ?? null
         const reached: Reached = new Map()
-        for (const [k, g] of keyed) reached.set(k, valuesFor(address, g, me ? (ends.get(k)?.get(entityId(me)) ?? []) : []))
+        for (const [k, g] of keyed) reached.set(k, valuesFor(address, g, me ? (ends.get(k)?.get(entityId(me)) ?? []) : [], this.keysBefore))
         this.cache.set(address, Promise.resolve(this.keptReach(address, reached)))
       }
     }
@@ -1670,7 +1670,7 @@ export class Visibility {
       const k = grantKey(g)
       if (reached.has(k)) continue
       const ends = me ? (g.path ? (walked!.get(g.path)!.get(entityId(me)) ?? []) : self) : []
-      reached.set(k, valuesFor(address, g, ends))
+      reached.set(k, valuesFor(address, g, ends, this.keysBefore))
     }
     if (logged) this.log.info('access worked out for a person', { user: address, person: me ? entityId(me) : null, grants: grants.length })
     return reached
@@ -1883,6 +1883,9 @@ export class Visibility {
     return e ? { blueprint: e.blueprint, key: e.key } : null
   }
 
+  /** The keys an entity at the end of a grant's path had before. */
+  private readonly keysBefore = (e: Entity): readonly string[] => this.blueprints.keysBeforeOf(e)
+
   private grants(): AccessGrant[] {
     const out: AccessGrant[] = []
     for (const bp of this.blueprints.list()) out.push(...blueprintGrants(bp))
@@ -1925,11 +1928,12 @@ type FieldGrants = ReadonlyMap<string, readonly (readonly [string, AccessGrant[]
 export class PolicyError extends Error {}
 
 /** The values one grant reads for an address: the address itself for a grant with no path or field, and what it reads at the ends of its path. */
-function valuesFor(address: string, g: AccessGrant, ends: Entity[]): Set<string> {
+function valuesFor(address: string, g: AccessGrant, ends: Entity[], before: (e: Entity) => readonly string[]): Set<string> {
   const values = new Set<string>()
   if (!g.path && !g.field) values.add(address)
   for (const e of ends) {
-    for (const v of g.field ? [fieldOf(e, g.field)] : [e.key, e.title]) {
+    // An end is named by its key, its title, or a key it had before it was folded or merged: a rule written for one names the entity it became.
+    for (const v of g.field ? [fieldOf(e, g.field)] : [e.key, e.title, ...before(e)]) {
       for (const x of Array.isArray(v) ? v : [v]) if (typeof x === 'string' || typeof x === 'number' || typeof x === 'boolean') values.add(String(x).toLowerCase())
     }
   }

@@ -1701,6 +1701,59 @@ rest, and worth setting before anyone looks.
     blueprint git defines (take it out there first), and one an edit rule
     or a hold of the access policy names. A former key is never given to a
     new entity.
+- **Merge** two entities of one blueprint when one thing was kept twice:
+  `POST /v1/entities/merge` with `{blueprint, keys}`, or an agent's
+  `merge_entities`. An admin's alone. `keys` names each entity that goes,
+  by its key, and the entity it is one thing with. The entity kept keeps
+  its key, every value it holds, and every link it holds. It takes what it
+  lacked: the other's values, its links in both directions, its history,
+  its timeline, and its stars. A relation that holds one target keeps the
+  kept entity's, and one that holds many holds both. A link that ran
+  between the two goes: one thing does not link to itself by it.
+  - Keep the entity whose key is the stable id, as the key rule says. A
+    key another system reads from the catalog, such as a ledger's number
+    an action sends back to the ledger, is the one to keep.
+  - The key that went keeps answering as the entity kept, on a read and on
+    a write, as after a fold. A source that still writes it writes the
+    entity kept, a link written by it lands there, and the entity names it
+    under `formerly`, so a product that stored the old id moves what it
+    holds. A former key is never given to a new entity. A definition that
+    names it reads the entity kept: an inherited relation's fixed
+    `target`, a filter on a relation, and an access rule's `values` on a
+    path that ends at the entity.
+  - A value worked out from a key changes with it: a calculation or a
+    mirror that reads the key of the entity that went reads the kept key
+    from then on. Before a merge, look for what another system matches by
+    such a value's text.
+  - A link between the two goes: one thing does not link to itself. So a
+    path that stepped from one to the other reaches nothing from then on.
+    Where a team named its department and the two are now one, a path
+    `team.department.qa_team` finds no department to step to. Give what
+    read that path a case that reads the entity itself
+    (`team.qa_team`) before the merge, ahead of the longer one.
+  - Ask with `?preview=true` first. The plan says what merges, under
+    `stands` the fields and the relations holding one target that both
+    held, where the kept entity's stands, how many links follow
+    (`pointed`), how many ran between the two (`dropped`) and of which
+    relations (`between`), the access rules that name either (`rules`),
+    and under `problems` every reason it cannot be done. A merge with a
+    problem moves nothing. Look in the model for every path that steps
+    through a relation `between` names.
+  - Read every rule the plan names before you merge. The two become one,
+    so a rule that names either lets in whoever its path reaches at
+    either. A rule that reads a person's department and names the team's
+    key matched nobody while the two were apart; after the merge it
+    matches everyone in the department. Take a value out of a rule that
+    should not grow, on the Security page, where its reach is shown. A
+    rule that names the title that goes matches nobody after, where the
+    two titles differ: name the key.
+  - Every list reads right from the moment the merge answers: a stored row
+    that named the entity that went is worked out again before it is
+    shown.
+  - Never merged: the hub's own entities, two entities of the blueprint a
+    person is, a deleted entity, and entities of a blueprint the access
+    policy holds for vetting. Merge one pair, then the next, where one
+    entity is in two pairs.
 - **Add a field** in the model editor, or from the catalog table like adding a
   column.
 - **Import again** after an upgrade to pick up what a newer template adds.

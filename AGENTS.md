@@ -1325,9 +1325,39 @@ never restate it.
     derived at no time: a list reads the stored rows, so one asked the
     moment a fold commits still finds every entity it moved, by the old id
     too, and each reader derives the entity again before it shows it. A
-    fold never leaves a moved entity without a stored row. A new table kept
-    by entity, or a new stored thing that names a blueprint or an entity, is
-    moved in `move` there, as it is in `rename` in `blueprints.ts`. An old id keeps answering: the blueprint's
+    fold never leaves a moved entity without a stored row. A merge
+    (`mergePlan`, `merge`, at `POST /v1/entities/merge`) is the same move
+    for two entities of one blueprint that are one thing: one goes, the
+    other keeps its key and takes what it lacked, and the key that went is
+    its former key. `carry` is the one place an entity goes from a key to
+    another with everything kept by entity, for a fold (`whole`: what is
+    the blueprint's alone goes too) and a merge alike; a link between two
+    that become one goes with its history. A merge moves no model, so
+    nothing derives for it but what it queues: the entity kept, what the
+    one that went pointed at, and every row that read either; a stored row
+    that read the one that went is kept as derived at no time, so no list
+    answers with an id that is gone. `renamed` moves what names an entity
+    by its id in a definition (a home, a schedule's target). A definition
+    that names an entity by its bare key is never rewritten: it is read as
+    naming the entity kept, each where it is read. An inherited relation's
+    fixed `target` goes through `fixedTarget` in `rules.ts`; an access
+    grant's `values` on a path are matched against the keys the end had
+    before too (`valuesFor` in `visibility.ts`, over `keysBeforeOf`); and a
+    filter's relation `target` also reads the entity a bare key became
+    (`became` on `renamedIn` in `src/shared/filter.ts`, through `current`,
+    which the SQL of a list reads). A new place a definition names an
+    entity by key reads it one of those ways. The plan names the relations
+    that ran between a pair (`between`): a path through one reaches nothing
+    after, and the hub never mends a model for it. It names the access
+    rules that name either of a pair (`rules`, `rulesNaming`): the two
+    become one, so each lets in whoever its path reaches at either, and
+    only an admin's own change to a rule keeps one from growing. The
+    access policy is stored with the source that declares it
+    (`PolicyState`): a plan reads it through `policy`, never the setting's
+    value as a policy. A new table
+    kept by entity is moved in `carry`, and a new stored thing that names
+    a blueprint or an entity in `move` and `renamed`, as it is in `rename`
+    in `blueprints.ts`. An old id keeps answering: the blueprint's
     in `into.formerly`, and a key that changed in `entity_formerly`, which
     every hub keeps in memory with the blueprints. The old id also keeps
     naming what it named: the fold's mark is kept on `into` as `folded`, by

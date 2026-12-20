@@ -221,6 +221,7 @@ export class Blueprints {
   private aliases = new Map<string, string>()
   /** By blueprint, a key an entity was known by before a fold to the key it has now. */
   private formerKeys = new Map<string, Map<string, string>>()
+  private became = new Map<string, string[]>()
   /** The other way round: by blueprint, the keys each entity was moved from. */
   private keysBefore = new Map<string, Map<string, string[]>>()
   /** By blueprint, the former ids of it that still name it. */
@@ -317,6 +318,8 @@ export class Blueprints {
       before.set(row.became, [...(before.get(row.became) ?? []), row.key])
       this.keysBefore.set(row.blueprint, before)
     }
+    this.became = new Map()
+    for (const row of former.rows) this.became.set(row.key, [...(this.became.get(row.key) ?? []), `${row.blueprint}:${row.became}`])
     const depth = await this.db.query<{ value: number }>(`SELECT value FROM settings WHERE key = 'canvas.maxNestingDepth'`)
     this.maxNestingDepth = depth.rows[0]?.value ?? 2
     const shared = await this.db.query<{ value: Partial<CatalogLayout> }>(`SELECT value FROM settings WHERE key = '${LAYOUT_KEY}'`)
@@ -451,6 +454,16 @@ export class Blueprints {
     return ids
   }
 
+  /** Every key an entity was known by before it became the entity it is now. A grant that names one names the entity. */
+  keysBeforeOf(ref: EntityRef): readonly string[] {
+    return this.keysBefore.get(ref.blueprint)?.get(ref.key) ?? NO_IDS
+  }
+
+  /** The entities a bare key named before, each by the id it has now: a key alone says no blueprint, so every blueprint that had it answers. */
+  private becameOf(key: string): readonly string[] {
+    return this.became.get(key) ?? NO_IDS
+  }
+
   /** Every key of a blueprint that names another entity now, to the key it became. */
   formerKeysOf(blueprint: string): ReadonlyMap<string, string> {
     return this.formerKeys.get(this.resolve(blueprint)) ?? NO_KEYS
@@ -483,7 +496,7 @@ export class Blueprints {
   /** A filter with every former id it names, a blueprint's in an entity id or an incoming hop and an entity's own, moved to what it became. */
   current(f: Filter): Filter {
     if (!this.aliases.size && !this.formerKeys.size) return f
-    return renamedIn(f, (id) => this.resolve(id), (blueprint, key) => this.formerKeys.get(blueprint)?.get(key) ?? key)
+    return renamedIn(f, (id) => this.resolve(id), (blueprint, key) => this.formerKeys.get(blueprint)?.get(key) ?? key, (key) => this.becameOf(key))
   }
 
   /** When a blueprint first appeared in the hub. */
@@ -980,6 +993,17 @@ export class Blueprints {
     const from = saving?.id === person ? saving : this.cache.get(person)
     if (!from) return
     this.checkPath(from, path, what)
+  }
+
+  /** The blueprint a grant's path ends on, read from the person blueprint as a grant is; undefined where the path is broken or leaves what the hub holds. */
+  grantPathEnd(person: string, path: string): string | undefined {
+    const from = this.cache.get(person)
+    if (!from) return undefined
+    try {
+      return this.checkPath(from, path, 'A grant')?.id
+    } catch {
+      return undefined
+    }
   }
 
   /**

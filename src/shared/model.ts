@@ -1053,6 +1053,7 @@ export const CHANGE_KINDS = [
   'entity.missing',
   'entity.deleted',
   'entity.restored',
+  'entity.merged',
   'entity.hidden',
   'entity.held',
   'entity.light',

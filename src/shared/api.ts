@@ -2334,3 +2334,42 @@ export interface FoldPlan {
   /** Whether the entities were kept from some readers by the access rule of `from`, and are shown by the rule of `into` from then on. */
   opens: boolean
 }
+
+/**
+ * A merge: two entities of one blueprint that are one thing become one. For
+ * each key named, that entity goes and the entity it names keeps its own
+ * key, values, and links, and takes what it lacked: the values and links
+ * of the other, in both directions, its history, its timeline, and what
+ * people starred. The key that went keeps answering as the entity kept.
+ */
+export interface MergeRequest {
+  blueprint: string
+  /** The key of each entity that goes, to the key of the entity it is one thing with. */
+  keys: Record<string, string>
+}
+
+/** What a merge does, worked out before anything moves. With `problems`, it is refused and nothing moves. */
+export interface MergePlan {
+  blueprint: string
+  /** Why the merge cannot be done as asked, each in a sentence that says what to change. */
+  problems: string[]
+  /** The entities that go, and the entity each is one thing with, by their keys. */
+  merged: { from: string; into: string }[]
+  /** On a kept entity, the fields both held a value in, and the relations holding one target both held: what the kept entity held stands. */
+  stands: { key: string; fields: string[]; relations: string[] }[]
+  /** How many links pointed at the entities that go, and point at the kept ones from then on. */
+  pointed: number
+  /** How many links ran between the two of a pair, and go: one thing does not link to itself by them. */
+  dropped: number
+  /** The relations those links were of. A path that stepped from one of a pair to the other through one reaches nothing from then on. */
+  between: string[]
+  /**
+   * The access rules that read the end of a path and name an entity of a
+   * pair, by a key, a title, or a key it had before: the path each reads, and
+   * the value it names. From the merge the two are one, so each such rule
+   * lets in whoever its path reaches at either: one that reached nobody may
+   * reach someone. A rule that names the title that goes reaches nobody
+   * after, where the two titles differ.
+   */
+  rules: { path: string; value: string }[]
+}
