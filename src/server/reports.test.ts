@@ -518,6 +518,71 @@ describe('a report', () => {
     expect(history.every((h) => h.at instanceof Date)).toBe(true)
   })
 
+  it('is read by an audience, by everyone, and by whom its home names, each read live (ORY-2010)', async () => {
+    const entity = { blueprint: REPORT_BLUEPRINT, key }
+    const readersRun = (inputs: Record<string, unknown>) => ada('/v1/actions/orrery_report_readers/run', post({ entity, inputs }))
+    const kim = as('kim@example.org')
+    const lee = as('lee@example.org')
+    const ivy = as('ivy@example.org')
+    for (const who of [kim, lee, ivy]) await who('/v1/whoami')
+    const policy = (await json<{ policy: Record<string, unknown> }>(await ops('/v1/posture/policy'))).policy
+    const stewards = (people: string[]) => ops('/v1/posture/policy', post({ policy: { ...policy, audiences: [...((policy.audiences as unknown[]) ?? []), { id: 'stewards', title: 'Stewards', people, grants: [], audiences: [] }] }, save: true }))
+    expect((await stewards(['kim@example.org'])).status).toBe(200)
+    // Closed to its home, as a report about a home's own people is, so only its readers read it for being named.
+    expect((await carried(ada, 'orrery_report_close', entity, { closed: true })).state).toBe('succeeded')
+
+    // What is none of the four kinds, an audience the policy lacks, and a relation its home lacks are refused before the run.
+    for (const wrong of ['not an address', 'audience:nobody', 'home:lead']) {
+      const res = await readersRun({ readers: [wrong] })
+      expect(res.status, wrong).toBe(400)
+      expect(await json<{ input: string }>(res)).toMatchObject({ input: 'readers' })
+    }
+
+    // An audience: its people read the editions, and someone it takes in later reads them at once.
+    expect((await carried(ada, 'orrery_report_readers', entity, { readers: ['audience:stewards'] })).state).toBe('succeeded')
+    expect(await json<ReportPage>(await kim(`/v1/reports/${key}`))).toMatchObject({ reader: true, versions: [] })
+    expect((await json<ReportsResponse>(await kim('/v1/reports'))).reports.map((r) => r.key)).toEqual([key])
+    expect((await lee(`/v1/reports/${key}`)).status).toBe(404)
+    expect((await stewards(['kim@example.org', 'lee@example.org'])).status).toBe(200)
+    expect((await lee(`/v1/reports/${key}/editions/1`)).status).toBe(200)
+
+    // Whom its home names by a relation: its lead reads it, and a new lead takes their place at once.
+    expect((await ops('/v1/blueprints/crew', put({ title: 'Crew', fields: {}, relations: { lead: { target: 'member' } } }))).status).toBe(200)
+    await machine('/v1/ingest/entities/member/ivy', put({ title: 'ivy', fields: { email: 'ivy@example.org', things: 0 }, relations: {} }))
+    await machine('/v1/ingest/entities/crew/builders', put({ title: 'Builders', relations: { lead: 'bob' } }))
+    await hub.deriver.backfill()
+    expect((await carried(ada, 'orrery_report_readers', entity, { readers: ['home:lead'] })).state).toBe('succeeded')
+    expect((await report(key)).fields.readers).toEqual(['home:lead'])
+    expect(await json<ReportPage>(await bob(`/v1/reports/${key}`))).toMatchObject({ reader: true })
+    expect((await kim(`/v1/reports/${key}`)).status).toBe(404)
+    expect((await ivy(`/v1/reports/${key}`)).status).toBe(404)
+    await machine('/v1/ingest/entities/crew/builders', put({ title: 'Builders', relations: { lead: 'ivy' } }))
+    await hub.deriver.backfill()
+    expect((await ivy(`/v1/reports/${key}/editions/1`)).status).toBe(200)
+    expect((await bob(`/v1/reports/${key}`)).status).toBe(404)
+
+    // Everyone who signs in reads its editions, and still nothing live.
+    expect((await carried(ada, 'orrery_report_readers', entity, { readers: ['Everyone'] })).state).toBe('succeeded')
+    expect((await report(key)).fields.readers).toEqual(['everyone'])
+    for (const who of [bob, kim, lee, ivy]) expect(await json<ReportPage>(await who(`/v1/reports/${key}`))).toMatchObject({ reader: true, versions: [], schedules: [] })
+    expect((await kim(`/v1/reports/${key}/versions/1`)).status).toBe(404)
+    expect((await kim(`/v1/entities/${REPORT_BLUEPRINT}/${key}`)).status).toBe(404)
+
+    // A reader of any kind who is a recipient is sent each edition.
+    expect((await carried(ada, 'report_recipients', entity, { recipients: ['kim@example.org'] })).state).toBe('succeeded')
+    expect((await carried(ada, 'publish_report', entity)).state).toBe('succeeded')
+    const told = (await hub.db.query<{ detail: { to: string[] } }>(`SELECT detail FROM changes WHERE kind = 'report.published' ORDER BY id DESC LIMIT 1`)).rows[0]!.detail
+    expect(told.to).toEqual(['kim@example.org'])
+
+    expect((await carried(ada, 'orrery_report_readers', entity, { readers: [] })).state).toBe('succeeded')
+    expect((await carried(ada, 'report_recipients', entity, { recipients: ['eve@example.org', 'kim@example.org'] })).state).toBe('succeeded')
+    expect((await kim(`/v1/reports/${key}`)).status).toBe(404)
+    expect((await ops('/v1/posture/policy', post({ policy, save: true }))).status).toBe(200)
+    expect((await carried(ada, 'orrery_report_close', entity, { closed: false })).state).toBe('succeeded')
+    await machine('/v1/ingest/entities/crew/builders', put({ title: 'Builders', relations: { lead: null } }))
+    expect((await ops('/v1/blueprints/crew', put({ title: 'Crew', fields: {}, relations: {} }))).status).toBe(200)
+  })
+
   it('is handed over only to someone who signs in and can read everything it names, and takes its schedules with it', async () => {
     const entity = { blueprint: REPORT_BLUEPRINT, key }
     const eve = as('eve@example.org')

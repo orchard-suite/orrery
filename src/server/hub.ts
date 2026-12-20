@@ -62,7 +62,7 @@ import { Holds } from './holds.ts'
 import { Vetting } from './vetting.ts'
 import { Visibility } from './visibility.ts'
 import { WALK_CONNECTIONS } from './ownership.ts'
-import { holdOn } from '../shared/policy.ts'
+import { audienceGrants, holdOn } from '../shared/policy.ts'
 import { Writes } from './writes.ts'
 import { ColumnStandards } from './standard.ts'
 import { Conventions } from './conventions.ts'
@@ -280,7 +280,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
   const approvals = new Approvals({ db, blueprints, entities, reader, sources, actions, schedules, sets: changeSets, holds, held: (blueprint) => holdOn(visibility.accessPolicy(), blueprint), people, viewOf: (identity) => visibility.view(identity), person: () => visibility.personSetting(), personOf: (address) => visibility.personOf(address), publicUrl: config.PUBLIC_URL, log: createLogger('approvals') })
   actions.controlsSchedulesWith(schedules)
   actions.controlsHoldsWith(vetting)
-  const reports = new Reports({ db, entities, reader, blueprints, sources, queries, actions, schedules, events, identityFor: (email) => people().find((p) => p.name.toLowerCase() === email.toLowerCase()) ?? null, arriving: (email) => identityOf({ email: email.toLowerCase(), admin: false, roles: [], firstSeenAt: null, lastSeenAt: null }, access), viewOf: (identity) => visibility.view(identity), viewNamed: (identity, ref) => visibility.viewNamed(identity, [ref]), zoneOf: async (person) => (await preferences.of(person)).timeZone, owns: (identity, home) => visibility.homeLetsIn(identity, home, true), publicUrl: config.PUBLIC_URL, icon: (name, theme) => icons.image(name, theme), log: createLogger('reports') })
+  const reports = new Reports({ db, entities, reader, blueprints, sources, queries, actions, schedules, events, identityFor: (email) => people().find((p) => p.name.toLowerCase() === email.toLowerCase()) ?? null, arriving: (email) => identityOf({ email: email.toLowerCase(), admin: false, roles: [], firstSeenAt: null, lastSeenAt: null }, access), viewOf: (identity) => visibility.view(identity), viewNamed: (identity, ref) => visibility.viewNamed(identity, [ref]), zoneOf: async (person) => (await preferences.of(person)).timeZone, owns: (identity, home) => visibility.homeLetsIn(identity, home, true), grantsLetIn: (address, grants) => visibility.grantsLetIn(address, grants), audience: (id) => (visibility.accessPolicy().audiences.some((a) => a.id === id) ? audienceGrants(visibility.accessPolicy(), [id]) : null), publicUrl: config.PUBLIC_URL, icon: (name, theme) => icons.image(name, theme), log: createLogger('reports') })
   actions.controlsReportsWith(reports)
   const scheduleRecords = new ScheduleRecords({ db, entities, blueprints, actions, sources, schedules, events, publicUrl: config.PUBLIC_URL, log: createLogger('schedule-records') })
   // A change shows in the schedule blueprint at once on the hub that took it; an action's change moves what it links to.
