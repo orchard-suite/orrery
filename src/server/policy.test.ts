@@ -383,6 +383,23 @@ describe('an action granted through an audience', () => {
   })
 })
 
+describe('a policy previewed over an action opened more than one way', () => {
+  it('names nobody when nothing changed, and only the people the change moves', async () => {
+    // The cost audience runs it, and so does the platform team, by a rule: the hire is let in by the rule alone.
+    expect((await admin('/v1/blueprints/rack', put({ id: 'rack', title: 'Rack', fields: {}, relations: {} }))).status).toBe(200)
+    expect((await admin('/v1/actions/move_rack', put({ title: 'Move a rack', blueprint: 'rack', inputs: {}, backend: { type: 'webhook', url: 'https://hooks.example.org/move' }, access: { audiences: ['cost'], rules: [{ grants: [{ path: 'team', values: ['platform'] }] }] } }))).status).toBe(200)
+    const who = await json<{ rows: { principal: { name: string }; runs: boolean }[] }>(await admin('/v1/posture/who?target=action:move_rack'))
+    expect(who.rows.find((r) => r.principal.name === 'hire@example.org')?.runs).toBe(true)
+    const stands = hub.visibility.policyState().policy
+    expect((await savePolicy(stands, false)).items).toEqual([])
+    const without = { ...stands, audiences: stands.audiences.map((a) => (a.id === 'cost' ? { ...a, people: a.people.filter((p) => p !== 'finance@example.org') } : a)) }
+    const moved = (await savePolicy(without, false)).items.find((i) => i.target.kind === 'action' && i.target.id === 'move_rack')
+    // Finance ran it through the audience alone. The lead and the hire still run it by the rule.
+    expect(moved?.loses).toEqual(['finance@example.org'])
+    expect(moved?.gains).toEqual([])
+  })
+})
+
 describe('an action filtered on what nobody can change', () => {
   it('guards nothing a person could change', async () => {
     expect((await admin('/v1/actions/restart_web', put({ title: 'Restart web', blueprint: 'vm', where: { field: 'key', op: 'eq', value: 'web' }, inputs: {}, backend: { type: 'webhook', url: 'https://hooks.example.org/restart' }, access: { audiences: ['ops'] } }))).status).toBe(200)

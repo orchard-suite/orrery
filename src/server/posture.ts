@@ -335,6 +335,7 @@ export class Posture {
       changes.set(id, row)
     }
     const model = this.model()
+    const now = this.deps.visibility.accessPolicy()
     for (const j of judged) {
       const after = await this.deps.visibility.viewWith(j.identity, next)
       for (const bp of model) {
@@ -351,10 +352,16 @@ export class Posture {
         }
       }
       for (const act of this.deps.actions.list()) {
-        if (!act.access?.audiences?.length || act.access.everyone) continue
-        const a = await this.runs(j, act)
-        const grants = actionGrants(next, act.access)
-        const b = grants.length > 0 && (await this.deps.visibility.grantsLetIn(j.identity.name, grants)) && after.seesAction(act)
+        // A policy moves who an action lets in only through an audience it names, in its access or in a rule; what they see of it may move for any action.
+        const named = !!act.access?.audiences?.length || !!act.access?.rules?.some((r) => r.audiences?.length)
+        const saw = j.view.seesAction(act)
+        const sees = after.seesAction(act)
+        if ((!saw && !sees) || (!named && saw === sees)) continue
+        // Both sides are judged every way an action opens (a grant, its home, a rule), so one a person runs by its home is never told as lost.
+        const was = await this.letsIn(j, act.access, act, now)
+        const will = named ? await this.letsIn(j, act.access, act, next) : was
+        const a = was && saw
+        const b = will && sees
         if (a !== b) note({ kind: 'action', id: act.id }, act.title, j.principal.name, b)
       }
     }
@@ -848,7 +855,12 @@ export class Posture {
   private async runsWith(j: Judged, access: ActionAccess | undefined, a: Action): Promise<boolean> {
     if (j.identity.admin) return true
     if (access?.everyone) return true
-    const policy = this.deps.visibility.accessPolicy()
+    return (await this.letsIn(j, access, a, this.deps.visibility.accessPolicy())) && j.view.seesAction(a)
+  }
+
+  /** Whether this access lets the principal in on anything under a policy, every way `gate` does: a grant, the action's home, or a rule. What they see of the action is the view's to say. */
+  private async letsIn(j: Judged, access: ActionAccess | undefined, a: Action, policy: AccessPolicy): Promise<boolean> {
+    if (j.identity.admin || access?.everyone) return true
     const grants = actionGrants(policy, access)
     let lets = (grants.length > 0 && (await this.deps.visibility.grantsLetIn(j.identity.name, grants))) || (await this.deps.visibility.homeLetsIn(j.identity, a.home, access?.home))
     for (const r of access?.rules ?? []) {
@@ -856,7 +868,7 @@ export class Posture {
       if (r.except?.some((e) => e.toLowerCase() === j.identity.name.toLowerCase())) continue
       lets = await this.deps.visibility.ruleLetsIn(j.identity, r, actionTargets(a), policy)
     }
-    return lets && j.view.seesAction(a)
+    return lets
   }
 
   private async ruleAllows(j: Judged, rule: AccessRule | undefined): Promise<boolean> {
