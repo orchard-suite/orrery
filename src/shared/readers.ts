@@ -7,6 +7,9 @@
 // - an audience of the access policy, read live: `audience:<id>`
 // - the people the report's home names by one of its relations, read live:
 //   `home:<relation>`, such as `home:lead`
+// - the people another entity names by one of its relations, read live:
+//   `<blueprint>:<key>#<relation>`, such as `team:quality#lead`, for a report
+//   that covers more than its home
 
 /** An email address, as a reader or a recipient is named. */
 export const ADDRESS = /^[^\s@<>"']+@[^\s@<>"']+\.[A-Za-z]{2,}$/
@@ -15,12 +18,14 @@ export const EVERYONE = 'everyone'
 const AUDIENCE = 'audience:'
 const HOME = 'home:'
 const NAME = /^[A-Za-z0-9_-]+$/
+const ENTITY = /^([A-Za-z0-9_-]+):([^\s#]+)#([A-Za-z0-9_-]+)$/
 
 export type ReaderEntry =
   | { kind: 'person'; address: string }
   | { kind: 'everyone' }
   | { kind: 'audience'; id: string }
   | { kind: 'home'; relation: string }
+  | { kind: 'entity'; blueprint: string; key: string; relation: string }
 
 /** One entry read, or null when it is none of the four kinds. */
 export function parseReader(raw: string): ReaderEntry | null {
@@ -34,6 +39,8 @@ export function parseReader(raw: string): ReaderEntry | null {
     const relation = s.slice(HOME.length).trim()
     return NAME.test(relation) ? { kind: 'home', relation } : null
   }
+  const named = ENTITY.exec(s)
+  if (named) return { kind: 'entity', blueprint: named[1]!, key: named[2]!, relation: named[3]! }
   return ADDRESS.test(s) ? { kind: 'person', address: s.toLowerCase() } : null
 }
 
@@ -41,6 +48,7 @@ export function parseReader(raw: string): ReaderEntry | null {
 export function readerText(entry: ReaderEntry): string {
   if (entry.kind === 'person') return entry.address
   if (entry.kind === 'everyone') return EVERYONE
+  if (entry.kind === 'entity') return `${entry.blueprint}:${entry.key}#${entry.relation}`
   return entry.kind === 'audience' ? `${AUDIENCE}${entry.id}` : `${HOME}${entry.relation}`
 }
 
@@ -51,5 +59,6 @@ export function readerWords(raw: string, audienceTitle?: (id: string) => string 
   if (entry.kind === 'person') return entry.address
   if (entry.kind === 'everyone') return 'Everyone who signs in'
   if (entry.kind === 'audience') return `Audience: ${audienceTitle?.(entry.id) ?? entry.id}`
+  if (entry.kind === 'entity') return `The ${entry.relation.replace(/_/g, ' ')} of ${entry.blueprint} ${entry.key}`
   return `Its home's ${entry.relation.replace(/_/g, ' ')}`
 }

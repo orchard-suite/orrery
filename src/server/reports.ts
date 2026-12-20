@@ -292,6 +292,7 @@ export class Reports {
       if (entry.kind === 'person') {
         if (entry.address === a) return true
       } else if (entry.kind === 'audience') grants.push(...(this.deps.audience(entry.id) ?? []))
+      else if (entry.kind === 'entity') grants.push({ path: `<-${entry.blueprint}:${entry.relation}`, values: [entry.key] })
       else {
         const home = this.homeRefOf(report)
         // From the person, the home's own blueprint pointing at them by the relation reaches the home itself.
@@ -305,7 +306,12 @@ export class Reports {
   private readersWrong(readers: string[], report: Entity | null | undefined): string | null {
     for (const raw of readers.filter((r) => r.trim())) {
       const entry: ReaderEntry | null = parseReader(raw)
-      if (!entry) return `"${raw}" is not an address, everyone, audience:<id>, or home:<relation>`
+      if (!entry) return `"${raw}" is not an address, everyone, audience:<id>, home:<relation>, or <blueprint>:<key>#<relation>`
+      if (entry.kind === 'entity') {
+        const relation = this.deps.blueprints.get(entry.blueprint)?.relations?.[entry.relation]
+        if (!this.deps.blueprints.get(entry.blueprint)) return `there is no blueprint "${entry.blueprint}"`
+        if (!relation) return `a ${entry.blueprint} has no relation "${entry.relation}"`
+      }
       if (entry.kind === 'audience' && !this.deps.audience(entry.id)) return `there is no audience "${entry.id}"`
       if (entry.kind === 'home') {
         const home = report ? this.homeRefOf(report) : null
