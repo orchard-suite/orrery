@@ -2800,10 +2800,12 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     return c.json({ ok: true })
   })
   // A pusher brings the blueprints it writes: missing ones are created, existing ones gain the fields they lack, and only for blueprints the source is registered for.
+  // A blueprint offered under a new id, naming one the source may write as formerly, is that blueprint renamed: the grant follows it, as every write under the old id does.
   app.put('/v1/ingest/blueprints', async (c) => {
     const source = sourceOf(c)
     const { blueprints: offered } = z.object({ blueprints: z.array(z.record(z.string(), z.unknown())).max(200) }).parse(await c.req.json())
-    const mine = offered.filter((b) => entities.allowed(source, String(b.id ?? '')))
+    const formerOf = (b: Record<string, unknown>): string[] => (Array.isArray(b.formerly) ? b.formerly.filter((f): f is string => typeof f === 'string') : [])
+    const mine = offered.filter((b) => entities.allowed(source, String(b.id ?? '')) || formerOf(b).some((f) => entities.allowed(source, f)))
     const refused = offered.filter((b) => !mine.includes(b)).map((b) => ({ blueprint: String(b.id ?? ''), reason: `source "${source.id}" may not write blueprint "${String(b.id ?? '')}"` }))
     for (const r of refused) {
       recordRefusal('blueprint_not_offered')
