@@ -419,7 +419,28 @@ export class Folds {
       [from, into],
     )
     await c.query('DELETE FROM walk_steps WHERE holder_blueprint = $1', [from])
-    // What is worked out of an entity is worked out again, and what was only of the blueprint goes with it.
+    // A list is answered from the stored rows, so the row worked out of an entity comes with it: whatever lists the
+    // kind, by its old id and the mark too, finds every entity from the moment the fold commits. The row is stored as
+    // derived at no time and with no fingerprint, so every reader works the entity out again before it shows it, and
+    // the deriver stores it whole. An entity that is one thing with another keeps its own row and takes the mark.
+    const rowColumns = await columnsOf('derived')
+    const stale: Record<string, string> = { blueprint: '$2::text', key: 'm.new_key', derived_at: 'to_timestamp(0)', fingerprint: 'NULL' }
+    await c.query(
+      `INSERT INTO derived (${rowColumns.join(', ')}) SELECT ${rowColumns.map((name) => stale[name] ?? `d.${name}`).join(', ')}
+       FROM derived d JOIN fold_keys m ON m.old_key = d.key AND NOT m.merged WHERE d.blueprint = $1
+       ORDER BY m.new_key ON CONFLICT (blueprint, key) DO NOTHING`,
+      [from, into],
+    )
+    if (mark) {
+      await c.query(
+        `UPDATE derived i SET fields = CASE WHEN o.fields ? $3::text THEN i.fields || jsonb_build_object($3::text, o.fields -> $3::text) ELSE i.fields - $3::text END,
+                derived_at = to_timestamp(0), fingerprint = NULL
+         FROM derived o JOIN fold_keys m ON m.old_key = o.key AND m.merged
+         WHERE o.blueprint = $1 AND i.blueprint = $2 AND i.key = m.new_key`,
+        [from, into, mark.field],
+      )
+    }
+    // What else is worked out of an entity is worked out again, and what was only of the blueprint goes with it.
     for (const table of ['derived', 'derive_queue', 'owned_asks', 'aged_marks', 'column_profiles', 'grid_layouts']) await c.query(`DELETE FROM ${table} WHERE blueprint = $1`, [from])
     await c.query(`DELETE FROM pins p WHERE p.kind = 'blueprint' AND p.id = $1 AND EXISTS (SELECT 1 FROM pins d WHERE d.person = p.person AND d.kind = 'blueprint' AND d.id = $2)`, [from, into])
     await c.query(`UPDATE pins SET id = $2 WHERE kind = 'blueprint' AND id = $1`, [from, into])

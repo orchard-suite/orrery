@@ -1321,9 +1321,13 @@ never restate it.
     entity is added under its new id and the old row removed, never
     renamed in place, and its history moves with it with the history
     triggers off; what a merged entity takes is a change of it, written
-    with them on. A new table kept by entity, or a new stored thing that
-    names a blueprint or an entity, is moved in `move` there, as it is in
-    `rename` in `blueprints.ts`. An old id keeps answering: the blueprint's
+    with them on. An entity's stored derived row comes with it, kept as
+    derived at no time: a list reads the stored rows, so one asked the
+    moment a fold commits still finds every entity it moved, by the old id
+    too, and each reader derives the entity again before it shows it. A
+    fold never leaves a moved entity without a stored row. A new table kept
+    by entity, or a new stored thing that names a blueprint or an entity, is
+    moved in `move` there, as it is in `rename` in `blueprints.ts`. An old id keeps answering: the blueprint's
     in `into.formerly`, and a key that changed in `entity_formerly`, which
     every hub keeps in memory with the blueprints. The old id also keeps
     naming what it named: the fold's mark is kept on `into` as `folded`, by
