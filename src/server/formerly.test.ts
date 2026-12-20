@@ -101,6 +101,17 @@ describe('a catalog file renaming its own blueprint', () => {
 })
 
 describe('an offer or an import that names a former id', () => {
+  it('takes a rename from a source registered only for the old id, and its writes under the new one', async () => {
+    await hub.sources.save('fitter', { title: 'Fitter', class: 'pusher', blueprints: ['widget'], deleteGrant: [], cadence: null })
+    const fitter = (await hub.sources.issueToken('source', 'fitter', { source: 'fitter' })).token
+    const as = (path: string, body: unknown, method = 'PUT') => hub.app.request(path, { method, body: JSON.stringify(body), headers: { 'content-type': 'application/json', authorization: `Bearer ${fitter}` } }, { surface: 'machine' })
+    expect((await as('/v1/ingest/blueprints', { blueprints: [{ id: 'widget', title: 'Widget' }] })).status).toBe(200)
+    const res = await json<{ created: string[]; extended: string[]; kept: string[]; rejected: unknown[] }>(await as('/v1/ingest/blueprints', { blueprints: [{ id: 'kit_widget', title: 'Widget', formerly: ['widget'], fields: { size: { type: 'number' } } }] }))
+    expect(res.rejected).toEqual([])
+    expect(hub.blueprints.get('widget')?.id).toBe('kit_widget')
+    expect((await as('/v1/ingest/entities/kit_widget/a', { fields: { size: 1 } })).status).toBe(201)
+  })
+
   it('renames the blueprint and extends it, keeping what other writers added', async () => {
     await hub.blueprints.save({ id: 'doohickey', title: 'Doohickey', fields: { pusher_only: { type: 'string' } } }, { kind: 'ui' }, 'test', async () => [])
     await hub.entities.createFromUi({ blueprint: 'doohickey', key: 'x', fields: { pusher_only: 'kept' }, relations: {} }, 'test')
