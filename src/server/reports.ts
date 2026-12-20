@@ -38,6 +38,8 @@ import { cadenceWords, type Cadence } from '../shared/cadence.ts'
 import { asked as askedPeriod, closed, CURRENT_PERIOD, namesPeriod, periodWords, previousPeriod, withPeriod, type Period } from '../shared/period.ts'
 import { EDITION_BLUEPRINT, entityId, isFinished, parseEntityId, REPORT_BLUEPRINT, type ActionRun, type Entity, type EntityRef, type Identity } from '../shared/model.ts'
 import type { OutputValue } from '../shared/run-marks.ts'
+import { ADDRESS, parseReader, readerText, type ReaderEntry } from '../shared/readers.ts'
+import type { AccessGrant } from '../shared/model.ts'
 import type { QueryAnswer, QueryAnswerGroup, QuerySpec, QueryView, ReportLine, ReportSchedule, ReportsResponse, ReportPage, ReportEditionRead, ReportPreviewRead, ReportSectionRead, ReportVersion, ReportEditionLine } from '../shared/api.ts'
 import { record } from './activity.ts'
 import type { Actions } from './actions.ts'
@@ -112,14 +114,16 @@ export interface ReportsDeps {
   zoneOf: (person: string) => Promise<string | null>
   /** Whether the person owns this entity, in any way the person setting's `owns` paths say. */
   owns: (identity: Identity, home: string) => Promise<boolean>
+  /** Whether any of these grants lets the address in, judged from the address's own person entity as every rule is. */
+  grantsLetIn: (address: string, grants: AccessGrant[]) => Promise<boolean>
+  /** The grants an audience of the access policy stands for, its people and the audiences in it among them, or null for one the policy does not hold. */
+  audience: (id: string) => AccessGrant[] | null
   publicUrl: string
   /** The picture an icon name is drawn as in a theme, or null for one with no picture of its own. */
   icon: (name: string, theme: 'dark' | 'light') => Promise<IconImage | null>
   log: Logger
 }
 
-/** An email address, as a recipient is named. */
-const ADDRESS = /^[^\s@<>"']+@[^\s@<>"']+\.[A-Za-z]{2,}$/
 
 export class Reports {
   private readonly deps: ReportsDeps
@@ -201,8 +205,8 @@ export class Reports {
       if (period && period.start.getTime() > Date.now()) return { input: 'period', message: `${periodWords(period.key)} has not begun` }
     }
     if (verb === 'readers') {
-      const wrong = listOf(inputs.readers).find((a) => !ADDRESS.test(a))
-      if (wrong) return { input: 'readers', message: `"${wrong}" is not an address` }
+      const wrong = this.readersWrong(listOf(inputs.readers), entity)
+      if (wrong) return { input: 'readers', message: wrong }
       if (listOf(inputs.readers).length > READERS_MAX) return { input: 'readers', message: `a report names at most ${READERS_MAX} readers` }
     }
     return null
@@ -238,7 +242,7 @@ export class Reports {
     if (!e || e.state === 'deleted') throw new ReportError(`Unknown report "${key}"`, 404)
     const shown = (await this.deps.viewOf(who)).entity(e)
     if (shown) return { report: shown, reader: false }
-    if (namesReader(e, who.kind === 'user' ? who.name : null)) {
+    if (who.kind === 'user' && (await this.namesReader(e, who.name))) {
       this.deps.log.debug('report read by a named reader: editions alone', { report: key, by: who.name })
       return { report: asReader(e), reader: true }
     }
@@ -270,6 +274,53 @@ export class Reports {
       throw new ReportError(e.fields.closed === true ? `Report "${key}" is closed: only its owner or an admin changes it` : `Only the owner of report "${key}", the people who own its home, or an admin change it`, 403)
     }
     return e
+  }
+
+  /**
+   * Whether a report names this person among its readers (ORY-2007, ORY-2010):
+   * by their address, as everyone who signs in, through an audience, or as
+   * someone its home names by a relation. Audiences and the home are read now,
+   * never copied onto the report, so a change to either reaches it at once.
+   */
+  private async namesReader(report: Entity, address: string): Promise<boolean> {
+    const a = address.toLowerCase()
+    const grants: AccessGrant[] = []
+    for (const raw of listOf(report.fields.readers)) {
+      const entry = parseReader(raw)
+      if (!entry) continue
+      if (entry.kind === 'everyone') return true
+      if (entry.kind === 'person') {
+        if (entry.address === a) return true
+      } else if (entry.kind === 'audience') grants.push(...(this.deps.audience(entry.id) ?? []))
+      else {
+        const home = this.homeRefOf(report)
+        // From the person, the home's own blueprint pointing at them by the relation reaches the home itself.
+        if (home) grants.push({ path: `<-${home.blueprint}:${entry.relation}`, values: [home.key] })
+      }
+    }
+    return grants.length > 0 && (await this.deps.grantsLetIn(a, grants))
+  }
+
+  /** Why these readers cannot be named on this report, or null when each can. */
+  private readersWrong(readers: string[], report: Entity | null | undefined): string | null {
+    for (const raw of readers.filter((r) => r.trim())) {
+      const entry: ReaderEntry | null = parseReader(raw)
+      if (!entry) return `"${raw}" is not an address, everyone, audience:<id>, or home:<relation>`
+      if (entry.kind === 'audience' && !this.deps.audience(entry.id)) return `there is no audience "${entry.id}"`
+      if (entry.kind === 'home') {
+        const home = report ? this.homeRefOf(report) : null
+        const relation = home ? this.deps.blueprints.get(home.blueprint)?.relations?.[entry.relation] : undefined
+        if (!home) return 'the report has no home, so it names nobody by a relation of its home'
+        if (!relation) return `its home, a ${home.blueprint}, has no relation "${entry.relation}"`
+      }
+    }
+    return null
+  }
+
+  /** The home of a report, as the reference its home relation holds, or null. */
+  private homeRefOf(e: Entity): EntityRef | null {
+    for (const [name, refs] of Object.entries(e.relations)) if (name.startsWith(HOME_OF) && refs[0]) return refs[0]
+    return null
   }
 
   private hub() {
@@ -373,8 +424,10 @@ export class Reports {
    */
   async setReaders(key: string, readers: string[], who: Identity): Promise<{ added: string[]; removed: string[] }> {
     const e = await this.changeable(key, who)
-    const next = [...new Set(readers.map((r) => r.trim().toLowerCase()).filter(Boolean))].sort()
-    const held = new Set(listOf(e.fields.readers).map((r) => r.toLowerCase()))
+    const wrong = this.readersWrong(readers, e)
+    if (wrong) throw new ReportError(wrong, 400, 'readers')
+    const next = [...new Set(readers.filter((r) => r.trim()).map((r) => readerText(parseReader(r)!)))].sort()
+    const held = new Set(listOf(e.fields.readers))
     const added = next.filter((r) => !held.has(r))
     const removed = [...held].filter((r) => !next.includes(r)).sort()
     if (!added.length && !removed.length) {
@@ -748,7 +801,7 @@ export class Reports {
     for (const address of listOf(report.fields.recipients)) {
       // Someone who never signed in is judged as they would be on arriving: the rules decide, not whether they have visited.
       const who = this.deps.identityFor(address) ?? this.deps.arriving(address)
-      const sees = !!(await this.deps.viewOf(who)).entity(report) || namesReader(report, address)
+      const sees = !!(await this.deps.viewOf(who)).entity(report) || (await this.namesReader(report, address))
       ;(sees ? sent : left).push(address)
     }
     if (left.length) this.deps.log.info('report recipients left out: they may not see it and are not among its readers', { report: report.key, left: left.length })
@@ -769,7 +822,11 @@ export class Reports {
     const seen = home ? entities.filter((e) => this.homeOf(e) === home) : entities
     // The reports that name the person as a reader, which their view does not show: never by home, which they may not see.
     const shown = new Set(seen.map((e) => e.key))
-    const named = home || who.kind !== 'user' ? [] : (await this.deps.reader.list({ blueprint: REPORT_BLUEPRINT, filter: { field: 'readers', op: 'contains', value: who.name.toLowerCase() }, limit: REPORTS_MAX, sort: 'title' })).entities.filter((e) => !shown.has(e.key) && namesReader(e, who.name))
+    const named: Entity[] = []
+    if (!home && who.kind === 'user') {
+      const naming = (await this.deps.reader.list({ blueprint: REPORT_BLUEPRINT, filter: { field: 'readers', op: 'exists' }, limit: REPORTS_MAX, sort: 'title' })).entities
+      for (const e of naming) if (!shown.has(e.key) && (await this.namesReader(e, who.name))) named.push(e)
+    }
     const keys = [...seen, ...named].map((e) => e.key)
     const newest = await this.standingOf(keys)
     const schedules = await this.schedulesOf(seen.map((e) => e.key))
@@ -1091,12 +1148,6 @@ function tableOfAnswer(text: string): DataSet {
   return starts.length ? tableOf(trimmed.slice(Math.min(...starts))) : gap('the tool did not answer with JSON')
 }
 
-/** Whether a report names this address among its readers. */
-function namesReader(report: Entity, address: string | null): boolean {
-  if (!address) return false
-  const a = address.toLowerCase()
-  return listOf(report.fields.readers).some((r) => r.toLowerCase() === a)
-}
 
 /** A report's record as a reader is shown it: what its editions already say, with no home, layout, or why it last failed. */
 function asReader(e: Entity): Entity {

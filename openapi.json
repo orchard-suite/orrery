@@ -4428,7 +4428,7 @@
     },
     "/v1/reports": {
       "get": {
-        "summary": "The reports the caller may see, the newest published first: {reports: [{key, title, owner, home, yours, status, statusReason, editions, latest: {number, publishedAt, summary, stats}, schedules: [{id, title, when, state, nextAt, owner}]}], total}. home keeps it to the reports of one entity. A report is seen by whoever sees its home and always by its owner; one closed to its home (its closed field, ORY-2009) is listed only to its owner, its readers, and admins",
+        "summary": "The reports the caller may see, the newest published first: {reports: [{key, title, owner, home, yours, status, statusReason, editions, latest: {number, publishedAt, summary, stats}, schedules: [{id, title, when, state, nextAt, owner}]}], total}. home keeps it to the reports of one entity. A report is seen by whoever sees its home and always by its owner; one closed to its home (its closed field, ORY-2009) is listed only to its owner, its readers, and admins. A report's readers are people by address, everyone who signs in, an audience, or the people its home names by a relation (ORY-2010)",
         "security": [
           {
             "bearerAuth": []

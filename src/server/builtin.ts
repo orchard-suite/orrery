@@ -95,7 +95,7 @@ const HUB_BLUEPRINTS: BlueprintSpec[] = [
     title: 'Report',
     group: 'Orrery',
     description:
-      'Inventory: a report a team keeps, such as a weekly summary of test runs. Its layout is a short Markdown document of blocks (stats, chart, flow, table, scorecard, narrative) over named data sets: saved queries read as its owner, and runner tools called as them. Each publish keeps an edition (Report edition) that people read and compare later. It belongs to one home, usually a team, through a `home_<blueprint>` relation; whoever owns the home, and its owner, change and publish it, and anyone who may see the home reads it. Its owner always reads it. A report may be closed: then it keeps its home, but only its owner, its readers, and admins see it, and only its owner and admins change it. It may also name readers: people who read its published editions, exactly as published, though they may not see its home or its data; a reader sees no layout, query, preview, or schedule of it. Its schedules are the schedules of its publish action, listed under Schedules. Status is green while its last publish worked, red when it failed, and grey before the first. The hub writes it: change it with its actions, never by hand.',
+      'Inventory: a report a team keeps, such as a weekly summary of test runs. Its layout is a short Markdown document of blocks (stats, chart, flow, table, scorecard, narrative) over named data sets: saved queries read as its owner, and runner tools called as them. Each publish keeps an edition (Report edition) that people read and compare later. It belongs to one home, usually a team, through a `home_<blueprint>` relation; whoever owns the home, and its owner, change and publish it, and anyone who may see the home reads it. Its owner always reads it. A report may be closed: then it keeps its home, but only its owner, its readers, and admins see it, and only its owner and admins change it. It may also name readers, who read its published editions, exactly as published, though they may not see its home or its data: people by sign-in address, everyone who signs in, an audience, or the people its home names by a relation (home:lead); audiences and the home are read live. A reader sees no layout, query, preview, or schedule of it. Its schedules are the schedules of its publish action, listed under Schedules. Status is green while its last publish worked, red when it failed, and grey before the first. The hub writes it: change it with its actions, never by hand.',
     icon: 'chart',
     standalone: true,
     status: { field: 'status' },
@@ -107,7 +107,7 @@ const HUB_BLUEPRINTS: BlueprintSpec[] = [
       writer: { type: 'string', title: 'Writer', description: 'The runner tool that writes the prose of its narrative blocks.', overridable: false },
       recipients: { type: 'array', title: 'Recipients', description: 'Who is sent each edition, by sign-in address. Only those who may see the report, or are among its readers, are sent it.', overridable: false, spread: false },
       closed: { type: 'boolean', title: 'Closed', description: 'Closed to its home: nobody who sees or owns its home sees it for that. Only its owner, its readers (its editions alone), and admins see it, and only its owner and admins change it. Opening it again gives its home back what it had.', overridable: false },
-      readers: { type: 'array', title: 'Readers', description: 'People, by sign-in address, who read its published editions though they may not see its home or the data behind it. A reader sees the editions as published and nothing live: no layout, query, preview, schedule, or entity its rows point at that they may not see already.', overridable: false, spread: false },
+      readers: { type: 'array', title: 'Readers', description: 'Who reads its published editions though they may not see its home or the data behind it: a person by sign-in address, everyone (whoever signs in), audience:<id> (the people of an audience of the access policy, read live), or home:<relation> (the people its home names by that relation, such as home:lead, read live). A reader sees the editions as published and nothing live: no layout, query, preview, schedule, or entity its rows point at that they may not see already.', overridable: false, spread: false },
       editions: { type: 'number', title: 'Editions', description: 'How many editions it has published.', overridable: false },
       last_published_at: { type: 'datetime', title: 'Last published', overridable: false },
       summary: { type: 'string', title: 'Summary', description: 'What the newest edition says, in a line.', overridable: false },
@@ -418,12 +418,12 @@ export const HUB_ACTIONS: Record<string, unknown>[] = [
   {
     id: 'orrery_report_readers',
     title: 'Change readers',
-    description: 'Sets the people who read the report\'s published editions though they may not see its home or its data. A reader sees the editions as published and nothing live.',
+    description: 'Sets who reads the report\'s published editions though they may not see its home or its data: people, everyone who signs in, an audience, or the people its home names by a relation. A reader sees the editions as published and nothing live.',
     icon: 'eye',
     blueprint: REPORT_BLUEPRINT,
     listed: false,
     access: { everyone: true },
-    inputs: { readers: { type: 'email', many: true, title: 'Readers', description: 'Their sign-in addresses. Leave it empty to name no reader.', current: '{{ entity.fields.readers }}' } },
+    inputs: { readers: { type: 'string', many: true, title: 'Readers', description: 'Each a sign-in address, everyone, audience:<id> for an audience of the access policy, or home:<relation> for the people its home names by that relation (home:lead). Audiences and the home are read live. Leave it empty to name no reader.', current: '{{ entity.fields.readers }}' } },
     backend: { type: 'report', verb: 'readers' },
   },
   {

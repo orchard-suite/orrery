@@ -1059,7 +1059,10 @@ never restate it.
     (a runner tool) for prose, and tells the recipients who may see it, or
     are among its readers, through a `report.published` row the notice
     forwarder sends. A report's `readers` (ORY-2007) read it without seeing its home:
-    `readable` is the one place they are let in, on its page, its list, and
+    a person by address, everyone who signs in, an audience, or the people its
+    home names by a relation (ORY-2010; `src/shared/readers.ts` is the one
+    reading of an entry), the last two judged live as grants through
+    `namesReader`, never copied onto the report. `readable` is the one place they are let in, on its page, its list, and
     its editions alone, with the record cut to what an edition says
     (`asReader`); its versions, previews, record, and schedules keep the
     reader's own view, so the edition is the boundary. The

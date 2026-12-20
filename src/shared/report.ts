@@ -1230,7 +1230,7 @@ export const REPORT_INPUTS: Record<ReportVerb, { name: string; required: boolean
     { name: 'note', required: false, kinds: ['string', 'text', 'markdown'] },
   ],
   recipients: [{ name: 'recipients', required: true, kinds: ['email'] }],
-  readers: [{ name: 'readers', required: true, kinds: ['email'] }],
+  readers: [{ name: 'readers', required: true, kinds: ['string', 'email'] }],
   close: [{ name: 'closed', required: true, kinds: ['boolean'] }],
   hand: [{ name: 'owner', required: true, kinds: ['email'] }],
   remove: [],

@@ -30,6 +30,7 @@ import { PAGE_ICON } from '../title.ts'
 import { MenuItem, Popover } from './Popover.tsx'
 import { MenuButton } from './ReportParts.tsx'
 import { ErrorNote, input, Link } from './ui.tsx'
+import { readerWords } from '../../shared/readers.ts'
 
 const EMPTY: LayoutDraft = { data: {}, blocks: [] }
 
@@ -825,8 +826,8 @@ function PeopleTab({ page, recipients, readers, hand, run }: { page: ReportPage;
       {sent.length ? <ul className="re-chips">{sent.map((p) => <li key={p}>{p}</li>)}</ul> : <p className="re-hint">Nobody: each edition waits on its page.</p>}
       {recipients && <button type="button" className="btn btn-ghost" onClick={() => run(recipients)}>Change who it is sent to…</button>}
       <h2>Readers <small>{named.length}</small></h2>
-      <p className="re-hint">People who read its editions without seeing its home.</p>
-      {named.length ? <ul className="re-chips">{named.map((p) => <li key={p}>{p}</li>)}</ul> : null}
+      <p className="re-hint">Who reads its editions without seeing its home: people, everyone who signs in, an audience, or someone its home names, such as its lead.</p>
+      {named.length ? <ul className="re-chips">{named.map((p) => <li key={p}>{readerWords(p)}</li>)}</ul> : null}
       {readers && <button type="button" className="btn btn-ghost" onClick={() => run(readers)}>Change who may read it…</button>}
     </section>
   )
