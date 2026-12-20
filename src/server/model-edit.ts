@@ -473,16 +473,25 @@ export class ModelEdits {
       const { access: _a, timeline: _t, adminEdit: _e, summary: _s, restricted: _r, noTimeline: _n, derived: _d, ...rest } = sent
       return { ...rest, ...(was?.access ? { access: was.access } : {}), ...(was?.timeline ? { timeline: was.timeline } : {}), ...(was?.adminEdit ? { adminEdit: was.adminEdit } : {}), ...(was?.summary ? { summary: was.summary } : {}) }
     }
+    // A source named in an order of sources may write what access is decided from on an entity it does not own, so that order is an admin's alone there too.
+    const decides = visibility.ranksWhoDecides(id).names
+    const order = <T extends { sources?: string[] }>(sent: Record<string, unknown>, was: T | undefined, what: string): Record<string, unknown> => {
+      if (sent.sources !== undefined && stableJson(sent.sources) !== stableJson(was?.sources ?? null)) throw new AdminOnly(`Only an admin sets the order of sources for ${what}: access is decided from it, and a source it names may write it`)
+      const { sources: _o, ...rest } = sent
+      return { ...rest, ...(was?.sources ? { sources: was.sources } : {}) }
+    }
     const sentFields = (body.fields ?? {}) as Record<string, Record<string, unknown>>
     const hidden = view.hiddenFields(id)
     const fields: Record<string, unknown> = {}
     for (const [name, def] of Object.entries(sentFields)) {
       if (hidden.has(name)) continue
-      fields[name] = keep(def, existing?.fields[name], `"${name}"`)
+      const kept = keep(def, existing?.fields[name], `"${name}"`)
+      fields[name] = decides.has(name) ? order(kept, existing?.fields[name], `"${name}"`) : kept
     }
     // A field this person may not see is not theirs to remove, retype, or relock: it stays as it is. So does a summary: they were shown its number, never how it is worked out.
     for (const name of [...hidden, ...view.summaries(id)]) if (existing?.fields[name]) fields[name] = existing.fields[name]
-    const kept = keep(body, existing, `the ${existing?.title ?? id} blueprint`)
+    const whole = keep(body, existing, `the ${existing?.title ?? id} blueprint`)
+    const kept = decides.size ? order(whole, existing, `the ${existing?.title ?? id} blueprint`) : whole
     if (body.relations === undefined) return { ...kept, fields }
     // So is a relation to a blueprint they may not see: they were never told it is there.
     const relations: Record<string, unknown> = {}

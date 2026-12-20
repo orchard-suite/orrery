@@ -201,7 +201,7 @@ export class Entities {
   private readonly load: Pick<Load, 'note'>
   private readonly log: Logger
   /** Why a source may not make a write to an entity another source owns; attached once access rules exist. */
-  private foreign: (blueprint: string, names: string[]) => string | null = () => null
+  private foreign: (blueprint: string, names: string[], source: string) => string | null = () => null
   /** Why a blueprint takes no new entity now, when its budget says so; set by the hub. */
   full: (blueprint: string) => string | null = () => null
   /** Whether the access policy holds a blueprint's new entities for vetting (ORY-2005), and where they are held; set by the hub. */
@@ -221,8 +221,8 @@ export class Entities {
   /** The deriver's queue: every write puts what it touched there, on its own transaction. The hub wires it. */
   queue: Queue = NO_QUEUE
 
-  /** Attaches the rule that keeps a source from changing what access is decided from on an entity it does not own. */
-  guard(foreign: (blueprint: string, names: string[]) => string | null): void {
+  /** Attaches the rule that keeps a source from changing what access is decided from on an entity it does not own, unless an admin ranked it there. */
+  guard(foreign: (blueprint: string, names: string[], source: string) => string | null): void {
     this.foreign = foreign
   }
 
@@ -362,7 +362,7 @@ export class Entities {
     if ('outcome' in checked) return { errors: checked.errors }
     const owner = (await this.db.query<{ owner: string }>('SELECT owner FROM entities WHERE blueprint = $1 AND key = $2', [checked.ref.blueprint, checked.ref.key])).rows[0]?.owner
     if (owner && owner !== source.id && source.class !== 'git') {
-      const refused = this.foreign(checked.ref.blueprint, [...Object.keys(checked.fields), ...checked.relations.keys()])
+      const refused = this.foreign(checked.ref.blueprint, [...Object.keys(checked.fields), ...checked.relations.keys()], source.id)
       if (refused) {
         this.log.warn('backfill refused: access is decided from it', { ...checked.ref, source: source.id, owner, reason: refused })
         return { errors: [{ ...checked.ref, reason: refused }] }
@@ -482,7 +482,7 @@ export class Entities {
       }
     }
     if (row && row.owner !== source.id && source.class !== 'git') {
-      const refused = this.foreign(ref.blueprint, [...Object.keys(fields), ...relations.keys()])
+      const refused = this.foreign(ref.blueprint, [...Object.keys(fields), ...relations.keys()], source.id)
       if (refused) {
         recordRefusal('foreign_write')
         this.log.warn('write refused: access is decided from it', { ...ref, source: source.id, owner: row.owner, reason: refused })

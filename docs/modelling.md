@@ -1436,6 +1436,17 @@ fields:
 Ranks decide a value, never a relation: a relation two sources write holds
 what both write.
 
+What access is decided from (the person blueprint, every blueprint a grant's
+path walks through, a field marked admin only, and what a grant, a rule, or
+an action's filter reads) is kept to the source that made each entity: any
+other source's write to it is refused. An order of sources is how an admin
+names another writer. A source the order names for a field or a relation
+may write it on any entity, and its value ranks as every other's; a source
+it leaves out is refused as before. On such a blueprint or field only an
+admin sets the order, so naming a source is an admin's consent. Before you
+name one, know that its links are added to the owner's, never ranked, so a
+source you name can widen who sees what through a relation a grant walks.
+
 ## Landscape
 
 The landscape is every piece of software the platform runs or calls, placed
