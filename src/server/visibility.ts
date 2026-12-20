@@ -7,7 +7,7 @@
 import { timed } from './metrics.ts'
 import { fieldOf, parsePath, scorecardsIn, splitMirror } from '../shared/filter.ts'
 import { templateReads } from '../shared/action-spec.ts'
-import { actionTargets, calculationOf, reservedForPeople, checksOf, addressKey, entityId, isDerived, ICON_FIELD, namesSelf, SELF_ROLE, TITLE_FIELD, inheritCases, inheritPaths, inputPicks, ownsPaths, type AccessGrant, type OwnsPath, type ActionRule, type RelationRule, type AccessRule, type Action, type ActionRun, type Blueprint, type Change, type Entity, type EntityDetail, type EntityRef, type FieldDef, type FieldProvenance, type Filter, type Finding, type Identity, type PersonSetting, type PersonShown, type RelatedRef, type RelationEnd } from '../shared/model.ts'
+import { actionTargets, calculationOf, reservedForPeople, checksOf, addressKey, entityId, isDerived, ICON_FIELD, namesSelf, SELF_ROLE, TITLE_FIELD, inheritCases, inheritPaths, inputPicks, ownsPaths, rankingOf, type AccessGrant, type OwnsPath, type ActionRule, type RelationRule, type AccessRule, type Action, type ActionRun, type Blueprint, type Change, type Entity, type EntityDetail, type EntityRef, type FieldDef, type FieldProvenance, type Filter, type Finding, type Identity, type PersonSetting, type PersonShown, type RelatedRef, type RelationEnd } from '../shared/model.ts'
 import type { Alert, AssignedCheckView, ColumnDistribution, Scorecard } from '../shared/api.ts'
 import { actionGrants, actionGrantLists, audienceGrants, blueprintGrants, classFor, editCovers, editRulesFor, EMPTY_POLICY, holdOn, ownedCounts, type EditRule, fieldRule, normalizePolicy, opensToOwners, policyGrants, policyProblems, resolveRule, withCurrentIds, type AccessPolicy, type ClassOwned, type PolicyState } from '../shared/policy.ts'
 import { partFilters, partsOf } from '../shared/scorecard.ts'
@@ -1259,14 +1259,32 @@ export class Visibility {
   /**
    * Why a source may not make this write to an entity it does not own, or
    * null when it may: an entity of a blueprint access is decided from, or a
-   * field or relation access is decided from (`accessNames`).
+   * field or relation access is decided from (`accessNames`). A source an
+   * admin names in the order of sources for a name (`rankingOf`) may write
+   * it, and its value ranks as every other: naming it is the admin's
+   * consent, and only an admin names a writer of what access is decided
+   * from (`guardModel` in `model-edit.ts`; an offer never carries an order).
    */
-  refusesForeignWrite(blueprint: string, names: Iterable<string>): string | null {
-    if (this.adminOnly.has(blueprint)) return `access to the hub is decided from ${blueprint}, so only the source that owns this entity or an admin changes it`
+  refusesForeignWrite(blueprint: string, names: Iterable<string>, source: string): string | null {
+    const bp = this.blueprints.get(blueprint)
+    const named = (name: string) => !!bp && (rankingOf(bp, name) ?? []).includes(source)
+    const list = [...names]
+    if (this.adminOnly.has(blueprint)) {
+      const unnamed = list.filter((name) => !named(name))
+      if (!unnamed.length && (list.length || bp?.sources?.includes(source))) return null
+      const own = unnamed.filter((name) => bp?.fields[name]?.sources?.length)
+      if (own.length && bp?.sources?.includes(source)) return `access to the hub is decided from ${blueprint}, and "${own[0]}" ranks its own sources without ${source}: only the source that owns this entity, a source an admin names in that field's sources, or an admin changes it`
+      return `access to the hub is decided from ${blueprint}, so only the source that owns this entity, a source an admin names in the blueprint's sources, or an admin changes it`
+    }
     const decided = this.decides.get(blueprint)
     if (!decided) return null
-    for (const name of names) if (decided.has(name)) return `access is decided from "${name}", so only the source that owns this entity or an admin changes it`
+    for (const name of list) if (decided.has(name) && !named(name)) return `access is decided from "${name}", so only the source that owns this entity, a source an admin names in the order of sources for "${name}" (the blueprint's sources, or the field's own), or an admin changes it`
     return null
+  }
+
+  /** The names on a blueprint that access is decided from and whose order of sources only an admin sets: every name where the whole blueprint decides, else those `accessNames` holds. */
+  ranksWhoDecides(blueprint: string): { all: boolean; names: ReadonlySet<string> } {
+    return { all: this.adminOnly.has(blueprint), names: this.decides.get(blueprint) ?? new Set() }
   }
 
   async view(identity: Identity): Promise<View> {

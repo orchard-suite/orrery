@@ -87,8 +87,10 @@ compare two hubs.
   field's own `{fields: {phone: {sources: [...]}}}`. Each field then shows
   the highest source's value that is not empty, a person's change still
   wins, a lower source under a higher one is no change and no finding, and
-  the entity stays while any source sends it. The guide's "Who writes what"
-  has the rules.
+  the entity stays while any source sends it. On a blueprint or field
+  access is decided from, a second source is refused until an admin names
+  it in that order; only an admin sets one there. The guide's "Who writes
+  what" has the rules.
 - **A snapshot that erases someone else's work.** A source that runs
   snapshots replaces everything it wrote on each entity it sends. Never
   write extra facts onto those entities through the same source; give them

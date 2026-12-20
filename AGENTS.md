@@ -867,7 +867,8 @@ never restate it.
     and rules read on what they run on, the ownership paths a rule or an
     action's home asks for (`ownsAsked`), and what fills each of those. `refusesHandEdit` keeps a person's edit off
     them unless they are an admin or hold `access.values`;
-    `refusesForeignWrite` keeps a source off them on what it does not own.
+    `refusesForeignWrite` keeps a source off them on what it does not own,
+    unless an admin's order of sources names it there.
     The edit rules of the access policy (`edits` in `src/shared/policy.ts`)
     are the other way to change a value by hand, beside `entities.edit`:
     `openable` is what rules may open on a blueprint, whoever asks (never a
@@ -2240,8 +2241,11 @@ never restate it.
   exception is what access is decided from (`accessNames` and
   `refusesForeignWrite` in `visibility.ts`): a blueprint only an admin
   changes, a field marked so, and what a grant's path reads. A source may
-  write those only on an entity it owns; a git source and an admin always
-  may. `entities.ts` asks before every write.
+  write those only on an entity it owns, or where the order of sources for
+  the name (`rankingOf`) names it, and then its value ranks as any other;
+  a git source and an admin always may. Only an admin sets an order there
+  (`guardModel` in `model-edit.ts`), and an offer never carries one, so a
+  source never names itself. `entities.ts` asks before every write.
 - A source may only write the blueprints it is registered for, and only the
   owning source (or a delete grant) can delete. Enrichers never keep an entity
   alive. Where a blueprint ranks its sources, every source that writes an

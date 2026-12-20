@@ -241,7 +241,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
   blueprints.onRanked = async (id, actor) => {
     await entities.rerank(id, actor)
   }
-  entities.guard((blueprint, names) => visibility.refusesForeignWrite(blueprint, names))
+  entities.guard((blueprint, names, source) => visibility.refusesForeignWrite(blueprint, names, source))
   visibility.attachScorecards(scorecards)
   visibility.attachRules(rules)
   rules.onLoad(() => visibility.refresh())
