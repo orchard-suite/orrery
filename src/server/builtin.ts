@@ -107,7 +107,7 @@ const HUB_BLUEPRINTS: BlueprintSpec[] = [
       writer: { type: 'string', title: 'Writer', description: 'The runner tool that writes the prose of its narrative blocks.', overridable: false },
       recipients: { type: 'array', title: 'Recipients', description: 'Who is sent each edition, by sign-in address. Only those who may see the report, or are among its readers, are sent it.', overridable: false, spread: false },
       closed: { type: 'boolean', title: 'Closed', description: 'Closed to its home: nobody who sees or owns its home sees it for that. Only its owner, its readers (its editions alone), and admins see it, and only its owner and admins change it. Opening it again gives its home back what it had.', overridable: false },
-      readers: { type: 'array', title: 'Readers', description: 'Who reads its published editions though they may not see its home or the data behind it: a person by sign-in address, everyone (whoever signs in), audience:<id> (the people of an audience of the access policy, read live), or home:<relation> (the people its home names by that relation, such as home:lead, read live). A reader sees the editions as published and nothing live: no layout, query, preview, schedule, or entity its rows point at that they may not see already.', overridable: false, spread: false },
+      readers: { type: 'array', title: 'Readers', description: 'Who reads its published editions though they may not see its home or the data behind it: a person by sign-in address, everyone (whoever signs in), audience:<id> (the people of an audience of the access policy, read live), home:<relation> (the people its home names by that relation, such as home:lead, read live), or <blueprint>:<key>#<relation> (the people another entity names by that relation, read live). A reader sees the editions as published and nothing live: no layout, query, preview, schedule, or entity its rows point at that they may not see already.', overridable: false, spread: false },
       editions: { type: 'number', title: 'Editions', description: 'How many editions it has published.', overridable: false },
       last_published_at: { type: 'datetime', title: 'Last published', overridable: false },
       summary: { type: 'string', title: 'Summary', description: 'What the newest edition says, in a line.', overridable: false },
@@ -423,7 +423,7 @@ export const HUB_ACTIONS: Record<string, unknown>[] = [
     blueprint: REPORT_BLUEPRINT,
     listed: false,
     access: { everyone: true },
-    inputs: { readers: { type: 'string', many: true, title: 'Readers', description: 'Each a sign-in address, everyone, audience:<id> for an audience of the access policy, or home:<relation> for the people its home names by that relation (home:lead). Audiences and the home are read live. Leave it empty to name no reader.', current: '{{ entity.fields.readers }}' } },
+    inputs: { readers: { type: 'string', many: true, title: 'Readers', description: 'Each a sign-in address, everyone, audience:<id> for an audience of the access policy, home:<relation> for the people its home names by that relation (home:lead), or <blueprint>:<key>#<relation> for the people another entity names (team:quality#lead). Audiences and entities are read live. Leave it empty to name no reader.', current: '{{ entity.fields.readers }}' } },
     backend: { type: 'report', verb: 'readers' },
   },
   {

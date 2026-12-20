@@ -561,6 +561,16 @@ describe('a report', () => {
     expect((await ivy(`/v1/reports/${key}/editions/1`)).status).toBe(200)
     expect((await bob(`/v1/reports/${key}`)).status).toBe(404)
 
+    // Whom another entity names by a relation, for a report that covers more than its home.
+    await machine('/v1/ingest/entities/member/lee', put({ title: 'lee', fields: { email: 'lee@example.org', things: 0 }, relations: {} }))
+    await machine('/v1/ingest/entities/crew/painters', put({ title: 'Painters', relations: { lead: 'lee' } }))
+    await hub.deriver.backfill()
+    for (const wrong of ['crew:painters#nothing', 'ghost:painters#lead']) expect((await readersRun({ readers: [wrong] })).status, wrong).toBe(400)
+    expect((await carried(ada, 'orrery_report_readers', entity, { readers: ['home:lead', 'crew:painters#lead'] })).state).toBe('succeeded')
+    expect((await lee(`/v1/reports/${key}/editions/1`)).status).toBe(200)
+    expect((await ivy(`/v1/reports/${key}/editions/1`)).status).toBe(200)
+    expect((await kim(`/v1/reports/${key}`)).status).toBe(404)
+
     // Everyone who signs in reads its editions, and still nothing live.
     expect((await carried(ada, 'orrery_report_readers', entity, { readers: ['Everyone'] })).state).toBe('succeeded')
     expect((await report(key)).fields.readers).toEqual(['everyone'])

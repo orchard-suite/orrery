@@ -1060,7 +1060,7 @@ never restate it.
     are among its readers, through a `report.published` row the notice
     forwarder sends. A report's `readers` (ORY-2007) read it without seeing its home:
     a person by address, everyone who signs in, an audience, or the people its
-    home names by a relation (ORY-2010; `src/shared/readers.ts` is the one
+    home, or another entity, names by a relation (ORY-2010; `src/shared/readers.ts` is the one
     reading of an entry), the last two judged live as grants through
     `namesReader`, never copied onto the report. `readable` is the one place they are let in, on its page, its list, and
     its editions alone, with the record cut to what an edition says
