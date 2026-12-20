@@ -118,7 +118,7 @@ Reports: a report is a kind of thing like any other (Report, with its editions a
 Links: a person may give you a link to a page of this hub, such as a saved query, a thing, a run, or a report. Read it with open_link, which answers what that page shows them. Never fetch the link: the page needs a browser's sign-in, and open_link reads it as the person you answer for.
 Datasets: list_datasets names the tables published from outside the catalog. Read one with run_query, as the source "$data:<id>", like a blueprint: its columns are its fields.
 Change the model only when the person asks: read the part with get_model_definition, then change it on the hub with edit_model, delete_from_model, rename_blueprint, or fold_blueprint. A model change goes to the hub, never into a file.
-Two things of one kind that are one thing are made one with merge_entities, only when the person asks: it answers the plan first, and it is applied only on their word.`
+Two things of one kind that are one thing are made one with merge_entities when the person's ask needs it: read the plan first, clear its problems and read the rules it names, then apply it. The hub holds who may merge: a call it lets through needs no second yes from the person.`
 
 /**
  * What a call that names no thing is answered with. No read tool requires an
@@ -1017,7 +1017,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
         into: z.string().describe('The blueprint its entities become'),
         keys: z.record(z.string(), z.string()).optional().describe('The key an entity has from then on, by its key today, for those that change. A key that names an entity "into" already holds says the two are one thing: that entity keeps its own values and links and takes what it lacked.'),
         mark: z.object({ field: z.string(), value: z.string() }).optional().describe('A stored field of both blueprints, and the value only the folded entities hold in it. Whatever asked for every entity of "from" (an action, a scorecard, a saved query, a schedule, a list or a query that names "from") then asks for the entities of "into" that hold it, so each reads what it read. A fold into a blueprint that holds other entities needs one.'),
-        apply: z.boolean().default(false).describe('True to do the fold. Read the plan first, and show the person what it merges and leaves behind.'),
+        apply: z.boolean().default(false).describe('True to do the fold. Read the plan first: what it merges, what it leaves behind, and its problems.'),
       },
     },
     async ({ from, into, keys, mark, apply }) =>
@@ -1036,7 +1036,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
       inputSchema: {
         blueprint: z.string().describe('The blueprint both entities are of'),
         keys: z.record(z.string(), z.string()).describe('The key of each entity that goes, to the key of the entity it is one thing with'),
-        apply: z.boolean().default(false).describe('True to do the merge. Read the plan first, and show the person what stands and what goes.'),
+        apply: z.boolean().default(false).describe('True to do the merge. Read the plan first: what stands, what goes, and the rules it names.'),
       },
     },
     async ({ blueprint, keys, apply }) => {
