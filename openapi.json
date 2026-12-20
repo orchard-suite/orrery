@@ -3,7 +3,7 @@
   "info": {
     "title": "Orrery",
     "version": "0.0.0",
-    "description": "One graph of the estate: services, infrastructure, people, teams, and their health, as entities of blueprints joined by relations.\n\nHow to use it:\n1. Send your token on every request as `Authorization: Bearer <token>` to the server listed in this document.\n2. GET /v1/whoami to confirm the token and see what it may do.\n3. GET /v1/guide for the conventions the model follows, then GET /v1/blueprints to learn the model. Every blueprint and field carries a description; read them before searching.\n4. GET /v1/summary for an overview of the estate and what is not healthy.\n5. GET /v1/entities?blueprint=<id> to search, /v1/entities/{blueprint}/{key} for one entity, and /v1/entities/{blueprint}/{key}/related to follow relations. One entity carries the first 8 of each kind of thing that points at it and, in incomingCount, how many there are; read the rest with /v1/entities?blueprint=<that kind>&filter={\"relation\":\"<relation>\",\"target\":\"<blueprint>:<key>\"}, a page at a time.\n\nAn MCP server at /mcp (streamable HTTP, same token) offers the same reads as tools, each answer small and saying how to read more: modelling_guide, describe_model, estate_summary, search_entities, run_query, get_entity, traverse, get_status, list_findings, get_changes. It changes the model too, as the person the token is: get_model_definition, edit_model, delete_from_model, rename_blueprint, fold_blueprint.\n\nThe model is changed where it lives, on the hub: GET /v1/model/export reads it whole, and PUT or PATCH /v1/blueprints/{id}, /v1/rules/{id}, /v1/scorecards/{id}, and /v1/alert-rules/{id} change it, with the checks the model page runs (needs model.edit).\n\nAsking again costs little. GET /v1/entities, /v1/summary, /v1/mine, /v1/wall, and /v1/findings answer with an ETag. Send it back as If-None-Match, and while nothing the answer reads has moved, the hub answers 304 with no body; a list is told so before any row is read. A list pages with after: pass the next a page answered with, and the page after it reads none of the rows before.\n\nThe /ingest routes are for pushers and runners with a source token, not for reading."
+    "description": "One graph of the estate: services, infrastructure, people, teams, and their health, as entities of blueprints joined by relations.\n\nHow to use it:\n1. Send your token on every request as `Authorization: Bearer <token>` to the server listed in this document.\n2. GET /v1/whoami to confirm the token and see what it may do.\n3. GET /v1/guide for the conventions the model follows, then GET /v1/blueprints to learn the model. Every blueprint and field carries a description; read them before searching.\n4. GET /v1/summary for an overview of the estate and what is not healthy.\n5. GET /v1/entities?blueprint=<id> to search, /v1/entities/{blueprint}/{key} for one entity, and /v1/entities/{blueprint}/{key}/related to follow relations. One entity carries the first 8 of each kind of thing that points at it and, in incomingCount, how many there are; read the rest with /v1/entities?blueprint=<that kind>&filter={\"relation\":\"<relation>\",\"target\":\"<blueprint>:<key>\"}, a page at a time.\n\nAn MCP server at /mcp (streamable HTTP, same token) offers the same reads as tools, each answer small and saying how to read more: modelling_guide, describe_model, estate_summary, search_entities, run_query, get_entity, traverse, get_status, list_findings, get_changes. It changes the model too, as the person the token is: get_model_definition, edit_model, delete_from_model, rename_blueprint, fold_blueprint. merge_entities makes two entities of one blueprint one.\n\nThe model is changed where it lives, on the hub: GET /v1/model/export reads it whole, and PUT or PATCH /v1/blueprints/{id}, /v1/rules/{id}, /v1/scorecards/{id}, and /v1/alert-rules/{id} change it, with the checks the model page runs (needs model.edit).\n\nAsking again costs little. GET /v1/entities, /v1/summary, /v1/mine, /v1/wall, and /v1/findings answer with an ETag. Send it back as If-None-Match, and while nothing the answer reads has moved, the hub answers 304 with no body; a list is told so before any row is read. A list pages with after: pass the next a page answered with, and the page after it reads none of the rows before.\n\nThe /ingest routes are for pushers and runners with a source token, not for reading."
   },
   "servers": [
     {
@@ -603,6 +603,31 @@
           }
         ],
         "operationId": "postModelFold",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/entities/merge": {
+      "post": {
+        "summary": "Make two entities of one blueprint one, for one thing kept twice: body {blueprint, keys: {<key that goes>: <key kept>}}. The entity kept keeps its key, values, and links, and takes what it lacked: the other's values, links both ways, history, timeline, and stars; the key that went keeps answering as the entity kept. Answers the plan {blueprint, problems, merged, stands, pointed, dropped, between, rules}; with ?preview=true only the plan, and nothing moves; 409 with its problems (admin)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "preview",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "operationId": "postEntitiesMerge",
         "responses": {
           "default": {
             "$ref": "#/components/responses/Error"

@@ -994,7 +994,9 @@ page does: `get_model_definition` reads a blueprint, a relation rule, a
 scorecard, or an alert rule exactly as it is defined; `edit_model` lays a
 change over it (JSON Merge Patch: an object merges, `null` removes, anything
 else replaces); `delete_from_model`, `rename_blueprint`, and `fold_blueprint`
-(one blueprint's entities made another's, `docs/modelling.md`) do the rest. Over
+(one blueprint's entities made another's, `docs/modelling.md`) do the rest.
+`merge_entities` makes two entities of one blueprint one, for one thing kept
+twice (`POST /v1/entities/merge`). Over
 HTTP the same changes are `PUT` (whole) and `PATCH` (the merge) on
 `/v1/blueprints/{id}`, `/v1/rules/{id}`, `/v1/scorecards/{id}`, and
 `/v1/alert-rules/{id}`, and `GET /v1/model/export` reads the whole model in

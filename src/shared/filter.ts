@@ -187,9 +187,11 @@ function relationTargets(e: Entity, spec: string): RelatedRef[] {
  * `blueprint:key`, and `<-blueprint:relation`) under the id `now` gives it:
  * a renamed blueprint's former id reaches the blueprint it became. With
  * `keyNow`, an entity it names by a key it was known by before reaches the
- * entity that key became. The same object when nothing moved.
+ * entity that key became. A relation's target named by a key alone names
+ * no blueprint: with `became`, it also reaches each entity that key became,
+ * beside whatever the text still names. The same object when nothing moved.
  */
-export function renamedIn(f: Filter, now: (blueprint: string) => string, keyNow?: (blueprint: string, key: string) => string): Filter {
+export function renamedIn(f: Filter, now: (blueprint: string) => string, keyNow?: (blueprint: string, key: string) => string, became?: (key: string) => readonly string[]): Filter {
   const hop = (ref: string): string => {
     const at = ref.indexOf(':')
     if (at <= 0) return ref
@@ -207,7 +209,7 @@ export function renamedIn(f: Filter, now: (blueprint: string) => string, keyNow?
     return moved === bp && became === key ? ref : `${moved}:${became}`
   }
   const each = (list: Filter[]): Filter[] => {
-    const next = list.map((x) => renamedIn(x, now, keyNow))
+    const next = list.map((x) => renamedIn(x, now, keyNow, became))
     return next.some((x, i) => x !== list[i]) ? next : list
   }
   if ('and' in f) {
@@ -219,7 +221,7 @@ export function renamedIn(f: Filter, now: (blueprint: string) => string, keyNow?
     return or === f.or ? f : { or }
   }
   if ('not' in f) {
-    const not = renamedIn(f.not, now, keyNow)
+    const not = renamedIn(f.not, now, keyNow, became)
     return not === f.not ? f : { not }
   }
   if ('relatedTo' in f) {
@@ -229,9 +231,10 @@ export function renamedIn(f: Filter, now: (blueprint: string) => string, keyNow?
   if ('relation' in f) {
     const relation = f.relation.startsWith('<-') && f.relation.includes(':') ? `<-${hop(f.relation.slice(2))}` : f.relation
     const target = f.target === undefined ? undefined : id(f.target)
-    const where = f.where === undefined ? undefined : renamedIn(f.where, now, keyNow)
-    if (relation === f.relation && target === f.target && where === f.where) return f
-    return { ...f, relation, ...(target === undefined ? {} : { target }), ...(where === undefined ? {} : { where }) }
+    const where = f.where === undefined ? undefined : renamedIn(f.where, now, keyNow, became)
+    const leaf = relation === f.relation && target === f.target && where === f.where ? f : { ...f, relation, ...(target === undefined ? {} : { target }), ...(where === undefined ? {} : { where }) }
+    const others = target !== undefined && became ? became(target) : []
+    return others.length ? { or: [leaf, ...others.map((id): Filter => ({ ...leaf, target: id }))] } : leaf
   }
   return f
 }

@@ -6,7 +6,7 @@
 
 import { z } from 'zod'
 import { RESERVED_PREFIX, blueprintNamer, type AccessRule, type Blueprint, type BlueprintInput, type ChangeKind, type FieldDef, type RelationRule, type ScorecardOrigin } from '../shared/model.ts'
-import type { FoldPlan, Scorecard } from '../shared/api.ts'
+import type { FoldPlan, MergePlan, Scorecard } from '../shared/api.ts'
 import { partsOf } from '../shared/scorecard.ts'
 import { classFor } from '../shared/policy.ts'
 import type { Actions } from './actions.ts'
@@ -87,6 +87,8 @@ export const foldSchema = z.object({
   keys: z.record(z.string().min(1), z.string().min(1)).optional(),
   mark: z.object({ field: z.string().min(1), value: z.string().min(1) }).optional(),
 }).strict()
+
+export const mergeSchema = z.object({ blueprint: z.string().min(1), keys: z.record(z.string().min(1), z.string().min(1)) }).strict()
 
 export const handOverSchema = z.object({ source: z.string().min(1), fields: z.array(z.string().min(1)).max(500).default([]), status: z.boolean().default(false) })
 
@@ -364,6 +366,26 @@ export class ModelEdits {
     await holds.load()
     events.emit({ type: 'blueprints' })
     events.emit({ type: 'estate' })
+    return plan
+  }
+
+  /**
+   * Makes two entities of one blueprint one, or with `preview` says what
+   * that would do and moves nothing. An admin's alone: the entity kept
+   * takes values and links access may be decided from.
+   */
+  async merge(caller: Caller, body: unknown, preview: boolean): Promise<MergePlan> {
+    if (!caller.view.admin) throw new AdminOnly('Only an admin makes two entities one')
+    const { folds, actions, holds, runs, events } = this.deps
+    const req = mergeSchema.parse(body)
+    if (preview) return folds.mergePlan(req)
+    const plan = await folds.merge(req, caller.name)
+    // An action whose home went names the entity kept; what is held moved with the entities.
+    await actions.load()
+    await holds.load()
+    // Both moved: the one that went is gone from every list, and the one kept shows what it took.
+    for (const m of plan.merged) for (const key of [m.from, m.into]) events.emit({ type: 'entity', blueprint: plan.blueprint, key, titled: true })
+    runs.relink()
     return plan
   }
 

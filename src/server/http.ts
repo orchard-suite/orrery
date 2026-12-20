@@ -321,7 +321,7 @@ const backfillSchema = z.object({
 export function createApp(deps: HttpDeps): Hono<AppEnv> {
   const { config, db, values, blueprints, standards, conventions, entities, reader, runs, rules, sources, writes, access, findings, git, scorecards, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, events, visibility, lists, icons, pictures, pins, stars, walks, log } = deps
   const app = new Hono<AppEnv>()
-  const modelEdits = new ModelEdits({ blueprints, folds: new Folds({ db, blueprints, reader, log }), actions, holds: deps.holds, rules, scorecards, alerts, sources, entities, runs, events, visibility, log })
+  const modelEdits = new ModelEdits({ blueprints, folds: new Folds({ db, blueprints, reader, queue: entities.queue, log }), actions, holds: deps.holds, rules, scorecards, alerts, sources, entities, runs, events, visibility, log })
 
   const trust = addressTrust(config)
   log.info(trust.header ? 'caller addresses read from a trusted proxy header' : 'no proxy header is trusted: no caller has an address', { header: trust.header, hops: trust.hops })
@@ -1570,6 +1570,13 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const preview = c.req.query('preview') === 'true'
     const plan = await modelEdits.fold(await caller(c), await c.req.json(), preview)
     if (!preview) log.info('fold asked through the API', { actor: actor(c), from: plan.from, into: plan.into })
+    return c.json(plan)
+  })
+  // Two entities of one blueprint that are one thing made one. With `preview`, what that would do, and nothing moves.
+  app.post('/v1/entities/merge', allow('entities.edit', 'entity.merged', { deep: true }), async (c) => {
+    const preview = c.req.query('preview') === 'true'
+    const plan = await modelEdits.merge(await caller(c), await c.req.json(), preview)
+    if (!preview) log.info('merge asked through the API', { actor: actor(c), blueprint: plan.blueprint, merged: plan.merged.length })
     return c.json(plan)
   })
   app.post('/v1/blueprints/:id/hand-over', model('blueprint.changed'), async (c) => c.json(await modelEdits.handOver(await caller(c), c.req.param('id'), handOverSchema.parse(await c.req.json()))))

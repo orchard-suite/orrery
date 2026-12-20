@@ -14,6 +14,17 @@ describe('renamedIn', () => {
     const f: Filter = { and: [{ relation: 'gizmo', target: 'one' }, { relation: '<-part' }, { field: 'gizmo', op: 'eq', value: 'gizmo:one' }, { relation: 'gizmo', target: 'part:one' }] }
     expect(renamedIn(f, now)).toBe(f)
   })
+
+  it('reads a bare key an entity had before as naming that entity too', () => {
+    const keyNow = (blueprint: string, key: string) => (blueprint === 'shop_gizmo' && key === 'one' ? 'first' : key)
+    const became = (key: string) => (key === 'one' ? ['shop_gizmo:first'] : [])
+    const f: Filter = { and: [{ relation: 'gizmo', target: 'one' }, { not: { relation: 'gizmo', target: 'gizmo:one' } }, { relation: 'gizmo', target: 'two' }] }
+    expect(renamedIn(f, now, keyNow, became)).toEqual({
+      and: [{ or: [{ relation: 'gizmo', target: 'one' }, { relation: 'gizmo', target: 'shop_gizmo:first' }] }, { not: { relation: 'gizmo', target: 'shop_gizmo:first' } }, { relation: 'gizmo', target: 'two' }],
+    })
+    const same: Filter = { relation: 'gizmo', target: 'two' }
+    expect(renamedIn(same, now, keyNow, became)).toBe(same)
+  })
 })
 
 describe('a relation leaf that reads what it reaches', () => {

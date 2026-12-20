@@ -122,8 +122,9 @@ features:
   area: catalog
   status: released
   surfaces:
-    api: ["POST /v1/entities", "PATCH /v1/entities/{blueprint}/{key}", "DELETE /v1/entities/{blueprint}/{key}", "POST /v1/entities/bulk", "PUT /v1/entities/{blueprint}/{key}/hidden", "GET /v1/export", "GET /v1/entities/refs", "POST /v1/entities/delete", "POST /v1/entities/{blueprint}/{key}/cleanup"]
-    events: [Entity Created, Entity Updated, Entity Deleted, Entity Restored, Entity Hidden, Override Cleared]
+    api: ["POST /v1/entities", "PATCH /v1/entities/{blueprint}/{key}", "DELETE /v1/entities/{blueprint}/{key}", "POST /v1/entities/bulk", "PUT /v1/entities/{blueprint}/{key}/hidden", "GET /v1/export", "GET /v1/entities/refs", "POST /v1/entities/delete", "POST /v1/entities/{blueprint}/{key}/cleanup", "POST /v1/entities/merge"]
+    tools: [merge_entities]
+    events: [Entity Created, Entity Updated, Entity Deleted, Entity Restored, Entity Hidden, Override Cleared, Entity Merged]
 - id: icons-photos
   title: Icons and photos
   area: catalog

@@ -21,6 +21,7 @@ export const CHANGE_EVENTS: Record<ChangeKind, string | null> = {
   'entity.missing': null,
   'entity.deleted': 'Entity Deleted',
   'entity.restored': 'Entity Restored',
+  'entity.merged': 'Entity Merged',
   'entity.hidden': 'Entity Hidden',
   'entity.held': null,
   'entity.light': 'Budget Light Changed',

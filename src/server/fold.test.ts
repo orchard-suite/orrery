@@ -106,6 +106,18 @@ describe('a fold that cannot be done', () => {
     expect((await bob('/v1/model/fold?preview=true', post(ASKED))).status).toBe(403)
   })
 
+  it('refuses a kind the access policy opens by an edit rule, or holds for vetting', async () => {
+    // Folded, an edit rule on departments would open every team, and a hold on them would hold none: an admin moves each first.
+    const desk = { id: 'desk', title: 'Desk', people: ['desk@example.org'], grants: [], audiences: [] }
+    const policy = { audiences: [desk], classes: [], edits: [{ id: 'notes', title: 'Notes', blueprints: ['department'], fields: ['cost_center'], relations: [], audiences: ['desk'] }], holds: [{ blueprint: 'department', audience: 'desk' }] }
+    await ok(admin('/v1/posture/policy', post({ policy, save: true })))
+    const { problems } = (await fold(ASKED, true)).plan
+    expect(problems).toContainEqual(expect.stringContaining('An edit rule of the access policy names "department"'))
+    expect(problems).toContain('"department" is held for vetting in the access policy: take the hold off first')
+    await ok(admin('/v1/posture/policy', post({ policy: { audiences: [], classes: [], edits: [], holds: [] }, save: true })))
+    expect((await fold(ASKED, true)).plan.problems).toEqual([])
+  })
+
   it('refuses two entities under one key, and a key that would answer for two', async () => {
     expect((await fold({ ...ASKED, keys: { '1': 'platform', '2': 'platform' } }, true)).plan.problems).toContain('"1" and "2" would both become "platform"')
     // Left unnamed, a key the target holds is no merge: the caller says so.
