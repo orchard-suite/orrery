@@ -116,7 +116,7 @@ export function App() {
                 {route.page === 'desk' && <Desk />}
                 {route.page === 'now' && <Now />}
                 {route.page === 'wall' && <Wall />}
-                {route.page === 'inventory' && <Inventory blueprint={route.blueprint} />}
+                {route.page === 'inventory' && <Inventory blueprint={route.blueprint} search={route.q} />}
                 {route.page === 'entity' && <EntityPage blueprint={route.blueprint} entityKey={route.key} />}
                 {route.page === 'ground' && <GroundPage blueprint={route.blueprint} entityKey={route.key} />}
                 {route.page === 'map' && <MapPage blueprint={route.blueprint} entityKey={route.key ?? null} at={route.at} plot={route.plot} kind={route.kind} />}

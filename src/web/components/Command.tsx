@@ -7,8 +7,9 @@ import { ArrowRight, CornerDownLeft, Search as SearchIcon } from 'lucide-react'
 import { createContext, type ComponentType, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useEscape } from '../layers.ts'
-import type { StatusLevel } from '../../shared/model.ts'
-import { useAlerts, useBlueprintName, useBlueprints, useMine, useSearch, useSummary } from '../api.ts'
+import type { Entity, StatusLevel } from '../../shared/model.ts'
+import { useAlerts, useBlueprintName, useBlueprints, useFind, useMine, useSummary } from '../api.ts'
+import { alsoLine } from '../find.ts'
 import { alertsOn, levelOf, needsOf, perspectiveOf, yoursOf } from '../now.ts'
 import { humanTimes } from '../format.ts'
 import { useZen } from '../zen.ts'
@@ -19,8 +20,8 @@ import { PAGE_TITLE } from '../title.ts'
 import { useKeyboardLift } from './Popover.tsx'
 import { Lamp, useNarrow } from './ui.tsx'
 
-/** How close a title is to the words: it is them, starts with them, holds them, or only something else does. */
-export function rank(title: string, words: string): number {
+/** How close a kind's name is to the words: it is them, starts with them, holds them, or only something else does. */
+function rank(title: string, words: string): number {
   const t = title.toLowerCase()
   return t === words ? 0 : t.startsWith(words) ? 1 : t.includes(words) ? 2 : 3
 }
@@ -33,6 +34,8 @@ interface Hit {
   detail?: string
   /** An identifier under the title, set in mono. */
   code?: string
+  /** The things folded under this one, said as their kinds: a person's mailbox and accounts. */
+  also?: string
   /** A count at the row's end. */
   count?: number
   icon: ReactNode
@@ -42,6 +45,9 @@ interface Hit {
 
 const NEEDS_YOU = 'Needs you'
 const NEEDS_ATTENTION = 'Needs attention'
+const BEST = 'Best match'
+const THINGS = 'Things'
+const MENTIONS = 'Mentioned in'
 
 const Open = createContext<(open: boolean) => void>(() => {})
 
@@ -100,7 +106,7 @@ function CommandBar({ pages, onClose }: { pages: Page[]; onClose: () => void }) 
   const zen = useZen()
   const alerts = useAlerts().data?.alerts
   const mine = useMine().data
-  const found = useSearch(asked)
+  const found = useFind(asked)
   const words = query.trim().toLowerCase()
   const hits = useMemo<Hit[]>(() => {
     const go = pages.filter((p) => !words || PAGE_TITLE[p.page].toLowerCase().includes(words)).map((p) => ({ id: `page:${p.page}`, section: 'Go to', title: PAGE_TITLE[p.page], icon: <p.icon className="size-4" />, to: p.to }))
@@ -126,17 +132,24 @@ function CommandBar({ pages, onClose }: { pages: Page[]; onClose: () => void }) 
           .map((n) => ({ id: `need:${n.kind}:${n.title}`, section, title: `${n.kind === 'kind' ? name(n.title) : n.title}${n.count > 1 && n.kind === 'alert' ? ` × ${n.count}` : ''}`, detail: n.kind === 'entity' && n.entity ? `${name(n.entity.blueprint)} · ${humanTimes(n.why)}` : humanTimes(n.why), level: n.level, icon: <Lamp level={n.level} />, to: (n.entity ? { page: 'entity', ...n.entity } : { page: 'inventory', blueprint: n.blueprint! }) as Route }))
       : []
     const byId = new Map(blueprints.map((b) => [b.id, b]))
-    const things = asked
-      ? [...(found.data?.entities ?? [])]
-          .sort((a, b) => rank(a.title, asked.toLowerCase()) - rank(b.title, asked.toLowerCase()) || a.title.localeCompare(b.title))
-          .slice(0, 30)
-          .map((e) => ({ id: e.id, section: 'Things', title: e.title, detail: name(byId.get(e.blueprint) ?? e.blueprint), code: e.key, icon: <Icon name={e.icon ?? byId.get(e.blueprint)?.icon} className="size-4" />, level: e.status.level, to: { page: 'entity', blueprint: e.blueprint, key: e.key } as Route }))
+    const thing = (e: Entity, section: string, also: Entity[]): Hit => ({ id: e.id, section, title: e.title, detail: name(byId.get(e.blueprint) ?? e.blueprint), code: e.key, ...(also.length ? { also: alsoLine(also, (bp) => name(byId.get(bp) ?? bp)) } : {}), icon: <Icon name={e.icon ?? byId.get(e.blueprint)?.icon} className="size-4" />, level: e.status.level, to: { page: 'entity', blueprint: e.blueprint, key: e.key } })
+    // What the words name, as the hub ordered it: the closest first, on its own, and what points at it folded under it.
+    const named = asked ? (found.data?.named ?? []) : []
+    const things = named.slice(0, 16).map((f, i) => thing(f.entity, i === 0 ? BEST : THINGS, f.also))
+    // What only mentions the words is a count by kind, opened as that kind's grid searched for them.
+    const mentions: Hit[] = asked
+      ? (found.data?.mentions ?? []).slice(0, 6).map((m) => {
+          const bp = byId.get(m.blueprint)
+          return { id: `mentions:${m.blueprint}`, section: MENTIONS, title: name(bp ?? m.blueprint), detail: bp?.group, count: m.count, icon: <BlueprintIcon bp={bp} className="size-4" />, to: { page: 'inventory', blueprint: m.blueprint, q: asked } }
+        })
       : []
     // Past the first three, one row goes to the rest on Now.
-    const rest = !words && !zen && summary && mine ? needing.length - needs.length : 0
-    const more: Hit[] = rest > 0 ? [{ id: 'need:more', section, title: `${rest} more that need ${own ? 'you' : 'attention'}`, icon: <ArrowRight className="size-4" />, to: { page: 'now' } }] : []
-    // Kinds come before things: a kind is the wider answer, and its few rows stay in sight above the list of things.
-    return [...needs, ...more, ...kinds, ...(words ? things : []), ...go.slice(0, words ? 4 : go.length)]
+    const unshown = !words && !zen && summary && mine ? needing.length - needs.length : 0
+    const more: Hit[] = unshown > 0 ? [{ id: 'need:more', section, title: `${unshown} more that need ${own ? 'you' : 'attention'}`, icon: <ArrowRight className="size-4" />, to: { page: 'now' } }] : []
+    // The best match leads; then the kinds the words name, the wider answer; then the other things they name, and what only mentions them.
+    const best = words ? things.filter((t) => t.section === BEST) : []
+    const rest = words ? things.filter((t) => t.section !== BEST) : []
+    return [...needs, ...more, ...best, ...kinds, ...rest, ...(words ? mentions : []), ...go.slice(0, words ? 4 : go.length)]
   }, [pages, words, blueprints, name, asked, found.data, summary, alerts, mine, zen])
   useEffect(() => {
     setAt(0)
@@ -205,6 +218,7 @@ function CommandBar({ pages, onClose }: { pages: Page[]; onClose: () => void }) 
                             {h.code && <span className="min-w-0 truncate font-mono">{h.code}</span>}
                           </span>
                         )}
+                        {h.also && <span className="block text-[12px] text-ink-400">Also {h.also}</span>}
                       </span>
                       {h.level && h.level !== 'green' && h.section !== NEEDS_YOU && h.section !== NEEDS_ATTENTION && <Lamp level={h.level} calm />}
                       {h.count !== undefined && <span className="shrink-0 text-[12px] text-ink-400 tabular-nums">{h.count.toLocaleString('en-US')}</span>}

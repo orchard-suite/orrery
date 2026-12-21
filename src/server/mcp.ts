@@ -328,7 +328,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
   server.registerTool(
     'search_entities',
     {
-      description: `Find entities, a page at a time: total says how many match. Start with q, the person's own words for the thing, and no blueprint: every word must hold of a thing, in any order, either found in its key, title, or values or naming its kind (approvals, services), plural or not, so use the distinctive words and leave out filler; the answer then says, as kinds, how many things of each blueprint matched, so you know which blueprint to narrow to. For an exact question give a filter. starred keeps only the person's favorites, the things they starred in the catalog. ${FILTER_DOC} Each hit is a card: its values in the order the blueprint declares them, each small enough to read at a glance (a bigger one is said, as cut, and get_entity shows it), as many as fit, with moreFields naming the rest, and each relation as a count with its first few ids. Pick fields to read exactly what you need. sort orders the page by a field, or by updatedAt, createdAt, lastSeenAt, title, or key, with a leading - for newest or largest first. Page with after: pass the next a page answered with. To count, find the newest or the most, or group, ask run_query instead of paging.`,
+      description: `Find entities, a page at a time: total says how many match. Start with q, the person's own words for the thing, and no blueprint: every word must hold of a thing, in any order, either found in its key, title, or values or naming its kind (approvals, services), plural or not, so use the distinctive words and leave out filler; the answer then says, as kinds, how many things of each blueprint matched, so you know which blueprint to narrow to. Asked with q and no sort, the things whose title or key holds q lead, an exact title first, then a title that starts with it, then one that holds it, with people first among equals. For an exact question give a filter. starred keeps only the person's favorites, the things they starred in the catalog. ${FILTER_DOC} Each hit is a card: its values in the order the blueprint declares them, each small enough to read at a glance (a bigger one is said, as cut, and get_entity shows it), as many as fit, with moreFields naming the rest, and each relation as a count with its first few ids. Pick fields to read exactly what you need. sort orders the page by a field, or by updatedAt, createdAt, lastSeenAt, title, or key, with a leading - for newest or largest first. Page with after: pass the next a page answered with. To count, find the newest or the most, or group, ask run_query instead of paging.`,
       inputSchema: {
         q: z.string().optional().describe("Words to find, such as a thing's name in the person's own words. Every word must match; it narrows the filter when both are given"),
         blueprint: z.string().optional().describe('A blueprint id, from describe_model or from kinds in an earlier answer. Never ask the person for it; omit it to search every kind'),
@@ -365,7 +365,10 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
         recordRefusal('hidden_field')
         return text({ error: `the filter reads "${refused}", which you cannot see` })
       }
-      const asked: CursorQuestion = { blueprint, filter, states: state, sort, ...stars }
+      // Asked in words and no order, what the words name leads, closest first: the order a person's search reads (`find.ts`).
+      const phrase = q?.trim().toLowerCase()
+      const closest = phrase && !sort ? { closest: { words: phrase, first: deps.visibility.personSetting()?.blueprint ?? null } } : {}
+      const asked: CursorQuestion = { blueprint, filter, states: state, sort, ...stars, ...closest }
       let from: OrderValues | null = null
       try {
         from = after ? decodeCursor(asked, after) : null
@@ -373,7 +376,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
         if (error instanceof CursorError) return text({ error: error.message })
         throw error
       }
-      const result = await reader.list({ blueprint, filter, states: state, sort, limit, offset: from ? 0 : offset, after: from, view, ...stars })
+      const result = await reader.list({ blueprint, filter, states: state, sort, limit, offset: from ? 0 : offset, after: from, view, ...stars, ...closest })
       // A search across every kind says where it found things, so the next call can name a blueprint. Favorites are
       // few, and say their kinds on each card: they are counted by kind only as a search of everything is.
       const kinds = !starred && !blueprint && filter && !from && !offset ? await reader.kinds({ filter, states: state, view }) : null

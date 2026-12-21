@@ -10,7 +10,7 @@ import type { EntityHead, EntityRow, RelationRow } from './entities.ts'
 import { createHash } from 'node:crypto'
 import { isPhoto } from '../shared/icons.ts'
 import { hydrate, iconOf, rawIcons, type DerivedRow, type Looks, type Reads, type Runner, type StoredReason } from './derive.ts'
-import { ALL, Query, type OrderValues } from './query.ts'
+import { ALL, Query, type Closest, type OrderValues } from './query.ts'
 import type { Sources } from './sources.ts'
 import { alertLevel, type Alerts } from './alerts.ts'
 import { checkLevel, healthcheckSchema, type Checks } from './checks.ts'
@@ -42,6 +42,8 @@ export interface ListOptions {
   starredBy?: string
   /** Only what `starredBy` starred. */
   starredOnly?: boolean
+  /** Where no `sort` is asked, what holds these words in its title or key leads (`Closest` in `query.ts`). */
+  closest?: Closest
   /** Attach who points at each entity, keyed `blueprint.relation`. */
   incoming?: boolean
   /** With `incoming`: carry only the first `most` links of each relation and how many there are, but those named `whole`. */
@@ -415,7 +417,7 @@ export class Reader {
     const view = opts.view && !opts.view.all ? opts.view : null
     const sight = view ?? ALL
     if (blueprint) await this.ensureDerived(blueprint, this.staleBefore(blueprint))
-    const params = { blueprint, states, includeHidden: !!opts.includeHidden, filter: opts.filter, sort: opts.sort, ...(opts.starredBy ? { starredBy: opts.starredBy } : {}), ...(opts.starredOnly ? { starredOnly: true } : {}) }
+    const params = { blueprint, states, includeHidden: !!opts.includeHidden, filter: opts.filter, sort: opts.sort, ...(opts.starredBy ? { starredBy: opts.starredBy } : {}), ...(opts.starredOnly ? { starredOnly: true } : {}), ...(opts.closest ? { closest: opts.closest } : {}) }
     const { rows, total, next } = await this.query.rows(params, sight, { limit: opts.limit ?? 200, offset: opts.offset ?? 0, after: opts.after, ...(view ? {} : { only: opts.only }) })
     let page = await this.derive(rows)
     if (opts.incoming || opts.layers) page = page.map(copyOf)

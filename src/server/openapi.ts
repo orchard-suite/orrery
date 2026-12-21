@@ -233,6 +233,17 @@ export function openapi(serverUrl: string, version: string): Record<string, unkn
         patch: { summary: 'Edit fields (title and icon among them) and relations as a person: soft overrides for pushed values, null clears what a person set (needs entities.edit, or an edit rule that opens every value named to the caller on this entity; an owner let in by a rule writes only where no source says a value)', security: bearer },
         delete: { summary: 'Delete a UI-owned entity (needs entities.edit)', security: bearer },
       },
+      '/v1/find': {
+        get: {
+          summary: 'What a person\'s words find, in the order they read it: {named: [{entity, also}], namedTotal, mentions: [{blueprint, count}], total}. named are the things whose title or key holds the words, an exact title first, then a title that starts with them, one that holds them, and a key; what the caller starred leads, and the kind of the person setting leads each tie. A named thing that points at one before it is folded under it as also. mentions counts, by blueprint, the things that hold the words only in their other values',
+          security: bearer,
+          parameters: [
+            { name: 'q', in: 'query', required: true, schema: { type: 'string' }, description: 'The words, found as one phrase' },
+            { name: 'limit', in: 'query', schema: { type: 'integer', default: 30, maximum: 100 }, description: 'How many named things to read, folded ones included' },
+            forPerson('catalog.read'),
+          ],
+        },
+      },
       '/v1/entities/refs': {
         get: {
           summary: 'Every row a filter matches, as references only, what a bulk change reaches when everything is ticked: {refs: [{blueprint, key}], owners, hidden, version}. owners are the sources that own them, hidden whether every one is hidden',

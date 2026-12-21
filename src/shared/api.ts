@@ -299,6 +299,18 @@ export interface RolesResponse {
  */
 export const ENTITY_LINKS = 8
 
+/** `GET /v1/find?q=`: what a person's words find, in the order they read it (`find.ts`). */
+export interface FindResponse {
+  /** What the words name, closest first: each thing whose title or key holds them, with the named things that point at it as `also`. */
+  named: { entity: Entity; also: Entity[] }[]
+  /** How many things the words name in all: `named` holds the first of them. */
+  namedTotal: number
+  /** The kinds whose things hold the words only in their other values, as counts, most first. */
+  mentions: { blueprint: string; count: number }[]
+  /** How many things hold the words anywhere. */
+  total: number
+}
+
 export interface EntitiesResponse {
   entities: Entity[]
   total: number

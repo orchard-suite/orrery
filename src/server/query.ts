@@ -43,7 +43,24 @@ export interface ListParams {
   starredBy?: string
   /** Only what `starredBy` starred: their favorites. */
   starredOnly?: boolean
+  /** Where no `sort` is asked, the rows whose title or key holds these words lead, closest first. */
+  closest?: Closest
 }
+
+/**
+ * How a search orders what it finds (`find.ts`): by where the words are, an
+ * exact title first, then a title that starts with them, one that holds them,
+ * a key that holds them, and last a row that holds them only in its other
+ * values. Inside each, the kind `first` names (the people) leads.
+ */
+export interface Closest {
+  /** The words, lowercased, as one phrase. */
+  words: string
+  first?: string | null
+}
+
+/** Where `words` stand in a row: 0 the whole title, 1 its start, 2 inside it, 3 inside the key, 4 elsewhere. */
+export const CLOSENESS = (words: string) => `(CASE WHEN lower(e.title) = ${words} THEN 0 WHEN starts_with(lower(e.title), ${words}) THEN 1 WHEN position(${words} in lower(e.title)) > 0 THEN 2 WHEN position(${words} in lower(e.key)) > 0 THEN 3 ELSE 4 END)`
 
 /** Whether `person` starred the row. */
 const STARRED = (person: string) => `EXISTS (SELECT 1 FROM stars s WHERE s.person = ${person} AND s.blueprint = e.blueprint AND s.key = e.key)`
@@ -355,6 +372,10 @@ export class Query {
     if (p.group) parts.push({ expr: `(${this.groupKey(p, view, q)} = '—')` }, { expr: `${this.groupKey(p, view, q)} COLLATE orrery_natural` })
     // What the reader starred leads whatever the order, inside each group: false comes before true.
     if (p.starredBy && !p.starredOnly) parts.push({ expr: `(NOT ${STARRED(q.add(p.starredBy))})` })
+    if (p.closest && !p.sort) {
+      parts.push({ expr: CLOSENESS(q.add(p.closest.words)), numeric: true })
+      if (p.closest.first) parts.push({ expr: `(e.blueprint <> ${q.add(p.closest.first)})` })
+    }
     if (p.sort) {
       const desc = p.sort.startsWith('-')
       const name = desc ? p.sort.slice(1) : p.sort

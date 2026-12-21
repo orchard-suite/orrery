@@ -139,3 +139,11 @@ describe('the Query page', () => {
     expect(at('/query?period=2026-11')).toEqual({ page: 'query', id: null })
   })
 })
+
+describe('the catalog route', () => {
+  it('opens a grid searched for words, as a search\'s mentions do', () => {
+    expect(at('/inventory/service?q=ada%20marsh')).toEqual({ page: 'inventory', blueprint: 'service', q: 'ada marsh' })
+    expect(href({ page: 'inventory', blueprint: 'service', q: 'ada marsh' })).toBe('/inventory/service?q=ada%20marsh')
+    expect(at('/inventory/service')).toEqual({ page: 'inventory', blueprint: 'service' })
+  })
+})

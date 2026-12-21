@@ -1501,6 +1501,17 @@ never restate it.
     (`forgetStars`, in the purge's transaction), and moves with a renamed
     blueprint. Its routes, under `/v1/mine/stars`, are built as the pins'
     are; they send `ENTITY_STARRED` and `ENTITY_UNSTARRED` themselves.
+  - `find.ts` is what a person's words find, in the order they read it
+    (`/v1/find`): the things whose title or key holds the words, ordered in
+    SQL by where the words stand (`Closest` and `CLOSENESS` in `query.ts`:
+    an exact title, its start, inside it, the key), what the reader starred
+    first, and the person setting's kind first among equals; each named
+    thing that points at one before it is folded under it (`fold`); and the
+    kinds whose things only mention the words, as counts (`mentionsOf`). The
+    search box (`components/Command.tsx`), the Search page, and
+    `search_entities` asked with `q` and no `sort` read that one order;
+    never rank a search again in the browser. A mention opens its kind's
+    grid searched for the words (`q` on the `inventory` route).
   - `walks.ts` keeps each person's walk through a map: one row a stop, a
     climb on one place (a ladder, the rung it starts from, and the garden
     or kind it is kept to, or none), with the things it named then, so its

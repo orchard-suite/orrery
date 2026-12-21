@@ -1,13 +1,15 @@
 // Find anything, in every blueprint at once. Most visits from a phone are a
-// look-up, so this page is one tap from anywhere on one. What a title holds
-// ranks first; a match in a key or a value follows.
+// look-up, so this page is one tap from anywhere on one. It reads what the
+// hub found in the order a person reads it (`/v1/find`): the things the words
+// name, closest first with what points at each folded under it, then the
+// kinds whose things only mention them, each opened as its grid searched.
 
 import { ChevronRight, Search as SearchIcon } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
-import { useBlueprintName, useBlueprints, useSearch, useSummary } from '../api.ts'
+import { useEffect, useRef } from 'react'
+import { useBlueprintName, useBlueprints, useFind, useSummary } from '../api.ts'
+import { alsoLine } from '../find.ts'
 import { areasOf } from '../now.ts'
 import { BlueprintIcon, Icon } from '../icons.tsx'
-import { rank } from './Command.tsx'
 import { ErrorNote, input, Lamp, Link } from './ui.tsx'
 import { useVisit } from '../trail.ts'
 
@@ -19,19 +21,19 @@ export function SearchPage() {
     const t = setTimeout(() => setAsked(query.trim()), 200)
     return () => clearTimeout(t)
   }, [query])
-  const found = useSearch(asked)
+  const found = useFind(asked)
   const blueprints = useBlueprints().data?.blueprints ?? []
   const byId = new Map(blueprints.map((b) => [b.id, b]))
   const name = useBlueprintName()
+  const kindName = (id: string) => name(byId.get(id) ?? id)
   const summary = useSummary()
   const areas = summary.data ? areasOf(blueprints, summary.data, name).filter((a) => a.count > 0) : []
   const box = useRef<HTMLInputElement>(null)
   useEffect(() => box.current?.focus(), [])
-  const words = asked.toLowerCase()
-  const results = asked ? [...(found.data?.entities ?? [])].sort((a, b) => rank(a.title, words) - rank(b.title, words) || a.title.localeCompare(b.title)) : []
-  // The blueprints in the order their best match ranks, each with its matches.
-  const sections = [...new Set(results.map((e) => e.blueprint))].map((id) => ({ id, items: results.filter((e) => e.blueprint === id) }))
-  const total = found.data?.total ?? 0
+  const named = asked ? (found.data?.named ?? []) : []
+  const mentions = asked ? (found.data?.mentions ?? []) : []
+  const namedTotal = found.data?.namedTotal ?? 0
+  const shown = named.reduce((n, f) => n + 1 + f.also.length, 0)
   return (
     <div className="space-y-4 py-3">
       <h1 className="sr-only">Search</h1>
@@ -64,42 +66,52 @@ export function SearchPage() {
           </div>
         </>
       )}
-      {asked && found.data && results.length === 0 && <p className="px-1 text-sm text-ink-400">Nothing holds “{asked}”.</p>}
-      {asked && total > results.length && (
-        <p className="px-1 text-[12px] text-ink-400">
-          Showing {results.length} of {total}. Add a word to narrow it.
-        </p>
-      )}
+      {asked && found.data && !named.length && !mentions.length && <p className="px-1 text-sm text-ink-400">Nothing holds “{asked}”.</p>}
       <div role="status" className="sr-only">
-        {asked && found.data ? `${total} found` : ''}
+        {asked && found.data ? `${found.data.total} found` : ''}
       </div>
-      {sections.map(({ id, items }) => {
-        const bp = byId.get(id)
-        return (
-          <section key={id}>
-            <h2 className="mb-1.5 flex items-center gap-2 px-1 text-[13px] font-semibold text-ink-300">
-              <BlueprintIcon bp={bp} className="size-3.5 text-ink-400" />
-              {name(bp ?? id)}
-              <span className="font-normal text-ink-500">· {items.length}</span>
-            </h2>
-            <ul className="divide-y divide-ink-800 overflow-hidden rounded-xl border border-ink-700 bg-ink-900/70">
-              {items.map((e) => (
-                <li key={e.id}>
-                  <Link to={{ page: 'entity', blueprint: e.blueprint, key: e.key }} className="flex items-center gap-3 px-3 py-2.5">
-                    <Lamp level={e.status.level} calm />
-                    <Icon name={e.icon ?? bp?.icon} className="size-4 shrink-0 text-ink-300" />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[15px] font-medium text-ink-100">{e.title}</span>
-                      {e.key.toLowerCase() !== e.title.toLowerCase() && <span className="block truncate font-mono text-[12px] text-ink-400">{e.key}</span>}
-                    </span>
+      {named.length > 0 && (
+        <section aria-label="Named">
+          <h2 className="mb-1.5 px-1 text-[13px] font-semibold text-ink-300">Named “{asked}”</h2>
+          <ul className="divide-y divide-ink-800 overflow-hidden rounded-xl border border-ink-700 bg-ink-900/70">
+            {named.map(({ entity: e, also }) => (
+              <li key={e.id}>
+                <Link to={{ page: 'entity', blueprint: e.blueprint, key: e.key }} className="flex items-center gap-3 px-3 py-2.5">
+                  <Lamp level={e.status.level} calm />
+                  <Icon name={e.icon ?? byId.get(e.blueprint)?.icon} className="size-4 shrink-0 text-ink-300" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[15px] font-medium text-ink-100">{e.title}</span>
+                    <span className="block truncate text-[12px] text-ink-400">{kindName(e.blueprint)}</span>
+                    {also.length > 0 && <span className="block text-[12px] text-ink-400">Also {alsoLine(also, kindName)}</span>}
+                  </span>
+                  <ChevronRight className="size-4 shrink-0 text-ink-500" aria-hidden />
+                </Link>
+              </li>
+            ))}
+          </ul>
+          {namedTotal > shown && <p className="mt-1.5 px-1 text-[12px] text-ink-400">Showing {shown} of {namedTotal}. Add a word to narrow it.</p>}
+        </section>
+      )}
+      {mentions.length > 0 && (
+        <section aria-label="Mentioned in">
+          <h2 className="mb-1.5 px-1 text-[13px] font-semibold text-ink-300">Mentioned in</h2>
+          <ul className="divide-y divide-ink-800 overflow-hidden rounded-xl border border-ink-700 bg-ink-900/70">
+            {mentions.map((m) => {
+              const bp = byId.get(m.blueprint)
+              return (
+                <li key={m.blueprint}>
+                  <Link to={{ page: 'inventory', blueprint: m.blueprint, q: asked }} className="flex items-center gap-3 px-3 py-2.5">
+                    <BlueprintIcon bp={bp} className="size-4 shrink-0 text-ink-300" />
+                    <span className="min-w-0 flex-1 truncate text-[15px] text-ink-100">{kindName(m.blueprint)}</span>
+                    <span className="shrink-0 text-[12px] text-ink-400 tabular-nums">{m.count.toLocaleString('en-US')}</span>
                     <ChevronRight className="size-4 shrink-0 text-ink-500" aria-hidden />
                   </Link>
                 </li>
-              ))}
-            </ul>
-          </section>
-        )
-      })}
+              )
+            })}
+          </ul>
+        </section>
+      )}
     </div>
   )
 }
