@@ -19,7 +19,7 @@ import { DISCARD } from '../layers.ts'
 import { words as said } from '../format.ts'
 import { navigate } from '../router.ts'
 import { aggregationWords, fieldWords, KINDS, kindWords, nameFor, reachesFrom, reachOf } from '../sentences.ts'
-import { BlueprintEditor, ImportPanel, lockOf, RelationPopover } from './BlueprintEditor.tsx'
+import { BlueprintEditor, ImportPanel, lockOf, RelationPopover, type EditorTab } from './BlueprintEditor.tsx'
 import { AlertRulesPanel, RulesPanel } from './Blueprints.tsx'
 import { BlueprintIndex, entities } from './BlueprintIndex.tsx'
 import { Drawer } from './Drawer.tsx'
@@ -88,12 +88,13 @@ export function ModelWalk({ id }: { id: string | null }) {
   const admin = useIsAdmin()
   const adminOnly = blueprints.data?.adminOnly ?? []
   const [open, setOpen] = useState<Open | null>(null)
+  const [tab, setTab] = useState<EditorTab>('details')
   const [find, setFind] = useVisit('walk.find', '')
   const close = () => setOpen(null)
   const bp = all.find((b) => b.id === id)
   if (blueprints.isLoading) return <div className="py-12 text-sm text-ink-400">Loading…</div>
   const locked = (b: Blueprint) => lockOf(b, canAuthor, !admin && adminOnly.includes(b.id))
-  const drawers = <Drawers open={open} bp={bp ?? null} all={all} count={bp ? (counts[bp.id] ?? 0) : 0} canAuthor={canAuthor} onClose={close} />
+  const drawers = <Drawers open={open} bp={bp ?? null} all={all} count={bp ? (counts[bp.id] ?? 0) : 0} canAuthor={canAuthor} tab={tab} onTab={setTab} onClose={close} />
   if (!bp) {
     return (
       <>
@@ -534,7 +535,7 @@ function Composer({ bp, all }: { bp: Blueprint; all: Blueprint[] }) {
 }
 
 /** The drawers a phone opens over the model: a blueprint's whole editor, a new one, an import, and the rules. */
-function Drawers({ open, bp, all, count, canAuthor, onClose }: { open: Open | null; bp: Blueprint | null; all: Blueprint[]; count: number; canAuthor: boolean; onClose: () => void }) {
+function Drawers({ open, bp, all, count, canAuthor, tab, onTab, onClose }: { open: Open | null; bp: Blueprint | null; all: Blueprint[]; count: number; canAuthor: boolean; tab: EditorTab; onTab: (tab: EditorTab) => void; onClose: () => void }) {
   const name = useBlueprintName()
   const [dirty, setDirty] = useState(false)
   if (!open || 'anchor' in open) return null
@@ -549,6 +550,8 @@ function Drawers({ open, bp, all, count, canAuthor, onClose }: { open: Open | nu
           all={all}
           canAuthor={canAuthor}
           count={count}
+          tab={tab}
+          onTab={onTab}
           onDirty={setDirty}
           onSaved={(saved) => {
             setDirty(false)

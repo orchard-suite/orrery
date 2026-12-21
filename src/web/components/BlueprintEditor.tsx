@@ -80,11 +80,19 @@ export function toSpec(d: Draft): Record<string, unknown> {
   return spec
 }
 
-type EditorTab = 'details' | 'properties' | 'relations' | 'lifecycle' | 'sources' | 'ground' | 'access' | 'yaml'
+export type EditorTab = 'details' | 'properties' | 'relations' | 'lifecycle' | 'sources' | 'ground' | 'access' | 'yaml'
 
-/** Where a blueprint came from, in a word, for its badge. */
+/** The tabs a blueprint's editor offers, in order. */
+function tabsOf(bp: Blueprint | null, garden: boolean, admin: boolean): EditorTab[] {
+  return ['details', 'properties', 'relations', 'lifecycle', ...(bp ? (['sources'] as const) : []), ...(garden ? (['ground'] as const) : []), ...(admin && bp ? (['access'] as const) : []), 'yaml']
+}
 
-export function BlueprintEditor({ bp, all, canAuthor, count, onDirty, onSaved, onClose }: { bp: Blueprint | null; all: Blueprint[]; canAuthor: boolean; count: number; onDirty: (dirty: boolean) => void; onSaved: (id: string) => void; onClose: () => void }) {
+
+/**
+ * A blueprint's whole editor. The page that opens it may hold the tab (`tab`, `onTab`), so moving from one
+ * blueprint to the next keeps the same tab open; a tab the next blueprint does not have opens its details.
+ */
+export function BlueprintEditor({ bp, all, canAuthor, count, tab: held, onTab, onDirty, onSaved, onClose }: { bp: Blueprint | null; all: Blueprint[]; canAuthor: boolean; count: number; tab?: EditorTab; onTab?: (tab: EditorTab) => void; onDirty: (dirty: boolean) => void; onSaved: (id: string) => void; onClose: () => void }) {
   const save = useSaveBlueprint()
   const remove = useDeleteBlueprint()
   const rename = useRenameBlueprint()
@@ -94,8 +102,12 @@ export function BlueprintEditor({ bp, all, canAuthor, count, onDirty, onSaved, o
   const adminOnly = !!bp && !admin && (adminOnlyIds ?? []).includes(bp.id)
   const locked = !canAuthor || (!!bp && isLocked(bp.origin)) || adminOnly
   const [draft, setDraft] = useState<Draft>(() => toDraft(bp))
-  const [tab, setTab] = useState<EditorTab>('details')
-  const [yaml, setYaml] = useState('')
+  const [own, setOwn] = useState<EditorTab>('details')
+  const setTab = onTab ?? setOwn
+  const offered = tabsOf(bp, garden, admin)
+  const asked = held ?? own
+  const tab = offered.includes(asked) ? asked : 'details'
+  const [yaml, setYaml] = useState(() => (tab === 'yaml' ? toYaml(toSpec(toDraft(bp))) : ''))
   const [yamlError, setYamlError] = useState<string | null>(null)
   const [addingField, setAddingField] = useState(false)
   const [addingRelation, setAddingRelation] = useState<string | null>(null)
@@ -129,24 +141,22 @@ export function BlueprintEditor({ bp, all, canAuthor, count, onDirty, onSaved, o
   }
   const fieldCount = Object.keys(draft.fields).length + 1
   const relationCount = Object.keys(draft.relations).length
-  const tabs: { id: EditorTab; label: ReactNode }[] = [
-    { id: 'details', label: 'Details' },
-    { id: 'properties', label: <TabCount label="Properties" n={fieldCount} /> },
-    { id: 'relations', label: <TabCount label="Relations" n={relationCount} /> },
-    { id: 'lifecycle', label: 'Lifecycle' },
-    ...(bp ? [{ id: 'sources' as const, label: 'Sources' }] : []),
-    ...(garden ? [{ id: 'ground' as const, label: 'Ground' }] : []),
-    ...(admin && bp ? [{ id: 'access' as const, label: 'Access' }] : []),
-    {
-      id: 'yaml',
-      label: (
-        <span className="inline-flex items-center gap-1" title="The blueprint as YAML">
-          <FileCode className="size-3.5" aria-hidden />
-          <span className="sr-only">YAML</span>
-        </span>
-      ),
-    },
-  ]
+  const labels: Record<EditorTab, ReactNode> = {
+    details: 'Details',
+    properties: <TabCount label="Properties" n={fieldCount} />,
+    relations: <TabCount label="Relations" n={relationCount} />,
+    lifecycle: 'Lifecycle',
+    sources: 'Sources',
+    ground: 'Ground',
+    access: 'Access',
+    yaml: (
+      <span className="inline-flex items-center gap-1" title="The blueprint as YAML">
+        <FileCode className="size-3.5" aria-hidden />
+        <span className="sr-only">YAML</span>
+      </span>
+    ),
+  }
+  const tabs = offered.map((id) => ({ id, label: labels[id] }))
   const lockedWhy = !bp ? null : bp.origin.kind === 'git' ? `This blueprint lives in git, in ${bp.origin.file}. Change the file and the hub picks it up on the next pull.` : bp.origin.kind === 'hub' ? "This blueprint is the hub's own. The hub keeps its fields and entities itself." : adminOnly ? 'Only an admin changes this blueprint and its entities: who sees what is decided from it.' : !canAuthor ? 'You can read this blueprint. Changing it needs the architect role.' : null
   return (
     <div>

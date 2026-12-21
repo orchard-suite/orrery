@@ -15,7 +15,7 @@ import { Grid } from './Inventory.tsx'
 import { TypePill } from './FieldType.tsx'
 import { Badge, ErrorNote, input, Kicker, Link, Panel, useNarrow } from './ui.tsx'
 import { ModelWalk } from './ModelWalk.tsx'
-import { BlueprintEditor, ImportPanel, lockOf, ORIGIN_LABEL, RelationPopover } from './BlueprintEditor.tsx'
+import { BlueprintEditor, ImportPanel, lockOf, ORIGIN_LABEL, RelationPopover, type EditorTab } from './BlueprintEditor.tsx'
 import { GroupHeading, SectionLine, useCatalogParts, useFolds } from './GroupHeading.tsx'
 import { useVisit } from '../trail.ts'
 
@@ -68,6 +68,7 @@ function Inner({ id, focus: arriveAt }: { id: string | null; focus: string | nul
   const [expanded, setExpanded] = useVisit<Set<string>>('model.expanded', new Set())
   const [mode3, setMode3] = useVisit<'graph' | 'cards' | 'rules'>('model.mode', 'graph')
   const [editing, setEditing] = useState<string | null>(null)
+  const [editorTab, setEditorTab] = useVisit<EditorTab>('model.tab', 'details')
   const [creating, setCreating] = useState(false)
   const [importing, setImporting] = useState(false)
   // A row's menu on a card, and the popover that changes or adds one field or relation there.
@@ -510,7 +511,7 @@ function Inner({ id, focus: arriveAt }: { id: string | null; focus: string | nul
       {(editingBp || creating) && (
         <aside aria-label="Blueprint" className="w-[520px] shrink-0 overflow-y-auto rounded-lg border border-ink-700 bg-ink-900/70">
           {/* A save from a card gives the blueprint a new time, and the editor starts again from what was saved. */}
-          <BlueprintEditor key={editingBp ? `${editingBp.id}:${editingBp.updatedAt}` : 'new'} bp={editingBp} all={list} canAuthor={canAuthor} count={editingBp ? (counts[editingBp.id] ?? 0) : 0} onDirty={onDirty} onSaved={(savedId) => (setCreating(false), setEditing(savedId))} onClose={() => leave() && (setCreating(false), setEditing(null))} />
+          <BlueprintEditor key={editingBp ? `${editingBp.id}:${editingBp.updatedAt}` : 'new'} bp={editingBp} all={list} canAuthor={canAuthor} count={editingBp ? (counts[editingBp.id] ?? 0) : 0} tab={editorTab} onTab={setEditorTab} onDirty={onDirty} onSaved={(savedId) => (setCreating(false), setEditing(savedId))} onClose={() => leave() && (setCreating(false), setEditing(null))} />
         </aside>
       )}
     </div>
