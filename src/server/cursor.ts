@@ -5,7 +5,7 @@
 
 import { createHash } from 'node:crypto'
 import type { EntityState, Filter } from '../shared/model.ts'
-import { CursorError, type OrderValues } from './query.ts'
+import { CursorError, type Closest, type OrderValues } from './query.ts'
 
 /** What decides a list's rows and their order: a cursor fits only the question it was cut from. */
 export interface CursorQuestion {
@@ -18,10 +18,12 @@ export interface CursorQuestion {
   /** The reader whose stars lead the order: a cursor cut for one person's order is not another's. */
   starredBy?: string
   starredOnly?: boolean
+  /** The words a search orders by: a cursor cut for one search's order is not another's. */
+  closest?: Closest
 }
 
 function fingerprint(q: CursorQuestion): string {
-  const shape = [q.blueprint ?? null, q.states ?? null, !!q.includeHidden, q.filter ?? null, q.sort ?? null, q.group ?? null, ...(q.starredBy ? [q.starredBy, !!q.starredOnly] : [])]
+  const shape = [q.blueprint ?? null, q.states ?? null, !!q.includeHidden, q.filter ?? null, q.sort ?? null, q.group ?? null, ...(q.starredBy ? [q.starredBy, !!q.starredOnly] : []), ...(q.closest ? [q.closest.words, q.closest.first ?? null] : [])]
   return createHash('sha256').update(JSON.stringify(shape)).digest('base64url').slice(0, 16)
 }
 

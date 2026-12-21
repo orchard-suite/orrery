@@ -7,7 +7,7 @@ import { matchedRoutes, routePath } from 'hono/route'
 import { streamSSE } from 'hono/streaming'
 import { stringify as toYaml } from 'yaml'
 import { z } from 'zod'
-import type { ChangeSetApproval, ChangeSetRequest, ChangeSetResponse, ChangeSetSummary, ChangeSetsResponse, ActionInsights, DatasetsResponse, ReportsResponse, ActionSchedule, MyApprovals, ScheduleHistory, ScheduleRequest, SchedulesResponse, QueryAnswer, QueryRange, QueryResult, QuerySpec, SaveQueryRequest, SavedQueriesResponse, QueryAudiencesResponse, SavedQuery, AccessSettingsResponse, ActionBatchResponse, ActionBatchSummary, ActionBatchesResponse, BatchAgainRequest, BatchApproval, BatchPreview, BulkEditResponse, StreamHello, IconsResponse, MyPerson, PicturesResponse, ActionReport, EndRunRequest, ActionSummariesResponse, ActionSummary, ActionTriggered, ActionsTriggeredResponse, EventsTakenResponse, ActionRunsResponse, ActionTargetsResponse, ActionsLayout, ActionsResponse, ActionView, AssignedCheckView, BlueprintsResponse, ModelLayout, ModelPlacement, ChangesResponse, EntitiesResponse, LoadResponse, Budgets as BudgetSet, EntityPageResponse, FindingsResponse, GridLayout, GridLayoutPatch, MineResponse, NotGreenCounts, PinsResponse, StarResponse, StarsResponse, RolesResponse, RunActionRequest, ScorecardResults, SummaryResponse, UsersResponse, WallResponse, ProtectedResourceInfo, SignInInfo, WhoAmIResponse, MapIndexResponse, MapResponse, WalkResponse, GroundIndexResponse, GroundItemResponse, GroundResponse, PreviewsResponse, ReturnRunRequest, ToolCallRequest, ToolCallResponse, ToolCaller, ToolsResponse, StarterRunsRequest, StarterRunsResponse, BackfillResponse, ReportEditionRead, ReportSectionRead } from '../shared/api.ts'
+import type { ChangeSetApproval, ChangeSetRequest, ChangeSetResponse, ChangeSetSummary, ChangeSetsResponse, ActionInsights, DatasetsResponse, ReportsResponse, ActionSchedule, MyApprovals, ScheduleHistory, ScheduleRequest, SchedulesResponse, QueryAnswer, QueryRange, QueryResult, QuerySpec, SaveQueryRequest, SavedQueriesResponse, QueryAudiencesResponse, SavedQuery, AccessSettingsResponse, ActionBatchResponse, ActionBatchSummary, ActionBatchesResponse, BatchAgainRequest, BatchApproval, BatchPreview, BulkEditResponse, StreamHello, IconsResponse, MyPerson, PicturesResponse, ActionReport, EndRunRequest, ActionSummariesResponse, ActionSummary, ActionTriggered, ActionsTriggeredResponse, EventsTakenResponse, ActionRunsResponse, ActionTargetsResponse, ActionsLayout, ActionsResponse, ActionView, AssignedCheckView, BlueprintsResponse, ModelLayout, ModelPlacement, ChangesResponse, EntitiesResponse, FindResponse, LoadResponse, Budgets as BudgetSet, EntityPageResponse, FindingsResponse, GridLayout, GridLayoutPatch, MineResponse, NotGreenCounts, PinsResponse, StarResponse, StarsResponse, RolesResponse, RunActionRequest, ScorecardResults, SummaryResponse, UsersResponse, WallResponse, ProtectedResourceInfo, SignInInfo, WhoAmIResponse, MapIndexResponse, MapResponse, WalkResponse, GroundIndexResponse, GroundItemResponse, GroundResponse, PreviewsResponse, ReturnRunRequest, ToolCallRequest, ToolCallResponse, ToolCaller, ToolsResponse, StarterRunsRequest, StarterRunsResponse, BackfillResponse, ReportEditionRead, ReportSectionRead } from '../shared/api.ts'
 import { MONTH_DAY_MAX, WEEKDAYS } from '../shared/cadence.ts'
 import { SCHEDULE_TELLS } from '../shared/schedule.ts'
 import { CHART_TOTALS, clauseRelation, ENTITY_LINKS, QUERY_GROUPS_MAX, RELATION_MATCHES, type GridClause, QUERY_TOTALS, TARGET_PAGE_MAX, type QueryView } from '../shared/api.ts'
@@ -61,6 +61,7 @@ import { Posture } from './posture.ts'
 import type { EditsResponse, PolicyPreview, PostureChange, PosturePreview, PostureReach, PostureResponse, PostureTarget, PostureWho } from '../shared/posture.ts'
 import { openapi } from './openapi.ts'
 import { FilterError, readFilter } from '../shared/filter.ts'
+import { fold, mentionsOf, namedBy } from './find.ts'
 import { CLOCK_MS, layersOf, peek, readsNow, type Reader } from './read.ts'
 import { ALL, CursorError, type OrderValues } from './query.ts'
 import { decodeCursor, encodeCursor, type CursorQuestion } from './cursor.ts'
@@ -881,6 +882,32 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     await visibility.annotatePeople(view, list)
     await starsOn(list)
     return c.json({ entities: list.map((e) => pick(e, fields, relations)), total, limit, offset, next: cursor(next), ...(distribution ? { distribution } : {}) } as EntitiesResponse)
+  })
+
+  /** What a person's words find, in the order they read it (`find.ts`): what the words name, folded, then the kinds that only mention them. */
+  app.get('/v1/find', speaksFor('catalog.read'), async (c) => {
+    const words = (c.req.query('q') ?? '').trim()
+    if (!words) throw new WriteError('q is required')
+    const limit = Math.min(Math.max(1, Number(c.req.query('limit') ?? 30) || 30), 100)
+    const { view, states, filter } = await listQuery(c, { q: words })
+    const named: Filter = { and: [filter!, namedBy(words)] }
+    const person = personAsking(c)
+    const held = person ? await timed('stars.read', () => stars.held(person, undefined)) : null
+    const starredBy = person && held?.count ? person : undefined
+    const closest = { words: words.toLowerCase(), first: visibility.personSetting()?.blueprint ?? null }
+    const [every, namedKinds, listed] = await Promise.all([
+      reader.kinds({ filter, states, view }),
+      reader.kinds({ filter: named, states, view }),
+      reader.list({ filter: named, states, limit, view, closest, ...(starredBy ? { starredBy } : {}) }),
+    ])
+    const page = listed.entities.map((e) => pick(e, [], null))
+    await annotateStars(starredBy, page)
+    return c.json({
+      named: fold(page).map((f) => ({ entity: { ...f.entity, relations: {} }, also: f.also.map((a) => ({ ...a, relations: {} })) })),
+      namedTotal: listed.total,
+      mentions: mentionsOf(every, namedKinds),
+      total: Object.values(every).reduce((a, b) => a + b, 0),
+    } satisfies FindResponse)
   })
 
   /** Every row a filter matches, as references only: what a bulk change reaches when everything is ticked. */

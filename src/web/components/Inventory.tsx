@@ -93,7 +93,8 @@ const STATE_DEF = { type: 'enum', values: [...ENTITY_STATES], colors: { active: 
 type OnEdit = (ref: EntityRef, patch: EntityPatch) => void
 
 /** The catalog: one table per blueprint, in the shape of a service catalog. */
-export function Inventory({ blueprint }: { blueprint: string | null }) {
+/** `search` opens the grid searched for those words, on a new visit. */
+export function Inventory({ blueprint, search }: { blueprint: string | null; search?: string | undefined }) {
   const blueprints = useBlueprints()
   const list = blueprints.data?.blueprints ?? []
   const counts = blueprints.data?.counts ?? {}
@@ -125,17 +126,17 @@ export function Inventory({ blueprint }: { blueprint: string | null }) {
       )
     return (
       <div {...spot('catalog.grid')} className="h-full min-h-0 pt-2">
-        <Grid key={picked.id} bp={picked} />
+        <Grid key={picked.id} bp={picked} search={search} />
       </div>
     )
   }
   // On a desk the kinds are in the rail beside every page, so the grid has the width.
-  return <div {...spot('catalog.grid')} className="h-full py-3">{current ? <Grid key={current.id} bp={current} /> : <Empty>No blueprints yet. Build one on the Model page.</Empty>}</div>
+  return <div {...spot('catalog.grid')} className="h-full py-3">{current ? <Grid key={current.id} bp={current} search={current.id === blueprint ? search : undefined} /> : <Empty>No blueprints yet. Build one on the Model page.</Empty>}</div>
 }
 
 /** The data grid for one blueprint, edited in place: a click on a value changes it. The catalog page and the model page both show it. */
 /** `embedded` is a grid inside something that names the blueprint already, such as a drawer: it leaves out its own heading. */
-export function Grid({ bp, embedded = false }: { bp: Blueprint; embedded?: boolean }) {
+export function Grid({ bp, embedded = false, search: asked }: { bp: Blueprint; embedded?: boolean; search?: string | undefined }) {
   const blueprintName = useBlueprintName()
   const bpName = blueprintName(bp)
   const allBlueprints = useBlueprints().data?.blueprints ?? []
@@ -147,7 +148,7 @@ export function Grid({ bp, embedded = false }: { bp: Blueprint; embedded?: boole
   const canAuthor = useCan('model.edit')
   const narrow = useNarrow()
   const [more, setMore] = useState(false)
-  const [search, setSearch] = useVisit(`grid.${bp.id}.search`, '')
+  const [search, setSearch] = useVisit(`grid.${bp.id}.search`, asked ?? '')
   // On a phone the search is a magnifier in the top bar, and stays open while it holds words.
   const [seeking, setSeeking] = useState(false)
   const seek = narrow && !embedded && (seeking || search !== '')

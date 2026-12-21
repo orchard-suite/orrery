@@ -104,7 +104,7 @@ features:
   area: catalog
   status: released
   surfaces:
-    api: ["GET /v1/entities"]
+    api: ["GET /v1/entities", "GET /v1/find"]
     pages: [Search]
     tools: [search_entities]
     commands: [orrery search]

@@ -12,7 +12,8 @@ export type Route =
   /** The estate as it stands now: the verdict and the sky. */
   | { page: 'now' }
   | { page: 'wall' }
-  | { page: 'inventory'; blueprint: string | null }
+  /** One blueprint's grid; `q` opens it searched for those words, as a search's mentions do. */
+  | { page: 'inventory'; blueprint: string | null; q?: string }
   | { page: 'entity'; blueprint: string; key: string }
   | { page: 'activity' }
   /** The Query page, on a saved query; `period` reads it for a report's period, as a report's Open query link opens it. */
@@ -57,8 +58,10 @@ export type Route =
 export function parseRoute({ pathname, search }: { pathname: string; search: string }): Route {
   const parts = pathname.split('/').filter(Boolean).map(decodeURIComponent)
   switch (parts[0]) {
-    case 'inventory':
-      return { page: 'inventory', blueprint: parts[1] ?? null }
+    case 'inventory': {
+      const q = new URLSearchParams(search).get('q')
+      return { page: 'inventory', blueprint: parts[1] ?? null, ...(q && parts[1] ? { q } : {}) }
+    }
     case 'entities':
       if (parts[1] && parts[2] !== undefined) return { page: 'entity', blueprint: parts[1], key: parts.slice(2).join('/') }
       return { page: 'inventory', blueprint: parts[1] ?? null }
@@ -143,7 +146,7 @@ export function href(route: Route): string {
     case 'wall':
       return '/wall'
     case 'inventory':
-      return route.blueprint ? `/inventory/${encodeURIComponent(route.blueprint)}` : '/inventory'
+      return route.blueprint ? `/inventory/${encodeURIComponent(route.blueprint)}${route.q ? `?q=${encodeURIComponent(route.q)}` : ''}` : '/inventory'
     case 'entity':
       return `/entities/${encodeURIComponent(route.blueprint)}/${route.key.split('/').map(encodeURIComponent).join('/')}`
     case 'activity':
