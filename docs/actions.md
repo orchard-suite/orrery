@@ -444,14 +444,16 @@ name (`approval` on a rule, tiers, approvers a product named):
   judge were asked. A judge answer of no one on an action with
   `approval: true` still waits for that approval.
 - A route to people asks its grants as well: the run waits for `quorum`
-  yeses from people its grants let in, never its asker, and no override, and
-  for whatever the action's own approval asks. Both must be met. Each yes
+  yeses from people its grants let in, and no override, and for whatever
+  the action's own approval asks. The person who asked counts when the
+  grants let them in, unless the action says `selfApproval: false`
+  (ORY-2011). Both must be met. Each yes
   counts for whatever it may (`for` on each of `approvedBy`: `action`,
   `route`, or both), and the yes that leaves nothing owed starts the run. A
   run only the route holds has `approvalsNeeded` 0.
 
 **The fences.** Each sends the run to people as `approval: true` sends a
-run, to someone other than its asker, and is a reason on its route:
+run, and is a reason on its route:
 
 | Fence | When |
 | --- | --- |
@@ -1886,8 +1888,7 @@ Whether the person decides what their own agent asks is the deployment's
 (`AGENT_PERSON_DECIDES`). With `true`, the default, they are not its asker:
 they may give the action's own approval and what its route asks, as anyone
 else would, and they are told it waits. With `false`, the agent and its
-person are one asker, and someone else decides what its route asks, or the
-action's own approval where the action says `selfApproval: false`. Either way
+person are one asker, judged as the person who asked, below. Either way
 an agent's yes counts for nothing (ORC-2006).
 
 The person who asked approves their own run too, when they may approve it at
@@ -1895,7 +1896,9 @@ all: approval starts with no friction (ORC-2006). The run still names who
 asked and who approved, its log says `approved by <them>, who asked for it`,
 and the activity row carries `selfApproved: true`. `selfApproval: false` on
 an action asks for a second person: then someone other than the asker
-approves each run of it, whether its own `approval` or a rule asks.
+approves each run of it, whether its own `approval`, a rule, or the judge's
+route asks. Without it, the asker gives what the judge's route asks too,
+when the route's grants let them in (ORY-2011).
 
 A run that would wait for an approval nobody can give is refused as it is
 asked: each person who signs in is judged as their Approve button would
