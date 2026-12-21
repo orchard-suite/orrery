@@ -140,6 +140,24 @@ describe('the judge only adds', () => {
   })
 })
 
+describe('the person who asked (ORY-2011)', () => {
+  it('gives what the route asks where the route names them and the action lets askers approve their own runs', async () => {
+    reply = answer({ to: 'people', grants: [{ values: ['admin@example.com'] }], quorum: 1 })
+    const r = await ask('open', statement)
+    expect(r).toMatchObject({ state: 'awaiting', approvalsNeeded: 0 })
+    const own = await session(`/v1/action-runs/${r.id}/approve`, { method: 'POST', ...body({}) })
+    expect(own.status, JSON.stringify(await own.clone().json())).toBe(200)
+    expect((await json<ActionRun>(own)).approvedBy).toMatchObject([{ by: 'admin@example.com', for: ['route'] }])
+  })
+
+  it('never gives it where the action says selfApproval: false', async () => {
+    reply = answer({ to: 'people', grants: [{ values: ['admin@example.com'] }], quorum: 1 })
+    const r = await ask('fixed', statement)
+    const own = await session(`/v1/action-runs/${r.id}/approve`, { method: 'POST', ...body({}) })
+    expect(own.status).toBe(403)
+  })
+})
+
 describe('a route to people', () => {
   it('holds its own quorum on each run', async () => {
     reply = answer({ to: 'people', grants: [{ values: ['sec', 'sec2'] }], quorum: 2 })

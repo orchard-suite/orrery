@@ -39,6 +39,7 @@ async function start(personDecides: boolean) {
   const owner = session(OWNER)
   expect((await owner('/v1/actions/fixed', { method: 'PUT', ...body({ title: 'Fixed', backend: { type: 'caller' }, inputs: {}, approval: true, selfApproval: false, access: { everyone: true } }) })).status).toBe(200)
   expect((await owner('/v1/actions/routed', { method: 'PUT', ...body({ title: 'Routed', backend: { type: 'caller' }, inputs: { plan: { type: 'change', required: true } }, judge: true, access: { everyone: true } }) })).status).toBe(200)
+  expect((await owner('/v1/actions/routed_fixed', { method: 'PUT', ...body({ title: 'Routed fixed', backend: { type: 'caller' }, inputs: { plan: { type: 'change', required: true } }, judge: true, selfApproval: false, access: { everyone: true } }) })).status).toBe(200)
   const agent = machine(key)
   const ask = async (action: string, inputs: Record<string, unknown> = {}) => {
     const r = await agent(`/v1/actions/${action}/run`, { method: 'POST', ...body({ inputs }) })
@@ -129,11 +130,18 @@ describe('an agent with its person\'s key, where someone else decides what it as
     expect((await json<ActionRun>(done)).state).toBe('queued')
   })
 
-  it('keeps its person from what the judge\'s route asks, and tells them nothing of it', async () => {
-    const run = await h.ask('routed', { plan: statement })
+  it('keeps its person from what the judge\'s route asks where the action keeps askers out, and tells them nothing of it', async () => {
+    const run = await h.ask('routed_fixed', { plan: statement })
     const own = await h.approve(h.owner, run.id)
     expect(own.status).toBe(403)
-    expect(JSON.stringify(await json(own))).toContain('never decides what its route asks')
+    expect(JSON.stringify(await json(own))).toContain('and so is what its route asks')
     expect(await h.hub.actions.deciders(await json<ActionRun>(await h.owner(`/v1/action-runs/${run.id}`)))).toEqual([])
+  })
+
+  it('lets its person give what the judge\'s route asks where the action lets askers approve their own runs (ORY-2011)', async () => {
+    const run = await h.ask('routed', { plan: statement })
+    const own = await h.approve(h.owner, run.id)
+    expect(own.status, JSON.stringify(await own.clone().json())).toBe(200)
+    expect((await json<ActionRun>(own)).state).toBe('queued')
   })
 })

@@ -1911,7 +1911,8 @@ export class Actions {
    * What one identity's yes would count for on a run awaiting approval, of
    * what it still waits for: the action's own approval (`action`, judged as
    * `undecidable` says), what its route asks (`route`: someone its grants
-   * let in, never its asker, holding any tier it asks), or both. A yes that
+   * let in, its asker too unless the action says selfApproval: false,
+   * holding any tier it asks), or both. A yes that
    * would count for nothing is refused, with why.
    */
   private async counts(identity: Identity, view: View | undefined, run: Waiting, set?: string): Promise<{ counts: ApprovalPart[] } | { why: string }> {
@@ -1932,8 +1933,9 @@ export class Actions {
     if (owed.action > 0 && !ownWhy) counts.push('action')
     let routeWhy: string | null = null
     if (run.routeAsks && owed.route > 0) {
-      // Who the route names decides what it asks, beside the action's own approval: never the person who asked, and no override.
-      if (this.asked(run, identity)) routeWhy = 'The person who asked for this run never decides what its route asks'
+      // Who the route names decides what it asks, beside the action's own approval, with no override. The person who asked is one of
+      // them where the route names them, unless the action keeps askers from approving their own runs (ORY-2011).
+      if (this.asked(run, identity) && (!action || action.selfApproval === false)) routeWhy = `"${action?.title ?? run.action}" is approved by someone other than the person who asked for it, and so is what its route asks`
       else if (!(await this.deps.grantsLetIn(identity.name, run.routeAsks.grants))) routeWhy = 'Only someone its route names decides what the route asks'
       else routeWhy = await this.lacksTiers(identity, view, run)
       if (!routeWhy) counts.push('route')
