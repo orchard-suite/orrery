@@ -14,6 +14,12 @@ export async function markOf(db: Db, key: string): Promise<string> {
   return row.rows[0]?.value.id ?? '0'
 }
 
+/** Starts the forwarder named `key` at the newest row of the log, unless it has a mark already. Whether this call started it. */
+export async function startMark(db: Db, key: string): Promise<boolean> {
+  const made = await db.query(`INSERT INTO settings (key, value) SELECT $1, jsonb_build_object('id', coalesce(max(id), 0)::text) FROM changes ON CONFLICT (key) DO NOTHING RETURNING key`, [key])
+  return made.rows.length > 0
+}
+
 /** The newest row logged long enough ago that nothing before it can still commit, or null when there is none. */
 export async function settledCeiling(db: Db): Promise<string | null> {
   const settled = await db.query<{ id: string | null }>(`SELECT max(id) AS id FROM changes WHERE coalesce(logged_at, at) < clock_timestamp() - make_interval(secs => $1)`, [SETTLE_SECONDS])
