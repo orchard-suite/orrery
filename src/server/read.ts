@@ -199,7 +199,16 @@ const NO_POINTERS = createHash('sha256').digest('base64')
 interface Wanted {
   parts: Map<string, Map<string, Set<string>>>
   every: string[]
+  /**
+   * Per blueprint whose who-points-in is read, the links that read takes:
+   * each as its declaring blueprint and relation (`pointerKey`). Null
+   * where a read names no link it can be held to, so every link counts.
+   */
+  pointers: Map<string, Set<string> | null>
 }
+
+/** A link that points in, as its declaring blueprint and relation. */
+const pointerKey = (blueprint: string, relation: string) => `${blueprint}\n${relation}`
 
 const endsKey = (e: Entity, path: string) => `${e.id}\n${path}`
 /** One incoming hop as one key: the relation, and the one blueprint it is taken from or every one. */
@@ -657,20 +666,33 @@ export class Reader {
   /**
    * Who points at each of `refs`, by entity id, as one short string that
    * changes when any of them comes or goes: worked out in the database, so a
-   * busy entity's thousands of links never leave it.
+   * busy entity's thousands of links never leave it. Only the links a read
+   * of another blueprint steps in through count (`Wanted.pointers`).
    */
   async pointedFor(refs: EntityRef[]): Promise<Map<string, string>> {
     const out = new Map<string, string>(refs.map((r) => [entityId(r), NO_POINTERS]))
     if (!refs.length) return out
+    const pointers = this.wanted().pointers
+    const [defined, relations] = this.blueprints.definedRelations()
+    const through: [string[], string[], string[]] = [[], [], []]
+    for (const target of new Set(refs.map((r) => r.blueprint))) {
+      const taken = pointers.get(target)
+      const pairs = taken ? [...taken].map((k) => k.split('\n') as [string, string]) : defined.map((b, i): [string, string] => [b, relations[i]!])
+      for (const [b, relation] of pairs) {
+        through[0].push(target)
+        through[1].push(b)
+        through[2].push(relation)
+      }
+    }
     const hits = await this.db.query<{ target_blueprint: string; target_key: string; digest: string }>(
       `SELECT t.target_blueprint, t.target_key, encode(sha256(convert_to(string_agg(t.line || chr(10), '' ORDER BY t.line COLLATE "C"), 'UTF8')), 'base64') AS digest
        FROM (SELECT DISTINCT r.target_blueprint, r.target_key, r.blueprint || '.' || r.relation || '>' || r.blueprint || ':' || r.key AS line
              FROM relations r JOIN entities e ON e.blueprint = r.blueprint AND e.key = r.key
              WHERE (r.target_blueprint, r.target_key) IN (SELECT * FROM unnest($1::text[], $2::text[])) AND e.state <> 'deleted'
-               AND (r.blueprint, r.relation) IN (SELECT * FROM unnest($3::text[], $4::text[]))
+               AND (r.target_blueprint, r.blueprint, r.relation) IN (SELECT * FROM unnest($3::text[], $4::text[], $5::text[]))
                AND NOT EXISTS (SELECT 1 FROM relations w WHERE w.blueprint = r.blueprint AND w.key = r.key AND w.relation = r.relation AND w.layer = ANY(${ABOVE}))) t
        GROUP BY 1, 2`,
-      [refs.map((r) => r.blueprint), refs.map((r) => r.key), ...this.blueprints.definedRelations()],
+      [refs.map((r) => r.blueprint), refs.map((r) => r.key), ...through],
     )
     for (const h of hits.rows) out.set(`${h.target_blueprint}:${h.target_key}`, h.digest)
     return out
@@ -1489,16 +1511,16 @@ export class Reader {
    * what a longer path steps through, where it steps next. Null when a path
    * cannot be read, so the blueprint follows every change.
    */
-  private needs(bp: Blueprint): Map<string, Set<string>> | null {
+  private needs(bp: Blueprint, pointers: Wanted['pointers']): Map<string, Set<string>> | null {
     const out = new Map<string, Set<string>>()
-    const uses: { path: string; parts: string[] }[] = (bp.status?.relations ?? []).map((path) => ({ path, parts: [PART.status] }))
+    const uses: { path: string; parts: string[]; where?: Filter }[] = (bp.status?.relations ?? []).map((path) => ({ path, parts: [PART.status] }))
     for (const def of Object.values(bp.fields)) {
       if (def.mirror) {
         const { path, field } = splitMirror(def.mirror)
         uses.push({ path, parts: partsOfField(field) })
       } else if (def.aggregation && !this.counted(def.aggregation)) {
         const { relation, field, where, window } = def.aggregation
-        uses.push({ path: relation, parts: [...(field ? partsOfField(field) : []), ...(window ? partsOfField(window.field) : []), ...(where ? partsOfFilter(where) : [])] })
+        uses.push({ path: relation, parts: [...(field ? partsOfField(field) : []), ...(window ? partsOfField(window.field) : []), ...(where ? partsOfFilter(where) : [])], where })
       }
     }
     for (const use of uses) {
@@ -1515,18 +1537,41 @@ export class Reader {
           if (!set) out.set(b, (set = new Set()))
           for (const part of parts) set.add(part)
         }
+        if (after?.incoming) this.pointsIn(at, after, pointers)
+        else if (!after && use.where) for (const leaf of incomingLeaves(use.where)) this.pointsIn(at, this.hops(leaf.relation)[0], pointers)
       }
     }
     return out
+  }
+
+  /**
+   * Notes the links into `at` that `hop` takes, as a read of who points in
+   * there: every link of the relation it names, from the one blueprint it
+   * is taken from or every one. A hop that cannot be read counts every link.
+   */
+  private pointsIn(at: ReadonlySet<string>, hop: Hop | undefined, pointers: Wanted['pointers']): void {
+    for (const b of at) {
+      if (pointers.get(b) === null) continue
+      if (!hop?.incoming) {
+        pointers.set(b, null)
+        continue
+      }
+      let set = pointers.get(b)
+      if (!set) pointers.set(b, (set = new Set()))
+      for (const other of this.blueprints.list()) {
+        const def = other.relations[hop.relation]
+        if (def && def.target === b && (!hop.from || hop.from === other.id)) set.add(pointerKey(other.id, hop.relation))
+      }
+    }
   }
 
   /** `needs` of every blueprint, turned around: per blueprint and part, the blueprints that read it. */
   private wanted(): Wanted {
     const kept = this.standing()
     if (kept.wanted) return kept.wanted
-    const wanted: Wanted = { parts: new Map(), every: [] }
+    const wanted: Wanted = { parts: new Map(), every: [], pointers: new Map() }
     for (const bp of this.blueprints.list()) {
-      const needs = this.needs(bp)
+      const needs = this.needs(bp, wanted.pointers)
       if (!needs) {
         wanted.every.push(bp.id)
         continue

@@ -176,7 +176,8 @@ never restate it.
     name, the status, the levels, the relations, the icon, and who points at
     the entity (`pointed`, a digest the database works out, `pointedFor`, so
     a busy entity's links never leave it; kept only where a path of another
-    blueprint steps through it that way). A scorecard that asks who points
+    blueprint steps through it that way, and of the links that path takes
+    alone, `Wanted.pointers`). A scorecard that asks who points
     at an entity reads only the relations its rules name (`needScored`). What each blueprint reads of another comes from
     the model alone (`needs`). A row that only shows an entity beside it
     reads its title and state, which are in no stored row: whoever changes
