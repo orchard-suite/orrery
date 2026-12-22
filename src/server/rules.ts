@@ -10,14 +10,18 @@
 // An inherited relation with no condition reads who is linked to whom and
 // no value, so it is filled again only where an entity came or went or a
 // link changed.
-// Everything is re-linked when the model changes, when a hub starts or
-// takes the lead, and on a slow clock as the net under those passes.
+// Everything is re-linked when the model changes, and on a slow clock as
+// the net under those passes. Where the last pass stopped reading is kept in
+// the database (`relink_state`), with the model it ran on: a hub that starts
+// or takes the lead re-links only what moved since, unless the model moved or
+// the link journal no longer reaches back to it.
 
+import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { matches, parsePath, splitMirror, usesIncoming, type Hop } from '../shared/filter.ts'
 import { RESERVED_PREFIX, entityId, inheritCases, type DefinitionOrigin, type Entity, type RelationDef, type RelationRule } from '../shared/model.ts'
 import { record } from './activity.ts'
-import type { Blueprints } from './blueprints.ts'
+import { shapeOf, type Blueprints } from './blueprints.ts'
 import type { Db, Queryable } from './db.ts'
 import type { Events } from './events.ts'
 import { NO_QUEUE, type Queue } from './derive.ts'
@@ -108,6 +112,10 @@ interface SideSeen {
 
 /** An inherited relation that more entities than this may have moved under is read whole: one read of the blueprint costs less than asking for so many by key. */
 const WHOLE = 2000
+/** The most rounds a pass fills the inherited relations in: one that flips every round stops here. */
+const ROUNDS = 8
+/** How far before the last pass a hub that takes it up reads what moved: the hubs' clocks and the database's may differ by this much. */
+const CLOCK_MARGIN_MS = 60_000
 
 export class Rules {
   private cache: RelationRule[] = []
@@ -130,6 +138,11 @@ export class Rules {
   private lookedAt = 0
   /** The journal rows the last look read: one read again from a transaction that was still open then is not worked out twice. */
   private seen = new Set<string>()
+  /** How many times the rules were read: the model's fingerprint holds while it and the blueprints' revision stand. */
+  private loads = 0
+  private print: { at: string; print: string } | null = null
+  /** Whether a pass ran here, or everything was asked for: only a hub's first pass takes up where the last one stopped. */
+  private started = false
   /** By rule, the rule as it was last evaluated and what its two sides held then. A rule whose sides hold the same is not evaluated again. */
   private readonly matched = new Map<string, { spec: string; sides: SideSeen[] }>()
   /** Each side's stamp as a pass last read it: many rules read the same side. */
@@ -167,6 +180,7 @@ export class Rules {
 
   async load(): Promise<void> {
     const rows = await this.db.query<{ id: string; blueprint: string; relation: string; target: string; where_expr: string; optional: boolean; origin: DefinitionOrigin }>('SELECT * FROM relation_rules ORDER BY id')
+    this.loads++
     this.cache = rows.rows.map((r) => ({ id: r.id, blueprint: r.blueprint, relation: r.relation, match: { target: r.target, where: r.where_expr }, ...(r.optional ? { optional: true } : {}), origin: r.origin }))
     // A rule that went, or says something else now, is evaluated afresh: its links may have gone with it.
     for (const [id, kept] of this.matched) {
@@ -233,6 +247,7 @@ export class Rules {
   /** Re-links the whole estate. Runs when the model changes, so a changed rule takes effect everywhere. */
   evaluateAll(): Promise<void> {
     this.moved = null
+    this.started = true
     return this.evaluateMoved()
   }
 
@@ -452,10 +467,17 @@ export class Rules {
   }
 
   private async relinkOnce(): Promise<void> {
+    const began = Date.now()
+    const model = this.modelPrint()
     let moved = this.moved
     const linked = this.linked
     this.moved = new Set()
     this.linked = new Set()
+    // A hub's first pass takes up where the last pass on this database stopped, while that still holds.
+    if (!this.started) {
+      this.started = true
+      if (!moved) moved = await this.takeUp(model)
+    }
     if (moved && (this.horizon === null || Date.now() - this.lookedAt > STALE_MS)) {
       this.log.info('everything is re-linked: the last look at what moved is older than the journal keeps')
       moved = null
@@ -513,7 +535,63 @@ export class Rules {
     }
     if (!moved) await this.inheritAll()
     else await this.inheritMoved((d) => due(this.inheritReads(d)))
+    await this.keep(model, began)
     if (!moved || moved.size) this.log.info('re-link pass', { moved: moved ? [...moved] : 'everything', rules: this.cache.length - skipped - same, rulesSkipped: skipped, rulesAsTheyWere: same })
+  }
+
+  /** The model a pass runs on: what derivation reads of every blueprint, and every rule. A pass kept on another model is not taken up. */
+  private modelPrint(): string {
+    const at = `${this.blueprints.revision()}:${this.loads}`
+    if (this.print?.at !== at) {
+      const blueprints = this.blueprints.list().map((bp) => `${bp.id}:${shapeOf(bp)}`).sort()
+      const rules = this.cache.map((r) => stable([r.id, r.blueprint, r.relation, r.match, !!r.optional]))
+      this.print = { at, print: createHash('sha256').update(stable([blueprints, rules])).digest('hex').slice(0, 24) }
+    }
+    return this.print.print
+  }
+
+  /**
+   * Takes up where the last pass on this database stopped, on the same model
+   * and while the journal still reaches back to it: the blueprints whose
+   * entities, values, derived values, or links moved since. Null when it does
+   * not hold, and everything is re-linked.
+   */
+  private async takeUp(model: string): Promise<Set<string> | null> {
+    const kept = (await this.db.query<{ model: string; horizon: string; looked_at: Date; all_at: Date }>('SELECT model, horizon, looked_at, all_at FROM relink_state')).rows[0]
+    if (!kept) return null
+    if (kept.model !== model) {
+      this.log.info('everything is re-linked: the model moved since the last pass')
+      return null
+    }
+    if (Date.now() - kept.looked_at.getTime() > STALE_MS) return null
+    this.horizon = kept.horizon
+    this.lookedAt = kept.looked_at.getTime()
+    this.allAt = kept.all_at.getTime()
+    this.seen = new Set()
+    // A value moves no link and is not journalled: what changed is read from when it changed, a margin for clocks before.
+    const since = new Date(kept.looked_at.getTime() - CLOCK_MARGIN_MS)
+    const rows = await this.db.query<{ blueprint: string }>(
+      `SELECT blueprint FROM entities WHERE updated_at >= $1 OR deleted_at >= $1 GROUP BY blueprint
+       UNION SELECT blueprint FROM derived WHERE derived_at >= $1 GROUP BY blueprint`,
+      [since],
+    )
+    const moved = new Set(rows.rows.map((r) => r.blueprint))
+    for (const m of (await journalSince(this.db, kept.horizon)).moved) {
+      moved.add(m.blueprint)
+      if (m.targetBlueprint) moved.add(m.targetBlueprint)
+    }
+    this.log.info('re-link taken up where the last pass stopped', { lookedAt: kept.looked_at, moved: [...moved] })
+    return moved
+  }
+
+  /** Keeps where this pass stopped reading, so a hub that starts next takes up from there. */
+  private async keep(model: string, began: number): Promise<void> {
+    if (this.horizon === null) return
+    await this.db.query(
+      `INSERT INTO relink_state (id, model, horizon, looked_at, all_at) VALUES (true, $1, $2, $3, $4)
+       ON CONFLICT (id) DO UPDATE SET model = EXCLUDED.model, horizon = EXCLUDED.horizon, looked_at = EXCLUDED.looked_at, all_at = EXCLUDED.all_at`,
+      [model, this.horizon, new Date(Math.min(began, this.lookedAt)), new Date(this.allAt)],
+    )
   }
 
   /**
@@ -615,56 +693,48 @@ export class Rules {
       await this.queue.enqueue(client, gone.rows.flatMap((r) => [r, { blueprint: r.target_blueprint, key: r.target_key }]))
       return new Set(gone.rows.flatMap((r) => [r.blueprint, r.target_blueprint]))
     })
-    await this.inheritWhere(() => true)
-    if (stale.size) this.events.emit({ type: 'estate', blueprints: [...stale] })
-  }
-
-  /**
-   * Fills the inherited relations `due` picks. One inherited relation can
-   * feed the next (a resource reads its group's environment, which reads its
-   * subscription's), so this repeats until nothing moves.
-   */
-  private async inheritWhere(due: (d: Inherited) => boolean): Promise<void> {
-    const defs = this.inherited()
-    for (let round = 0; defs.length && round < 8; round++) {
-      let changed = false
-      for (const d of defs) {
-        if (!due(d)) {
-          this.log.debug('inherited relation skipped: nothing it reads moved', { blueprint: d.blueprint, relation: d.relation })
-          continue
-        }
-        try {
-          changed = (await timed('rules.inherit', () => this.inherit(d.blueprint, d.relation, d.def))) || changed
-        } catch (error) {
-          this.log.error('relation inheritance failed', { blueprint: d.blueprint, relation: d.relation, error })
-        }
+    // Taken before the first round reads anything: the rounds after it read only what moved from here.
+    this.horizon = await journalHorizon(this.db)
+    this.lookedAt = Date.now()
+    this.seen = new Set()
+    let changed = false
+    for (const d of this.inherited()) {
+      try {
+        changed = (await timed('rules.inherit', () => this.inherit(d.blueprint, d.relation, d.def))) || changed
+      } catch (error) {
+        this.log.error('relation inheritance failed', { blueprint: d.blueprint, relation: d.relation, error })
       }
-      if (!changed) break
     }
+    // One inherited relation can feed the next: the rounds after the first follow what the one before moved.
+    if (changed) await this.inheritMoved(null, ROUNDS - 1)
+    if (stale.size) this.events.emit({ type: 'estate', blueprints: [...stale] })
   }
 
   /**
    * Fills the inherited relations something moved under since the last look
    * at the link journal, each for the entities that moved alone. A relation
    * with a case that reads the entity's values (`when`) is not told by the
-   * journal: it is filled whole when `due` says a blueprint it reads moved.
-   * What one relation fills is journalled as any link is, so the next round
-   * reads it, until a round changes nothing.
+   * journal: it is filled whole when `due` says a blueprint it reads moved,
+   * or, with no `due`, when the journal moved a link of one. What one
+   * relation fills is journalled as any link is, so the next round reads it,
+   * until a round changes nothing.
    */
-  private async inheritMoved(due: (d: Inherited) => boolean): Promise<void> {
+  private async inheritMoved(due: ((d: Inherited) => boolean) | null, rounds = ROUNDS): Promise<void> {
     const defs = this.inherited()
-    for (let round = 0; defs.length && round < 8; round++) {
+    for (let round = 0; defs.length && round < rounds; round++) {
       const looked = await journalSince(this.db, this.horizon)
       const moves = looked.moved.filter((m) => !this.seen.has(m.seq))
       this.horizon = looked.horizon
       this.lookedAt = Date.now()
       this.seen = new Set(looked.moved.map((m) => m.seq))
+      const kinds = new Set(moves.flatMap((m) => (m.targetBlueprint ? [m.blueprint, m.targetBlueprint] : [m.blueprint])))
+      const asked = due ?? ((d: Inherited) => { const reads = this.inheritReads(d); return !reads || [...reads].some((b) => kinds.has(b)) })
       let changed = false
       for (const d of defs) {
         try {
           let only: string[] | null = null
           if (inheritCases(d.def).some((c) => c.when)) {
-            if (!due(d)) {
+            if (!asked(d)) {
               this.log.debug('inherited relation skipped: nothing it reads moved', { blueprint: d.blueprint, relation: d.relation })
               continue
             }
