@@ -12,7 +12,7 @@ import { z } from 'zod'
 import { QUERY_GROUPS_MAX, QUERY_TOTALS, type Budgets as BudgetSet, type LoadResponse, type ChangesRead, type QueryAnswerGroup, type QueryRange, type ReportEditionRead, type SummaryResponse, type WriteLog } from '../shared/api.ts'
 import { attachedInputs, INPUT_KINDS, INPUT_RULES, withoutAttached } from '../shared/input-kinds.ts'
 import { runChanges } from '../shared/list-change.ts'
-import { ENTITY_STATES, datasetOf, FILTER_OPS, actionTargets, blueprintNamer, can, entityId, inputPicks, isFinished, parseEntityId, REPORT_BLUEPRINT, type Action, type Entity, type EntityState, type Filter, type Identity, type Permission } from '../shared/model.ts'
+import { ENTITY_STATES, datasetOf, FILTER_OPS, actionTargets, blueprintNamer, can, entityId, inputPicks, isFinished, parseEntityId, REPORT_BLUEPRINT, type Action, type ActionRun, type Entity, type EntityState, type Filter, type Identity, type Permission } from '../shared/model.ts'
 import { listActivity, record } from './activity.ts'
 import { MODEL_CHANGES, MODEL_KINDS, modelRefusal, type ModelEdits, type ModelKind } from './model-edit.ts'
 import { namedBudgets } from './budgets.ts'
@@ -649,7 +649,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
   server.registerTool(
     'run_action',
     {
-      description: 'Run a self-service action you are named on. Give the entity it runs on when the action has a blueprint, and every required input that is asked. What is sent for an input that is not asked, or for one the hub works out, is dropped. Answers the run with its id and state, and for an input that changes a list the entity holds, changes: what the run adds and removes against that list as it is now, and how many it keeps, to tell the person. From then on the hub holds the run: next says whether anything of yours must stay for it, and for all but a caller backend nothing must, so ask, tell the person, and stop. get_action_run reads its state, steps, log, outputs, and link at any time. A run that waits for approval answers approve, the link a person opens to review and approve it: give it to them. A refusal that is about one input names it as input.',
+      description: 'Run a self-service action you are named on. Give the entity it runs on when the action has a blueprint, and every required input that is asked. What is sent for an input that is not asked, or for one the hub works out, is dropped. Answers the run with its id and state; for an action whose answer is revealed, answer: what its backend answered, given on this call alone and kept nowhere, so act on it or give it to the person now. For an input that changes a list the entity holds, changes: what the run adds and removes against that list as it is now, and how many it keeps, to tell the person. From then on the hub holds the run: next says whether anything of yours must stay for it, and for all but a caller backend nothing must, so ask, tell the person, and stop. get_action_run reads its state, steps, log, outputs, and link at any time. A run that waits for approval answers approve, the link a person opens to review and approve it: give it to them. A refusal that is about one input names it as input.',
       inputSchema: { action: z.string(), entity: z.string().optional().describe('blueprint:key'), inputs: z.record(z.string(), z.unknown()).default({}) },
     },
     async ({ action, entity, inputs }) => {
@@ -664,7 +664,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
         // What the run does to each list it edits, against the list kept as it was asked for: tell the person this.
         const changed = Object.entries(runChanges(a.inputs, run.inputs, run.current))
         const lists = changed.length ? { changes: Object.fromEntries(changed.map(([name, c]) => [name, { added: c.added, removed: c.removed, unchanged: c.unchanged.length }])) } : {}
-        return text({ run: run.id, state: run.state, url: run.link, ...lists, ...waits, log: run.log.map((l) => l.message) })
+        return text({ run: run.id, state: run.state, url: run.link, ...lists, ...waits, ...revealedTo(run), log: run.log.map((l) => l.message) })
       } catch (error) {
         if (error instanceof ActionError) return text(error.input === undefined ? { error: error.message } : { error: error.message, input: error.input })
         throw error
@@ -1096,4 +1096,21 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
 /** A run's outputs as an agent reads them: an image is said, not sent. */
 function shownOutputs(outputs: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
   return outputs && Object.fromEntries(Object.entries(outputs).map(([k, v]) => [k, typeof v === 'string' ? outputText(v) : v]))
+}
+
+/** Within an agent's answer, the most of a revealed answer it is given. */
+const AGENT_TOLD_MAX = 64_000
+
+/** What a backend answered, revealed to whoever asked: handed to the agent once, JSON as JSON and anything else as text. The hub keeps none of it. */
+function revealedTo(run: ActionRun): { answer?: unknown; answerCut?: string } {
+  if (run.told === undefined) return {}
+  if (run.told.length > AGENT_TOLD_MAX || run.toldCut) {
+    const shown = run.told.slice(0, AGENT_TOLD_MAX)
+    return { answer: shown, answerCut: `The answer is cut: this is its first ${shown.length} characters, as text. The rest is not kept and is not given again; the person sees more of it by running the action on its page.` }
+  }
+  try {
+    return { answer: JSON.parse(run.told) as unknown }
+  } catch {
+    return { answer: run.told }
+  }
 }

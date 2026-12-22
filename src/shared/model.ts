@@ -2187,6 +2187,8 @@ export interface ActionRun {
    * that started the run. The hub keeps it nowhere, so no later read of the run has it.
    */
   told?: string
+  /** The answer was longer than the hub hands back, and `told` is its start. */
+  toldCut?: true
 }
 
 /** One field a run wrote back on the entity it ran on: what it held before, and what the run handed back. */
