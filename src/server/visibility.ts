@@ -50,6 +50,8 @@ export interface View {
   seesSome(blueprint: string): boolean
   /** Whether the reader sees one entity: its whole blueprint, or it one by one, and it is not held from them. */
   seesEntity(ref: EntityRef): boolean
+  /** Whether the reader is served the version released before one that waits again (ORY-2005 point 5): they are kept from the new version, and the one before was released to them. */
+  seesReleased(ref: EntityRef): boolean
   /**
    * The entities of a held blueprint kept from this reader (ORY-2005): those
    * that wait to be vetted, and those released only to audiences they are not
@@ -2024,6 +2026,10 @@ class Everything implements View {
   seesSome(): boolean {
     return true
   }
+  seesReleased(): boolean {
+    return false
+  }
+
   seesEntity(): boolean {
     return true
   }
@@ -2231,6 +2237,12 @@ class Restricted implements View {
 
   seesSome(blueprint: string): boolean {
     return this.seesBlueprint(blueprint) || (this.ownedOnly(blueprint)?.size ?? 0) > 0 || (this.aboutOnly(blueprint)?.size ?? 0) > 0 || (this.namedOnly(blueprint)?.size ?? 0) > 0
+  }
+
+  seesReleased(ref: EntityRef): boolean {
+    const prior = this.holds.get(ref.blueprint)?.get(entityId(ref))?.prior
+    if (!prior || !this.seesBlueprint(ref.blueprint) || !this.withheld(ref.blueprint)?.has(entityId(ref))) return false
+    return !prior.to || prior.to.some((id) => grantsAllow(this.reached, audienceGrants(this.policy, [id])))
   }
 
   seesEntity(ref: EntityRef): boolean {

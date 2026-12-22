@@ -1720,9 +1720,14 @@ Sign-in decides who gets in. The hub decides what they may do.
     opens an entry wider than its blueprint's own rule, and field rules and
     classes still hold. A source may mark a write `vet: true`, such as a new
     version of a template: on a held blueprint the entity is held again
-    until it is released. A source that keeps the version before open
-    writes the new one as an entity of its own, which starts held as any
-    new one does. Stop holding a blueprint and nothing of it is held back.
+    until it is released. The version before it keeps serving whoever it
+    was released to (point 5): the new one is kept from them as any held
+    entry is, and `lets-in` answers them `{letsIn: false, released:
+    {values}}`, the values a person released, or null when the hub kept
+    none (one open before it was ever held). A member runs that version
+    from its own copy. Held again while it waits, the entry still serves
+    the same version, never one nobody released. Stop holding a blueprint
+    and nothing of it is held back.
 - **What is yours.** Beside the person blueprint, an admin lists relation
   paths from a person's entity to what they own: `teams.<-team` reaches
   everything a team of theirs is named on, `<-person` everything that names

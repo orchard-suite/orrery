@@ -8,6 +8,7 @@ import { Recording, record } from './activity.ts'
 import type { Blueprints } from './blueprints.ts'
 import { isDuplicate, type Db } from './db.ts'
 import type { Events } from './events.ts'
+import type { HoldRef } from './holds.ts'
 import { NO_QUEUE, type Queue } from './derive.ts'
 import type { Load } from './load.ts'
 import type { Logger } from './log.ts'
@@ -123,7 +124,7 @@ interface Held {
   /** What a snapshot run's owner saw: kept for its commit, which marks the rest missing. */
   noted: EntityRef[]
   /** New entities of a held blueprint, and ones a source marked to vet again: held with the rest of the batch. */
-  holds: EntityRef[]
+  holds: HoldRef[]
 }
 
 export interface WriteOptions {
@@ -205,7 +206,7 @@ export class Entities {
   /** Why a blueprint takes no new entity now, when its budget says so; set by the hub. */
   full: (blueprint: string) => string | null = () => null
   /** Whether the access policy holds a blueprint's new entities for vetting (ORY-2005), and where they are held; set by the hub. */
-  holding: { held(blueprint: string): boolean; hold(client: pg.PoolClient, refs: EntityRef[], at: Date): Promise<void> } = { held: () => false, hold: async () => undefined }
+  holding: { held(blueprint: string): boolean; hold(client: pg.PoolClient, refs: HoldRef[], at: Date): Promise<void> } = { held: () => false, hold: async () => undefined }
 
   constructor(db: Db, blueprints: Blueprints, events: Events, writes: Writes, load: Pick<Load, 'note'>, log: Logger) {
     this.db = db
@@ -685,7 +686,7 @@ export class Entities {
 
     // A new entity of a held blueprint waits to be vetted; so does a change its source marks to vet again (ORY-2005).
     if (this.holding.held(ref.blueprint) && (outcome === 'created' || (write.vet && (outcome === 'updated' || outcome === 'restored')))) {
-      held.holds.push(ref)
+      held.holds.push(outcome === 'created' ? ref : { ...ref, again: true })
       held.recording.add('entity.held', ref, source.id, null, { again: outcome !== 'created', run: opts.runId ?? null }, now)
       this.log.info(outcome === 'created' ? 'new entity of a held blueprint waits to be vetted' : 'source marked a change to vet again: the entity is held', { ...ref, source: source.id })
     }
