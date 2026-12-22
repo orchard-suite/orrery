@@ -4,7 +4,7 @@
 // and the route the run was given: who judged it, why it is asked, by when,
 // from when, and what packs not counting yet would have answered.
 
-import { actorText, applierText, reasonText, refText, routeText, type ChangeEffect, type ChangeReason, type ChangeRouting, type ChangeStatement } from '../../shared/change.ts'
+import { actorText, applierText, reasonGroups, reasonText, refText, routeText, type ChangeEffect, type ChangeReason, type ChangeRouting, type ChangeStatement } from '../../shared/change.ts'
 import { when } from '../format.ts'
 import { Badge, CopyButton, Kicker, Panel } from './ui.tsx'
 
@@ -100,16 +100,29 @@ export function ChangeStatementView({ statement: s, digest, waiting }: { stateme
   )
 }
 
-/** Why a route came, one reason to a line: the effect or the part it is about, with the proof, the fence, and the rule. */
+/** Why a route came, one reason to a line: the effect or the part it is about, with the proof, the fence, and the rule. Reasons said in the same words are one line, with how many, that opens to what each is about. */
 function Reasons({ reasons, statement }: { reasons: ChangeReason[]; statement: ChangeStatement }) {
   if (!reasons.length) return <p className="text-sm text-ink-300">It gives no reason.</p>
   return (
     <ul className="space-y-1 text-sm">
-      {reasons.map((r, i) => (
-        <li key={i} className={`break-words ${r.fence ? 'text-amber' : 'text-ink-100'}`}>
-          {reasonText(r, statement)}
-        </li>
-      ))}
+      {reasonGroups(reasons, statement).map((g, i) => {
+        const tone = `break-words ${g.first.fence ? 'text-amber' : 'text-ink-100'}`
+        if (g.about.length <= 1) return <li key={i} className={tone}>{reasonText(g.first, statement)}</li>
+        return (
+          <li key={i} className={tone}>
+            <details>
+              <summary className="cursor-pointer">
+                {g.says} <span className="text-ink-300">({g.about.length.toLocaleString('en-US')})</span>
+              </summary>
+              <ul className="mt-1 ml-4 max-h-64 overflow-auto font-mono text-[12px] leading-relaxed text-ink-300">
+                {g.about.map((a, j) => (
+                  <li key={j} className="wrap-anywhere">{a}</li>
+                ))}
+              </ul>
+            </details>
+          </li>
+        )
+      })}
     </ul>
   )
 }

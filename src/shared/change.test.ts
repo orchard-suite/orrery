@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { checkAction } from './action-spec.ts'
-import { canonical, kindFamily, readJudged, readObserved, readStatement, reasonText, routingLines, verdictText, statementIssue, statementLines, type ChangeObserved, type ChangeStatement } from './change.ts'
+import { canonical, kindFamily, readJudged, readObserved, readStatement, reasonGroups, reasonText, routingLines, verdictText, statementIssue, statementLines, type ChangeObserved, type ChangeStatement } from './change.ts'
 import { changeInput, INPUT_KINDS, inputText } from './input-kinds.ts'
 
 const EXAMPLES = join(import.meta.dirname, 'change', 'examples')
@@ -225,6 +225,27 @@ describe("the judge's answer, held to the platform kit's route rules", () => {
     const held = { judge, route: { to: 'people' as const, grants: [{ values: ['sec'] }], quorum: 1 }, reasons: [{ effect: 0, proof: 'claimed' as const, rule: 'effect.deletes', says: 'acme-api-prod is reached by a delete, which always waits for the platform owner' }] }
     expect(verdictText(held, [], false, stated)).toBe('trellis 7.0.0 sent it to people: acme-api-prod is reached by a delete, which always waits for the platform owner (stops workload acme-api-prod, in-place; proof claimed; rule effect.deletes)')
     expect(verdictText(null, [{ fence: 'judge_down' }], false, stated)).toBe('the judge did not answer, so people look')
+  })
+
+  it('says reasons in the same words as one, with how many and what each is about', () => {
+    const many = { ...stated, unknown: ['a', 'b', 'c', 'd', 'e'].map((part) => ({ part, why: 'unread' as const })) }
+    const says = 'The writer could not name what this part does, so people look'
+    const reasons = [...many.unknown.map((_, part) => ({ part, fence: 'unknown' as const, says })), { rule: 'r', says: 'Five parts the writer could not name' }, { fence: 'asker' as const }, { fence: 'asker' as const }]
+    const groups = reasonGroups(reasons, many)
+    expect(groups.map((g) => [g.says, g.about])).toEqual([
+      [says, ['a', 'b', 'c', 'd', 'e']],
+      ['Five parts the writer could not name', []],
+      ['fence asker: it is applied on the machine that asked, so no one may pass it alone', []],
+      ['fence asker: it is applied on the machine that asked, so no one may pass it alone', []],
+    ])
+    const judge = { name: 'trellis', version: '7.0.0', pack: 'gate' }
+    expect(routingLines({ judge, route: { to: 'people', grants: [{ values: ['sec'] }], quorum: 1 }, reasons: reasons.slice(0, 6) }, many)).toEqual([
+      'Judged by trellis 7.0.0, pack gate.',
+      'Why it is asked:',
+      `- ${says} (5 of them: a; b; c; and 2 more)`,
+      '- Five parts the writer could not name (rule r)',
+    ])
+    expect(reasonText(reasons[0]!, many)).toBe(`${says} (a, which the writer could not name; fence unknown)`)
   })
 
   it('says each reason, and each draft as one, in words', () => {

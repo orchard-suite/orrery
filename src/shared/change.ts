@@ -620,12 +620,57 @@ const FENCE_TEXT: Record<ChangeFence, string> = { unknown: 'nobody has proof of 
 
 /** Why a route came, in words: what the judge said, then the effect or the part it is about, the proof the judge held, the fence, and the rule. */
 export function reasonText(r: ChangeReason, s: ChangeStatement): string {
-  const effect = r.effect !== undefined ? s.effects?.[r.effect] : undefined
-  const part = r.part !== undefined ? s.unknown?.[r.part] : undefined
-  const about = effect ? `${effect.kind} ${refText(effect.subject)}, ${effect.path}` : part ? `${part.thing ? `${refText(part.thing)}: ` : ''}${part.part}, which the writer could not name` : null
+  const part = !(r.effect !== undefined && s.effects?.[r.effect]) && r.part !== undefined && !!s.unknown?.[r.part]
+  const named = reasonAbout(r, s)
+  const about = named && part ? `${named}, which the writer could not name` : named
   const fence = r.fence && (r.says ? `fence ${r.fence}` : `fence ${r.fence}: ${FENCE_TEXT[r.fence]}`)
   const tail = [about, r.proof && `proof ${r.proof}`, fence, r.rule && `rule ${r.rule}`].filter(Boolean).join('; ')
   return r.says ? (tail ? `${r.says} (${tail})` : r.says) : tail
+}
+
+/** What one reason is about, in words: the effect or the part, or null for a reason about the whole change. */
+export function reasonAbout(r: ChangeReason, s: ChangeStatement): string | null {
+  const effect = r.effect !== undefined ? s.effects?.[r.effect] : undefined
+  if (effect) return `${effect.kind} ${refText(effect.subject)}, ${effect.path}`
+  const part = r.part !== undefined ? s.unknown?.[r.part] : undefined
+  return part ? `${part.thing ? `${refText(part.thing)}: ` : ''}${part.part}` : null
+}
+
+/** Reasons the judge said in the same words, as one: the first of them, the words, and what each is about. */
+export interface ReasonGroup {
+  first: ChangeReason
+  says: string
+  about: string[]
+}
+
+/**
+ * The reasons, those that say the same words as one, in the order each was
+ * first said. A judge gives a reason a part, so a plan of many parts it cannot
+ * read says one thing many times; a reason with no words of its own is said
+ * in full and stands alone.
+ */
+export function reasonGroups(reasons: ChangeReason[], s: ChangeStatement): ReasonGroup[] {
+  const groups = new Map<string, ReasonGroup>()
+  for (const [i, r] of reasons.entries()) {
+    const key = r.says ?? `\0${i}`
+    const about = r.says ? reasonAbout(r, s) : null
+    const g = groups.get(key)
+    if (g) {
+      if (about) g.about.push(about)
+    } else groups.set(key, { first: r, says: r.says ?? reasonText(r, s), about: about ? [about] : [] })
+  }
+  return [...groups.values()]
+}
+
+/** How many of a group's things a line names before it says how many more. */
+const NAMED = 3
+
+/** A group of reasons in one line: the words alone, or, when many said them, how many and the first few they are about. */
+function groupText(g: ReasonGroup, s: ChangeStatement): string {
+  if (g.about.length <= 1) return reasonText(g.first, s)
+  const named = g.about.slice(0, NAMED).join('; ')
+  const more = g.about.length - NAMED
+  return `${g.says} (${g.about.length} of them: ${named}${more > 0 ? `; and ${more} more` : ''})`
 }
 
 /**
@@ -639,7 +684,7 @@ export function verdictText(answer: (ChangeRouting & { judge: ChangeJudge }) | n
   const passes = answer.route.to === 'no_one' && !fences.length
   const reasons = fences.length ? fences : (answer.reasons ?? [])
   const what = passes ? (own ? "passed it alone, and the action's own approval still holds it" : 'passed it alone') : 'sent it to people'
-  return `${answer.judge.name} ${answer.judge.version} ${what}${reasons.length ? `: ${reasons.map((r) => reasonText(r, s)).join('; ')}` : ''}`
+  return `${answer.judge.name} ${answer.judge.version} ${what}${reasons.length ? `: ${reasonGroups(reasons, s).map((g) => groupText(g, s)).join('; ')}` : ''}`
 }
 
 /** A route in words: to no one, or to the people it names, how many, by when, and from when. */
@@ -653,7 +698,7 @@ export function routeText(route: ChangeRoute): string {
 export function routingLines(r: ChangeRouting, s: ChangeStatement): string[] {
   const lines = [r.judge ? `Judged by ${r.judge.name} ${r.judge.version}, pack ${r.judge.pack}.` : 'The judge did not answer, so it goes to people.']
   const reasons = r.reasons ?? []
-  if (reasons.length) lines.push(r.route.to === 'no_one' ? 'Why it passes:' : 'Why it is asked:', ...reasons.map((x) => `- ${reasonText(x, s)}`))
+  if (reasons.length) lines.push(r.route.to === 'no_one' ? 'Why it passes:' : 'Why it is asked:', ...reasonGroups(reasons, s).map((g) => `- ${groupText(g, s)}`))
   if (r.route.to === 'people' && r.route.by) lines.push(`Decide by ${r.route.by}.`)
   if (r.route.to === 'people' && r.route.start) lines.push(`It starts no earlier than ${r.route.start}.`)
   for (const d of r.drafts ?? []) lines.push(`Draft, not counting yet: pack ${d.pack} would route it to ${d.route.to === 'no_one' ? 'no one' : 'people'}. It changes nobody who is asked.`)

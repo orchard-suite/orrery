@@ -7,7 +7,7 @@ import { useState, type ReactNode } from 'react'
 import { changeInput, kindOf, plannedInput } from '../../shared/input-kinds.ts'
 import type { Planned } from '../../shared/planned.ts'
 import { PlannedBar, PlannedChips, PlannedGroups, PlannedHeadline, WhereChip } from './Planned.tsx'
-import { reasonText, type ChangeReason, type ChangeStatement } from '../../shared/change.ts'
+import { reasonGroups, type ChangeReason, type ChangeStatement } from '../../shared/change.ts'
 import { ChangeStatementView, RouteView } from './ChangeStatement.tsx'
 import { runChanges } from '../../shared/list-change.ts'
 import { entityId, isFinished, owedOf, owedWords, type Action, type ActionView, type ActionInputDef, type ActionRun, type ActionRunState } from '../../shared/model.ts'
@@ -396,16 +396,34 @@ function Approved({ approved, planned, holds, changes, plans, open: first }: { a
   )
 }
 
-/** Why a run that states a change came to the reader, one line a reason, as the judge said it. */
+/** Why a run that states a change came to the reader, one line a reason, as the judge said it. Reasons said in the same words are one line, with how many, that opens to what each is about. */
 function Why({ reasons, statement }: { reasons: ChangeReason[]; statement: ChangeStatement | null }) {
+  const groups = statement ? reasonGroups(reasons, statement) : reasons.map((r) => ({ first: r, says: r.says ?? r.rule ?? '', about: [] }))
   return (
     <ul aria-label="Why it came to you" className="grid gap-1.5 border-l-[3px] border-amber py-1 pl-3.5">
-      {reasons.map((x, i) => {
-        const Mark = x.fence ? Hand : x.effect !== undefined ? KeyRound : Flag
-        return (
-          <li key={i} className="flex items-start gap-2 text-[13px] text-ink-200">
+      {groups.map((g, i) => {
+        const Mark = g.first.fence ? Hand : g.first.effect !== undefined ? KeyRound : Flag
+        const line = (
+          <>
             <Mark aria-hidden className="mt-0.5 size-4 shrink-0 text-amber" />
-            <span className="min-w-0">{x.says ?? (statement ? reasonText(x, statement) : x.rule)}</span>
+            <span className="min-w-0">{g.says}</span>
+          </>
+        )
+        if (g.about.length <= 1) return <li key={i} className="flex items-start gap-2 text-[13px] text-ink-200">{line}</li>
+        return (
+          <li key={i} className="text-[13px] text-ink-200">
+            <details className="group">
+              <summary className="flex cursor-pointer list-none items-start gap-2 [&::-webkit-details-marker]:hidden">
+                {line}
+                <span className="shrink-0 rounded-md border border-ink-700 px-1.5 text-[12px] text-ink-300">{g.about.length.toLocaleString('en-US')}</span>
+                <ChevronRight aria-hidden className="mt-0.5 size-4 shrink-0 text-ink-400 transition-transform group-open:rotate-90" />
+              </summary>
+              <ul aria-label="What each is about" className="mt-1.5 ml-6 max-h-64 overflow-auto font-mono text-[12px] leading-relaxed text-ink-300">
+                {g.about.map((a, j) => (
+                  <li key={j} className="wrap-anywhere">{a}</li>
+                ))}
+              </ul>
+            </details>
           </li>
         )
       })}
