@@ -26,7 +26,7 @@ const put = async (key: string, approvers: string[]) => {
 }
 
 /** A product's event door that keeps each event it takes, or refuses them all. */
-function door(status = 202, ownedReadNow: (ms: number) => Promise<boolean> = (ms) => hub.visibility.ownershipReadNow(ms)) {
+function door(status = 202, ownedReadPast: (at: bigint | null, ms: number) => Promise<boolean> = (at, ms) => hub.visibility.ownershipReadPast(at, ms)) {
   const events: { source: string; type: string; id: string; data: { people: string[] } }[] = []
   const post: typeof fetch = async (url, init) => {
     expect(String(url)).toBe('https://product.example.com/api/v1/events')
@@ -35,7 +35,7 @@ function door(status = 202, ownedReadNow: (ms: number) => Promise<boolean> = (ms
     if (status < 300) events.push(JSON.parse(String(init?.body)))
     return new Response(status < 300 ? '{}' : 'down', { status })
   }
-  const waits = new WaitsEvents({ db: hub.db, reader: hub.reader, approvals: async () => (await hub.approvals.load(), hub.approvals.setting()?.blueprint ?? null), person: () => hub.visibility.personSetting(), ownedReadNow, log: createLogger('approvals-events'), post }, [{ url: 'https://product.example.com/api/v1/events', token: async () => 'app-token', source: 'app:hub-app' }])
+  const waits = new WaitsEvents({ db: hub.db, reader: hub.reader, approvals: async () => (await hub.approvals.load(), hub.approvals.setting()?.blueprint ?? null), person: () => hub.visibility.personSetting(), ownedMark: () => hub.visibility.ownershipMark(), ownedReadPast, log: createLogger('approvals-events'), post }, [{ url: 'https://product.example.com/api/v1/events', token: async () => 'app-token', source: 'app:hub-app' }])
   return { events, waits }
 }
 
@@ -43,8 +43,9 @@ beforeAll(async () => {
   const config = loadConfig({ DATABASE_URL, DATA_DIR: mkdtempSync(join(tmpdir(), 'orrery-')), AUTH_MODE: 'proxy', PUBLIC_URL: 'https://hub.example.com' })
   hub = await createHub(config, '9.9.9', { reset: true })
   expect((await admin('/v1/blueprints/person', { method: 'PUT', ...body({ title: 'Person', fields: {}, relations: {} }) })).status).toBeLessThan(300)
-  expect((await admin('/v1/access/person', { method: 'PUT', ...body({ blueprint: 'person' }) })).status).toBe(200)
   expect((await admin(`/v1/blueprints/${INBOX}`, { method: 'PUT', ...body({ title: 'Approval', fields: { decision: { type: 'enum', values: ['pending', 'approved', 'declined', 'expired'] } }, relations: { approvers: { target: 'person', many: true } } }) })).status).toBeLessThan(300)
+  // People own what waits on them, so the hub keeps what each person owns, as an estate's does.
+  expect((await admin('/v1/access/person', { method: 'PUT', ...body({ blueprint: 'person', owns: [{ as: 'approver', path: '<-approvers' }] }) })).status).toBe(200)
   await hub.sources.save('people', { title: 'People', class: 'pusher', blueprints: ['person'], deleteGrant: [], cadence: null })
   const people = (await hub.sources.issueToken('source', 'people', { source: 'people' })).token
   for (const who of ['ada@example.com', 'bo@example.com', 'cy@example.com']) await hub.app.request(`/v1/ingest/entities/person/${who}`, { method: 'PUT', headers: { 'content-type': 'application/json', authorization: `Bearer ${people}` }, ...body({ title: who }) }, { surface: 'machine' })
@@ -114,6 +115,21 @@ describe('products told when what waits on a person changed', () => {
     const caught = door()
     expect(await caught.waits.pass()).toBe(1)
     expect(caught.events[0]!.data.people).toEqual(['bo@example.com'])
+  })
+
+  it('tell of a decision on a quiet hub, where nothing else moves for what people own to read', async () => {
+    await settle()
+    await door().waits.pass()
+    await put('run/r5', ['cy@example.com'])
+    await door().waits.pass()
+    await settle()
+    await hub.visibility.ownershipSettled()
+    // A decision that moves no link: what people own has nothing new to read, and nothing else is written.
+    const res = await hub.app.request(`/v1/ingest/entities/${INBOX}/run%2Fr5`, { method: 'PUT', headers: { 'content-type': 'application/json', authorization: `Bearer ${inbox}` }, ...body({ title: 'run/r5', fields: { decision: 'approved' }, relations: { approvers: ['cy@example.com'] } }) }, { surface: 'machine' })
+    expect(res.status, await res.clone().text()).toBeLessThan(300)
+    const d = door()
+    expect(await d.waits.pass()).toBe(1)
+    expect(d.events[0]!.data.people).toEqual(['cy@example.com'])
   })
 
   it('read the products to tell from one setting', () => {

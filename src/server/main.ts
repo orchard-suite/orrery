@@ -85,7 +85,7 @@ else log.info('change events to dispatch off', { reason: 'DISPATCH_URL or DISPAT
 const waitsTargets = parseProductTargets(config.APPROVALS_EVENTS, 'APPROVALS_EVENTS')
 if (waitsTargets.length) {
   const identity = identityFromEnv(process.env)
-  const waits = new WaitsEvents({ db: hub.db, reader: hub.reader, approvals: async () => (await hub.approvals.load(), hub.approvals.setting()?.blueprint ?? null), person: () => hub.visibility.personSetting(), ownedReadNow: (ms) => hub.visibility.ownershipReadNow(ms), log: createLogger('approvals-events') }, waitsTargets.map((t) => ({ url: t.url, token: tokenSource(identity, t.scope), source: t.source ?? `app:${identity.clientId}` })))
+  const waits = new WaitsEvents({ db: hub.db, reader: hub.reader, approvals: async () => (await hub.approvals.load(), hub.approvals.setting()?.blueprint ?? null), person: () => hub.visibility.personSetting(), ownedMark: () => hub.visibility.ownershipMark(), ownedReadPast: (at, ms) => hub.visibility.ownershipReadPast(at, ms), log: createLogger('approvals-events') }, waitsTargets.map((t) => ({ url: t.url, token: tokenSource(identity, t.scope), source: t.source ?? `app:${identity.clientId}` })))
   jobs.add('approvals events', config.APPROVALS_EVENTS_EVERY_SECONDS * 1000, () => timed('approvals.events', () => waits.pass()).catch((error) => log.warn('approvals events not sent; they go on the next pass', { error })))
 } else log.info('approvals events off', { reason: 'APPROVALS_EVENTS unset' })
 // The products that track work waiting on a run hear when runs ended, and read each run they wait on then.
