@@ -36,3 +36,21 @@ describe('field gauge', () => {
     expect((await points()).map((p) => p.value)).toEqual([3])
   })
 })
+
+describe('field gauge read', () => {
+  it('serves every exporter that collects within a moment of it from one reading', async () => {
+    metrics.disable()
+    const readers = [new Reader(), new Reader()]
+    metrics.setGlobalMeterProvider(new MeterProvider({ views: METER_VIEWS, readers }))
+    let reads = 0
+    observeFields(async () => {
+      reads++
+      return [{ blueprint: 'widget', field: 'size', key: 'w-1', value: 3 }]
+    }, () => true, createLogger('test'))
+    for (const reader of readers) {
+      const { resourceMetrics } = await reader.collect()
+      expect(resourceMetrics.scopeMetrics.flatMap((s) => s.metrics).find((m) => m.descriptor.name === FIELD_GAUGE)?.dataPoints.map((p) => p.value)).toEqual([3])
+    }
+    expect(reads).toBe(1)
+  })
+})

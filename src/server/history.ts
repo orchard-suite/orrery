@@ -118,11 +118,6 @@ export class FieldHistory {
     this.log = log
   }
 
-  /** Every entity of a blueprint the hub has not deleted, hidden or not, derived fields and all, from what the read side keeps. */
-  private async entitiesOf(blueprint: string) {
-    return (await this.reader.list({ blueprint, states: ['active', 'missing'], includeHidden: true, limit: Infinity })).entities
-  }
-
   /** The kept fields' values of every active or missing entity of a blueprint, hidden or not, straight from the stored rows: no entity is built for a point. */
   private async valuesOf(blueprint: string, names: string[]): Promise<{ key: string; fields: Record<string, unknown> }[]> {
     const rows = await this.db.query<{ key: string; fields: Record<string, unknown> }>(
@@ -204,13 +199,13 @@ export class FieldHistory {
     return recorded
   }
 
-  /** Every entity's value of every field marked `metric`, in one pass over what the read side keeps. */
+  /** Every entity's value of every field marked `metric`, in one pass over what the read side keeps: each kind's keys and those fields alone, from the stored rows. */
   async readings(): Promise<FieldReading[]> {
     const out: FieldReading[] = []
     for (const bp of this.blueprints.list()) {
       const fields = Object.entries(bp.fields).filter(([, def]) => def.metric && (def.type === 'number' || def.type === 'enum'))
       if (!fields.length) continue
-      for (const e of await this.entitiesOf(bp.id)) {
+      for (const e of await this.valuesOf(bp.id, fields.map(([name]) => name))) {
         for (const [name, def] of fields) {
           const value = numberOf(def, e.fields[name])
           if (value !== null) out.push({ blueprint: bp.id, field: name, key: e.key, value })

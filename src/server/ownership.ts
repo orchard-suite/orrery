@@ -961,7 +961,10 @@ export class Ownership {
    */
   private async look(shape: owned.Shape, print: string, heard: boolean): Promise<void> {
     const began = performance.now()
+    // How long the pass waited for its connection: a slow pass says whether it was slow or only waited.
+    let waitMs = 0
     const done = await this.keeping(async (c) => {
+      waitMs = Math.round(performance.now() - began)
       const state = (await c.query<StateRow & { age: number | null }>('SELECT tree, seen, version::text, covers, looked_at, rebuild::text, extract(epoch FROM now() - looked_at) * 1000 AS age FROM owned_state')).rows[0]!
       if (state.tree !== print) {
         // What was kept is of other paths: none of it is read again.
@@ -1026,7 +1029,8 @@ export class Ownership {
     })
     if (!done) return
     const ms = performance.now() - began
-    const said = { rows: done.rows, ms: Math.round(ms), ...(done.result ? { roots: done.result.roots, links: done.result.said.links, candidates: done.result.said.candidates, steps: done.result.said.steps, pairs: done.result.said.pairs, depths: done.result.said.depths } : {}) }
+    const res = done.result
+    const said = { rows: done.rows, ms: Math.round(ms), waitMs, ...(res ? { roots: res.roots, links: res.said.links, candidates: res.said.candidates, steps: res.said.steps, pairs: res.said.pairs, depths: res.said.depths, endsMs: res.said.endsMs ?? 0 } : {}) }
     if (ms >= SLOW_LOOK_MS) this.log.info('a pass over what people own moved took long', said)
     else if (done.rows) this.log.debug('a pass moved what people own', said)
     if (done.result?.kinds.size) this.onMoved([...done.result.kinds].sort())

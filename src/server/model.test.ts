@@ -7,6 +7,8 @@ import type { EntitiesResponse, EntityPageResponse, FindingsResponse, ImportRepo
 import type { Entity, Filter } from '../shared/model.ts'
 import { loadConfig } from './config.ts'
 import { createHub, type Hub } from './hub.ts'
+import type { Logger } from './log.ts'
+import { Rules } from './rules.ts'
 
 // A model brought in through the import, on a hub that starts with nothing
 // but what the Kubernetes pusher brings.
@@ -48,6 +50,13 @@ const bring = async (what: { template: string } | { yaml: string }) => {
   expect(res.status, await res.clone().text()).toBe(200)
   await hub.rules.settled()
   return json<ImportReport>(res)
+}
+/** A logger that keeps what it is told. */
+function heard(): { said: { msg: string; fields: Record<string, unknown> }[]; log: Logger } {
+  const said: { msg: string; fields: Record<string, unknown> }[] = []
+  const keep = (msg: string, fields?: Record<string, unknown>) => void said.push({ msg, fields: fields ?? {} })
+  const log: Logger = { debug: keep, info: keep, warn: keep, error: keep, child: () => log }
+  return { said, log }
 }
 const MODEL = readFileSync(join(import.meta.dirname, 'fixtures/model.yaml'), 'utf8')
 const keys = (refs: { key: string }[] | undefined) => (refs ?? []).map((r) => r.key)
@@ -171,6 +180,43 @@ describe('ownership and environment', () => {
       await edit('program', 'ember', { relations: { team } })
       expect(await teams()).toEqual([team])
     }
+  })
+
+  it('are filled whole once in a whole pass, and in the rounds after only where the one before moved', async () => {
+    // The API inherits through the service, which inherits from the program: two rounds.
+    await hub.db.query(`DELETE FROM relations WHERE layer = 'inherited' AND relation = 'team' AND ((blueprint = 'sw_service' AND key = 'directory-api') OR (blueprint = 'api' AND key = 'directory'))`)
+    const { said, log } = heard()
+    const rules = new Rules(hub.db, hub.blueprints, hub.reader, hub.events, log)
+    await rules.load()
+    await rules.evaluateAll()
+    const inherited = said.filter((s) => s.msg === 'relation inherited')
+    const relations = hub.blueprints.list().flatMap((bp) => Object.values(bp.relations).filter((d) => d.inherit))
+    expect(inherited.filter((s) => s.fields.asked === 'every entity')).toHaveLength(relations.length)
+    expect(inherited.length).toBeGreaterThan(relations.length)
+    expect(keys((await get('api', 'directory')).relations.team)).toEqual(['platform'])
+  })
+
+  it('are taken up, as a hub starts, where the last pass on its database stopped: only what moved since is filled', async () => {
+    await hub.rules.evaluateAll()
+    await edit('program', 'ember', { relations: { team: 'identity' } })
+    // What moved while no hub re-linked: the inherited links of the program's services are gone.
+    await hub.db.query(`DELETE FROM relations WHERE layer = 'inherited' AND relation = 'team' AND blueprint = 'sw_service' AND key = 'directory-api'`)
+    const { said, log } = heard()
+    const rules = new Rules(hub.db, hub.blueprints, hub.reader, hub.events, log)
+    await rules.load()
+    await rules.evaluateMoved()
+    expect(said.map((s) => s.msg)).toContain('re-link taken up where the last pass stopped')
+    expect(said.filter((s) => s.msg === 'relation inherited' && s.fields.asked === 'every entity')).toEqual([])
+    expect(keys((await get('api', 'directory')).relations.team)).toEqual(['identity'])
+    // On another model, everything is filled.
+    await hub.db.query(`UPDATE relink_state SET model = 'another'`)
+    const again = heard()
+    const restarted = new Rules(hub.db, hub.blueprints, hub.reader, hub.events, again.log)
+    await restarted.load()
+    await restarted.evaluateMoved()
+    expect(again.said.map((s) => s.msg)).toContain('everything is re-linked: the model moved since the last pass')
+    expect(again.said.filter((s) => s.msg === 'relation inherited' && s.fields.asked === 'every entity').length).toBeGreaterThan(0)
+    await edit('program', 'ember', { relations: { team: 'platform' } })
   })
 
   it('come from where a thing runs: the cluster, or one namespace inside it', async () => {

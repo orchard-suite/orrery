@@ -298,8 +298,13 @@ never restate it.
     missing, and otherwise none, and logs it: never pick one of them.
     After a commit, and on the lifecycle tick, it re-links only what reads a
     blueprint that moved since the last pass. Everything is re-linked when
-    the model changes, when a hub starts or takes the lead, and every
-    `RELINK_MINUTES`. A git pull that changed nothing a catalog defines
+    the model changes and every `RELINK_MINUTES`. Each pass keeps where it
+    stopped reading the journal, the model's fingerprint, and when everything
+    was last re-linked in `relink_state`; a hub that starts or takes the lead
+    takes up from there (`takeUp`), re-linking only what reads a blueprint
+    whose entities, values, derived values, or links moved since, and
+    re-links everything only when there is no such row, the fingerprint
+    differs, or the row is older than `STALE_MS`. A git pull that changed nothing a catalog defines
     announces no model change (`git.ts`), so a store tells a save of what it
     keeps by `equal` in `values.ts`, never by its text: what a hub reads back
     from Postgres holds an object's keys in Postgres's order. A commit, and a person's save of
@@ -316,7 +321,9 @@ never restate it.
     inside Postgres), and an
     entity's values only where a case reads them (`when`). One with such a
     case is not told by the journal, and is filled whole when a blueprint it
-    reads moved. So whatever an inherited relation reads beyond links and
+    reads moved. A pass over everything fills each inherited relation whole
+    once; the rounds after it, where one inherited relation feeds the next,
+    follow the journal like any other pass. So whatever an inherited relation reads beyond links and
     whether an entity is deleted needs its own way to say it moved. A rule
     reads its sides afresh each time it is evaluated: stored values alone
     where it matches on a stored value, the entities whole where it matches

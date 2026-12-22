@@ -199,21 +199,30 @@ export async function startMetrics(log: Logger, version: string, env: Record<str
  * collection, labelled by blueprint, field, and key: the one metric whose
  * labels name entities, so only a field an architect marks is exported.
  * `read` is one pass over what the read side keeps. What it reads is the
- * same on every hub, so only the one that `leads` reports it.
+ * same on every hub, so only the one that `leads` reports it. One reading
+ * serves every exporter that collects within `FIELD_READING_MS` of it.
  */
 export function observeFields(read: () => Promise<{ blueprint: string; field: string; key: string; value: number }[]>, leads: () => boolean, log: Logger): void {
+  let last: { at: number; points: ReturnType<typeof read> } | null = null
   metrics
     .getMeter('orrery')
     .createObservableGauge(FIELD_GAUGE, { description: "A field marked metric: its value on one entity, a number as it is and an enum as its value's place among the field's values." })
     .addCallback(async (r) => {
       if (!leads()) return
+      const now = performance.now()
+      if (!last || now - last.at >= FIELD_READING_MS) last = { at: now, points: asCollector(read) }
+      const reading = last
       try {
-        for (const p of await asCollector(read)) r.observe(p.value, { blueprint: p.blueprint, field: p.field, key: p.key })
+        for (const p of await reading.points) r.observe(p.value, { blueprint: p.blueprint, field: p.field, key: p.key })
       } catch (error) {
+        if (last === reading) last = null
         log.warn('field gauge not read', { error })
       }
     })
 }
+
+/** How long one reading of the field gauge serves the exporters that collect it: less than the shortest of their intervals. */
+export const FIELD_READING_MS = 25_000
 
 /** The pool as its gauges read it: its connections, and the calls truly waiting for one (`Db.pending`). */
 export interface PoolReading {
