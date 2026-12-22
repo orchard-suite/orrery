@@ -254,24 +254,39 @@ export class ValueHistory {
    * horizon a point goes only when a newer one at or before the horizon stands
    * for it, so a read never takes a wrong value, only an unknown one; every
    * point of an entity purged before the horizon goes.
+   *
+   * A point is written when its change is, so the days a pass thins are only
+   * those that left the fine window since the pass before, whose edge is
+   * kept in `settings` (`history.compacted`): from the start of its day.
+   * Kept nowhere, every day before the window is thinned. Each kind's span
+   * is read by its index on time, which stays narrow where the points of a
+   * span lie spread over the table.
    */
   async compact(now = new Date()): Promise<number> {
     return timed('history.compact', async () => {
       const fine = new Date(now.getTime() - this.deps.fineDays * 86_400_000)
       const horizon = this.horizon(now)
+      const was = (await this.deps.db.query<{ value: string }>(`SELECT value FROM settings WHERE key = 'history.compacted'`)).rows[0]
+      const from = was ? new Date(Math.floor(Math.min(new Date(was.value).getTime(), fine.getTime()) / 86_400_000) * 86_400_000) : new Date(0)
+      // Every point of the span but the last of its series' day, a point backfilled aside.
       const daily = await this.deps.db.query(
-        `DELETE FROM value_history h WHERE h.at < $1 AND NOT h.backfill AND EXISTS (
-           SELECT 1 FROM value_history n WHERE n.blueprint = h.blueprint AND n.key = h.key AND n.field = h.field AND n.layer = h.layer
-             AND n.at > h.at AND n.at < $1 AND date_trunc('day', n.at, 'UTC') = date_trunc('day', h.at, 'UTC'))`,
-        [fine],
+        `WITH RECURSIVE kinds AS (
+           SELECT min(blueprint) AS b FROM value_history
+           UNION ALL SELECT (SELECT min(v.blueprint) FROM value_history v WHERE v.blueprint > k.b) FROM kinds k WHERE k.b IS NOT NULL),
+         span AS MATERIALIZED (
+           SELECT p.ctid AS id, p.backfill, row_number() OVER (PARTITION BY p.blueprint, p.key, p.field, p.layer, date_trunc('day', p.at, 'UTC') ORDER BY p.at DESC) AS place
+           FROM kinds k CROSS JOIN LATERAL (SELECT v.ctid, v.blueprint, v.key, v.field, v.layer, v.at, v.backfill FROM value_history v WHERE v.blueprint = k.b AND v.at >= $2 AND v.at < $1 ORDER BY v.at) p)
+         DELETE FROM value_history h USING span s WHERE h.ctid = s.id AND s.place > 1 AND NOT s.backfill`,
+        [fine, from],
       )
       const old = await this.deps.db.query(
         `DELETE FROM value_history h WHERE h.at < $1 AND EXISTS (
            SELECT 1 FROM value_history n WHERE n.blueprint = h.blueprint AND n.key = h.key AND n.field = h.field AND n.layer = h.layer AND n.at > h.at AND n.at <= $1)`,
         [horizon],
       )
+      // A series with no point at or after the horizon has every point before it.
       const purged = await this.deps.db.query(
-        `DELETE FROM value_history h WHERE NOT EXISTS (SELECT 1 FROM entities e WHERE e.blueprint = h.blueprint AND e.key = h.key)
+        `DELETE FROM value_history h WHERE h.at < $1 AND NOT EXISTS (SELECT 1 FROM entities e WHERE e.blueprint = h.blueprint AND e.key = h.key)
            AND NOT EXISTS (SELECT 1 FROM value_history n WHERE n.blueprint = h.blueprint AND n.key = h.key AND n.at >= $1)`,
         [horizon],
       )
@@ -288,6 +303,7 @@ export class ValueHistory {
              AND n.target_blueprint = h.target_blueprint AND n.target_key = h.target_key AND n.at > h.at)`,
         [horizon],
       )
+      await this.deps.db.query(`INSERT INTO settings (key, value) VALUES ('history.compacted', to_jsonb($1::timestamptz)) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [fine])
       const n = [daily, old, purged, links, gone].reduce((sum, r) => sum + (r.rowCount ?? 0), 0)
       if (n) this.deps.log.info('value history compacted', { daily: daily.rowCount ?? 0, pastHorizon: old.rowCount ?? 0, purged: purged.rowCount ?? 0, links: (links.rowCount ?? 0) + (gone.rowCount ?? 0), fine, horizon })
       else this.deps.log.debug('value history kept whole: nothing past its window', { fine, horizon })
