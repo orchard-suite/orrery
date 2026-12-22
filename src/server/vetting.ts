@@ -49,7 +49,8 @@ export class Vetting {
     }
     const policy = this.deps.policy()
     const hold = holdOn(policy, at.blueprint)
-    if (!hold || !(await this.deps.reader.get(at)) || !view.seesEntity(at)) throw new Hidden(`Unknown entity "${at.blueprint}:${at.key}"`)
+    const entity = await this.deps.reader.get(at)
+    if (!hold || !entity || !view.seesEntity(at)) throw new Hidden(`Unknown entity "${at.blueprint}:${at.key}"`)
     if (!mayRelease(identity, view, at.blueprint)) {
       this.deps.log.info('release refused: not an admin, or not a vetting member who holds access.values', { actor: identity.name, ...at, audience: hold.audience })
       throw new AdminOnly(`Only an admin, or someone in the audience "${hold.audience}" who holds access.values, releases what is held on ${at.blueprint}`)
@@ -57,7 +58,7 @@ export class Vetting {
     const known = new Set(policy.audiences.map((a) => a.id))
     const unknown = (to ?? []).filter((a) => !known.has(a))
     if (unknown.length) throw new UnknownAudience(`No audience ${unknown.map((a) => `"${a}"`).join(', ')}`)
-    const released = await this.deps.holds.release(at, to, identity.name)
+    const released = await this.deps.holds.release(at, to, identity.name, entity.fields)
     if (!released) {
       this.deps.log.info('release changed nothing: not held, or released the same way already', { actor: identity.name, ...at })
       return { released: false, to }

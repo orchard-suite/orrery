@@ -1914,6 +1914,12 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
       const person = access.find(address)
       const them = await visibility.view(person ? { kind: 'user', name: person.email, admin: person.admin, roles: person.roles, permissions: [] } : { kind: 'user', name: access.address(address), admin: false, roles: [], permissions: [] })
       letsIn = !!at && !!blueprints.get(at.blueprint) && !!(await reader.get(at)) && them.seesEntity(at)
+      // Kept from a version that waits again, the person is still served the one released to them before it (ORY-2005 point 5): its values as a person released them, null when none were kept.
+      const prior = !letsIn && at && them.seesReleased(at) ? await deps.holds.prior(at) : null
+      if (prior) {
+        log.info('the person is served the version released before', { actor: actor(c), entity })
+        return c.json({ letsIn, released: { values: prior.values } })
+      }
     }
     log.info(letsIn ? 'grants let the person in' : 'grants do not let the person in', { actor: actor(c), grants: grants.length, entity: entity ?? null })
     return c.json({ letsIn })

@@ -661,7 +661,10 @@ never restate it.
     blueprints that wait to be vetted or were released to some audiences
     only, as one snapshot in memory, read again when another hub says
     `entity_holds` moved; the release, which only a person makes (never an
-    agent); and the list of what waits, for the Access page and the desk.
+    agent), with the values it released; the version a re-held entity
+    still serves and to whom (`prior`, point 5), which `View.seesReleased`
+    and `lets-in` read; and the list of what waits, for the Access page and
+    the desk.
     `vetting.ts` is the one release every door uses (the Access page's, and
     a `decide` action's on a hold's approvals record) and who may make it
     (`mayRelease`). `approvals.ts` writes each hold as an approvals record

@@ -269,6 +269,24 @@ describe('a change a source marks to vet again', () => {
     expect(await sees(other, 'old')).toBe(true)
   })
 
+  it('keeps serving the version released before while the new one waits (ORY-2005 point 5)', async () => {
+    const ask = async (address: string) => json<{ letsIn: boolean; released?: { values: Record<string, unknown> | null } }>(machine(machineToken)('/v1/access/lets-in', post({ address, entity: 'template:old' })))
+    await push([{ blueprint: 'template', key: 'old', title: 'Old', fields: { model: 'huge' }, vet: true }])
+    // The new version stays kept from them; the one released before is still theirs, with the values a person released.
+    expect(await sees(other, 'old')).toBe(false)
+    expect(await ask('other@example.org')).toMatchObject({ letsIn: false, released: { values: { model: 'large' } } })
+    // Held again while it waits, it still serves that same version, never the unreleased one between.
+    await push([{ blueprint: 'template', key: 'old', title: 'Old', fields: { model: 'giant' }, vet: true }])
+    expect(await ask('other@example.org')).toMatchObject({ letsIn: false, released: { values: { model: 'large' } } })
+    expect(await ask('vetter@example.org')).toEqual({ letsIn: true })
+    expect((await vetter('/v1/access/holds/template/old/release', post({ to: ['readers'] }))).status).toBe(200)
+    // Released to readers alone, then held again: the version before serves readers, and nobody else.
+    await push([{ blueprint: 'template', key: 'old', title: 'Old', fields: { model: 'vast' }, vet: true }])
+    expect(await ask('reader@example.org')).toMatchObject({ letsIn: false, released: { values: { model: 'giant' } } })
+    expect(await ask('other@example.org')).toEqual({ letsIn: false })
+    expect((await vetter('/v1/access/holds/template/old/release', post({}))).status).toBe(200)
+  })
+
   it('changes nothing on a blueprint nobody holds', async () => {
     await push([{ blueprint: 'run', key: 'r2', title: 'Run two', vet: true }])
     expect(await sees(other, 'r2', 'run')).toBe(true)
