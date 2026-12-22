@@ -874,14 +874,22 @@ export class Reports {
     const view = await this.deps.viewOf(who)
     const { entities, total } = await this.deps.reader.list({ blueprint: REPORT_BLUEPRINT, view, limit: REPORTS_MAX, sort: 'title' })
     const seen = home ? entities.filter((e) => this.homeOf(e) === home) : entities
-    // The reports that name the person as a reader, which their view does not show: never by home, which they may not see.
+    // The reports that name the person as a reader, which their view does not show (a closed one, or one whose home they may not see). Each is shown under its home only where their view sees the home.
     const shown = new Set(seen.map((e) => e.key))
-    const named: Entity[] = []
-    if (!home && who.kind === 'user') {
+    const named: { report: Entity; home: ReportLine['home'] }[] = []
+    if (who.kind === 'user') {
       const naming = (await this.deps.reader.list({ blueprint: REPORT_BLUEPRINT, filter: { field: 'readers', op: 'exists' }, limit: REPORTS_MAX, sort: 'title' })).entities
-      for (const e of naming) if (!shown.has(e.key) && (await this.namesReader(e, who.name))) named.push(e)
+      for (const e of naming) {
+        if (shown.has(e.key) || !(await this.namesReader(e, who.name))) continue
+        const at = this.homeRefOf(e)
+        const homeEntity = at ? await this.deps.reader.get(at) : null
+        const seenHome = homeEntity && homeEntity.state !== 'deleted' ? view.entity(homeEntity) : null
+        if (home && seenHome?.id !== home) continue
+        named.push({ report: e, home: seenHome ? { id: seenHome.id, blueprint: seenHome.blueprint, key: seenHome.key, title: seenHome.title } : null })
+      }
+      this.deps.log.debug('reports read as a named reader', { by: who.name, named: named.length, underHome: named.filter((n) => n.home).length })
     }
-    const keys = [...seen, ...named].map((e) => e.key)
+    const keys = [...seen, ...named.map((n) => n.report)].map((e) => e.key)
     const newest = await this.standingOf(keys)
     const schedules = await this.schedulesOf(seen.map((e) => e.key))
     const trends = await this.trendsOf(keys)
@@ -890,8 +898,8 @@ export class Reports {
       return last ? lineOf(last, trends.get(key) ?? {}) : null
     }
     const reports: ReportLine[] = []
-    for (const e of named) {
-      reports.push({ key: e.key, title: e.title, owner: String(e.fields.owner ?? ''), home: null, yours: false, reader: true, status: String(e.fields.status ?? 'grey'), statusReason: null, editions: Number(e.fields.editions ?? 0), latest: latestOf(e.key), schedules: [] })
+    for (const { report: e, home: at } of named) {
+      reports.push({ key: e.key, title: e.title, owner: String(e.fields.owner ?? ''), home: at, yours: false, reader: true, status: String(e.fields.status ?? 'grey'), statusReason: null, editions: Number(e.fields.editions ?? 0), latest: latestOf(e.key), schedules: [] })
     }
     for (const e of seen) {
       const at = Object.entries(e.relations).find(([name, refs]) => name.startsWith(HOME_OF) && refs[0])?.[1][0]

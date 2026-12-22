@@ -19,6 +19,11 @@ export interface ReleaseNote {
 /** Newest first. */
 export const NOTES: ReleaseNote[] = [
   {
+    after: '3.84.0',
+    title: 'Reports shared with you stand under their team',
+    text: 'A report someone shared with you now shows under its team on the **Reports** page whenever you can see that team, in place of only **Shared with you**. You still read it as a reader: its editions, and nothing you could change.',
+  },
+  {
     after: '3.83.0',
     title: 'Actions your agent runs for you',
     text: 'Some actions are now made for agents alone, such as the queries an agent chains against a business system. They no longer show on Self-service or on a thing\'s page: ask your agent for what you want, and it runs them for you. Opening one by its address says so and lists its runs. When you connect an agent, the page also names the systems it may call as you, so an action that works as you runs from your agent too.',
