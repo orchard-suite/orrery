@@ -184,6 +184,15 @@ describe('what a tool answers', () => {
     expect(given.data.bugs.columns).toEqual(bugs.columns.map(({ id, title }) => ({ id, title })))
   })
 
+  it("gives a writer each moment and the period as a reader says them on the report's clock, weekday first", () => {
+    const runs: DataSet = { columns: [{ id: 'at', title: 'Asked at', time: true }, { id: 'day', title: 'Day', time: true }, { id: 'n', title: 'N' }], rows: [['2026-12-22T02:39:08.074Z', '2026-12-21', 3], [null, null, 1]], total: 2, truncated: false }
+    const period = { kind: 'day' as const, key: '2026-12-21', start: new Date('2026-12-21T06:00:00Z'), end: new Date('2026-12-22T06:00:00Z') }
+    const given = JSON.parse(writerData(['runs'], { runs }, {}, { zone: 'America/Chicago', period }))
+    expect(given.period).toEqual({ name: 'December 21, 2026', from: 'Mon, Dec 21, 2026, 12:00 AM CST', until: 'Tue, Dec 22, 2026, 12:00 AM CST' })
+    expect(given.data.runs.rows).toEqual([{ at: 'Mon, Dec 21, 2026, 8:39 PM CST', day: 'Mon, Dec 21, 2026', n: 3 }, { at: null, day: null, n: 1 }])
+    expect(JSON.parse(writerData(['runs'], { runs }, {})).period).toBeUndefined()
+  })
+
   it('refuses a tool that names one column id twice, and keeps a title shared', () => {
     expect(tableOf(JSON.stringify({ columns: ['a', 'a'], rows: [[1, 2]] })).error).toContain('named column "a" twice')
     expect(tableOf(JSON.stringify({ columns: [{ id: 'a', title: 'Other' }, { id: 'b', title: 'Other' }], rows: [[1, 2]] })).columns.map((c) => c.title)).toEqual(['Other', 'Other'])

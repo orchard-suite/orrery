@@ -29,7 +29,7 @@ import { LineCounter, parseDocument, isMap, isScalar, isSeq, stringify, type YAM
 import { formatCurrency } from './currency.ts'
 import { linkIcon, linksOf, siteName } from './icons.ts'
 import { withUnit, type FieldFormat } from './model.ts'
-import { PERIOD_KINDS, PERIOD_WORDS, periodSaid, type PeriodKind, type PeriodWord } from './period.ts'
+import { PERIOD_KINDS, PERIOD_WORDS, periodSaid, periodWords, type Period, type PeriodKind, type PeriodWord } from './period.ts'
 
 /** An id of a data set, a stat, or a column a layout names. */
 const NAME = /^[a-z][a-z0-9_]*$/
@@ -1412,6 +1412,13 @@ export function timeText(v: unknown, zone?: string): string {
   return new Intl.DateTimeFormat('en-US', m.day ? { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' } : { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short', timeZone: zone ?? 'UTC' }).format(m.at)
 }
 
+/** A moment as a writer is given it: as a reader says it in `zone`, its weekday first, such as `Mon, Nov 30, 2026, 9:09 AM CST`; a day alone as `Mon, Nov 30, 2026`. Anything else as it is. */
+function writerTime(v: unknown, zone?: string): unknown {
+  const m = momentOf(v)
+  if (!m) return v
+  return new Intl.DateTimeFormat('en-US', m.day ? { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' } : { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short', timeZone: zone ?? 'UTC' }).format(m.at)
+}
+
 /** A data set of these rows, the first `DATA_ROWS_MAX` kept. */
 export function capped(columns: DataColumn[], rows: unknown[][], total = rows.length): DataSet {
   return { columns, rows: rows.slice(0, DATA_ROWS_MAX), total, truncated: rows.length > DATA_ROWS_MAX || total > rows.length }
@@ -2201,17 +2208,22 @@ const WRITER_ROWS = 200
  * whole stays within `WRITER_DATA_MAX`. A row is keyed by id, never by title:
  * several columns may share a title, and each must reach the writer with its
  * own value. The headline numbers ride along, so the prose can say them
- * without working them out again.
+ * without working them out again. So does the period the edition covers, and
+ * each moment is given as a reader says it on the report's clock, its weekday
+ * first: a writer never works out a day or a clock itself.
  */
-export function writerData(sets: readonly string[], data: Record<string, DataSet>, headline: Record<string, number | null>): string {
+export function writerData(sets: readonly string[], data: Record<string, DataSet>, headline: Record<string, number | null>, clock: { zone?: string; period?: Period } = {}): string {
+  const said = (v: unknown) => (Array.isArray(v) ? v.map((x) => writerTime(x, clock.zone)).join(', ') : writerTime(v, clock.zone))
+  const period = clock.period ? { period: { name: periodWords(clock.period.key), from: writerTime(clock.period.start.toISOString(), clock.zone), until: writerTime(clock.period.end.toISOString(), clock.zone) } } : {}
   let rows = WRITER_ROWS
   for (;;) {
     const out = {
+      ...period,
       headline,
       data: Object.fromEntries(sets.map((name) => {
         const set = data[name]
         if (!set || set.error) return [name, { error: set?.error ?? 'not read' }]
-        return [name, { total: set.total, columns: set.columns.map((c) => ({ id: c.id, title: c.title })), rows: set.rows.slice(0, rows).map((r) => Object.fromEntries(set.columns.map((c, i) => [c.id, r[i] ?? null]))) }]
+        return [name, { total: set.total, columns: set.columns.map((c) => ({ id: c.id, title: c.title })), rows: set.rows.slice(0, rows).map((r) => Object.fromEntries(set.columns.map((c, i) => [c.id, c.time && r[i] != null ? said(r[i]) : (r[i] ?? null)]))) }]
       })),
     }
     const text = JSON.stringify(out)

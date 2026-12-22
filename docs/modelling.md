@@ -940,8 +940,12 @@ The **writer** is a runner tool on `orrery_report` with two inputs,
 `instruction` and `data`. Its command calls whatever model the estate uses
 and prints the prose. The hub never calls a model.
 
-`data` is JSON: `headline`, the edition's headline numbers by name, and
-`data`, each data set the narrative names. A set is `{ total, columns, rows }`:
+`data` is JSON: `period`, the period the edition covers, where it covers one,
+as its `name` and the moments it runs `from` and `until`; `headline`, the
+edition's headline numbers by name; and `data`, each data set the narrative
+names. Every moment in it, a cell of a datetime column too, is said as a
+reader says it on the report's clock, its weekday first (`Mon, Dec 21, 2026,
+8:39 PM CST`), so a writer never works out a day or a clock itself. A set is `{ total, columns, rows }`:
 `total` is how many rows it holds, `columns` lists each column as
 `{ id, title }` in order, and each row is an object keyed by column **id**.
 The title is only the column's label, as a chart or a table shows it: two
