@@ -179,6 +179,18 @@ describe('a report closed to its home', () => {
     expect((await rae('/v1/actions/orrery_report_preview/run', post({ entity: entity(), inputs: {} }))).status).toBe(404)
   })
 
+  it('is listed under its home to a reader who sees the home, and under none to one who does not', async () => {
+    expect((await carried(lee, 'orrery_report_readers', entity(), { readers: ['rae@example.org', 'bob@example.org'] })).state).toBe('succeeded')
+    // Bob sees the crew, so the report stands on its shelf for him, though he reads it only as a reader.
+    expect((await json<ReportsResponse>(await bob('/v1/reports'))).reports).toEqual([expect.objectContaining({ key, reader: true, yours: false, home: expect.objectContaining({ id: 'crew:builders', title: 'Builders' }) })])
+    expect((await json<ReportsResponse>(await bob(`/v1/reports?home=${encodeURIComponent('crew:builders')}`))).reports.map((r) => r.key)).toEqual([key])
+    expect((await bob(`/v1/reports/${key}/versions/1`)).status).toBe(404)
+    // Rae sees nothing of the crew, so nothing of it is named to her.
+    expect((await json<ReportsResponse>(await rae('/v1/reports'))).reports).toEqual([expect.objectContaining({ key, reader: true, home: null })])
+    expect((await json<ReportsResponse>(await rae(`/v1/reports?home=${encodeURIComponent('crew:builders')}`))).reports).toEqual([])
+    expect((await carried(lee, 'orrery_report_readers', entity(), { readers: ['rae@example.org'] })).state).toBe('succeeded')
+  })
+
   it('is seen and changed by an admin, and the access review counts it', async () => {
     expect(await json<ReportPage>(await ops(`/v1/reports/${key}`))).toMatchObject({ canChange: true })
     const posture = await json<PostureResponse>(await ops('/v1/posture'))
