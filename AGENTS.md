@@ -1120,7 +1120,9 @@ never restate it.
     origin `hub`; nobody else changes one or takes an `orrery_` id), and
     the web app runs them by id. `hand` moves a report's owner and, through
     `handOver` in `schedules.ts`, the owner of every schedule that runs on
-    it, only once the new owner can read all its layout names. A preview
+    it, only once the new owner can read all its layout names. `move` is the one
+    way a report's home changes after it is made: it lets go of every
+    `home_<blueprint>` link and makes the new one, and keeps the owner. A preview
     reads saved queries afresh and takes a tool's rows from the newest
     edition while the layout asks the tool the same. The pages are
     `components/Reports.tsx` (the list, newest editions first),

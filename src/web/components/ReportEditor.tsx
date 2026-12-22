@@ -12,7 +12,7 @@ import { standing } from '../../shared/editions.ts'
 import { ArrowLeft, ChevronDown, Eye, ListFilter, Plus, Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ReportEditionRead, ReportPage } from '../../shared/api.ts'
-import { REPORT_BLUEPRINT, RESERVED_PREFIX, type ActionView } from '../../shared/model.ts'
+import { entityId, REPORT_BLUEPRINT, RESERVED_PREFIX, type ActionView } from '../../shared/model.ts'
 import { PERIOD_KINDS, type PeriodKind } from '../../shared/period.ts'
 import { buildContent, CHART_TYPES, draftOf, parseLayout, printLayout, STAT_OF, TABLE_ROWS_DEFAULT, TABLE_ROWS_MAX, type ChartType, type DraftBlock, type EditionBlock, type LayoutDraft, type LayoutIssue, type Prose, type StatItem, type StatOf } from '../../shared/report.ts'
 import { drawEdition } from '../../shared/report-draw.ts'
@@ -366,7 +366,7 @@ function Editor({ page, from }: { page: ReportPage | null; from: string | null }
       ) : tab === 'schedule' && page ? (
         <ScheduleTab page={page} publish={offered('orrery_report_publish')} run={setRunning} />
       ) : tab === 'people' && page ? (
-        <PeopleTab page={page} recipients={offered('orrery_report_recipients')} readers={offered('orrery_report_readers')} hand={offered('orrery_report_hand')} run={setRunning} />
+        <PeopleTab page={page} recipients={offered('orrery_report_recipients')} readers={offered('orrery_report_readers')} hand={offered('orrery_report_hand')} move={offered('orrery_report_move')} run={setRunning} />
       ) : page ? (
         <VersionsTab page={page} />
       ) : null}
@@ -803,11 +803,16 @@ function ScheduleTab({ page, publish, run }: { page: ReportPage; publish: Action
 }
 
 /** Who owns it, who it is sent to, and who may read it without seeing its home. */
-function PeopleTab({ page, recipients, readers, hand, run }: { page: ReportPage; recipients: ActionView | undefined; readers: ActionView | undefined; hand: ActionView | undefined; run: (a: ActionView) => void }) {
+function PeopleTab({ page, recipients, readers, hand, move, run }: { page: ReportPage; recipients: ActionView | undefined; readers: ActionView | undefined; hand: ActionView | undefined; move: ActionView | undefined; run: (a: ActionView) => void }) {
   const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : [])
   const sent = list(page.report.fields.recipients)
   const named = list(page.report.fields.readers)
   const home = Object.entries(page.report.relations).find(([name]) => name.startsWith('home_'))?.[1]?.[0]
+  const blueprints = useBlueprints()
+  const moving = useRunAction()
+  const moveTo = (to: string | null) => {
+    if (to && to !== (home ? entityId(home) : null)) moving.mutate({ id: 'orrery_report_move', entity: { blueprint: REPORT_BLUEPRINT, key: page.report.key }, inputs: { home: to } })
+  }
   return (
     <section className="re-panel" aria-label="People">
       <h2>Owner and home</h2>
@@ -819,9 +824,11 @@ function PeopleTab({ page, recipients, readers, hand, run }: { page: ReportPage;
         {home && (
           <li>
             <span className="re-row-t"><b><Link to={{ page: 'entity', blueprint: home.blueprint, key: home.key }} className="hover:underline">{home.title ?? home.key}</Link></b><small>Its home: whoever sees it reads the report</small></span>
+            {move && <HomePicker value={entityId(home)} kept blueprints={(blueprints.data?.blueprints ?? []).filter((b) => !b.id.startsWith(RESERVED_PREFIX))} onChange={moveTo} />}
           </li>
         )}
       </ul>
+      {moving.error ? <ErrorNote error={moving.error} /> : null}
       <h2>Sent to <small>{sent.length}</small></h2>
       {sent.length ? <ul className="re-chips">{sent.map((p) => <li key={p}>{p}</li>)}</ul> : <p className="re-hint">Nobody: each edition waits on its page.</p>}
       {recipients && <button type="button" className="btn btn-ghost" onClick={() => run(recipients)}>Change who it is sent to…</button>}

@@ -19,6 +19,11 @@ export interface ReleaseNote {
 /** Newest first. */
 export const NOTES: ReleaseNote[] = [
   {
+    after: '3.82.0',
+    title: 'Move a report to another home',
+    text: 'A report can now move to another team without changing who owns it. Open the report, choose **Edit**, then **People**, and press **Change its home** beside its home. Everyone who sees the new team reads it from then on. Its editions and its schedule stay as they were.',
+  },
+  {
     after: '3.69.1',
     title: 'See the rows behind a report\'s number',
     text: 'A number on a report can now open the rows it was worked out from. Point at its section, or open the number, and choose **Open query**: the Query page opens on the saved query behind it, **for the same period** as the report, such as November 2026. The period shows as a chip over the answer; close it to read the query for no period. Exports from the Query page keep the period too.',

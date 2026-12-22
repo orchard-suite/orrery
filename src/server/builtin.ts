@@ -335,7 +335,7 @@ export async function retireBuiltinCatalog(db: Db, log: Logger): Promise<void> {
 
 /**
  * The actions the hub brings: the ones its own reports are made, changed,
- * previewed, published, closed and opened, handed over, and removed with. Each is a `report`
+ * previewed, published, closed and opened, handed over, moved to another home, and removed with. Each is a `report`
  * run, judged in `reports.ts` as the person who asked, so they are open to
  * everyone and refuse there whoever may not change the report. The reports
  * page and a report's own page offer them. An estate that wants one behind an approval defines its own beside it.
@@ -447,6 +447,17 @@ export const HUB_ACTIONS: Record<string, unknown>[] = [
     access: { everyone: true },
     inputs: { owner: { type: 'email', required: true, title: 'New owner', description: 'Their sign-in address. They must be able to read everything it names; they see the report as its owner, closed or open.' } },
     backend: { type: 'report', verb: 'hand' },
+  },
+  {
+    id: 'orrery_report_move',
+    title: 'Move home',
+    description: 'Moves the report to another home, keeping its owner, editions, and schedules. Whoever sees the new home reads it from then on, and whoever saw it only through the old one no longer does.',
+    icon: 'home',
+    blueprint: REPORT_BLUEPRINT,
+    listed: false,
+    access: { everyone: true },
+    inputs: { home: { type: 'string', required: true, title: 'New home', description: 'The entity the report belongs to from now on, as blueprint:key: usually a team. You must be able to see it.' } },
+    backend: { type: 'report', verb: 'move' },
   },
   {
     id: 'orrery_report_remove',

@@ -637,6 +637,45 @@ describe('a report', () => {
     expect((await carried(ada, 'orrery_report_hand', entity, { owner: 'ada@example.org' })).state).toBe('succeeded')
   })
 
+  it('moves to another home it is seen through, keeping its owner, editions, and schedules', async () => {
+    const entity = { blueprint: REPORT_BLUEPRINT, key }
+    const eve = as('eve@example.org')
+    await machine('/v1/ingest/entities/crew/painters', put({ title: 'Painters' }))
+    expect((await ops('/v1/blueprints/guild', put({ title: 'Guild', fields: {}, relations: {} }))).status).toBe(200)
+    await machine('/v1/ingest/entities/guild/makers', put({ title: 'Makers' }))
+    await hub.deriver.backfill()
+    const before = await report(key)
+    const schedules = (await hub.db.query<{ id: string }>(`SELECT id FROM action_schedules WHERE action = 'orrery_report_publish'`)).rows.length
+    // Bob neither owns it nor its home, so he moves it nowhere.
+    expect((await carried(bob, 'orrery_report_move', entity, { home: 'crew:painters' })).state).toBe('failed')
+    // A home that is not there is refused before the run is written, naming the input.
+    const unknown = await ada('/v1/actions/orrery_report_move/run', post({ entity, inputs: { home: 'crew:nobody' } }))
+    expect(unknown.status).toBe(400)
+    expect(await json<{ input: string }>(unknown)).toMatchObject({ input: 'home' })
+
+    const moved = await carried(ada, 'orrery_report_move', entity, { home: 'crew:painters' })
+    expect(moved.state, moved.log.map((l) => l.message).join('\n')).toBe('succeeded')
+    expect(moved.summary).toBe(`report ${key} is in Painters`)
+    const after = await report(key)
+    expect(after.relations.home_crew?.map((x) => x.key)).toEqual(['painters'])
+    expect(after.fields).toMatchObject({ owner: before.fields.owner, editions: before.fields.editions, version: before.fields.version })
+    expect((await hub.db.query(`SELECT id FROM action_schedules WHERE action = 'orrery_report_publish'`)).rows.length).toBe(schedules)
+    expect((await hub.db.query<{ detail: { home: string; from: string } }>(`SELECT detail FROM changes WHERE kind = 'report.changed' ORDER BY id DESC LIMIT 1`)).rows[0]!.detail).toMatchObject({ home: 'crew:painters', from: 'crew:builders' })
+    expect((await json<{ reports: { key: string; home?: { title: string } }[] }>(await ada('/v1/reports'))).reports.find((r) => r.key === key)?.home?.title).toBe('Painters')
+    // Eve owned the old home, not the new one: she no longer changes it.
+    expect((await carried(eve, 'orrery_report_move', entity, { home: 'crew:builders' })).state).toBe('failed')
+    // Moving it where it is changes nothing.
+    expect((await carried(ada, 'orrery_report_move', entity, { home: 'crew:painters' })).summary).toBe(`report ${key} was in Painters already`)
+
+    // A home of another blueprint takes the place of the old one: a report has one home.
+    expect((await carried(ops, 'orrery_report_move', entity, { home: 'guild:makers' })).state).toBe('succeeded')
+    const guilded = await report(key)
+    expect(guilded.relations.home_guild?.map((x) => x.key)).toEqual(['makers'])
+    expect(guilded.relations.home_crew ?? []).toEqual([])
+    expect((await carried(ops, 'orrery_report_move', entity, { home: 'crew:builders' })).state).toBe('succeeded')
+    expect((await report(key)).relations.home_crew?.map((x) => x.key)).toEqual(['builders'])
+  })
+
   it('previews with a tool\'s rows as the newest edition read them, and afresh when asked', async () => {
     const entity = { blueprint: REPORT_BLUEPRINT, key }
     const kept = await carried(ada, 'orrery_report_preview', entity)

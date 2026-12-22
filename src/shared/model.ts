@@ -1544,7 +1544,7 @@ export type ActionBackend =
    * the newest data and keeps it with the run alone. `readers` names the
    * people who read its published editions without seeing its home.
    */
-  | { type: 'report'; verb: 'create' | 'edit' | 'recipients' | 'readers' | 'close' | 'hand' | 'remove' | 'publish' | 'preview' }
+  | { type: 'report'; verb: 'create' | 'edit' | 'recipients' | 'readers' | 'close' | 'hand' | 'move' | 'remove' | 'publish' | 'preview' }
   /**
    * Sends the rendered `body`, or the run payload when there is none. `secretRef` names a hub secret sent as a bearer
    * token. `onBehalf` names a delegate the hub is set up with instead: the call then carries a token the issuer made

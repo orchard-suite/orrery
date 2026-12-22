@@ -193,6 +193,13 @@ export class Reports {
       const next = this.deps.identityFor(to)
       if (!next || next.kind !== 'user') return { input: 'owner', message: `${to || 'nobody'} has never signed in to the hub, so a report cannot be read as them` }
     }
+    if (verb === 'move') {
+      const home = this.deps.blueprints.parse(String(inputs.home ?? '').trim())
+      const homeEntity = home ? await this.deps.reader.get(home) : null
+      if (!home || !homeEntity || homeEntity.state === 'deleted' || !(await this.deps.viewOf(who)).entity(homeEntity)) return { input: 'home', message: `Unknown home "${String(inputs.home ?? '').trim()}"` }
+      const wrong = entity ? this.readersWrong(listOf(entity.fields.readers), home) : null
+      if (wrong) return { input: 'home', message: `its readers do not fit the new home: ${wrong}` }
+    }
     if (verb === 'create' || verb === 'recipients') {
       const wrong = listOf(inputs.recipients).find((a) => !ADDRESS.test(a))
       if (wrong) return { input: 'recipients', message: `"${wrong}" is not an address` }
@@ -205,7 +212,7 @@ export class Reports {
       if (period && period.start.getTime() > Date.now()) return { input: 'period', message: `${periodWords(period.key)} has not begun` }
     }
     if (verb === 'readers') {
-      const wrong = this.readersWrong(listOf(inputs.readers), entity)
+      const wrong = this.readersWrong(listOf(inputs.readers), entity ? this.homeRefOf(entity) : null)
       if (wrong) return { input: 'readers', message: wrong }
       if (listOf(inputs.readers).length > READERS_MAX) return { input: 'readers', message: `a report names at most ${READERS_MAX} readers` }
     }
@@ -302,8 +309,8 @@ export class Reports {
     return grants.length > 0 && (await this.deps.grantsLetIn(a, grants))
   }
 
-  /** Why these readers cannot be named on this report, or null when each can. */
-  private readersWrong(readers: string[], report: Entity | null | undefined): string | null {
+  /** Why these readers cannot be named on a report in this home, or null when each can. */
+  private readersWrong(readers: string[], home: EntityRef | null): string | null {
     for (const raw of readers.filter((r) => r.trim())) {
       const entry: ReaderEntry | null = parseReader(raw)
       if (!entry) return `"${raw}" is not an address, everyone, audience:<id>, home:<relation>, or <blueprint>:<key>#<relation>`
@@ -314,7 +321,6 @@ export class Reports {
       }
       if (entry.kind === 'audience' && !this.deps.audience(entry.id)) return `there is no audience "${entry.id}"`
       if (entry.kind === 'home') {
-        const home = report ? this.homeRefOf(report) : null
         const relation = home ? this.deps.blueprints.get(home.blueprint)?.relations?.[entry.relation] : undefined
         if (!home) return 'the report has no home, so it names nobody by a relation of its home'
         if (!relation) return `its home, a ${home.blueprint}, has no relation "${entry.relation}"`
@@ -346,15 +352,15 @@ export class Reports {
     return { data_sets: Object.entries(layout.data).map(([name, def]) => ('query' in def ? `${name}: query ${def.query}` : `${name}: tool ${def.tool}`)), writer: layout.writer ?? null }
   }
 
-  /** Makes a report owned by the person who asked, at its first version. */
-  async create(input: { title: string; home: string; layout: string; recipients: string[]; note?: string | null; closed?: boolean }, who: Identity): Promise<string> {
-    if (who.kind !== 'user') throw new ReportError('A report belongs to a person: a machine makes none', 403)
-    const issues = await this.problems(input.layout, who)
-    if (issues.length) throw new ReportError(issues.map((i) => `line ${i.line}: ${i.message}`).join('\n'), 400, 'layout')
-    const home = this.deps.blueprints.parse(input.home)
+  /**
+   * The home a person names for a report, which they must see. A report links
+   * to its home through the relation for the home's blueprint, made the first
+   * time a home of it is named.
+   */
+  private async homeFor(named: string, who: Identity): Promise<Entity> {
+    const home = this.deps.blueprints.parse(named.trim())
     const homeEntity = home ? await this.deps.reader.get(home) : null
-    if (!home || !homeEntity || !(await this.deps.viewOf(who)).entity(homeEntity)) throw new ReportError(`Unknown home "${input.home}"`, 400, 'home')
-    // A report links to its home through the relation for the home's blueprint, made the first time a home of it is named.
+    if (!home || !homeEntity || homeEntity.state === 'deleted' || !(await this.deps.viewOf(who)).entity(homeEntity)) throw new ReportError(`Unknown home "${named.trim()}"`, 400, 'home')
     const held = this.deps.blueprints.get(REPORT_BLUEPRINT)?.relations ?? {}
     const relations = reportRelations([...Object.values(held).map((r) => r.target), homeEntity.blueprint], this.deps.blueprints)
     if (Object.keys(relations).length !== Object.keys(held).length) {
@@ -362,6 +368,15 @@ export class Reports {
       this.deps.events.emit({ type: 'blueprints', offered: [REPORT_BLUEPRINT] })
       this.deps.log.info('the report blueprint links to a new kind of home', { home: homeEntity.blueprint })
     }
+    return homeEntity
+  }
+
+  /** Makes a report owned by the person who asked, at its first version. */
+  async create(input: { title: string; home: string; layout: string; recipients: string[]; note?: string | null; closed?: boolean }, who: Identity): Promise<string> {
+    if (who.kind !== 'user') throw new ReportError('A report belongs to a person: a machine makes none', 403)
+    const issues = await this.problems(input.layout, who)
+    if (issues.length) throw new ReportError(issues.map((i) => `line ${i.line}: ${i.message}`).join('\n'), 400, 'layout')
+    const homeEntity = await this.homeFor(input.home, who)
     const key = await this.freeKey(input.title)
     const { layout } = parseLayout(input.layout)
     await this.deps.db.query('INSERT INTO report_versions (report, version, layout, note, by) VALUES ($1, 1, $2, $3, $4)', [key, input.layout, input.note ?? null, who.name])
@@ -430,7 +445,7 @@ export class Reports {
    */
   async setReaders(key: string, readers: string[], who: Identity): Promise<{ added: string[]; removed: string[] }> {
     const e = await this.changeable(key, who)
-    const wrong = this.readersWrong(readers, e)
+    const wrong = this.readersWrong(readers, this.homeRefOf(e))
     if (wrong) throw new ReportError(wrong, 400, 'readers')
     const next = [...new Set(readers.filter((r) => r.trim()).map((r) => readerText(parseReader(r)!)))].sort()
     const held = new Set(listOf(e.fields.readers))
@@ -492,6 +507,35 @@ export class Reports {
     await record(this.deps.db, 'report.changed', { blueprint: REPORT_BLUEPRINT, key }, null, who.name, { report: key, owner: next.name, from, schedules })
     this.deps.log.info('report handed over', { report: key, by: who.name, from, owner: next.name, schedules })
     return { changed: true, schedules }
+  }
+
+  /**
+   * Moves a report to another home, which the person must see. Its owner, its
+   * editions, its readers, and its schedules stay: only who sees it through its
+   * home changes. Refused when a reader it names by a relation of its home
+   * would name nobody in the new one. Nothing changes when it is home already.
+   */
+  async move(key: string, to: string, who: Identity): Promise<{ changed: boolean; home: Entity }> {
+    const e = await this.changeable(key, who)
+    const home = await this.homeFor(to, who)
+    const from = this.homeOf(e)
+    if (from === home.id) {
+      this.deps.log.info('report move changed nothing: it is in that home already', { report: key, by: who.name, home: home.id })
+      return { changed: false, home }
+    }
+    const wrong = this.readersWrong(listOf(e.fields.readers), home)
+    if (wrong) {
+      this.deps.log.warn('report move refused: a reader it names would name nobody in the new home', { report: key, by: who.name, home: home.id })
+      throw new ReportError(`Its readers do not fit the new home: ${wrong}`, 400, 'home')
+    }
+    // The old home's relation is let go, whatever its blueprint, so the report has one home.
+    const relations: Record<string, string | string[] | null> = {}
+    for (const name of Object.keys(e.relations)) if (name.startsWith(HOME_OF)) relations[name] = null
+    relations[`${HOME_OF}${home.blueprint}`] = [home.id]
+    await this.write(key, undefined, {}, relations)
+    await record(this.deps.db, 'report.changed', { blueprint: REPORT_BLUEPRINT, key }, null, who.name, { report: key, home: home.id, from })
+    this.deps.log.info('report moved to another home', { report: key, by: who.name, from, home: home.id })
+    return { changed: true, home }
   }
 
   /** Each tool a layout names that this person may not call: a data set's, on the entity it is called on, and the writer, on the report. */
@@ -559,6 +603,10 @@ export class Reports {
     if (verb === 'hand') {
       const { changed, schedules } = await this.hand(key, String(inputs.owner ?? ''), who)
       return { summary: changed ? `report ${key} belongs to ${String(inputs.owner).trim()}${schedules ? `, with ${schedules} ${schedules === 1 ? 'schedule' : 'schedules'}` : ''}` : `report ${key} already belonged to them`, link: this.pageUrl(key) }
+    }
+    if (verb === 'move') {
+      const { changed, home } = await this.move(key, String(inputs.home ?? ''), who)
+      return { summary: changed ? `report ${key} is in ${home.title ?? home.id}` : `report ${key} was in ${home.title ?? home.id} already`, link: this.pageUrl(key) }
     }
     const editions = await this.remove(key, who)
     return { summary: `removed report ${key} and ${editions} editions`, link: `${this.deps.publicUrl}/entities/${encodeURIComponent(REPORT_BLUEPRINT)}` }

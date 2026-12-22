@@ -1001,6 +1001,12 @@ move unless they sign in and can read every saved query and call every tool
 its layout names, as its owner. An owner always sees their report, closed or
 open.
 
+**Move home** moves a report to another home, which whoever moves it must
+see. Its owner, editions, readers, and schedules stay; only who sees it
+through its home changes, and who owns the home may change it. A reader it
+names by a relation of its home (`home:lead`) must name someone in the new
+home too, or the move is refused. Handing a report over never moves its home.
+
 **Print or save as PDF**, under the report's "…" menu (or the browser's own
 print), prints the edition shown as a clean document: its home, title, period,
 and when it was read at its head, then the edition alone, in the light

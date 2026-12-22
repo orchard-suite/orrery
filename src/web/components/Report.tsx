@@ -39,7 +39,7 @@ const PREVIEW = 'orrery_report_preview'
 const RECIPIENTS = 'orrery_report_recipients'
 const READERS = 'orrery_report_readers'
 /** Actions the page offers in their own places, or that the editor carries: every other action on the report is under More. */
-const PLACED = [PUBLISH, PREVIEW, RECIPIENTS, READERS, 'orrery_report_edit', 'orrery_report_restore', 'orrery_report_new']
+const PLACED = [PUBLISH, PREVIEW, RECIPIENTS, READERS, 'orrery_report_edit', 'orrery_report_restore', 'orrery_report_new', 'orrery_report_move']
 
 export function ReportPage({ reportKey, edition, compare: compareNumber, period, comparePeriod, preview, number }: { reportKey: string; edition: number | null; compare: number | null; period: string | null; comparePeriod: string | null; preview: string | null; /** The headline number whose drill is open. */ number: string | null }) {
   const page = useReport(reportKey)

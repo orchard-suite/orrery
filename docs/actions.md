@@ -1328,7 +1328,7 @@ A layout that does not read is refused before the run is written, naming
 The hub brings a whole set itself, under ids no estate may take:
 `orrery_report_new`, `orrery_report_edit`, `orrery_report_restore`,
 `orrery_report_preview`, `orrery_report_publish`, `orrery_report_recipients`,
-`orrery_report_readers`, `orrery_report_close`, `orrery_report_hand`, and `orrery_report_remove`. Each is open to everyone,
+`orrery_report_readers`, `orrery_report_close`, `orrery_report_hand`, `orrery_report_move`, and `orrery_report_remove`. Each is open to everyone,
 since the backend judges who may change the report, and none is a tile on
 the self-service page: the Reports page and a report's own page offer them.
 Nobody else changes or removes one, and no other action takes an id
@@ -1397,6 +1397,13 @@ they lack, such as an approval. The same set, as an estate would write it:
   access: { everyone: true }
   inputs: { closed: { type: boolean, required: true } }
   backend: { type: report, verb: close }
+- id: move_report
+  title: Move home
+  blueprint: orrery_report
+  listed: false
+  access: { everyone: true }
+  inputs: { home: { type: entity, blueprint: team, required: true } }
+  backend: { type: report, verb: move }
 ```
 
 Approvals, rules, and quorums work as on any action: put `approval: true`

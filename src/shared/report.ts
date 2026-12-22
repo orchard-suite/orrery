@@ -1211,7 +1211,7 @@ function readMark(raw: unknown, line: number, say: Say): MarkDef | null {
 // What a report run asks -----------------------------------------------------
 
 /** What a run of an action with the `report` backend asks of the hub. Its inputs, each by its fixed name, are checked by the action's own kinds first. */
-export const REPORT_VERBS = ['create', 'edit', 'recipients', 'readers', 'close', 'hand', 'remove', 'publish', 'preview'] as const
+export const REPORT_VERBS = ['create', 'edit', 'recipients', 'readers', 'close', 'hand', 'move', 'remove', 'publish', 'preview'] as const
 export type ReportVerb = (typeof REPORT_VERBS)[number]
 
 /** The inputs each verb reads, by name, and whether it needs them. */
@@ -1233,6 +1233,7 @@ export const REPORT_INPUTS: Record<ReportVerb, { name: string; required: boolean
   readers: [{ name: 'readers', required: true, kinds: ['string', 'email'] }],
   close: [{ name: 'closed', required: true, kinds: ['boolean'] }],
   hand: [{ name: 'owner', required: true, kinds: ['email'] }],
+  move: [{ name: 'home', required: true, kinds: ['entity', 'string'] }],
   remove: [],
   publish: [],
   preview: [{ name: 'fresh', required: false, kinds: ['boolean'] }],

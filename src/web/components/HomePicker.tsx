@@ -21,8 +21,8 @@ export function HomeRef({ value }: { value: string }) {
   )
 }
 
-/** The controls that pick a home or take it off: a blueprint, then a search of its entities. */
-export function HomePicker({ value, blueprints, onChange }: { value: string | null; blueprints: readonly Blueprint[]; onChange: (v: string | null) => void }) {
+/** The controls that pick a home or take it off: a blueprint, then a search of its entities. A home that is `kept` is moved, never taken off. */
+export function HomePicker({ value, blueprints, kept, onChange }: { value: string | null; blueprints: readonly Blueprint[]; kept?: boolean; onChange: (v: string | null) => void }) {
   const ref = value ? parseEntityId(value) : null
   const [chosen, setChosen] = useState<string | null>(null)
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
@@ -40,7 +40,7 @@ export function HomePicker({ value, blueprints, onChange }: { value: string | nu
       <Button opens="dialog" disabled={!target} onClick={(e) => setAnchor(e.currentTarget)}>
         {value ? 'Change its home' : 'Pick its home'}
       </Button>
-      {value && <Button onClick={() => onChange(null)}>Take it off its home</Button>}
+      {value && !kept && <Button onClick={() => onChange(null)}>Take it off its home</Button>}
       {anchor && <RelationEditor anchor={anchor} place="below" target={target} many={false} value={ref && ref.blueprint === target ? [ref] : []} onCommit={(to) => (onChange(to[0] ? entityId(to[0]) : null), setAnchor(null))} onClose={() => setAnchor(null)} />}
     </span>
   )

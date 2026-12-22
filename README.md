@@ -2464,7 +2464,7 @@ written by the report's writer, a runner tool; the hub calls no model.
 
 Everything a report does is an action with the `report` backend: create,
 edit, put a version back, preview, publish, change recipients, change
-readers, hand over, remove. The hub brings these actions itself. So who may do it, who approves
+readers, hand over, move to another home, remove. The hub brings these actions itself. So who may do it, who approves
 it, and its history are the actions engine's. Handing a report over moves
 its schedules with it.
 Run now, pause, and resume are the publish action's schedule. A publish
