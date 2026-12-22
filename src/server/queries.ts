@@ -316,7 +316,7 @@ export class Queries {
     return sources.map((s) => ({
       ...s,
       ...(s.filter ? { filter: filter(s.filter) } : {}),
-      ...(s.runClauses && who ? { runClauses: s.runClauses.map((c) => ({ ...c, value: String(askerValue(c.value, who)) })) } : {}),
+      ...(s.runClauses ? { runClauses: s.runClauses.map((c) => runClause(c, at, who)) } : {}),
     }))
   }
 
@@ -1005,6 +1005,12 @@ function valueOf(e: Entity, id: string, bp: Blueprint): unknown {
 }
 
 /** One column's value for one run: the columns every row has, read as a run's, and the run's own. */
+/** A condition on runs with the report's period and the asker filled in, as a condition on the catalog has them. */
+function runClause(c: GridClause, at: QueryMoment, who: Asker | null): GridClause {
+  const dated = at.period ? withPeriod(c, at.period) : c
+  return who ? { ...dated, value: String(askerValue(dated.value, who)) } : dated
+}
+
 /** What a run changes in one sentence, from its action's plan input, or null for an action that takes none. A list of runs already holds the plan as its sentence. */
 function planOf(r: ActionRun, actions: Actions): string | null {
   const name = plannedInput(actions.get(r.action)?.inputs)
