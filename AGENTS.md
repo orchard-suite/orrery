@@ -2087,8 +2087,9 @@ never restate it.
   `Authorization`, even an empty one, turns that sign-in off, so never send
   one. The person's key is its `personal_key` setting (`userConfig`), sent
   in the static `x-orrery-key` header, which the hub reads first; the header
-  script prints the tokens file's key for the hub as `Authorization`, and
-  nothing else. A skill reads the rules from the hub's `modelling_guide`
+  script prints the tokens file's key for the hub as `Authorization`, else
+  the person's broker token from `tender token <hub origin>` when the
+  estate's Tender names that origin, and nothing else. A skill reads the rules from the hub's `modelling_guide`
   and never copies them; a change to a convention changes
   `docs/modelling.md`, and the skills only when what an agent does changes.
 - `sdk/` is the Go module every pusher, runner, and shell job uses. A pusher
