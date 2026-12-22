@@ -10,7 +10,9 @@
 // more than they may see.
 
 import { randomBytes } from 'node:crypto'
-import { CHANGE_COLUMNS, isChangeColumn, RUN_COLUMNS, RUNS_SOURCE, STATE_CHANGE, type ChangeSpan, type ChangesRead, type GridClause, type QueryAnswer, type QueryAnswerGroup, type QueryAudiencesResponse, type QueryColumn, type QueryRange, type ReadRange, type QueryColumnSpec, type QueryResult, type QueryRow, type QuerySpec, type QueryView, type SaveQueryRequest, type SavedQuery } from '../shared/api.ts'
+import { plannedInput } from '../shared/input-kinds.ts'
+import { plannedText, readPlanned } from '../shared/planned.ts'
+import { CHANGE_COLUMNS, isChangeColumn, ROUTE_WORDS, RUN_COLUMNS, RUNS_SOURCE, STATE_CHANGE, type ChangeSpan, type ChangesRead, type GridClause, type QueryAnswer, type QueryAnswerGroup, type QueryAudiencesResponse, type QueryColumn, type QueryRange, type ReadRange, type QueryColumnSpec, type QueryResult, type QueryRow, type QuerySpec, type QueryView, type SaveQueryRequest, type SavedQuery } from '../shared/api.ts'
 import { askedView, columnBudget, columnFormat, columnKind, columnLight, columnLink, keptRows, labelOf, META_COLUMNS, metaIn, pathColumn, shape, viewProblem, type AnswerGroup } from '../shared/answer.ts'
 import { sheetMoney } from '../shared/currency.ts'
 import { askerValue, FilterError, forAsker, matches, namesAsker, neighbourWheres, parsePath, whereSets, type Asker } from '../shared/filter.ts'
@@ -1003,6 +1005,15 @@ function valueOf(e: Entity, id: string, bp: Blueprint): unknown {
 }
 
 /** One column's value for one run: the columns every row has, read as a run's, and the run's own. */
+/** What a run changes in one sentence, from its action's plan input, or null for an action that takes none. A list of runs already holds the plan as its sentence. */
+function planOf(r: ActionRun, actions: Actions): string | null {
+  const name = plannedInput(actions.get(r.action)?.inputs)
+  const value = name ? r.inputs[name] : undefined
+  if (typeof value === 'string') return value
+  const read = readPlanned(value)
+  return read.ok ? plannedText(read.planned) : null
+}
+
 function runValue(r: ActionRun, id: string, actions: Actions): unknown {
   const seconds = r.startedAt && r.finishedAt ? Math.round((Date.parse(r.finishedAt) - Date.parse(r.startedAt)) / 1000) : null
   const action = actions.get(r.action)?.title ?? r.action
@@ -1043,6 +1054,18 @@ function runValue(r: ActionRun, id: string, actions: Actions): unknown {
       return r.decidedBy
     case 'run:summary':
       return r.summary
+    case 'run:plan':
+      return planOf(r, actions)
+    case 'run:route':
+      return r.routed?.route ? (ROUTE_WORDS[r.routed.route.to] ?? r.routed.route.to) : null
+    case 'run:why':
+      return r.routed?.reasons?.length ? r.routed.reasons.map((x) => x.says ?? x.rule).filter(Boolean).join('; ') : null
+    case 'run:waited':
+      return r.startedAt ? Math.round((Date.parse(r.startedAt) - Date.parse(r.createdAt)) / 1000) : null
+    case 'run:decidedAt':
+      return r.decidedAt
+    case 'run:approvedBy':
+      return r.approvedBy?.length ? [...new Set(r.approvedBy.map((a) => a.by))].join(', ') : null
   }
   return null
 }

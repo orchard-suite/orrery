@@ -2126,7 +2126,16 @@ export const RUN_COLUMNS: readonly { id: string; title: string; type?: FieldType
   { id: 'run:schedule', title: 'Schedule' },
   { id: 'run:decidedBy', title: 'Decided by' },
   { id: 'run:summary', title: 'Summary' },
+  { id: 'run:plan', title: 'What it changes' },
+  { id: 'run:route', title: 'Routed to', type: 'enum' },
+  { id: 'run:why', title: 'Why' },
+  { id: 'run:waited', title: 'Waited (s)', type: 'number' },
+  { id: 'run:decidedAt', title: 'Decided at', type: 'datetime' },
+  { id: 'run:approvedBy', title: 'Approved by' },
 ]
+
+/** A run's route in words, as the column Routed to shows it: whom the judge sent it to. */
+export const ROUTE_WORDS: Record<string, string> = { no_one: 'No one', people: 'People' }
 
 /** The audiences of the access policy the caller is in: the ones they may share a query with. */
 export interface QueryAudiencesResponse {

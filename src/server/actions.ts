@@ -6,6 +6,7 @@
 
 import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
+import { ROUTE_WORDS } from '../shared/api.ts'
 import type { GridClause, ActionReport, EndRunRequest, ActionTargetsResponse, RunActionRequest, RunnerJob, ServerEvent, StarterJob, StarterRun, ToolCaller, ToolCallRequest, ToolSummary } from '../shared/api.ts'
 import { checkAction, jobTemplate, narrowedBy, narrowValue, templateReads, unbatchable, type ActionSpec } from '../shared/action-spec.ts'
 import { isAsked, workedOut } from '../shared/asked.ts'
@@ -185,9 +186,14 @@ const RUN_SQL: Record<string, string> = {
   'run:finishedAt': 'finished_at',
   'run:attempt': 'attempt',
   'run:seconds': 'extract(epoch FROM finished_at - started_at)',
+  'run:route': `CASE routed->'route'->>'to' ${Object.entries(ROUTE_WORDS).map(([to, words]) => `WHEN '${to}' THEN '${words}'`).join(' ')} ELSE routed->'route'->>'to' END`,
+  'run:why': "routed->'reasons'",
+  'run:waited': 'extract(epoch FROM started_at - created_at)',
+  'run:decidedAt': 'decided_at',
+  'run:approvedBy': 'approved_by',
 }
-const RUN_TIMES = new Set(['run:createdAt', 'run:startedAt', 'run:finishedAt'])
-const RUN_NUMBERS = new Set(['run:attempt', 'run:seconds'])
+const RUN_TIMES = new Set(['run:createdAt', 'run:startedAt', 'run:finishedAt', 'run:decidedAt'])
+const RUN_NUMBERS = new Set(['run:attempt', 'run:seconds', 'run:waited'])
 
 /** Text matched as itself inside an ILIKE pattern: its own percent, underscore, and backslash escaped. */
 function likeText(text: string): string {
@@ -1005,6 +1011,7 @@ export class Actions {
       return c.op === 'neq' ? `NOT (action = ANY(${p(ids)}))` : `action = ANY(${p(ids)})`
     }
     const col = RUN_SQL[c.field]
+    if (c.field === 'run:plan') throw new ActionError('What a run changes is shown, never tested: test the action, the route, or the summary')
     if (!col) throw new ActionError(`Runs have no column "${c.field}"`)
     const time = RUN_TIMES.has(c.field)
     const value = time ? new Date(c.value) : RUN_NUMBERS.has(c.field) ? Number(c.value) : c.value
