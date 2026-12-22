@@ -202,6 +202,14 @@ All notable changes to this project will be documented in this file. See [standa
 * hide a column on a grid with no saved layout ([bf0b005](https://github.com/orchard-suite/orrery/commit/bf0b005b3df3da0a23aeab19002eefe03cf68a9c))
 * keep blueprint fields in the order written ([4606692](https://github.com/orchard-suite/orrery/commit/460669295d0c49554ce15b4d3a42a6f1b8c648f0))
 
+## [3.84.3](https://github.com/orchard-suite/orrery/compare/v3.84.2...v3.84.3) (2026-12-22)
+
+### Bug Fixes
+
+* **orrery:** lead the keeper's ends step from the pairs ([c8f613a](https://github.com/orchard-suite/orrery/commit/c8f613a569056ffde0fd06492b19cd0ac19f29ab))
+* **orrery:** a starting hub re-links only what moved ([b86b8b5](https://github.com/orchard-suite/orrery/commit/b86b8b500243123dea1282172c66576e8947da34))
+* **orrery:** read the field gauge narrowly, once ([09ec516](https://github.com/orchard-suite/orrery/commit/09ec516b9c67341d5a287becff4aaa13ea47143c))
+
 ## [3.84.2](https://github.com/orchard-suite/orrery/compare/v3.84.1...v3.84.2) (2026-12-22)
 
 ### Bug Fixes
