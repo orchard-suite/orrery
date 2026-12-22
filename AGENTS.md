@@ -320,8 +320,10 @@ never restate it.
     of the links a path steps along; `owned-walk.ts` reads the same links
     inside Postgres), and an
     entity's values only where a case reads them (`when`). One with such a
-    case is not told by the journal, and is filled whole when a blueprint it
-    reads moved. A pass over everything fills each inherited relation whole
+    case is due when a blueprint it reads moved, and is filled for the
+    entities the journal names and those whose row or derived row changed
+    since the last look (a minute's margin for clocks): a value moves no
+    link and is not journalled. A pass over everything fills each inherited relation whole
     once; the rounds after it, where one inherited relation feeds the next,
     follow the journal like any other pass. So whatever an inherited relation reads beyond links and
     whether an entity is deleted needs its own way to say it moved. A rule
