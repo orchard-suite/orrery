@@ -398,6 +398,25 @@ describe('the history kept', () => {
     expect(byKey(await query(nodes, t3))['home/n1']).toEqual([8, ['lab']])
   })
 
+  it('thins only the days that left the fine window since the pass before', async () => {
+    const DAY = 86_400_000
+    const later = Date.now() + 366 * DAY
+    const day = (ms: number) => Math.floor(ms / DAY) * DAY
+    const fine = (now: number) => now - 35 * DAY
+    const points = (at: number) => [new Date(at + 3_600_000), new Date(at + 7_200_000)]
+    // One day thinned by the pass before; one that leaves the window only at the next.
+    const thinned = day(fine(Date.now() + 365 * DAY)) - 3 * DAY
+    const leaving = day(fine(later)) - DAY / 2
+    for (const at of [...points(thinned), ...points(day(leaving))]) {
+      await hub.db.query(`INSERT INTO value_history (blueprint, key, field, layer, at, entry) VALUES ('k8s_node', 'home/n1', 'memory_gb', 'pushed', $1, '{"value": 1}')`, [at])
+    }
+    const count = async (from: number) => (await hub.db.query<{ n: number }>(`SELECT count(*)::int AS n FROM value_history WHERE blueprint = 'k8s_node' AND key = 'home/n1' AND field = 'memory_gb' AND at >= $1 AND at < $2`, [new Date(from), new Date(from + DAY)])).rows[0]!.n
+    await hub.values.compact(new Date(later))
+    // The day the pass before had thinned is not read again; the one that left the window since is thinned.
+    expect(await count(thinned)).toBe(2)
+    expect(await count(day(leaving))).toBe(1)
+  })
+
   it('is seeded once with what stood before it began', async () => {
     // An entity written while the history was off stands for one made before the hub kept history.
     await hub.db.tx(async (client) => {

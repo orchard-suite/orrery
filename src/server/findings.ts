@@ -17,8 +17,11 @@ import type { Rules } from './rules.ts'
 import type { Sources } from './sources.ts'
 import { timed } from './metrics.ts'
 import { isDeepStrictEqual } from 'node:util'
+import type pg from 'pg'
 
 const PENDING_TOLERANCE_MS = 24 * 3_600_000
+/** The memory a statement that reads every link may hold its hash tables in: an estate of a few hundred thousand links needs some tens of megabytes. */
+const WIDE_MEMORY = '64MB'
 /** Findings are the hub's, not a reader's: one answer every reader's view is put on. */
 const HUB_READER = '\u0000hub'
 const WHOLE = Object.freeze({})
@@ -156,12 +159,24 @@ export class Findings {
     return { from, to: [...to], relations }
   }
 
+  /**
+   * A statement that reads every link of the estate: its hash tables are
+   * held in memory (`WIDE_MEMORY`), where the default would write them out
+   * to disk and read them back on every pass.
+   */
+  private wide<R extends pg.QueryResultRow>(text: string, values: unknown[]): Promise<pg.QueryResult<R>> {
+    return this.db.tx(async (c) => {
+      await c.query(`SET LOCAL work_mem = '${WIDE_MEMORY}'`)
+      return c.query<R>(text, values)
+    })
+  }
+
   private async danglingRelations(): Promise<Finding[]> {
     // The live entities of the kinds either end may be are read once and both ends of every relation are matched
     // against that one read. Asked per relation instead, each end is a lookup by key: two for every relation in the
     // estate, to name the few whose far end is gone. Only those few then look up what state the far end is in.
     const { to, relations } = this.scanned()
-    const rows = await this.db.query<{ blueprint: string; key: string; relation: string; target_blueprint: string; target_key: string; at: Date; target_state: string | null; title: string }>(
+    const rows = await this.wide<{ blueprint: string; key: string; relation: string; target_blueprint: string; target_key: string; at: Date; target_state: string | null; title: string }>(
       `WITH live AS MATERIALIZED (SELECT blueprint, key, title FROM entities WHERE blueprint = ANY($3) AND state = 'active')
        SELECT DISTINCT ON (r.blueprint, r.key, r.relation, r.target_blueprint, r.target_key)
          r.blueprint, r.key, r.relation, r.target_blueprint, r.target_key, r.at, t.state AS target_state, e.title
@@ -205,7 +220,7 @@ export class Findings {
 
   private async noRelations(): Promise<Finding[]> {
     const skipped = new Set([SOURCE_BLUEPRINT, RUNNER_BLUEPRINT, ...this.blueprints.list().filter((b) => b.standalone).map((b) => b.id)])
-    const rows = await this.db.query<{ blueprint: string; key: string; title: string }>(
+    const rows = await this.wide<{ blueprint: string; key: string; title: string }>(
       `WITH defined AS (SELECT * FROM unnest($2::text[], $3::text[]) AS d(blueprint, relation))
        SELECT e.blueprint, e.key, e.title FROM entities e
        WHERE e.state = 'active' AND e.hidden = false AND e.blueprint = ANY($1)
