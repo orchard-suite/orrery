@@ -226,10 +226,12 @@ export async function walk(c: pg.ClientBase, shape: Shape, roots: readonly Root[
  * reaches it at (`root, blueprint, key, nodes`), into `own_res`: owned, by
  * which roles, and opened for which blueprints. The few sets of nodes there
  * are are worked out once each, and each is measured before it is joined: a
- * join the planner guesses at runs a pair a set.
+ * join the planner guesses at runs a pair a set. How long `ends` took.
  */
-async function settle(c: pg.ClientBase, ends: string): Promise<void> {
+async function settle(c: pg.ClientBase, ends: string): Promise<number> {
+  const began = performance.now()
   const n = (await c.query(`INSERT INTO own_ends ${ends}`)).rowCount ?? 0
+  const ms = Math.round(performance.now() - began)
   if (n > MEASURE_ABOVE) await c.query('ANALYZE own_ends')
   await c.query(`INSERT INTO own_sig SELECT s.nodes,
       EXISTS (SELECT 1 FROM own_nodes n WHERE n.node = ANY(s.nodes) AND n.owning),
@@ -240,6 +242,7 @@ async function settle(c: pg.ClientBase, ends: string): Promise<void> {
   await c.query(`INSERT INTO own_res SELECT e.root, e.blueprint, e.key, s.owns, s.roles, s.opens FROM own_ends e JOIN own_sig s ON s.nodes = e.nodes
     WHERE s.owns OR cardinality(s.opens) > 0`)
   await c.query('ANALYZE own_res')
+  return ms
 }
 
 /** What the walk in `own_walk` found, each root at its own end nodes, into `own_res`. */
@@ -369,6 +372,8 @@ export interface MoveSaid {
   steps: number
   pairs: number
   depths: { candidates: number; changed: number; ms: number }[]
+  /** How long working out the end nodes of the pairs took. */
+  endsMs?: number
 }
 
 /**
@@ -465,19 +470,23 @@ export async function move(c: pg.ClientBase, shape: Shape, version: string, rows
     if (said.pairs > MEASURE_ABOVE) await c.query('ANALYZE own_pairs')
     // Every end node each pair is reached at now within its root's span, read by the pair's own links and what the root
     // reaches at their near end; and a shared owner's own node, where the pair is the owner itself. It is led from the
-    // pairs: what the root reaches is only asked of, never read whole, for a root may reach thousands at a node.
+    // pairs: their own live links are a step of their own, taken first, so the planner never starts from what a root
+    // reaches, which may be thousands at a node, and only asks of that by key.
+    const links = WAYS.map(
+      (way, i) => `pl${i} AS MATERIALIZED (SELECT p.root, p.blueprint, p.key, r.relation, r.blueprint AS holder, ${way.near.bp} AS near_bp, ${way.near.key} AS near_key
+        FROM own_pairs p JOIN relations r ON ${way.far.bp} = p.blueprint AND ${way.far.key} = p.key
+        WHERE r.relation IN (SELECT n.relation FROM own_nodes n WHERE n.ends AND n.incoming = ${way.incoming}) AND ${live()})`,
+    )
     const at = WAYS.map(
-      (way) => `SELECT p.root, p.blueprint, p.key, hp.node FROM own_pairs p
-        JOIN owned_roots o ON o.id = p.root
-        JOIN relations r ON ${way.far.bp} = p.blueprint AND ${way.far.key} = p.key
-        JOIN own_hop hp ON hp.relation = r.relation AND hp.incoming = ${way.incoming} AND hp.blueprint = r.blueprint AND hp.ends
+      (way, i) => `SELECT pl.root, pl.blueprint, pl.key, hp.node FROM pl${i} pl
+        JOIN owned_roots o ON o.id = pl.root
+        JOIN own_hop hp ON hp.relation = pl.relation AND hp.incoming = ${way.incoming} AND hp.blueprint = pl.holder AND hp.ends
         JOIN own_endat e ON e.top = o.node AND e.node = hp.node
-        WHERE EXISTS (SELECT 1 FROM owned_steps s WHERE s.root = p.root AND s.blueprint = ${way.near.bp} AND s.key = ${way.near.key} AND s.node = hp.parent)
-          AND ${live()}`,
+        WHERE EXISTS (SELECT 1 FROM owned_steps s WHERE s.root = pl.root AND s.node = hp.parent AND s.blueprint = pl.near_bp AND s.key = pl.near_key)`,
     )
     at.push(`SELECT p.root, p.blueprint, p.key, o.node FROM own_pairs p JOIN owned_roots o ON o.id = p.root AND o.blueprint = p.blueprint AND o.key = p.key
       JOIN own_endat e ON e.top = o.node AND e.node = o.node`)
-    await settle(c, `SELECT root, blueprint, key, array_agg(DISTINCT node ORDER BY node) AS nodes FROM (${at.join(' UNION ALL ')}) AS a GROUP BY 1, 2, 3`)
+    said.endsMs = await settle(c, `WITH ${links.join(', ')} SELECT root, blueprint, key, array_agg(DISTINCT node ORDER BY node) AS nodes FROM (${at.join(' UNION ALL ')}) AS a GROUP BY 1, 2, 3`)
     await keepRows(c, version, 'own_pairs', noting(moved, null))
   }
   for (const r of (await c.query<{ root: string }>('SELECT DISTINCT root::text AS root FROM own_chg WHERE depth = 1')).rows) moved.roots.add(r.root)
