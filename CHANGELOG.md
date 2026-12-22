@@ -202,6 +202,13 @@ All notable changes to this project will be documented in this file. See [standa
 * hide a column on a grid with no saved layout ([bf0b005](https://github.com/orchard-suite/orrery/commit/bf0b005b3df3da0a23aeab19002eefe03cf68a9c))
 * keep blueprint fields in the order written ([4606692](https://github.com/orchard-suite/orrery/commit/460669295d0c49554ce15b4d3a42a6f1b8c648f0))
 
+## [3.84.4](https://github.com/orchard-suite/orrery/compare/v3.84.3...v3.84.4) (2026-12-22)
+
+### Bug Fixes
+
+* **orrery:** fill a valued inherit only where it moved ([5a1e1d9](https://github.com/orchard-suite/orrery/commit/5a1e1d925472c8439826b017b5c5927b66b2e234))
+* **orrery:** read scorecards and gauge narrowly ([c0403a2](https://github.com/orchard-suite/orrery/commit/c0403a20154a060fb8d90021c73ed7d28a987391))
+
 ## [3.84.3](https://github.com/orchard-suite/orrery/compare/v3.84.2...v3.84.3) (2026-12-22)
 
 ### Bug Fixes
