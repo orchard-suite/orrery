@@ -65,7 +65,9 @@ that kind of sign-in: the hub cannot trade a personal key for your token.
 
 Either way the hub's line is written to ~/.config/orrery/tokens (or the file
 ORRERY_TOKENS_FILE names), "<address> <command that prints a token>". The
-agent plugin reads the same file, so one sign-in serves both.
+agent plugin reads the same file when it prints your identity provider's
+token; a key the hub made is this command line's alone, and the plugin signs
+you in through the browser instead.
 
   orrery login --hub https://orrery-ingest.example.org
   vault read -field=key secret/orrery | orrery login --hub https://orrery-ingest.example.org

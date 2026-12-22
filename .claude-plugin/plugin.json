@@ -10,7 +10,7 @@
     "personal_key": {
       "type": "string",
       "title": "Orrery personal key",
-      "description": "Optional. Leave it empty to sign in through the hub in your browser. To use a key instead, make one on your Orrery hub: open the menu under your name in the top bar, then Your agents. Kept in your system's secure store.",
+      "description": "Optional, for a machine with no browser. Leave it empty to sign in through the hub in your browser: only that sign-in runs actions that call another system as you. To use a key instead, make one on your Orrery hub: open the menu under your name in the top bar, then Your agents. Kept in your system's secure store.",
       "sensitive": true,
       "required": false
     }

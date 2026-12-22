@@ -113,7 +113,11 @@ The catalog is fixed at its source, never worked around:
   when you were connected through the hub's own sign-in, or signed in at
   the estate's identity provider. A run that fails with "the agent that
   asked holds no sign-in of theirs" needs the person to connect you again
-  in the browser: say so, and run it again once they have.
+  in the browser: say so, and run it again once they have. One that fails
+  with "not a schedule, a retry, or a token the hub made" means you are
+  connected with a key the hub made: the person empties the plugin's
+  `personal_key`, then picks the server in `/mcp` and signs in through the
+  browser.
 - A run goes on without you. `run_action` answers `next`, which says
   whether anything of yours must stay for it; for every backend but `caller`
   nothing must. Give the person the run's id and its link, then stop: never

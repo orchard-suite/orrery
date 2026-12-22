@@ -2091,14 +2091,18 @@ never restate it.
 - `src/server/fixtures/model.yaml` is the model the tests import through
   `/v1/model/import`. It exercises the importer; it is not offered.
 - `.claude-plugin/`, `.mcp.json`, `skills/`, and `scripts/mcp-headers.sh` are
-  the agent plugin. With no key it sends no `Authorization`, so Claude Code
-  signs the person in through the hub (`oauth.ts`): a static
-  `Authorization`, even an empty one, turns that sign-in off, so never send
-  one. The person's key is its `personal_key` setting (`userConfig`), sent
-  in the static `x-orrery-key` header, which the hub reads first; the header
-  script prints the tokens file's key for the hub as `Authorization`, else
-  the person's broker token from `tender token <hub origin>` when the
-  estate's Tender names that origin, and nothing else. A skill reads the rules from the hub's `modelling_guide`
+  the agent plugin. With nothing of the person's own to send it sends no
+  `Authorization`, so Claude Code signs the person in through the hub
+  (`oauth.ts`), and the agent keeps their sign-in for `onBehalf` runs: a
+  static `Authorization`, even an empty one, turns that sign-in off, so
+  never send one. The header script prints as `Authorization` only a token
+  the identity provider signed (`own` in it): the tokens file's line for
+  the hub, else the person's broker token from `tender token <hub origin>`
+  when the estate's Tender names that origin, and nothing else. A key the
+  hub made is never sent from there, since it holds the agent off the
+  person's sign-in. A machine with no browser sets the `personal_key`
+  setting (`userConfig`), sent in the static `x-orrery-key` header, which
+  the hub reads first. A skill reads the rules from the hub's `modelling_guide`
   and never copies them; a change to a convention changes
   `docs/modelling.md`, and the skills only when what an agent does changes.
 - `sdk/` is the Go module every pusher, runner, and shell job uses. A pusher
@@ -2122,8 +2126,8 @@ never restate it.
   checkout; a change under `cmd/orrery` is done once it is rebuilt there:
   `go build -ldflags "-X main.version=$(git describe --tags --abbrev=0 | sed 's/^v//')" -o ~/.local/bin/orrery ./cmd/orrery`.
   `person.go` is the one client and the sign-in: a hub's line in the tokens
-  file, which the agent plugin also reads when its `personal_key` setting is
-  empty. `store.go` is that file and the keychains; a key is never
+  file, which the agent plugin also reads when it prints the person's own
+  token. `store.go` is that file and the keychains; a key is never
   printed, logged, or put on a command line. A revealed answer (`told`) is
   written to the terminal itself (`tty`) and nowhere else, and with no
   terminal the run is not asked for. `output.go` is the tables and `help.go`

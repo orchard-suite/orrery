@@ -1113,7 +1113,23 @@ Claude Code, which keeps the refresh token in the system's secure store and
 renews the sign-in itself, across restarts, until the token lapses after 30
 days unused or you disconnect the agent under **Your agents**.
 
-A key wins when one is set, and then no sign-in is asked for:
+That sign-in is the agent's own, and it keeps the person's: an action that
+calls another system as the person (`onBehalf`) runs for the agent as it
+would for them in the browser. Nothing else gives an agent that, so the
+plugin sends no key the hub made unless the person sets one.
+
+The plugin sends the person's own token instead, and asks for no sign-in,
+when the machine already holds one for the hub:
+
+- The hub's line in `~/.config/orrery/tokens` (or the file
+  `ORRERY_TOKENS_FILE` names), the sign-in the command line keeps, when its
+  command prints a token the identity provider signed for the hub. A
+  personal key there is the command line's alone: the plugin passes it over
+  and signs in through the browser.
+- Else the person's broker token from `tender token <hub origin>`, when the
+  estate's Tender names the hub's origin.
+
+A machine with no browser sets a key, and then no sign-in is asked for:
 
 - The plugin's `personal_key` setting. Make a key on the hub from the menu
   under your name in the top bar, Your agents. Set it from `/plugin`, or with
@@ -1123,17 +1139,8 @@ A key wins when one is set, and then no sign-in is asked for:
   --values-stdin` reads `{"personal_key": "..."}`. It rides the
   `x-orrery-key` header, never `Authorization`: Claude Code turns its own
   sign-in off for a server that names a static `Authorization` header, even
-  an empty one.
-- Else the hub's line in `~/.config/orrery/tokens` (or the file
-  `ORRERY_TOKENS_FILE` names), the sign-in the command line keeps: one line
-  per hub, its ingest host and a command that prints a personal key, usually
-  a vault read. Name the vault's subscription in the command, so the read
-  does not depend on the CLI's current default. When the command prints
-  nothing, the plugin falls back to signing in.
-
-```
-https://orrery-ingest.example.org  az keyvault secret show --subscription Ops --vault-name ops -n orrery-key --query value -o tsv
-```
+  an empty one. An agent on a key runs everything but what calls another
+  system as its person.
 
 An estate with more than one hub, or with rules of its own for the catalog,
 writes them in `~/.toolkit/config/orrery.md` on the machines its agents work
@@ -1175,8 +1182,8 @@ watch <run-id>` picks it up again. An input is `--input name=value`, sent as
 text, which the hub reads as the input's own type; `name:=<json>` sends JSON
 as it is, and a name given more than once is a list.
 
-The agent plugin reads this sign-in too when its own key is not set:
-`orrery login` writes the hub's line in `~/.config/orrery/tokens` (see The
+`orrery login` writes the hub's line in `~/.config/orrery/tokens`, which the
+agent plugin also reads when the line prints the person's own token (see The
 agent plugin, above). With no more said it asks for a personal key without
 showing it and keeps it where the system keeps secrets: the macOS keychain,
 the Secret Service where `secret-tool` is installed, and otherwise a file

@@ -19,6 +19,11 @@ export interface ReleaseNote {
 /** Newest first. */
 export const NOTES: ReleaseNote[] = [
   {
+    after: '3.84.1',
+    title: 'Claude Code signs you in through the browser',
+    text: 'The Orrery plugin for Claude Code no longer borrows the key the `orrery` command line keeps. Once it updates, open `/mcp` in Claude Code, pick **orrery**, choose **Authenticate**, and press **Connect** in the browser. Your agent then runs the actions that work as you in other systems, and stays signed in across restarts. The command line keeps its key for your scripts.',
+  },
+  {
     after: '3.84.0',
     title: 'Reports shared with you stand under their team',
     text: 'A report someone shared with you now shows under its team on the **Reports** page whenever you can see that team, in place of only **Shared with you**. You still read it as a reader: its editions, and nothing you could change.',

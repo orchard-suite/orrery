@@ -4,8 +4,9 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-// The plugin's header script (ORY-2006): with no key it adds no Authorization, so Claude Code signs the person in
-// through the hub; a static Authorization, even an empty one, would turn that sign-in off.
+// The plugin's header script (ORY-2006): with no sign-in of the person's own it adds no Authorization, so Claude Code
+// signs the person in through the hub; a static Authorization, even an empty one, would turn that sign-in off. A key
+// the hub made is never sent: an agent on one could never run what calls another system as its person.
 
 const SCRIPT = resolve(import.meta.dirname, '../../scripts/mcp-headers.sh')
 const HUB = 'https://orrery-ingest.example.org'
@@ -34,14 +35,21 @@ describe('the plugin header script', () => {
     expect(headers(`${HUB} printf ''\n`)).toEqual({})
   })
 
-  it("sends the command line's key for this hub", () => {
-    expect(headers(`# keys\n${HUB}/ echo orr_usr_abc\n`)).toEqual({ Authorization: 'Bearer orr_usr_abc' })
+  it("sends the person's own token the command line keeps for this hub", () => {
+    expect(headers(`# keys\n${HUB}/ echo eyJhbGc.eyJlbWFpbCI.sig-_1\n`)).toEqual({ Authorization: 'Bearer eyJhbGc.eyJlbWFpbCI.sig-_1' })
   })
 
-  it("sends Tender's broker token for the hub the estate named, after the tokens file", () => {
+  it("passes over a key the hub made for the command line, so the client signs the person in", () => {
+    expect(headers(`${HUB} echo orr_usr_abc\n`)).toEqual({})
+    expect(headers(`${HUB} echo 'eyJ.a.b c'\n`)).toEqual({})
+  })
+
+  it("sends Tender's broker token for the hub the estate named, after the person's own token in the tokens file", () => {
     const tender = `#!/bin/sh\n[ "$1 $2" = "token ${HUB}" ] || exit 1\necho eyJ.broker.sig\n`
     expect(headers(null, tender)).toEqual({ Authorization: 'Bearer eyJ.broker.sig' })
-    expect(headers(`${HUB} echo orr_usr_abc\n`, tender)).toEqual({ Authorization: 'Bearer orr_usr_abc' })
+    expect(headers(`${HUB} echo orr_usr_abc\n`, tender)).toEqual({ Authorization: 'Bearer eyJ.broker.sig' })
+    expect(headers(`${HUB} echo eyJ.line.sig\n`, tender)).toEqual({ Authorization: 'Bearer eyJ.line.sig' })
     expect(headers(null, '#!/bin/sh\nexit 1\n')).toEqual({})
+    expect(headers(null, '#!/bin/sh\necho orr_usr_abc\n')).toEqual({})
   })
 })
