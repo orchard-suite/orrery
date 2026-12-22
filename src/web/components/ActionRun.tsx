@@ -3,7 +3,7 @@
 // pages show.
 
 import { Check, ChevronRight, Flag, Hand, KeyRound, CircleDot, Circle, CircleHelp, Hourglass, Minus, RotateCcw, Square, Undo2, X } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { changeInput, kindOf, plannedInput } from '../../shared/input-kinds.ts'
 import type { Planned } from '../../shared/planned.ts'
 import { PlannedBar, PlannedChips, PlannedGroups, PlannedHeadline, WhereChip } from './Planned.tsx'
@@ -23,7 +23,7 @@ import { RunTrack } from './RunTrack.tsx'
 import { JsonView } from './JsonView.tsx'
 import { jsonOf } from '../json.ts'
 import { plain as plainText } from '../runlog.ts'
-import { toldOf, toldText } from '../told.ts'
+import { toldOf, toldTable, toldText, type Told } from '../told.ts'
 import { Badge, Button, CopyButton, DownloadButton, Empty, ErrorNote, External, Kicker, Link, Panel, TabPanel, Tabs, input, useNow } from './ui.tsx'
 import { BatchRunRow } from './BatchLine.tsx'
 import { ScheduleCard } from './Schedules.tsx'
@@ -347,7 +347,7 @@ export function ActionRunPage({ id }: { id: string }) {
           {r.decidedBy && (r.state === 'returned' || r.note) && <DecisionNote run={r} />}
           {r.state === 'queued' && !r.changeSet && <Withdraw run={r} />}
           <RunTrack parts={trackOf(happened(r, action, now))} now={now} onStep={(step) => setReveal({ step, at: Date.now() })} />
-          {told !== undefined && <Told answer={told} />}
+          {told !== undefined && <ToldAnswer told={told} />}
           {(outputs.length > 0 || r.images.length > 0) && <Result run={r.id} outputs={outputs} images={r.images} />}
           {wroteBack.length > 0 && <WroteBack fields={wroteBack} />}
           <RunLog run={r} now={now} reveal={reveal} />
@@ -561,18 +561,76 @@ export function StateBadge({ run, large = false }: { run: Pick<ActionRun, 'state
 }
 
 /** What the backend said the run ended with, by name. A value that is a web address is a link. Whoever may see the run sees these. */
-/** What the backend answered, held by this tab alone: the hub kept none of it. */
-function Told({ answer }: { answer: string }) {
-  const text = toldText(answer)
+/** What the backend answered, held by this tab alone: the hub kept none of it, so the person copies it now or loses it. */
+function ToldAnswer({ told }: { told: Told }) {
+  const text = toldText(told.answer)
+  const table = useMemo(() => toldTable(told.answer), [told.answer])
+  const [view, setView] = useState<'table' | 'text'>('table')
+  const shown = table && view === 'table' ? 'table' : 'text'
   return (
     <section aria-label="Answer" className="rounded border border-edge bg-ink-900 p-3">
-      <div className="mb-2 flex items-center justify-between gap-2">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h2 className="label">Answer</h2>
-        <CopyButton text={text} what="the answer" />
+        <div className="flex items-center gap-2">
+          {table && <Tabs id="told" label="Show the answer as" tabs={[{ id: 'table', label: 'Table' }, { id: 'text', label: 'JSON' }]} value={view} onChange={setView} />}
+          <CopyButton text={text} what="the answer" className="border border-edge" />
+        </div>
       </div>
-      <pre className="overflow-x-auto whitespace-pre-wrap break-all font-mono text-sm text-ink-100">{text || 'It answered with nothing.'}</pre>
-      <p className="mt-2 text-xs text-ink-500">Shown once. Orrery did not keep it: it is gone when you leave or reload this page.</p>
+      <p role="note" className="mb-2 flex items-center gap-1.5 text-[13px] text-ink-200">
+        <KeyRound aria-hidden className="size-3.5 shrink-0" />
+        This answer is not kept. Copy it now if you need it.
+      </p>
+      <ToldBox table={!!table} shown={shown}>
+        {shown === 'table' && table ? (
+          <table className="w-full border-collapse text-left font-mono text-[12px]">
+            <thead className="sticky top-0 bg-ink-900">
+              <tr>
+                {table.columns.map((c, i) => (
+                  <th key={i} scope="col" className="border-b border-ink-800 px-2 py-1 font-medium text-ink-300">
+                    {c}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {table.rows.map((row, r) => (
+                <tr key={r} className="border-b border-ink-800 last:border-0">
+                  {row.map((cell, c) => (
+                    <td key={c} className="px-2 py-1 align-top break-words whitespace-pre-wrap text-ink-100">
+                      {cell}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <pre className="p-2 font-mono text-sm break-all whitespace-pre-wrap text-ink-100">{text || 'It answered with nothing.'}</pre>
+        )}
+      </ToldBox>
+      {table && (
+        <p className="mt-2 text-xs text-ink-400">
+          {table.rows.length} {table.rows.length === 1 ? 'row' : 'rows'}
+          {table.rowCount !== null && table.rowCount !== table.rows.length ? ` of ${table.rowCount}` : ''}
+          {table.hasMore ? '; the backend has more it did not send' : ''}
+        </p>
+      )}
+      {told.cut && <p className="mt-2 text-xs text-ink-400">The backend answered more than Orrery hands back: this is its start.</p>}
     </section>
+  )
+}
+
+/** The answer's box, which scrolls inside itself: the panel of its tabs where it shows as a table too. */
+function ToldBox({ table, shown, children }: { table: boolean; shown: string; children: ReactNode }) {
+  const box = 'max-h-[28rem] overflow-auto rounded-sm border border-ink-800 bg-ink-950'
+  return table ? (
+    <TabPanel id="told" value={shown} className={box}>
+      {children}
+    </TabPanel>
+  ) : (
+    <div tabIndex={0} aria-label="The answer" className={box}>
+      {children}
+    </div>
   )
 }
 

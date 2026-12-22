@@ -1287,7 +1287,7 @@ export function useRunAction() {
   return useMutation({
     mutationFn: ({ id, entity, inputs }: { id: string; entity?: EntityRef; inputs: Record<string, unknown> }) => call<ActionRun>(`/v1/actions/${enc(id)}/run`, { method: 'POST', body: JSON.stringify({ entity, inputs }) }),
     onSuccess: (run) => {
-      if (run.told !== undefined) keepTold(run.id, run.told)
+      if (run.told !== undefined) keepTold(run.id, run.told, run.toldCut === true)
       void client.invalidateQueries({ queryKey: ['action-runs'] })
     },
   })

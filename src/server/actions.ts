@@ -57,8 +57,8 @@ const NO_STATS: ActionStats = { usualSeconds: null, meanSeconds: null, failedInA
 
 /** The most spellings of one text, differing only in case, read to find who holds it. */
 const SAME_TEXT_MAX = 50
-/** The most of a revealed answer the hub hands back. */
-const TOLD_MAX = 4000
+/** The most of a revealed answer the hub hands back: room for a page of rows, held only by the request that asked. */
+export const TOLD_MAX = 512_000
 
 export class ActionError extends Error {
   readonly status: 400 | 403 | 404 | 409
@@ -1254,10 +1254,10 @@ export class Actions {
     if (replaced.length) this.deps.log.info('older runs of the line replaced', { action: action.id, run: runId, replaced: replaced.map((r) => r.id) })
     else if (action.serial) this.deps.log.debug('no run of the line waits to be replaced', { action: action.id, run: runId })
     // An answer that is revealed is handed back on this request and written nowhere.
-    let revealed: string | undefined
-    if (!waits) await this.dispatch(await this.requireRun(runId), scope, (answer) => void (revealed = answer))
+    let revealed: { answer: string; cut: boolean } | undefined
+    if (!waits) await this.dispatch(await this.requireRun(runId), scope, (answer, cut) => void (revealed = { answer, cut }))
     const run = await this.requireRun(runId)
-    return revealed === undefined ? run : { ...run, told: revealed }
+    return revealed === undefined ? run : { ...run, told: revealed.answer, ...(revealed.cut ? { toldCut: true as const } : {}) }
   }
 
   /**
@@ -3056,7 +3056,7 @@ export class Actions {
    * An action with a `concurrency` takes its turn first: a run with no room stays `queued`, and `pump` hands it on later.
    * `quiet` leaves out the line that says it waits, for the pump, which asks again and again.
    */
-  private async dispatch(run: ActionRun, scope: Scope, tell?: (answer: string) => void, quiet = false): Promise<void> {
+  private async dispatch(run: ActionRun, scope: Scope, tell?: (answer: string, cut: boolean) => void, quiet = false): Promise<void> {
     const action = this.require(run.action)
     const backend = action.backend
     if (backend.type === 'runner') {
@@ -3150,7 +3150,7 @@ export class Actions {
    * run's outcome is then unknown, and it is never tried again. One that
    * could not be sent at all was not reached.
    */
-  private async hand(run: ActionRun, action: Action, backend: Extract<ActionBackend, { type: 'webhook' | 'github_workflow' }>, req: NonNullable<Awaited<ReturnType<Actions['build']>>>, sent: Date, wait: number, as: string, tell?: (answer: string) => void): Promise<void> {
+  private async hand(run: ActionRun, action: Action, backend: Extract<ActionBackend, { type: 'webhook' | 'github_workflow' }>, req: NonNullable<Awaited<ReturnType<Actions['build']>>>, sent: Date, wait: number, as: string, tell?: (answer: string, cut: boolean) => void): Promise<void> {
     try {
       const res = await fetchPatient(backend.type === 'github_workflow' ? 'github' : 'webhook', req.url, { method: req.method, headers: req.headers, ...(req.method === 'GET' ? {} : { body: req.body }), signal: AbortSignal.timeout(wait) })
       if (!(await this.stillOpen(run))) return
@@ -3181,7 +3181,8 @@ export class Actions {
       }
       if (backend.type === 'webhook' && backend.finish === 'reveal' && tell) {
         // The answer is a secret: it goes to whoever asked and into no row, log, event, or notice.
-        tell((await res.text().catch(() => '')).trim().slice(0, TOLD_MAX))
+        const answer = (await res.text().catch(() => '')).trim()
+        tell(answer.slice(0, TOLD_MAX), answer.length > TOLD_MAX)
         const summary = `${req.what} answered ${res.status}`
         await this.update(run.id, { state: 'succeeded', startedAt: sent, finishedAt: new Date(), summary }, `${summary}; the answer was given to ${run.by} and not kept`)
         await this.finished(run, null, null, { action: action.id, run: run.id, state: 'succeeded', summary })

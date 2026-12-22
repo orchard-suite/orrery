@@ -30,6 +30,8 @@ let signLapsed: (claims: Record<string, unknown>) => Promise<string>
 const grants: URLSearchParams[] = []
 const calls: { method: string; url: string; headers: IncomingHttpHeaders; body: string }[] = []
 let apiAnswer = 200
+/** What the API answers a success with, in place of its own word. */
+let apiBody: string | null = null
 /** A token the hub made for dev, as an agent holds one. */
 let agentKey: string
 let issuerRefuses = false
@@ -89,7 +91,7 @@ beforeAll(async () => {
     req.on('data', (chunk: Buffer) => (text += chunk.toString()))
     req.on('end', () => {
       calls.push({ method: req.method ?? '', url: req.url ?? '', headers: req.headers, body: text })
-      void (apiGate ?? Promise.resolve()).then(() => res.writeHead(apiAnswer).end(apiAnswer >= 400 ? '{"userRoles":"Support"}' : '{"unlocked":true}'))
+      void (apiGate ?? Promise.resolve()).then(() => res.writeHead(apiAnswer).end(apiAnswer >= 400 ? '{"userRoles":"Support"}' : (apiBody ?? '{"unlocked":true}')))
     })
   })
   const issuerUrl = await listen(issuer)
@@ -131,6 +133,7 @@ beforeEach(() => {
   grants.length = 0
   calls.length = 0
   apiAnswer = 200
+  apiBody = null
   issuerRefuses = false
   assertionsEnded = false
   shortLived = false
@@ -244,6 +247,33 @@ describe('a webhook called as the person who asked', () => {
     expect(again.told).toBeUndefined()
     const kept = await hub.db.query<{ n: number }>(`SELECT (SELECT count(*) FROM action_runs r WHERE r.id = $1 AND r::text LIKE '%unlocked%')::int + (SELECT count(*) FROM changes a WHERE a.detail->>'run' = $1 AND a::text LIKE '%unlocked%')::int AS n`, [done.id])
     expect(kept.rows[0]!.n).toBe(0)
+  })
+
+  it('gives a revealed answer to an agent that runs the action, and keeps it nowhere', async () => {
+    expect((await admin('/v1/actions/export', { method: 'PUT', ...body(unlock({ method: 'GET', finish: 'reveal', body: undefined, url: `${apiUrl}/users/{{ entity.key }}/rows` })) })).status).toBe(200)
+    const answer = { columns: ['id', 'secret'], rows: Array.from({ length: 300 }, (_, i) => ({ id: i, secret: `hidden-value-${i}` })), rowCount: 300, hasMore: false }
+    apiBody = JSON.stringify(answer)
+    // An agent at /mcp with the token the issuer signed for it, which carries the person's own sign-in for the call made as them.
+    const said = await tool(await access('dev@example.org'), 'run_action', { action: 'export', entity: 'account:ada' })
+    expect(said).toMatchObject({ state: 'succeeded', answer })
+    expect(said.answerCut).toBeUndefined()
+    expect(calls.at(-1)).toMatchObject({ method: 'GET', url: '/users/ada/rows' })
+    const id = said.run as string
+    // Read again, by the agent or on the page, the run holds none of it.
+    const read = await tool(await access('dev@example.org'), 'get_action_run', { id })
+    expect(JSON.stringify(read)).not.toContain('hidden-value')
+    const again = await run(await session('dev@example.org', `/v1/action-runs/${id}`))
+    expect(again).toMatchObject({ state: 'succeeded', outputs: {} })
+    expect(again.told).toBeUndefined()
+    expect(again.log.at(-1)!.message).toMatch(/^webhook answered 200; the answer was given to .+ and not kept$/)
+    // No table the hub writes holds it: the run, its log and outputs, the activity log, or any history.
+    const tables = await hub.db.query<{ name: string }>(`SELECT format('%I.%I', schemaname, tablename) AS name FROM pg_tables WHERE schemaname = current_schema()`)
+    const holding: string[] = []
+    for (const t of tables.rows) {
+      const found = await hub.db.query<{ n: number }>(`SELECT count(*)::int AS n FROM ${t.name} x WHERE x::text LIKE '%hidden-value%'`)
+      if (found.rows[0]!.n > 0) holding.push(t.name)
+    }
+    expect(holding).toEqual([])
   })
 
   it('refuses a revealed answer that would go to nobody', async () => {
