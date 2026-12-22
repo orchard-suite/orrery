@@ -172,7 +172,7 @@ const CARRY_TRIES = 3
 export const TOOL_WAIT_MS = 120_000
 /** The most jobs one claim hands a runner. */
 export const CLAIM_MAX = 50
-/** The SQL of each run column a query of runs filters on. */
+/** The SQL of each run column a query of runs filters on: the words the column shows, so a test matches what a reader sees. */
 const RUN_SQL: Record<string, string> = {
   'run:by': 'actor',
   'run:state': 'state',
@@ -187,10 +187,10 @@ const RUN_SQL: Record<string, string> = {
   'run:attempt': 'attempt',
   'run:seconds': 'extract(epoch FROM finished_at - started_at)',
   'run:route': `CASE routed->'route'->>'to' ${Object.entries(ROUTE_WORDS).map(([to, words]) => `WHEN '${to}' THEN '${words}'`).join(' ')} ELSE routed->'route'->>'to' END`,
-  'run:why': "routed->'reasons'",
+  'run:why': "(SELECT string_agg(coalesce(x->>'says', x->>'rule'), '; ' ORDER BY n) FROM jsonb_array_elements(coalesce(routed->'reasons', '[]')) WITH ORDINALITY AS e(x, n) WHERE coalesce(x->>'says', x->>'rule') <> '')",
   'run:waited': 'extract(epoch FROM started_at - created_at)',
   'run:decidedAt': 'decided_at',
-  'run:approvedBy': 'approved_by',
+  'run:approvedBy': "(SELECT string_agg(u.by, ', ' ORDER BY u.n) FROM (SELECT a->>'by' AS by, min(n) AS n FROM jsonb_array_elements(approved_by) WITH ORDINALITY AS e(a, n) GROUP BY 1) u)",
 }
 const RUN_TIMES = new Set(['run:createdAt', 'run:startedAt', 'run:finishedAt', 'run:decidedAt'])
 const RUN_NUMBERS = new Set(['run:attempt', 'run:seconds', 'run:waited'])
