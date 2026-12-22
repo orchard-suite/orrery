@@ -672,4 +672,15 @@ describe('who points at an entity', () => {
     }
     expect((await stored('k8s_cluster', 'home'))!.fields).toMatchObject({ nodes: expect.any(Number), namespaces: expect.any(Number) })
   })
+
+  it('keeps of who points at an entity only the links a reader steps in through', async () => {
+    // The service steps in to the workload through the apps that deploy it; what else points at the workload moves nothing it reads.
+    const pointed = async () => (await hub.reader.pointedFor([{ blueprint: 'workload', key: 'pay' }])).get('workload:pay')
+    const before = await pointed()
+    await snapshot([{ blueprint: 'azure_resource', key: 'pay-db', title: 'pay-db', relations: { workload: 'pay' } }], 'azure')
+    expect((await hub.reader.incomingFor([{ blueprint: 'workload', key: 'pay' }])).get('workload:pay')!.map((e) => e.target.key)).toContain('pay-db')
+    expect(await pointed()).toBe(before)
+    await snapshot([{ blueprint: 'argocd_app', key: 'pay-canary', title: 'pay-canary', fields: { sync_status: 'Synced', health_status: 'Healthy' }, relations: { workload: 'pay' } }], 'canary')
+    expect(await pointed()).not.toBe(before)
+  })
 })
