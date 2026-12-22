@@ -9,6 +9,14 @@
 // fresh token with it when its turn comes (`hold`). It is taken off the run as
 // the run is handed on, so a retry or a schedule never finds one.
 //
+// An agent a person connects through the hub's own sign-in (ORY-2006) keeps,
+// from that signed-in approval, the issuer's grant for each delegate
+// (`holdEach`), sealed on its grant at the hub. A run the agent asks redeems
+// it while the agent's request is under way (`heldByAgent`), so the call is
+// still made from the person's own sign-in, never from the token the hub made
+// the agent: that token only says which agent asks. Disconnecting the agent
+// ends what it holds.
+//
 // Where a token may go is the deployment's to say, never an action's: an
 // action names a delegate from `AUTH_DELEGATES`, and the hub sends the token
 // only to a URL that delegate lists.
@@ -62,6 +70,21 @@ export function askingAs<T>(person: string, assertion: string, fn: () => T): T {
 /** The person whose own token the request under way holds, or null when it holds none: a token the hub made, a schedule, a retry. */
 export function askingFor(): string | null {
   return asking.getStore()?.person ?? null
+}
+
+/** What an agent its person connected while signed in holds of their sign-in: the issuer's grant for each delegate, sealed, and where a grant the issuer turned over is kept. */
+export interface AgentHolds {
+  person: string
+  grants: Record<string, string>
+  /** Keeps the grant the issuer gave in place of the one redeemed. Never throws: losing one only means the agent is connected again sooner. */
+  keep(name: string, sealed: string): Promise<void>
+}
+
+const agentHolds = new AsyncLocalStorage<AgentHolds>()
+
+/** Runs `fn` as an agent that holds its person's sign-in: what is called on their behalf inside it is called with that. */
+export function heldByAgent<T>(holds: AgentHolds, fn: () => T): T {
+  return agentHolds.run(holds, fn)
 }
 
 /** The people whose request carried a token for the hub beside their sign-in that did not hold: a fresh sign-in gives them one that does. */
@@ -162,10 +185,34 @@ export class Behalf {
   }
 
   /**
+   * The grants an agent keeps from `person`'s own signed-in approval of it,
+   * one for each delegate the issuer gives one for, sealed, as `hold` keeps
+   * one for a run. What the issuer refuses is named with why. Refused whole
+   * unless the request under way is that person's own and carries their
+   * token: then it holds nothing, and says so.
+   */
+  async holdEach(person: string): Promise<{ held: Record<string, string>; missed: Record<string, string> }> {
+    const held: Record<string, string> = {}
+    const missed: Record<string, string> = {}
+    for (const name of this.names()) {
+      try {
+        const sealed = await this.hold(name, person)
+        if (sealed) held[name] = sealed
+        else missed[name] = 'the issuer gave no grant that lasts'
+      } catch (error) {
+        if (!(error instanceof BehalfError)) throw error
+        missed[name] = error.message
+      }
+    }
+    return { held, missed }
+  }
+
+  /**
    * A token for the delegate's API in `person`'s name, to send to `url`.
    * Refused unless the request under way is that person's own and carries
-   * their token, or the run holds a grant from their own signed-in approval
-   * (`held`, from `hold`), and the delegate lists the URL.
+   * their token, the run holds a grant from their own signed-in approval
+   * (`held`, from `hold`), or the agent asking holds one from their own
+   * signed-in approval of it (`heldByAgent`), and the delegate lists the URL.
    */
   async tokenFor(name: string, person: string, url: string, held?: string | null): Promise<string> {
     const delegate = this.delegate(name)
@@ -182,11 +229,22 @@ export class Behalf {
       return out.access_token
     }
     if (from) throw new BehalfError(`it runs as ${person}, and this request is from ${from.person}`)
-    throw new BehalfError(`it runs as ${person}, and only their own signed-in request, or their own signed-in approval, can start it: not a schedule, a retry, or a token the hub made`)
+    const agent = agentHolds.getStore()
+    if (agent) {
+      if (agent.person.toLowerCase() !== person.toLowerCase()) throw new BehalfError(`it runs as ${person}, and the agent that asked is ${agent.person}'s`)
+      const sealed = agent.grants[name]
+      if (sealed) return this.redeem(name, person, sealed, (next) => agent.keep(name, next))
+      throw new BehalfError(`it runs as ${person}, and the agent that asked holds no sign-in of theirs for "${name}": connect the agent again while signed in to the hub in the browser, and it holds one`)
+    }
+    throw new BehalfError(`it runs as ${person}, and only their own signed-in request, their own signed-in approval, or an agent they connected while signed in can start it: not a schedule, a retry, or a token the hub made`)
   }
 
-  /** A fresh token from the grant a run holds, for the person and the delegate it was kept for alone. */
-  private async redeem(name: string, person: string, sealed: string): Promise<string> {
+  /**
+   * A fresh token from the grant a run or an agent holds, for the person and
+   * the delegate it was kept for alone. `turned` keeps the grant the issuer
+   * gives in place of this one, where it gives one and the holder lasts.
+   */
+  private async redeem(name: string, person: string, sealed: string, turned?: (sealed: string) => Promise<void>): Promise<string> {
     let grant: Held
     try {
       grant = JSON.parse(this.box.open(sealed)) as Held
@@ -199,6 +257,10 @@ export class Behalf {
     if (kept && this.now() < kept.until) return kept.token
     const out = await this.ask(name, person, { grant_type: 'refresh_token', refresh_token: grant.refresh, scope: this.delegate(name).scope })
     this.keep(at, out)
+    if (turned && out.refresh_token && out.refresh_token !== grant.refresh) {
+      this.keep(key(name, 'refresh', out.refresh_token), out)
+      await turned(this.box.seal(JSON.stringify({ person: grant.person, name, refresh: out.refresh_token } satisfies Held)))
+    }
     return out.access_token
   }
 

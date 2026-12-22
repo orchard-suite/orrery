@@ -4,7 +4,7 @@
 import { useState } from 'react'
 import { stringify as toYaml } from 'yaml'
 import { actionTargets, type ActionView } from '../../shared/model.ts'
-import { homeOf, iconOf } from '../actions.ts'
+import { homeOf, iconOf, pickedByHand } from '../actions.ts'
 import { useActions, useBlueprintName, useCan, useDeleteAction, usePinsError } from '../api.ts'
 import { Icon } from '../icons.tsx'
 import { navigate, startFromSearch } from '../router.ts'
@@ -58,8 +58,8 @@ function Detail({ action }: { action: ActionView }) {
         <div className="min-w-0 flex-1 basis-64">
           <div className="flex items-center gap-1.5">
             <h1 className="page-title min-w-0">{action.title}</h1>
-            {/* An action with no form has no tile on the start page, so there is nowhere a pin to it would show. */}
-            {action.form !== false && action.listed !== false && <PinStar pin={{ kind: 'action', id: action.id }} name={action.title} />}
+            {/* An action with no tile on the start page has nowhere a pin to it would show. */}
+            {pickedByHand(action) && <PinStar pin={{ kind: 'action', id: action.id }} name={action.title} />}
           </div>
           {action.description && <p className="mt-1 max-w-3xl text-sm text-ink-300">{action.description}</p>}
           <ul className="mt-3 flex flex-wrap items-center gap-2 text-[12px] text-ink-300" aria-label="About this action">
@@ -97,6 +97,7 @@ function Detail({ action }: { action: ActionView }) {
             </li>
             {action.approval && <li className="rounded-sm border border-amber/50 px-2 py-0.5 text-amber">Needs approval</li>}
             {action.confirm && <li className="rounded-sm border border-ink-700 px-2 py-0.5">Asks for a check before it runs</li>}
+            {action.agents && <li className="rounded-sm border border-ink-700 px-2 py-0.5">Run by agents</li>}
           </ul>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -116,11 +117,21 @@ function Detail({ action }: { action: ActionView }) {
         <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
           <Panel className="self-start px-5 py-4">
             <h2 className="mb-4 text-base font-semibold text-ink-100">Run it</h2>
-            {action.canRun ? <ActionForm key={action.id} action={action} start={startFromSearch(window.location.search, action.inputs, action.blueprint, people)} /> : <WhoMay action={action} />}
+            {action.agents ? <ByAgents /> : action.canRun ? <ActionForm key={action.id} action={action} start={startFromSearch(window.location.search, action.inputs, action.blueprint, people)} /> : <WhoMay action={action} />}
           </Panel>
           <RunsPanel action={action.id} />
         </div>
       )}
+    </div>
+  )
+}
+
+/** An action only an agent runs: nobody fills its form by hand, here or anywhere. */
+function ByAgents() {
+  return (
+    <div className="space-y-2 text-sm text-ink-300">
+      <p>This action is run by agents. Ask your agent for what you want, and it runs this for you.</p>
+      <p>Its runs show below and on the runs page.</p>
     </div>
   )
 }

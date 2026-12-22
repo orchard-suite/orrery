@@ -1386,6 +1386,14 @@ export function reservedForPeople(action: Pick<Action, 'people' | 'backend'>): b
   return action.people === true || action.backend.type === 'decide'
 }
 
+/**
+ * Whether an action is kept from this caller because only an agent runs it and the caller is a person by their own
+ * hand: signed in, or spoken for by a product, with no agent asking. Such a person is never offered it to run.
+ */
+export function byHand(action: Pick<Action, 'agents'>, identity: Pick<Identity, 'kind' | 'agent'>): boolean {
+  return action.agents === true && identity.kind === 'user' && !identity.agent
+}
+
 export function can(identity: Pick<Identity, 'admin' | 'permissions'> | undefined | null, permission: Permission): boolean {
   return !!identity && (identity.admin || identity.permissions.includes(permission))
 }
@@ -1873,6 +1881,12 @@ export interface Action {
    * `reservedForPeople`.
    */
   people?: true
+  /**
+   * Only an agent runs it, for its person: a tool agents chain one call after another, never a form a person fills
+   * in. Nothing a person browses offers it (no line, pin, home, or entity menu, and no form), and a person's own
+   * browser is refused it; an agent, a token, a product, a schedule, and a report run it as any other (`byHand`).
+   */
+  agents?: true
   access?: ActionAccess
   /**
    * Makes the action a tool: a command an agent calls and gets the answer

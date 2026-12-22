@@ -64,8 +64,11 @@ export function waitingWords(w: { runs: number; sets: number; schedules: number 
   return `${said} ${w.runs + w.sets + w.schedules === 1 ? 'waits' : 'wait'} ${end}`
 }
 
-/** The actions the desk's side bar offers: each with a form, listed, and not one of the hub's own. */
-export const listedActions = <A extends Pick<Action, 'form' | 'listed' | 'origin'>>(all: A[]): A[] => all.filter((a) => a.form !== false && a.listed !== false && a.origin.kind !== 'hub')
+/** Whether a person picks an action by hand where its home or the desk lists actions: it has a form, is listed, and is not run by agents alone. */
+export const pickedByHand = (a: Pick<Action, 'form' | 'listed' | 'agents'>): boolean => a.form !== false && a.listed !== false && !a.agents
+
+/** The actions the desk's side bar offers: each a person picks by hand, and not one of the hub's own. */
+export const listedActions = <A extends Pick<Action, 'form' | 'listed' | 'agents' | 'origin'>>(all: A[]): A[] => all.filter((a) => pickedByHand(a) && a.origin.kind !== 'hub')
 
 /** On whom a run that has not started waits, or null for one that has. `action` is the run's, when the reader has it. */
 export function waits(r: Pick<ActionRun, 'state' | 'by' | 'approvalsNeeded' | 'approvedBy'> & Partial<Pick<ActionRun, 'routeAsks' | 'retryAt' | 'attempt'>>, action: Pick<Action, 'backend'> | undefined, me: string): string | null {

@@ -10,7 +10,7 @@ import type { Access } from './access.ts'
 import { actingAs, record } from './activity.ts'
 import { agentLabel } from './agents.ts'
 import { decodeJwt, decodeProtectedHeader } from 'jose'
-import { askingAs, signInStale } from './behalf.ts'
+import { askingAs, heldByAgent, signInStale } from './behalf.ts'
 import type { Config } from './config.ts'
 import type { Db } from './db.ts'
 import type { Logger } from './log.ts'
@@ -166,7 +166,17 @@ export function authenticate(config: Config, sources: Sources, access: Access, l
         c.set('identity', { ...(user ? identityOf(user, access) : LOCAL), token: signedIn.grant, agent: agentLabel(signedIn.agent), agentId: signedIn.agent.id })
         if (user) await access.touch(user.email)
         recordAuth(c.env.surface, 'ok')
-        return next()
+        // What it keeps of its person's sign-in, from their approval of it, is what a run it asks calls an API as them with.
+        if (!user) return next()
+        const grant = signedIn.grant
+        const keep = async (name: string, sealed: string) => {
+          try {
+            await oauth.keepBehalf(grant, name, sealed)
+          } catch (error) {
+            log.warn('agent did not keep the grant the issuer turned its own over to', { grant, delegate: name, error: String(error) })
+          }
+        }
+        return heldByAgent({ person: user.email, grants: signedIn.behalf, keep }, next)
       }
       const found = await sources.authenticate(token)
       if (!found) {

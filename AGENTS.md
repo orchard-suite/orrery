@@ -1313,6 +1313,13 @@ never restate it.
     (`signInStale` in `auth.ts`), and what needs the person's own token asks
     `needsOwnSignIn`, which answers `SignInAgain`: a `401` naming
     `AUTH_SIGN_IN_PATH`, which `session.ts` in the web app follows once.
+    An agent connected through `oauth.ts` keeps, from its person's own
+    signed-in approval of it, the issuer's grant for each delegate
+    (`holdEach`), sealed on its grant (`behalf` on `oauth_grants`); a run it
+    asks redeems it only inside that agent's own request (`heldByAgent`, set
+    by `authenticate`), and keeps the grant the issuer turns it over to. The
+    token the hub made the agent never stands in for the sign-in: it only
+    names the agent, and disconnecting the agent ends what it keeps.
   - `model-edit.ts` is the one way a person changes the model: a blueprint,
     a relation rule, a scorecard, or an alert rule saved whole (`save`),
     changed by a JSON Merge Patch over its stored definition (`change`, which
@@ -2195,6 +2202,14 @@ never restate it.
   run or a schedule (`counts` in `actions.ts`, `decide` in `schedules.ts`),
   and never runs an action `reservedForPeople` says only a person runs: the
   gate in `visibility.ts` closes it, and the ask refuses it.
+  The other way round, an action marked `agents: true` is a tool for agents
+  alone: `byHand` in `src/shared/model.ts` is the one answer to whether a
+  caller is a person by their own hand (no agent), to whom `offered` gives
+  it with no `canRun` and `annotate` gives it on no entity; `refuseByHand`
+  in `actions.ts` refuses it to a person's own browser (the session port's
+  run and batch routes), and nothing else refuses it, so a schedule, a
+  report, an event, and a product that speaks for a person run it as any
+  other. The web app reads `pickedByHand` in `src/web/actions.ts`.
   Whether its person decides what it asks, as someone who did not ask, is
   the deployment's `AGENT_PERSON_DECIDES` (on unless set to false,
   ORC-2006), read in `asked` and nowhere else. The person who asked

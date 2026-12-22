@@ -13,7 +13,7 @@ import { isAsked, workedOut } from '../shared/asked.ts'
 import { changeInput, countError, INPUT_KINDS, inputEmpty, listOf, twiceIn, withoutAttached } from '../shared/input-kinds.ts'
 import { readStatement, verdictText, type ChangeGrant, type ChangeReason, type ChangeRouting, type ChangeStatement } from '../shared/change.ts'
 import { changes, editsList, heldList, runChanges } from '../shared/list-change.ts'
-import { ACTION_ICON, reservedForPeople, type ActionAccess, JOB_CEILING, RESERVED_PREFIX, SCHEDULE_BLUEPRINT, namesSelf, TOOL_TIERS, actionTargets, can, entityId, isFinished, narrowingInputs, parseDuration, retryWait, type BatchWidth, parseEntityId, entityIdFor, inputPicks, type Action, type ActionBackend, type Home, type ActionInputDef, type ActionRun, type ActionRunState, type HeldFor, type AccessGrant, type Approval, type ApprovalPart, type RouteAsks, owedOf, owedWords, type ActionOrigin, type ActionStats, type ActionRule, type ActionTool, type ActionTrigger, type ActionView, type Entity, type EntityRef, type Filter, type Identity, type InputUnique, type Outcome, type Source, type ToolTier, type WroteBack } from '../shared/model.ts'
+import { ACTION_ICON, byHand, reservedForPeople, type ActionAccess, JOB_CEILING, RESERVED_PREFIX, SCHEDULE_BLUEPRINT, namesSelf, TOOL_TIERS, actionTargets, can, entityId, isFinished, narrowingInputs, parseDuration, retryWait, type BatchWidth, parseEntityId, entityIdFor, inputPicks, type Action, type ActionBackend, type Home, type ActionInputDef, type ActionRun, type ActionRunState, type HeldFor, type AccessGrant, type Approval, type ApprovalPart, type RouteAsks, owedOf, owedWords, type ActionOrigin, type ActionStats, type ActionRule, type ActionTool, type ActionTrigger, type ActionView, type Entity, type EntityRef, type Filter, type Identity, type InputUnique, type Outcome, type Source, type ToolTier, type WroteBack } from '../shared/model.ts'
 import { OUTPUTS_MAX, isImageOutput, readLines, type OutputValue, type RunLine, type RunStep } from '../shared/run-marks.ts'
 import { pathsOf, render, scopeEntity, type Scope } from '../shared/template.ts'
 import { record } from './activity.ts'
@@ -508,8 +508,10 @@ export class Actions {
     for (const a of this.cache) {
       if (!view.seesAction(a)) continue
       // An action with no form is run by its tool alone, and a tool is called through the door: nobody gets a button for either.
-      const canRun = a.form !== false && !a.tool && (await this.deps.mayRun(identity, a))
-      if (canRun || can(identity, 'actions.manage')) out.push({ action: a, canRun })
+      const may = a.form !== false && !a.tool && (await this.deps.mayRun(identity, a))
+      // One only an agent runs is a person's to read, never to run by hand: its page says their agent runs it.
+      const canRun = may && !byHand(a, identity)
+      if (may || can(identity, 'actions.manage')) out.push({ action: a, canRun })
     }
     return out
   }
@@ -747,7 +749,7 @@ export class Actions {
   /** Marks each entity with the actions this identity may run on it. The entities are the caller's copies. */
   async annotate(identity: Identity, view: View, entities: Entity[]): Promise<void> {
     const kinds = new Set(entities.map((e) => e.blueprint))
-    const relevant = this.cache.filter((a) => !a.tool && actionTargets(a).some((b) => kinds.has(b)) && view.seesAction(a))
+    const relevant = this.cache.filter((a) => !a.tool && !byHand(a, identity) && actionTargets(a).some((b) => kinds.has(b)) && view.seesAction(a))
     const allowed = await Promise.all(relevant.map(async (a) => [a.id, await this.targets(identity, view, a, entities)] as const))
     for (const e of entities) e.actions = allowed.filter(([, t]) => t.has(e.id)).map(([id]) => id)
   }
@@ -1141,11 +1143,26 @@ export class Actions {
    * product that asked in the person's name; `how.address` is where the
    * person called from, given only when they asked for themselves, signed in.
    */
-  async request(id: string, body: RunActionRequest, identity: Identity, view?: View, how: { via?: 'form' | 'tool'; through?: string; address?: string } = {}): Promise<ActionRun> {
+  /** `how.hand` says a person asked in their own browser, where an action only an agent runs is refused (`refuseByHand`). */
+  async request(id: string, body: RunActionRequest, identity: Identity, view?: View, how: { via?: 'form' | 'tool'; through?: string; address?: string; hand?: boolean } = {}): Promise<ActionRun> {
     const { via = 'form', through, address } = how
     const action = this.require(id)
+    if (how.hand) await this.refuseByHand(action, identity)
     await this.admit(action, identity, via, through)
     return this.ask(action, body, identity, view, { through, ...(address && !through ? { address } : {}) })
+  }
+
+  /**
+   * Refuses a person asking in their own browser for an action only an agent
+   * runs: they ask their agent, which runs it for them. A schedule, a report,
+   * and a product that speaks for them are not asked here, so they run it as
+   * before. The refusal is recorded.
+   */
+  async refuseByHand(action: Action, identity: Identity): Promise<void> {
+    if (!byHand(action, identity)) return
+    await record(this.deps.db, 'access.refused', firstTarget(action), null, identity.name, { action: action.id, reason: 'only an agent runs it' }, new Date(), 'refused')
+    this.deps.log.warn('action refused: only an agent runs it, and a person asked by hand', { action: action.id, by: identity.name })
+    throw new ActionError(`Action "${action.id}" is run by agents: ask your agent to run it for you`, 403)
   }
 
   /**

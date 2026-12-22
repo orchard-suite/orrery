@@ -100,6 +100,20 @@ The catalog is fixed at its source, never worked around:
   runs as whoever approves it") runs as the approver, once they approve it
   signed in on that page. A batch that waits is approved at once on its own
   page, `/actions/batches/<id>`: give that link, not each run's.
+- An action `list_actions` marks `agents: true` is yours to run: no
+  person runs it by hand, and its page only says their agent runs it. When
+  the person's ask needs it, read it in full with `list_actions` and
+  `action`, write its inputs yourself (a query, a filter, a range), and run
+  it with `run_action`, as many times and in whatever order the ask takes,
+  reading each answer before the next. Never send the person to its page
+  to fill it in. An estate marks an action so with `agents: true` in its
+  definition (`PUT /v1/actions/{id}`, or **Only agents run it** in the
+  builder); the actions guide says the rest.
+- An action that calls an API as the person runs at once for you, as them,
+  when you were connected through the hub's own sign-in, or signed in at
+  the estate's identity provider. A run that fails with "the agent that
+  asked holds no sign-in of theirs" needs the person to connect you again
+  in the browser: say so, and run it again once they have.
 - A run goes on without you. `run_action` answers `next`, which says
   whether anything of yours must stay for it; for every backend but `caller`
   nothing must. Give the person the run's id and its link, then stop: never

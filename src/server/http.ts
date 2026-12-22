@@ -16,12 +16,12 @@ import { OUTPUT_IMAGE_MAX, OUTPUT_NAME, OUTPUT_VALUE_MAX, STEP_NAME_MAX, isImage
 import { modellingGuide } from './guide.ts'
 import { importModel, listTemplates, readTemplate } from './catalog.ts'
 import { isHubBlueprint, setHubAccess } from './builtin.ts'
-import { ACTION_RUN_STATES, BATCH_MAX, CHANGE_SET_MAX, ENTITY_STATES, FILTER_OPS, MOST_PINS, isFinished, PERMISSIONS, PIN_KINDS, RESERVED_PREFIX, SOURCE_BLUEPRINT, TITLE_FIELD, blueprintNamer, can, entityId, parseEntityId, type AccessGrant, type ActionRun, type AccessRule, type ActionOrigin, type ScorecardOrigin, type ActionRunState, type Blueprint, type BlueprintNamer, type BlueprintInput, type Entity, type EntityRef, type FieldDef, type Filter, type Finding, type Identity, type Permission, type Pin, type StatusLevel, type User } from '../shared/model.ts'
+import { ACTION_RUN_STATES, BATCH_MAX, CHANGE_SET_MAX, ENTITY_STATES, FILTER_OPS, MOST_PINS, isFinished, PERMISSIONS, PIN_KINDS, RESERVED_PREFIX, SOURCE_BLUEPRINT, TITLE_FIELD, blueprintNamer, byHand, can, entityId, parseEntityId, type AccessGrant, type ActionRun, type AccessRule, type ActionOrigin, type ScorecardOrigin, type ActionRunState, type Blueprint, type BlueprintNamer, type BlueprintInput, type Entity, type EntityRef, type FieldDef, type Filter, type Finding, type Identity, type Permission, type Pin, type StatusLevel, type User } from '../shared/model.ts'
 import { parsePeriod, PERIOD_EXAMPLES, type Period } from '../shared/period.ts'
 import { withoutAttached } from '../shared/input-kinds.ts'
 import { AccessError, type Access } from './access.ts'
 import { ActionError, CLAIM_MAX, RUNNER_WIDTH_MAX, STARTER_SEEN_MAX, TOOL_WAIT_MS, type Actions, type Lent } from './actions.ts'
-import { SignInAgain } from './behalf.ts'
+import { SignInAgain, type Behalf } from './behalf.ts'
 import type { Batches } from './batches.ts'
 import { ChangeSetRefused, type ChangeSets } from './change-sets.ts'
 import { ScheduleError, type Schedules } from './schedules.ts'
@@ -163,6 +163,8 @@ export interface HttpDeps {
   idTokens?: IdTokenVerifier
   /** The hub's own sign-in for MCP clients (ORY-2006). */
   oauth: OAuth
+  /** Calls another API as a person: an agent connected through the hub's sign-in keeps their sign-in from it. */
+  behalf?: Behalf
 }
 
 const writeInputSchema = z.object({
@@ -426,7 +428,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   })
 
   const auth = authenticate(config, sources, access, log, deps.idTokens, (token) => actions.runOfToken(token), deps.oauth)
-  oauthRoutes(app, { oauth: deps.oauth, config, auth, origin, log })
+  oauthRoutes(app, { oauth: deps.oauth, config, auth, origin, log, ...(deps.behalf ? { keep: (person: string) => deps.behalf!.holdEach(person), delegates: deps.behalf.names() } : {}) })
   const { allow, ingest } = guards(db, log)
   const paths = ['/v1/*', '/mcp']
   // Every API call is counted under whoever made it, with its time and the bytes it answered with. A source's pushes
@@ -1790,11 +1792,11 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   app.get('/v1/actions/:id', async (c) => {
     const a = await seenAction(c, c.req.param('id'))
     const person = c.req.query('for')?.trim()
-    if (!person) return c.json((await actions.shown(a, c.get('identity'), await viewOf(c), await visibility.mayRun(c.get('identity'), a))) satisfies ActionView)
+    if (!person) return c.json((await actions.shown(a, c.get('identity'), await viewOf(c), !byHand(a, c.get('identity')) && (await visibility.mayRun(c.get('identity'), a)))) satisfies ActionView)
     // A portal reads the form one person runs the action with, as them, and changes nothing: an action they may not run is not there for them.
     await machineHolds(c, 'actions.list')
     const them = await standIn(person, false)
-    if (!them.view.seesAction(a) || !(await visibility.mayRun(them.person, a))) throw new Hidden(`Unknown action "${a.id}"`)
+    if (!them.view.seesAction(a) || byHand(a, them.person) || !(await visibility.mayRun(them.person, a))) throw new Hidden(`Unknown action "${a.id}"`)
     log.debug('action read for a person', { actor: actor(c), action: a.id })
     return c.json((await actions.shown(a, them.person, them.view, true)) satisfies ActionView)
   })
@@ -1950,7 +1952,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     }
     // A browser is a form; a token on the machine port is a tool. Where the caller is goes with a run only a person asks for themselves.
     const address = ownAddress(c)
-    return c.json(asked(await actions.request(action.id, body, c.get('identity'), await viewOf(c), { via: c.env.surface === 'machine' ? 'tool' : 'form', ...(address ? { address } : {}) })), 201)
+    return c.json(asked(await actions.request(action.id, body, c.get('identity'), await viewOf(c), { via: c.env.surface === 'machine' ? 'tool' : 'form', hand: c.env.surface === 'session', ...(address ? { address } : {}) })), 201)
   })
   // Queries: the catalog read whole across blueprints, each source through the reader's own view, as one table to look at, export, or act on.
   // How the answer is shown once read: conditions on its columns, the order, the groups, the totals, and the widths. Any column id may be named; one the answer does not hold is passed over.
@@ -2170,12 +2172,14 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   const matchedBy = async (c: Context<AppEnv>, input: z.infer<typeof manySchema>): Promise<EntityRef[] | null> => (input.query ? reached(c, { query: input.query }) : null)
   app.post('/v1/actions/:id/batch/preview', async (c) => {
     const action = await seenAction(c, c.req.param('id'))
+    if (c.env.surface === 'session') await actions.refuseByHand(action, c.get('identity'))
     const body = manySchema.parse(await c.req.json())
     return c.json((await batches.preview(action.id, body, await matchedBy(c, body), c.get('identity'), await viewOf(c))) satisfies BatchPreview)
   })
   // No permission gates a batch: the action names who may run it, and each run is judged as one alone.
   app.post('/v1/actions/:id/batch', allow(null), async (c) => {
     const action = await seenAction(c, c.req.param('id'))
+    if (c.env.surface === 'session') await actions.refuseByHand(action, c.get('identity'))
     const body = manySchema.parse(await c.req.json())
     return c.json((await batches.start(action.id, body, await matchedBy(c, body), c.get('identity'), await viewOf(c))) satisfies ActionBatchSummary, 201)
   })

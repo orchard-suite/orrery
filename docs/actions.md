@@ -1063,9 +1063,40 @@ send a person's token somewhere else.
 The person's token is at hand only in their own request, so such a run starts
 only from a person's own signed-in request: the one that asks for it, signed
 in on the page or through an app that holds their access token for the hub,
-or the approval that starts it. It cannot be tried again or be a tool, and
+the approval that starts it, or the approval that connected the agent that
+asks for it (below). It cannot be tried again or be a tool, and
 the save refuses a definition that says so. Many at once works: each run is
 called as the person who ticked them.
+
+#### Run by an agent, as the person who connected it
+
+An agent runs such an action for its person, at once and with no approval,
+in either of two ways. Each carries the person's own sign-in; a token the hub
+made never stands in for it.
+
+- **The hub's own sign-in** (the agent plugin's way, with no key). When the
+  person connects the agent in the browser, the approval is their own
+  signed-in request. The hub trades the access token the login proxy passes
+  with it for the issuer's grant that lasts, for every delegate the hub is
+  set up with, and keeps each, sealed with `SECRET_KEY`, with that one agent.
+  The approval page names the delegates: `An action it runs that calls ops
+  calls it as you, from this approval`. A run the agent asks redeems the
+  grant for a fresh token while the agent's request is under way, and keeps
+  the one the issuer turns it over to, so it lasts as long as the agent is
+  used. The token the hub made the agent only says which agent asks.
+  Disconnecting the agent (Your agents) ends what it keeps with it. An agent
+  connected before the hub kept this, or while the login proxy passed no
+  access token, holds none: its run fails with `the agent that asked holds
+  no sign-in of theirs for "ops": connect the agent again`, and connecting it
+  again in the browser mends it.
+- **The issuer's own sign-in.** An MCP client that signs the person in at the
+  identity provider itself, for the hub's scope (`AUTH_API_SCOPE`), calls
+  `/mcp` with that access token. It is the person's own token, and the hub
+  trades it on their behalf as it does a page's.
+
+A schedule, a retry, a personal key, and a token the hub made for a machine
+still cannot start one. The issuer must give the hub `offline_access` for the
+first way, as it must for a run that waits its turn.
 
 #### Asked by an agent, run as the approver
 
@@ -2018,6 +2049,48 @@ is refused with 403, recorded as a refusal. A tool asks for its runs on the
 machine port, under the action's own `access`. Its runs, the approvals they
 wait for, the notices they send, and their history show as any other's, and
 a holder of `actions.manage` still opens the action from its runs to edit it.
+
+### An action only agents run
+
+`agents: true` makes an action a tool for agents, never a form for people.
+An estate marks whole families this way: the query actions agents chain one
+after another against a business system, and the dataset actions report
+blocks read. A person asks their agent for what they want, and the agent
+writes the inputs and runs it, as many times as the ask takes.
+
+```yaml
+id: orders_query
+title: Query orders
+agents: true
+access: { everyone: true }
+backend:
+  type: webhook
+  url: https://orders.example.org/query
+  onBehalf: orders
+  finish: answer
+  body: { sql: "{{ inputs.sql }}" }
+inputs:
+  sql: { type: text, required: true }
+```
+
+- Nothing a person browses offers it: no line or pin on Self-service, no
+  section of its home, nothing on an entity or a grid row, and no button in
+  the grid. A person reads it with `canRun: false`.
+- Its page stays at `/actions/{id}`, for whoever opens it by its address:
+  it says the action is run by agents, in place of the form, and lists its
+  runs. An admin, or a holder of `actions.manage`, edits it there, reached
+  from **Security**, **Actions**, or from any of its runs. The builder marks
+  it with **Only agents run it**.
+- A person's own browser is refused its run and its batch with 403, `run by
+  agents: ask your agent to run it for you`, recorded as a refusal.
+- An agent lists it with `list_actions` (each carries `agents: true`) and
+  runs it with `run_action`, through the hub's own sign-in, a personal key,
+  or the issuer's sign-in. `get_action_run` reads its runs, and an answer it
+  reveals goes to the agent's `run_action` call. A token on the machine port,
+  a product that speaks for a person, a schedule, an event, and a report run
+  it as any other action, and its runs' pages show as any other's.
+- Who may run it is still its `access`. It takes neither `people: true` nor
+  `form: false`: the save refuses either beside it.
 
 ### An action run only from its rows
 

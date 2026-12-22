@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -172,7 +172,7 @@ describe('a webhook called as the person who asked', () => {
   it('calls nothing when the request carries no token of theirs', async () => {
     const done = await run(await ask('dev@example.org', { accessFor: null }))
     expect(done.state).toBe('failed')
-    expect(done.log.at(-1)!.message).toContain('only their own signed-in request, or their own signed-in approval, can start it')
+    expect(done.log.at(-1)!.message).toContain('only their own signed-in request, their own signed-in approval, or an agent they connected while signed in can start it')
     expect(calls).toHaveLength(0)
     expect(grants).toHaveLength(0)
   })
@@ -487,7 +487,7 @@ describe('a change set of runs made as a person that wait their turn', () => {
       expect((await states(set)).map((r) => r.state)).toEqual(['succeeded', 'failed', 'failed'])
     }, { timeout: 15_000, interval: 100 })
     const failed = await hub.db.query<{ log: { message: string }[] }>(`SELECT log FROM action_runs WHERE change_set = $1 AND state = 'failed'`, [set])
-    for (const r of failed.rows) expect(r.log.at(-1)!.message).toMatch(/AADSTS500133|own signed-in request, or their own signed-in approval/)
+    for (const r of failed.rows) expect(r.log.at(-1)!.message).toMatch(/AADSTS500133|own signed-in request, their own signed-in approval/)
     assertionsEnded = false
     noRefresh = false
     const shown = (await (await session('dev@example.org', `/v1/change-sets/${set}`)).json()) as { canRetry: boolean }
@@ -623,6 +623,116 @@ describe('an approval record of a run made as a person', () => {
   })
 })
 
+/** An agent the person connects through the hub's own sign-in, approved in their browser: the token the hub made it, and the grant's id. */
+async function connect(email: string, opts: { accessFor?: string | null } = {}): Promise<{ token: string; grant: string }> {
+  const redirect = 'http://localhost:51234/callback'
+  const reg = await hub.app.request('/oauth/register', { method: 'POST', headers: { 'content-type': 'application/json' }, ...body({ client_name: 'Claude Code', redirect_uris: [redirect] }) }, { surface: 'machine' })
+  const client = ((await reg.json()) as { client_id: string }).client_id
+  const verifier = randomUUID() + randomUUID()
+  const challenge = createHash('sha256').update(verifier).digest('base64url')
+  const fields = { client_id: client, redirect_uri: redirect, response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256', state: 's', decision: 'allow' }
+  const theirs: Record<string, string> = opts.accessFor === null ? {} : { 'x-forwarded-access-token': await access(opts.accessFor ?? email) }
+  // The page says which APIs the agent will call as them, from this approval.
+  const page = await hub.app.request(`/oauth/authorize?${new URLSearchParams(fields)}`, { headers: { authorization: `Bearer ${await id(email)}`, ...theirs } }, { surface: 'session' })
+  expect(await page.text()).toContain('calls <strong>ops</strong> calls it as you, from this approval')
+  const approved = await hub.app.request('/oauth/authorize', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'http://localhost:8080', authorization: `Bearer ${await id(email)}`, ...theirs }, body: new URLSearchParams(fields).toString() }, { surface: 'session' })
+  expect(approved.status).toBe(303)
+  const code = new URL(approved.headers.get('location')!).searchParams.get('code')!
+  const issued = await hub.app.request('/oauth/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', client_id: client, code, code_verifier: verifier, redirect_uri: redirect }).toString() }, { surface: 'machine' })
+  const token = ((await issued.json()) as { access_token: string }).access_token
+  const grant = (await hub.db.query<{ id: string }>(`SELECT g.id FROM oauth_grants g JOIN agents a ON a.id = g.agent WHERE a.owner = $1 ORDER BY g.created_at DESC LIMIT 1`, [email])).rows[0]!.id
+  return { token, grant }
+}
+
+describe('an agent connected through the hub\'s own sign-in', () => {
+  it('keeps the person\'s sign-in from their approval, and runs an action made as them with it', async () => {
+    // Tokens that end at once, so the run asks with the grant itself rather than one kept from the approval.
+    shortLived = true
+    const agent = await connect('dev@example.org')
+    // The approval traded the person's own token for a grant that lasts, and kept it, sealed, with the agent.
+    const held = grants.find((g) => g.get('scope') === 'api://ops/.default offline_access')!
+    expect(assertionOf(held)).toBe('dev@example.org')
+    const kept = (await hub.db.query<{ behalf: Record<string, string> }>('SELECT behalf FROM oauth_grants WHERE id = $1', [agent.grant])).rows[0]!.behalf
+    expect(Object.keys(kept)).toEqual(['ops'])
+    expect(JSON.stringify(kept)).not.toContain('refresh-')
+    const before = grants.length
+    // The agent's own request carries no token of the person's: the run is called from the grant their approval left.
+    const said = await tool(agent.token, 'run_action', { action: 'unlock', entity: 'account:ada' })
+    expect(said.state).toBe('succeeded')
+    expect(calls.at(-1)).toMatchObject({ url: '/users/ada/unlock' })
+    expect(calls.at(-1)!.headers.authorization).toBe('Bearer for-api://ops/.default')
+    expect(grants.slice(before).map((g) => g.get('grant_type'))).toEqual(['refresh_token'])
+    // The issuer turned the grant over, and the agent keeps the new one.
+    const turned = (await hub.db.query<{ behalf: Record<string, string> }>('SELECT behalf FROM oauth_grants WHERE id = $1', [agent.grant])).rows[0]!.behalf
+    expect(turned.ops).not.toBe(kept.ops)
+  })
+
+  it('calls nothing for an agent its person connected without a sign-in to keep', async () => {
+    const agent = await connect('dev@example.org', { accessFor: null })
+    const said = await tool(agent.token, 'run_action', { action: 'unlock', entity: 'account:ada' })
+    expect(said.state).toBe('failed')
+    expect((said.log as string[]).at(-1)).toContain('the agent that asked holds no sign-in of theirs for "ops": connect the agent again')
+    expect(calls).toHaveLength(0)
+  })
+
+  it('stops calling as the person once the agent is disconnected', async () => {
+    const agent = await connect('dev@example.org')
+    const theirs = (await hub.db.query<{ agent: string }>('SELECT agent FROM oauth_grants WHERE id = $1', [agent.grant])).rows[0]!.agent
+    expect((await session('dev@example.org', `/v1/me/agents/${theirs}`, { method: 'DELETE' })).status).toBeLessThan(300)
+    const res = await hub.app.request('/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${agent.token}` }, ...body({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'run_action', arguments: { action: 'unlock', entity: 'account:ada' } } }) }, { surface: 'machine' })
+    expect(res.status).toBe(401)
+    expect(calls).toHaveLength(0)
+  })
+})
+
+describe('an action only agents run', () => {
+  const agentsOnly = () => unlock({}, { title: 'Look up an account', agents: true, access: { everyone: true } })
+
+  it('is marked through the action API and read back', async () => {
+    expect((await admin('/v1/actions/lookup', { method: 'PUT', ...body(agentsOnly()) })).status).toBe(200)
+    const read = (await (await admin('/v1/actions/lookup')).json()) as { agents?: boolean }
+    expect(read.agents).toBe(true)
+    const both = await admin('/v1/actions/both', { method: 'PUT', ...body(unlock({}, { agents: true, people: true })) })
+    expect(both.status).toBe(400)
+    expect(await both.text()).toContain('people: true says only a person does')
+  })
+
+  it('is offered to no person by hand, and refused from their browser', async () => {
+    expect((await admin('/v1/actions/lookup', { method: 'PUT', ...body(agentsOnly()) })).status).toBe(200)
+    const listed = (await (await session('dev@example.org', '/v1/actions')).json()) as { actions: { id: string; canRun: boolean; agents?: boolean }[] }
+    // Its page says their agent runs it; nothing gives them a form.
+    expect(listed.actions.find((a) => a.id === 'lookup')).toMatchObject({ canRun: false, agents: true })
+    expect(((await (await session('dev@example.org', '/v1/actions/lookup')).json()) as { canRun: boolean }).canRun).toBe(false)
+    const entity = (await (await session('dev@example.org', '/v1/entities/account/ada')).json()) as { entity?: { actions?: string[] }; actions?: string[] }
+    const onIt = entity.entity?.actions ?? entity.actions ?? []
+    expect(onIt).toContain('unlock')
+    expect(onIt).not.toContain('lookup')
+    const refused = await ask('dev@example.org', undefined, 'lookup')
+    expect(refused.status).toBe(403)
+    expect(await refused.text()).toContain('run by agents: ask your agent to run it for you')
+    const batch = await session('dev@example.org', '/v1/actions/lookup/batch', { method: 'POST', ...body({ entities: [{ blueprint: 'account', key: 'ada' }], inputs: {} }) })
+    expect(batch.status).toBe(403)
+    expect(calls).toHaveLength(0)
+  })
+
+  it('is listed to an agent and run by it as the person, from the sign-in its approval kept', async () => {
+    expect((await admin('/v1/actions/lookup', { method: 'PUT', ...body(agentsOnly()) })).status).toBe(200)
+    const agent = await connect('dev@example.org')
+    const listed = (await tool(agent.token, 'list_actions', { blueprint: 'account' })) as unknown as { id: string; agents?: boolean }[]
+    expect(listed.find((a) => a.id === 'lookup')).toMatchObject({ agents: true })
+    const said = await tool(agent.token, 'run_action', { action: 'lookup', entity: 'account:bob' })
+    expect(said.state).toBe('succeeded')
+    expect(calls.at(-1)).toMatchObject({ url: '/users/bob/unlock' })
+    expect(calls.at(-1)!.headers.authorization).toBe('Bearer for-api://ops/.default')
+    // Its run's page stays readable to the person.
+    const page = await session('dev@example.org', `/v1/action-runs/${said.run as string}`)
+    expect(page.status).toBe(200)
+    // An agent signed in at the issuer runs it too, with the person's own token.
+    const direct = await tool(await access('dev@example.org'), 'run_action', { action: 'lookup', entity: 'account:ada' })
+    expect(direct.state).toBe('succeeded')
+  })
+})
+
 describe('the delegates a hub is set up with', () => {
   it('reads them, and refuses one that is not https', () => {
     expect(parseDelegates(undefined)).toEqual({})
@@ -641,7 +751,7 @@ describe('the delegates a hub is set up with', () => {
     expect(await askingAs('A@example.org', 'tok-a', () => behalf.tokenFor('ops', 'a@example.org', url))).toBe('t1')
     expect(await askingAs('b@example.org', 'tok-b', () => behalf.tokenFor('ops', 'b@example.org', url))).toBe('t2')
     await expect(askingAs('b@example.org', 'tok-b', () => behalf.tokenFor('ops', 'a@example.org', url))).rejects.toBeInstanceOf(BehalfError)
-    await expect(behalf.tokenFor('ops', 'a@example.org', url)).rejects.toThrow(/own signed-in request, or their own signed-in approval/)
+    await expect(behalf.tokenFor('ops', 'a@example.org', url)).rejects.toThrow(/own signed-in request, their own signed-in approval/)
     await expect(askingAs('a@example.org', 'tok-a', () => behalf.tokenFor('nope', 'a@example.org', url))).rejects.toThrow(/not set up/)
   })
 

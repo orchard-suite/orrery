@@ -5,7 +5,7 @@
 import { Info, Lock, TriangleAlert, UserCheck } from 'lucide-react'
 import { useId, useState, type ReactNode } from 'react'
 import type { ActionView, Entity, Pin } from '../../shared/model.ts'
-import { failing, homeOf, iconOf, pinnedOf } from '../actions.ts'
+import { failing, homeOf, iconOf, pickedByHand, pinnedOf } from '../actions.ts'
 import { useActions, usePins } from '../api.ts'
 import { PinMoves, PinStar, usePinMoves } from './Star.tsx'
 import { Icon } from '../icons.tsx'
@@ -177,7 +177,7 @@ export function HomeActions({ entity }: { entity: Entity }) {
   const actions = useActions()
   const [open, setOpen] = useState<ActionView | null>(null)
   const id = useId()
-  const mine = (actions.data?.actions ?? []).filter((a) => a.form !== false && a.listed !== false && homeOf(a)?.id === entity.id).sort((a, b) => a.title.localeCompare(b.title))
+  const mine = (actions.data?.actions ?? []).filter((a) => pickedByHand(a) && homeOf(a)?.id === entity.id).sort((a, b) => a.title.localeCompare(b.title))
   if (!mine.length) return null
   return (
     <section aria-labelledby={id}>

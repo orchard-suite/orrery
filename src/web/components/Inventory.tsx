@@ -218,7 +218,8 @@ export function Grid({ bp, embedded = false, search: asked }: { bp: Blueprint; e
   const cards = (scorecards.data?.scorecards ?? []).filter((s) => blueprintsOf(s).includes(bp.id))
   // Every action that runs on these rows can be a column of buttons, shown on the rows the reader may run it on.
   const actionList = useActions().data?.actions
-  const runsHere = useMemo(() => (actionList ?? []).filter((a) => actionTargets(a).includes(bp.id)), [actionList, bp.id])
+  // One only agents run is never a button a person presses.
+  const runsHere = useMemo(() => (actionList ?? []).filter((a) => !a.agents && actionTargets(a).includes(bp.id)), [actionList, bp.id])
 
   const all = useMemo<Column[]>(
     () => [

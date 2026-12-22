@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Action, Home, ActionInputDef, ActionRun, Blueprint, Entity, Pin } from '../shared/model.ts'
 import type { ServerEvent } from '../shared/api.ts'
-import { actionsMoved, optionLine, ranInputs, walkSteps, failing, happened, trackOf, homeOf, iconOf, movedPin, movedSection, reordered, outputsOf, pinnedOf, sectionOf, sectionsOf, targetOf, usual, waitingWords, waits, type Shown } from './actions.ts'
+import { actionsMoved, listedActions, pickedByHand, optionLine, ranInputs, walkSteps, failing, happened, trackOf, homeOf, iconOf, movedPin, movedSection, reordered, outputsOf, pinnedOf, sectionOf, sectionsOf, targetOf, usual, waitingWords, waits, type Shown } from './actions.ts'
 
 const action = (extra: Partial<Shown> = {}): Shown => ({ id: 'restart', title: 'Restart', inputs: {}, backend: { type: 'webhook', url: 'https://hooks.example.com/restart' }, origin: { kind: 'ui' }, updatedAt: '2026-01-05T15:00:00Z', ...extra })
 
@@ -365,5 +365,20 @@ describe("the inputs a run's page lists", () => {
   it('lists what the action no longer defines last, and everything when the action is gone', () => {
     expect(ranInputs(inputs, { old: 'x', env: 'dev', reason: null, slug: 's' })).toEqual([['env', 'dev'], ['slug', 's'], ['old', 'x']])
     expect(ranInputs(undefined, { b: 1, a: 2 })).toEqual([['b', 1], ['a', 2]])
+  })
+})
+
+describe('what a person picks by hand', () => {
+  const origin = { kind: 'ui' } as const
+  it('leaves out an action only agents run, one with no form, one run from its rows, and the hub\'s own', () => {
+    const all = [
+      { id: 'form', origin },
+      { id: 'agents', agents: true as const, origin },
+      { id: 'tool', form: false, origin },
+      { id: 'rows', listed: false, origin },
+      { id: 'hub', origin: { kind: 'hub' } as const },
+    ]
+    expect(listedActions(all).map((a) => a.id)).toEqual(['form'])
+    expect(all.filter(pickedByHand).map((a) => a.id)).toEqual(['form', 'hub'])
   })
 })

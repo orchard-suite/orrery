@@ -176,6 +176,8 @@ export const actionSchema = z.object({
   walk: z.boolean().optional(),
   /** true: only a person runs it, signed in; an agent is refused it (ORY-2003). */
   people: z.literal(true).optional(),
+  /** true: only an agent runs it, for its person; nothing a person browses offers it. */
+  agents: z.literal(true).optional(),
   access: z.object({ everyone: z.boolean().optional(), grants: z.array(grantSchema).optional(), audiences: z.array(z.string().min(1)).optional(), home: ownsSchema.optional(), rules: z.array(ruleSchema).optional(), tiers: tiersSchema.optional() }).optional(),
   /** Makes the action a tool: called by an agent, answered in the call. */
   tool: z.object({ tier: z.enum(TOOL_TIERS), from: z.string().refine((id) => !!parseEntityId(id), 'a tool is declared from an entity id, as blueprint:key').optional() }).optional(),
@@ -441,6 +443,11 @@ export function checkAction(input: unknown, blueprints?: Pick<Blueprint, 'id' | 
     } catch (error) {
       issues.push({ path: ['retry', 'backoff'], message: `retry: ${error instanceof Error ? error.message : String(error)}` })
     }
+  }
+  if (spec.agents) {
+    // Who runs it is one answer: a person by hand, an agent alone, or a tool on the machine port.
+    if (spec.people) issues.push({ path: ['agents'], message: 'agents: only an agent runs it, and people: true says only a person does; keep one' })
+    if (spec.form === false) issues.push({ path: ['agents'], message: 'agents: an agent runs it through its form, and form: false leaves it none; keep one' })
   }
   if (spec.listed === false && !actionTargets(spec).length) issues.push({ path: ['listed'], message: 'listed: an action run only from what it runs on needs a blueprint' })
   if (spec.schedule) {

@@ -94,16 +94,17 @@ export class OAuth {
   }
 
   /** A one-time code for a request the person approved, kept only as its hash. */
-  async issueCode(a: { clientId: string; owner: string; redirectUri: string; codeChallenge: string }): Promise<string> {
+  /** `behalf` is what the agent keeps of the person's sign-in, sealed by delegate (`holdEach` in behalf.ts). */
+  async issueCode(a: { clientId: string; owner: string; redirectUri: string; codeChallenge: string; behalf?: Record<string, string> }): Promise<string> {
     const code = secret('')
-    await this.db.query(`INSERT INTO oauth_codes (hash, client_id, owner, redirect_uri, code_challenge, expires_at) VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6))`, [hash(code), a.clientId, a.owner, a.redirectUri, a.codeChallenge, CODE_SECONDS])
+    await this.db.query(`INSERT INTO oauth_codes (hash, client_id, owner, redirect_uri, code_challenge, expires_at, behalf) VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6), $7)`, [hash(code), a.clientId, a.owner, a.redirectUri, a.codeChallenge, CODE_SECONDS, JSON.stringify(a.behalf ?? {})])
     return code
   }
 
   /** The code grant: the code is spent once, by the client it was issued to, at the same redirect, with the verifier its challenge was made from. */
   async exchange(a: { code: string; clientId: string; redirectUri: string; verifier: string }): Promise<TokenResult> {
     const done = await this.db.tx(async (tx) => {
-      const code = (await tx.query<{ client_id: string; owner: string; redirect_uri: string; code_challenge: string; live: boolean }>('DELETE FROM oauth_codes WHERE hash = $1 RETURNING client_id, owner, redirect_uri, code_challenge, expires_at > now() AS live', [hash(a.code)])).rows[0]
+      const code = (await tx.query<{ client_id: string; owner: string; redirect_uri: string; code_challenge: string; behalf: Record<string, string>; live: boolean }>('DELETE FROM oauth_codes WHERE hash = $1 RETURNING client_id, owner, redirect_uri, code_challenge, behalf, expires_at > now() AS live', [hash(a.code)])).rows[0]
       if (!code?.live) return { ok: false, error: 'invalid_grant', why: 'the code is unknown, spent, or expired' } as const
       if (code.client_id !== a.clientId) return { ok: false, error: 'invalid_grant', why: 'the code was issued to another client' } as const
       if (code.redirect_uri !== a.redirectUri) return { ok: false, error: 'invalid_grant', why: 'redirect_uri differs from the one the code was asked with' } as const
@@ -115,9 +116,9 @@ export class OAuth {
       const access = secret(ACCESS_PREFIX)
       const refresh = secret(REFRESH_PREFIX)
       await tx.query(
-        `INSERT INTO oauth_grants (id, client_id, owner, agent, access_hash, access_expires_at, refresh_hash, refresh_expires_at, last_used_at)
-         VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6), $7, now() + make_interval(days => $8), now())`,
-        [grant, a.clientId, code.owner, agent.id, hash(access), ACCESS_SECONDS, hash(refresh), REFRESH_DAYS],
+        `INSERT INTO oauth_grants (id, client_id, owner, agent, access_hash, access_expires_at, refresh_hash, refresh_expires_at, last_used_at, behalf)
+         VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6), $7, now() + make_interval(days => $8), now(), $9)`,
+        [grant, a.clientId, code.owner, agent.id, hash(access), ACCESS_SECONDS, hash(refresh), REFRESH_DAYS, JSON.stringify(code.behalf)],
       )
       await actingAs({ kind: 'user', name: code.owner, agent: agentLabel(agent), agentId: agent.id }, () => record(tx, 'agent.connected', null, null, code.owner, { name: agent.name, client: a.clientId, via: 'oauth' }))
       this.log.info('agent connected', { agent: agent.id, owner: code.owner, client: a.clientId, via: 'oauth', grant })
@@ -151,18 +152,24 @@ export class OAuth {
   }
 
   /** The person and agent an access token signs in, while it is live and its agent is not disconnected. When the agent was last heard from is noted at most once a minute. */
-  async authenticate(token: string): Promise<{ owner: string; grant: string; agent: AgentRow } | null> {
+  /** `behalf` is what the agent keeps of its person's sign-in, sealed by delegate. */
+  async authenticate(token: string): Promise<{ owner: string; grant: string; agent: AgentRow; behalf: Record<string, string> } | null> {
     const row = (
-      await this.db.query<AgentRow & { grant_id: string }>(
-        `SELECT a.*, g.id AS grant_id FROM oauth_grants g JOIN agents a ON a.id = g.agent
+      await this.db.query<AgentRow & { grant_id: string; grant_behalf: Record<string, string> }>(
+        `SELECT a.*, g.id AS grant_id, g.behalf AS grant_behalf FROM oauth_grants g JOIN agents a ON a.id = g.agent
           WHERE g.access_hash = $1 AND g.access_expires_at > now() AND a.revoked_at IS NULL`,
         [hash(token)],
       )
     ).rows[0]
     if (!row) return null
-    const { grant_id, ...agent } = row
+    const { grant_id, grant_behalf, ...agent } = row
     await touchAgent(this.db, agent)
-    return { owner: agent.owner, grant: grant_id, agent }
+    return { owner: agent.owner, grant: grant_id, agent, behalf: grant_behalf }
+  }
+
+  /** Keeps the grant the issuer turned one of the agent's over to, for one delegate, while the hub's grant lasts. */
+  async keepBehalf(grant: string, name: string, sealed: string): Promise<void> {
+    await this.db.query(`UPDATE oauth_grants SET behalf = jsonb_set(behalf, ARRAY[$2::text], to_jsonb($3::text)) WHERE id = $1`, [grant, name, sealed])
   }
 
   /** Codes past their time, grants that lapsed or whose agent ended, and clients nobody signed in within a day. */
@@ -253,7 +260,12 @@ const PAGE_HEADERS = {
  * The routes: the metadata, registration, and the token endpoint on the machine port, where an app calls with no
  * session; the approval on the session port, behind the login proxy, as the person `auth` names.
  */
-export function oauthRoutes(app: Hono<AppEnv>, deps: { oauth: OAuth; config: Config; auth: MiddlewareHandler<AppEnv>; origin: (c: Context<AppEnv>) => string; log: Logger }): void {
+/**
+ * `keep` is what the agent keeps of the approving person's own sign-in: the
+ * issuer's grant for each delegate, from this request (`holdEach` in
+ * behalf.ts), sealed. Left out, the agent keeps none.
+ */
+export function oauthRoutes(app: Hono<AppEnv>, deps: { oauth: OAuth; config: Config; auth: MiddlewareHandler<AppEnv>; origin: (c: Context<AppEnv>) => string; log: Logger; keep?: (person: string) => Promise<{ held: Record<string, string>; missed: Record<string, string> }>; delegates?: string[] }): void {
   const { oauth, config, log } = deps
   const publicUrl = config.PUBLIC_URL.replace(/\/$/, '')
   const allowed = limiter(CALLS_A_MINUTE)
@@ -328,7 +340,7 @@ export function oauthRoutes(app: Hono<AppEnv>, deps: { oauth: OAuth; config: Con
     if (bad) return c.redirect(back(r, { error: bad, ...(bad === 'invalid_request' ? { error_description: 'PKCE with S256 is required' } : {}) }))
     const who = person(c)
     if (!who) return c.html(messagePage('Approve from your browser', 'Only a person signed in to this hub in the browser approves an app.'), 403, PAGE_HEADERS)
-    return c.html(approvalPage(ok.client.name, new URL(r.redirectUri).host, who, r), 200, PAGE_HEADERS)
+    return c.html(approvalPage(ok.client.name, new URL(r.redirectUri).host, who, r, deps.keep ? (deps.delegates ?? []) : []), 200, PAGE_HEADERS)
   })
 
   app.post('/oauth/authorize', async (c) => {
@@ -350,8 +362,11 @@ export function oauthRoutes(app: Hono<AppEnv>, deps: { oauth: OAuth; config: Con
       log.info('oauth approval declined', { client: r.clientId, owner: who })
       return c.redirect(back(r, { error: 'access_denied' }), 303)
     }
-    const code = await oauth.issueCode({ clientId: r.clientId, owner: who, redirectUri: r.redirectUri, codeChallenge: r.codeChallenge })
-    log.info('oauth approval given', { client: r.clientId, owner: who })
+    // The approval is the person's own signed-in request: what the agent keeps of their sign-in is taken from it, here alone.
+    const kept = deps.keep ? await deps.keep(who) : { held: {}, missed: {} }
+    if (Object.keys(kept.missed).length) log.warn('agent keeps no sign-in of its person for some delegates: an on-behalf run it asks there is refused until it is connected again', { client: r.clientId, owner: who, missed: kept.missed })
+    const code = await oauth.issueCode({ clientId: r.clientId, owner: who, redirectUri: r.redirectUri, codeChallenge: r.codeChallenge, behalf: kept.held })
+    log.info('oauth approval given', { client: r.clientId, owner: who, keeps: Object.keys(kept.held) })
     return c.redirect(back(r, { code }), 303)
   })
 }
@@ -375,7 +390,8 @@ function messagePage(title: string, text: string): string {
   return page(title, `<h1>${escape(title)}</h1><p>${escape(text)}</p>`)
 }
 
-function approvalPage(client: string, host: string, who: string, r: AuthRequest): string {
+/** `delegates` are the APIs the agent may then call as the person, from this approval: said on the page, so they know. */
+function approvalPage(client: string, host: string, who: string, r: AuthRequest, delegates: string[]): string {
   const fields = { client_id: r.clientId, redirect_uri: r.redirectUri, response_type: r.responseType, code_challenge: r.codeChallenge, code_challenge_method: r.codeChallengeMethod, state: r.state }
   const hidden = Object.entries(fields)
     .map(([k, v]) => `<input type="hidden" name="${k}" value="${escape(v)}">`)
@@ -384,7 +400,7 @@ function approvalPage(client: string, host: string, who: string, r: AuthRequest)
     'Connect an agent',
     `<h1>Connect ${escape(client)}?</h1>
 <p><strong>${escape(client)}</strong> asks to act for you on this hub, as <strong>${escape(who)}</strong>. It sees and does what you may, and nothing more.</p>
-<p>It goes on until you disconnect it: open the menu under your name, then Your agents. After you answer, the browser goes back to <strong>${escape(host)}</strong>.</p>
+${delegates.length ? `<p>An action it runs that calls ${delegates.map((d) => `<strong>${escape(d)}</strong>`).join(', ')} calls it as you, from this approval.</p>\n` : ''}<p>It goes on until you disconnect it: open the menu under your name, then Your agents. After you answer, the browser goes back to <strong>${escape(host)}</strong>.</p>
 <form method="post" action="/oauth/authorize">${hidden}<div class="row"><button type="submit" name="decision" value="deny">Cancel</button><button type="submit" name="decision" value="allow" class="allow">Connect</button></div></form>`,
   )
 }
