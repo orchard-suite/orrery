@@ -594,6 +594,12 @@ describe('who points at a grid row', () => {
     const kept = await row('2')
     expect(kept.incomingRefs?.['book.shelf']).toHaveLength(5)
     expect(kept.incomingRefs?.['lamp.shelf']).toHaveLength(2)
+    // Deriving the shelf scores it on the links its rule names alone: what else points at it never leaves the database.
+    const scored = vi.spyOn(hub.reader, 'incomingFor')
+    const [shelf] = (await hub.reader.derivation(await hub.reader.rowsFor([{ blueprint: 'shelf', key: 's1' }], false))).entities
+    expect(scored.mock.calls.map(([, through]) => through)).toEqual([[['book'], ['shelf']]])
+    scored.mockRestore()
+    expect(shelf!.levels?.shelf_ready).toEqual(['Bronze'])
   })
 })
 

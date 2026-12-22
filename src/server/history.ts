@@ -100,12 +100,21 @@ export async function seriesFor(db: Runner, blueprint: string, of: string, keys:
   return out
 }
 
+/** What the field gauge kept of one blueprint's rows at its last reading. */
+interface GaugeKept {
+  names: string
+  rows: Map<string, { print: string | null; fields: Record<string, unknown> }>
+}
+
 export class FieldHistory {
   private readonly db: Db
   private readonly blueprints: { list(): Blueprint[] }
   private readonly reader: Reader
   private readonly events: Events
   private readonly log: Logger
+
+  /** By blueprint, what the field gauge last read: the metric fields, and each entity's row fingerprint and their values. */
+  private gauge = new Map<string, GaugeKept>()
 
   /** The deriver's queue: an entity that gained a point has its trends derived again. The hub wires it. */
   queue: Queue = NO_QUEUE
@@ -119,11 +128,11 @@ export class FieldHistory {
   }
 
   /** The kept fields' values of every active or missing entity of a blueprint, hidden or not, straight from the stored rows: no entity is built for a point. */
-  private async valuesOf(blueprint: string, names: string[]): Promise<{ key: string; fields: Record<string, unknown> }[]> {
+  private async valuesOf(blueprint: string, names: string[], keys?: string[]): Promise<{ key: string; fields: Record<string, unknown> }[]> {
     const rows = await this.db.query<{ key: string; fields: Record<string, unknown> }>(
       `SELECT e.key, (SELECT coalesce(jsonb_object_agg(f.key, f.value), '{}'::jsonb) FROM jsonb_each(d.fields) f WHERE f.key = ANY($2::text[])) AS fields
-       FROM entities e JOIN derived d ON d.blueprint = e.blueprint AND d.key = e.key WHERE e.blueprint = $1 AND e.state IN ('active', 'missing')`,
-      [blueprint, names],
+       FROM entities e JOIN derived d ON d.blueprint = e.blueprint AND d.key = e.key WHERE e.blueprint = $1 AND e.state IN ('active', 'missing')${keys ? ' AND e.key = ANY($3::text[])' : ''}`,
+      keys ? [blueprint, names, keys] : [blueprint, names],
     )
     return rows.rows
   }
@@ -199,19 +208,42 @@ export class FieldHistory {
     return recorded
   }
 
-  /** Every entity's value of every field marked `metric`, in one pass over what the read side keeps: each kind's keys and those fields alone, from the stored rows. */
+  /**
+   * Every entity's value of every field marked `metric`, from the stored
+   * rows. Each kind's rows are read by their fingerprints, and the values
+   * only of a row that moved since the last reading: the rest are kept.
+   */
   async readings(): Promise<FieldReading[]> {
     const out: FieldReading[] = []
+    const gauge = new Map<string, GaugeKept>()
     for (const bp of this.blueprints.list()) {
       const fields = Object.entries(bp.fields).filter(([, def]) => def.metric && (def.type === 'number' || def.type === 'enum'))
       if (!fields.length) continue
-      for (const e of await this.valuesOf(bp.id, fields.map(([name]) => name))) {
+      const names = fields.map(([name]) => name)
+      const was = this.gauge.get(bp.id)
+      const kept = was && was.names === names.join('\n') ? was.rows : new Map<string, { print: string | null; fields: Record<string, unknown> }>()
+      const prints = (await this.db.query<{ key: string; print: string | null }>(
+        `SELECT e.key, d.fingerprint AS print FROM entities e JOIN derived d ON d.blueprint = e.blueprint AND d.key = e.key WHERE e.blueprint = $1 AND e.state IN ('active', 'missing')`,
+        [bp.id],
+      )).rows
+      const moved = prints.filter((p) => p.print === null || kept.get(p.key)?.print !== p.print).map((p) => p.key)
+      const fresh = new Map(moved.length ? (await this.valuesOf(bp.id, names, moved)).map((r) => [r.key, r.fields]) : [])
+      const rows = new Map<string, { print: string | null; fields: Record<string, unknown> }>()
+      for (const p of prints) {
+        const now = fresh.get(p.key)
+        const row = now ? { print: p.print, fields: now } : kept.get(p.key)
+        if (row) rows.set(p.key, row)
+      }
+      gauge.set(bp.id, { names: names.join('\n'), rows })
+      for (const [key, row] of rows) {
+        const e = { key, fields: row.fields }
         for (const [name, def] of fields) {
           const value = numberOf(def, e.fields[name])
           if (value !== null) out.push({ blueprint: bp.id, field: name, key: e.key, value })
         }
       }
     }
+    this.gauge = gauge
     return out
   }
 }

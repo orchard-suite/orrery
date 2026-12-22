@@ -174,8 +174,10 @@ never restate it.
     changes sends back only the readers that read a part of it that moved
     (`PART` and `readersOf` in `read.ts`, `partsMoved` here): a field by
     name, the status, the levels, the relations, the icon, and who points at
-    the entity (`pointed`, kept only where a path of another blueprint steps
-    through it that way). What each blueprint reads of another comes from
+    the entity (`pointed`, a digest the database works out, `pointedFor`, so
+    a busy entity's links never leave it; kept only where a path of another
+    blueprint steps through it that way). A scorecard that asks who points
+    at an entity reads only the relations its rules name (`needScored`). What each blueprint reads of another comes from
     the model alone (`needs`). A row that only shows an entity beside it
     reads its title and state, which are in no stored row: whoever changes
     one calls `enqueueReaders`, which sends every reader back. So a new way
@@ -1570,7 +1572,10 @@ never restate it.
     blueprints that gained a point in an `estate` event, so only what reads
     them is read again. `read.ts` reads the points back for a trend from
     history before it computes anything else. It also gives the field gauge
-    its readings, from the same kept values.
+    its readings, from the same kept values: it keeps each row's
+    fingerprint and values from its last reading, and reads again the
+    values only of a row whose fingerprint moved. `observeFields` reads
+    once every `FIELD_READING_MS`, however many exporters collect.
   - `value-history.ts` keeps the history of every stored value and link
     (ORY-3004): triggers in `0073-value-history.sql` write a point to
     `value_history` (one a layer entry, never the winner) and

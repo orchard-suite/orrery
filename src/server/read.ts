@@ -113,6 +113,8 @@ interface Pass {
   /** Ids looked for and not found, so a pending target is asked for once. */
   absent: Set<string>
   incoming: Map<string, RelationEnd[]>
+  /** Who points at an entity a scorecard asks of, through the relations its scorecards name alone: never every link into a busy entity. */
+  scored: Map<string, RelationEnd[]>
   /** Who points at an entity along one incoming hop alone, keyed by `alongKey`: a walk reads only the links it steps along, never every link into a busy entity. */
   along: Map<string, Inward[]>
   /** The entities at the end of each path, keyed by `endsKey`. */
@@ -190,12 +192,8 @@ function partsOfFilter(f: Filter): string[] {
   return []
 }
 
-/** Who points at an entity, as one short string that changes when any of them comes or goes. */
-function pointers(ends: RelationEnd[]): string {
-  const hash = createHash('sha1')
-  for (const line of ends.map((i) => `${i.declaredOn}.${i.relation}>${entityId(i.target)}`).sort()) hash.update(line).update('\n')
-  return hash.digest('base64')
-}
+/** Who points at an entity no one points at, as `pointedFor` writes it. */
+const NO_POINTERS = createHash('sha256').digest('base64')
 
 /** Per blueprint and part of its stored rows, the blueprints that read it; and the blueprints that follow every change. */
 interface Wanted {
@@ -656,13 +654,35 @@ export class Reader {
     return { nodes, edges }
   }
 
+  /**
+   * Who points at each of `refs`, by entity id, as one short string that
+   * changes when any of them comes or goes: worked out in the database, so a
+   * busy entity's thousands of links never leave it.
+   */
+  async pointedFor(refs: EntityRef[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>(refs.map((r) => [entityId(r), NO_POINTERS]))
+    if (!refs.length) return out
+    const hits = await this.db.query<{ target_blueprint: string; target_key: string; digest: string }>(
+      `SELECT t.target_blueprint, t.target_key, encode(sha256(convert_to(string_agg(t.line || chr(10), '' ORDER BY t.line COLLATE "C"), 'UTF8')), 'base64') AS digest
+       FROM (SELECT DISTINCT r.target_blueprint, r.target_key, r.blueprint || '.' || r.relation || '>' || r.blueprint || ':' || r.key AS line
+             FROM relations r JOIN entities e ON e.blueprint = r.blueprint AND e.key = r.key
+             WHERE (r.target_blueprint, r.target_key) IN (SELECT * FROM unnest($1::text[], $2::text[])) AND e.state <> 'deleted'
+               AND (r.blueprint, r.relation) IN (SELECT * FROM unnest($3::text[], $4::text[]))
+               AND NOT EXISTS (SELECT 1 FROM relations w WHERE w.blueprint = r.blueprint AND w.key = r.key AND w.relation = r.relation AND w.layer = ANY(${ABOVE}))) t
+       GROUP BY 1, 2`,
+      [refs.map((r) => r.blueprint), refs.map((r) => r.key), ...this.blueprints.definedRelations()],
+    )
+    for (const h of hits.rows) out.set(`${h.target_blueprint}:${h.target_key}`, h.digest)
+    return out
+  }
+
   /** Entities pointing at `ref`, through relations declared on their own blueprints. */
   async incoming(ref: EntityRef): Promise<RelationEnd[]> {
     return (await this.incomingFor([ref])).get(entityId(ref)) ?? []
   }
 
   /** Who points at each of `refs`, by entity id. Only the winning layer of each (entity, relation) counts. */
-  async incomingFor(refs: EntityRef[]): Promise<Map<string, RelationEnd[]>> {
+  async incomingFor(refs: EntityRef[], through: [string[], string[]] = this.blueprints.definedRelations()): Promise<Map<string, RelationEnd[]>> {
     const out = new Map<string, RelationEnd[]>(refs.map((r) => [entityId(r), []]))
     if (!refs.length) return out
     // A lower layer may still hold a target: an end is only real when no higher layer of the same relation is held. Asked of
@@ -673,7 +693,7 @@ export class Reader {
        WHERE (r.target_blueprint, r.target_key) IN (SELECT * FROM unnest($1::text[], $2::text[])) AND e.state <> 'deleted'
          AND (r.blueprint, r.relation) IN (SELECT * FROM unnest($3::text[], $4::text[]))
          AND NOT EXISTS (SELECT 1 FROM relations w WHERE w.blueprint = r.blueprint AND w.key = r.key AND w.relation = r.relation AND w.layer = ANY(${ABOVE}))`,
-      [refs.map((r) => r.blueprint), refs.map((r) => r.key), ...this.blueprints.definedRelations()],
+      [refs.map((r) => r.blueprint), refs.map((r) => r.key), ...through],
     )
     return this.endsOf(hits.rows, out)
   }
@@ -954,21 +974,20 @@ export class Reader {
     const pointed = new Map<string, string>()
     if (!rows.length) return { entities: [], reads, expires, pointed }
     const signals: Signals | null = this.providers ? { results: new Map(), alerts: new Map() } : null
-    const pass: Pass = { signals, borrow: true, known: new Map(), absent: new Set(), incoming: new Map(), along: new Map(), ends: new Map(), counts: new Map(), narrow: new Map(), through: new Map(), gathered: new Set(), computed: new Set(), bare: null, values: true, present: true, history: new Map(), now: this.now(), reads, expires, model: this.modelStamp() }
+    const pass: Pass = { signals, borrow: true, known: new Map(), absent: new Set(), incoming: new Map(), scored: new Map(), along: new Map(), ends: new Map(), counts: new Map(), narrow: new Map(), through: new Map(), gathered: new Set(), computed: new Set(), bare: null, values: true, present: true, history: new Map(), now: this.now(), reads, expires, model: this.modelStamp() }
     const base = await this.load(pass, rows)
     await this.gather(pass, base)
     await this.readHistory(pass)
     for (const e of base) this.compute(pass, e)
     // Who points at an entity is in no stored value, so where a path of another blueprint steps through it that way, it is kept beside the row.
     const watched = base.filter((e) => this.wanted().parts.get(e.blueprint)?.has(PART.pointed))
-    await this.needIncoming(pass, watched)
-    for (const e of watched) pointed.set(e.id, pointers(pass.incoming.get(e.id) ?? []))
+    for (const [id, digest] of await this.pointedFor(watched)) pointed.set(id, digest)
     return { entities: base, reads, expires, pointed }
   }
 
   /** These rows as entities of their stored values and their own relations alone: nothing derived, nothing read beside them. */
   async storedOf(rows: EntityRow[]): Promise<Entity[]> {
-    const pass: Pass = { signals: null, borrow: false, known: new Map(), absent: new Set(), incoming: new Map(), along: new Map(), ends: new Map(), counts: new Map(), narrow: new Map(), through: new Map(), gathered: new Set(), computed: new Set(), bare: null, values: true, present: false, history: new Map(), now: this.now(), reads: new Map(), expires: new Map(), model: this.modelStamp() }
+    const pass: Pass = { signals: null, borrow: false, known: new Map(), absent: new Set(), incoming: new Map(), scored: new Map(), along: new Map(), ends: new Map(), counts: new Map(), narrow: new Map(), through: new Map(), gathered: new Set(), computed: new Set(), bare: null, values: true, present: false, history: new Map(), now: this.now(), reads: new Map(), expires: new Map(), model: this.modelStamp() }
     return this.load(pass, rows)
   }
 
@@ -1023,7 +1042,7 @@ export class Reader {
   }
 
   private async walkFrom(refs: EntityRef[], paths: string[], values: boolean, present = false): Promise<Map<string, Map<string, Entity[]>>> {
-    const pass: Pass = { signals: null, borrow: false, known: new Map(), absent: new Set(), incoming: new Map(), along: new Map(), ends: new Map(), counts: new Map(), narrow: new Map(), through: new Map(), gathered: new Set(), computed: new Set(), bare: new Set(), values, present, history: new Map(), now: this.now(), reads: new Map(), expires: new Map(), model: this.modelStamp() }
+    const pass: Pass = { signals: null, borrow: false, known: new Map(), absent: new Set(), incoming: new Map(), scored: new Map(), along: new Map(), ends: new Map(), counts: new Map(), narrow: new Map(), through: new Map(), gathered: new Set(), computed: new Set(), bare: new Set(), values, present, history: new Map(), now: this.now(), reads: new Map(), expires: new Map(), model: this.modelStamp() }
     const loaded = await this.load(pass, await this.rowsFor(refs))
     const unique = [...new Set(paths)]
     await this.walk(pass, unique.flatMap((path) => loaded.map((entity) => ({ entity, path }))))
@@ -1274,6 +1293,31 @@ export class Reader {
     const all = pass.incoming.get(e.id)
     if (all) return all.filter((i) => i.relation === hop.relation && (!hop.from || i.declaredOn === hop.from))
     return pass.along.get(alongKey(e.id, hop)) ?? []
+  }
+
+  /** Who points at each entity a scorecard asks of, through the relations its blueprint's scorecards name. */
+  private async needScored(pass: Pass, entities: Entity[]): Promise<void> {
+    const by = new Map<string, Entity[]>()
+    for (const e of entities) if (!pass.scored.has(e.id) && !pass.incoming.has(e.id)) by.set(e.blueprint, [...(by.get(e.blueprint) ?? []), e])
+    for (const [blueprint, list] of by) {
+      const through = this.scoredThrough(blueprint)
+      for (const [id, ends] of await this.incomingFor(list, [through.map((t) => t.blueprint), through.map((t) => t.relation)])) pass.scored.set(id, ends)
+    }
+  }
+
+  /** The relations pointing at `blueprint` its scorecards ask along: each declaring blueprint and relation a leaf going in may step. */
+  private scoredThrough(blueprint: string): { blueprint: string; relation: string }[] {
+    const out = new Map<string, { blueprint: string; relation: string }>()
+    for (const sc of this.scorecards.forBlueprint(blueprint)) {
+      for (const part of partsOf(sc)) {
+        for (const leaf of partFilters(part).flatMap(incomingLeaves)) {
+          const [hop] = this.hops(leaf.relation)
+          if (!hop) continue
+          for (const other of this.blueprints.list()) if (other.relations[hop.relation]?.target === blueprint && (!hop.from || hop.from === other.id)) out.set(`${other.id}.${hop.relation}`, { blueprint: other.id, relation: hop.relation })
+        }
+      }
+    }
+    return [...out.values()]
   }
 
   private async needIncoming(pass: Pass, entities: Entity[]): Promise<void> {
@@ -1679,7 +1723,7 @@ export class Reader {
       }
       for (const path of plan.incomingWhere) filtered.push(endsKey(e, path))
     }
-    await this.needIncoming(pass, scoredByIncoming)
+    await this.needScored(pass, scoredByIncoming)
     await this.countAlong(pass, counting)
     if (!starts.length) return
     await this.walk(pass, starts)
@@ -1788,7 +1832,7 @@ export class Reader {
     const levels: Record<string, string[]> = {}
     e.levels = levels
     // A rule that asks who points at the entity reads it from the pass; the entity itself only carries incomingRefs when its reader asked.
-    const subject = cards.some(scorecardUsesIncoming) ? { ...e, incomingRefs: refsOf(pass.incoming.get(e.id) ?? []) } : e
+    const subject = cards.some(scorecardUsesIncoming) ? { ...e, incomingRefs: refsOf(pass.scored.get(e.id) ?? pass.incoming.get(e.id) ?? []) } : e
     for (const sc of cards) {
       const row = scoreEntity(sc, subject)
       if (row) levels[sc.id] = reached(sc, row)
@@ -1991,6 +2035,14 @@ export function peek(entities: Entity[], most: number, whole: ReadonlySet<string
 }
 
 /** The leaves of a filter that ask whether one named entity points here. */
+/** Every leaf of a filter that asks who points in. */
+function incomingLeaves(f: Filter): { relation: string }[] {
+  if ('and' in f) return f.and.flatMap(incomingLeaves)
+  if ('or' in f) return f.or.flatMap(incomingLeaves)
+  if ('not' in f) return incomingLeaves(f.not)
+  return 'relation' in f && f.relation.startsWith('<-') ? [f] : []
+}
+
 function pointedFrom(f: Filter): { relation: string }[] {
   if ('and' in f) return f.and.flatMap(pointedFrom)
   if ('or' in f) return f.or.flatMap(pointedFrom)

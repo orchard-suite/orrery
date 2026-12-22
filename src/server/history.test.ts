@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { metrics } from '@opentelemetry/api'
 import { MeterProvider, MetricReader } from '@opentelemetry/sdk-metrics'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { ServerEvent } from '../shared/api.ts'
 import type { Entity, TrendValue } from '../shared/model.ts'
 import { metricItemsOf } from './appinsights.ts'
@@ -208,5 +208,19 @@ describe('the gauge of fields marked metric', () => {
     expect(items.length).toBe(seen.length)
     expect(items.every((i) => i.data.baseType === 'MetricData')).toBe(true)
     expect(items).toContainEqual(expect.objectContaining({ data: { baseType: 'MetricData', baseData: { ver: 2, metrics: [{ name: FIELD_GAUGE, kind: 0, value: 60, count: 1 }], properties: { blueprint: 'meter', field: 'doubled', key: 'm3' } } } }))
+  })
+  it('reads again only the values of the rows that moved since its last reading', async () => {
+    const read = vi.spyOn(hub.history as unknown as { valuesOf(blueprint: string, names: string[], keys?: string[]): Promise<unknown> }, 'valuesOf')
+    const meters = async () => (await hub.history.readings()).filter((r) => r.blueprint === 'meter' && r.field === 'doubled').map((r) => [r.key, r.value]).sort()
+    const before = await meters()
+    expect(await meters()).toEqual(before)
+    read.mockClear()
+    expect(await meters()).toEqual(before)
+    expect(read).not.toHaveBeenCalled()
+    await reading('m3', 40)
+    const after = await meters()
+    expect(read.mock.calls.map(([bp, , keys]) => [bp, keys])).toEqual([['meter', ['m3']]])
+    expect(after).toEqual(before.map(([key, value]) => (key === 'm3' ? [key, 80] : [key, value])))
+    read.mockRestore()
   })
 })
