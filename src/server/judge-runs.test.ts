@@ -346,6 +346,18 @@ describe('runs in a query, by their route', () => {
     expect(people[6]).toBeNull()
   })
 
+  it("reads the runs of a report's period", async () => {
+    const spec = { sources: [{ blueprint: '$runs', clauses: [{ field: 'run:createdAt', op: 'gte', value: '@periodStart' }, { field: 'run:createdAt', op: 'lt', value: '@periodEnd' }] }], columns }
+    const saved = await json<{ id: string }>(await session('/v1/queries', { method: 'POST', ...body({ title: 'Runs of the period', spec }) }))
+    const of = async (period: string) => {
+      const r = await session(`/v1/queries/${saved.id}/run?period=${period}`)
+      expect(r.status, JSON.stringify(await r.clone().json())).toBe(200)
+      return (await json<{ rows: unknown[] }>(r)).rows
+    }
+    expect((await of(new Date().toISOString().slice(0, 7))).length).toBeGreaterThan(0)
+    expect(await of('2020-01')).toEqual([])
+  })
+
   it('tests a run by its route, and refuses a test of what it changes', async () => {
     const people = await rows([{ field: 'run:route', op: 'eq', value: 'People' }])
     expect(people.length).toBeGreaterThan(0)
