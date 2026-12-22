@@ -365,4 +365,14 @@ describe('runs in a query, by their route', () => {
     const r = await session('/v1/query', { method: 'POST', ...body({ sources: [{ blueprint: '$runs', clauses: [{ field: 'run:plan', op: 'eq', value: 'x' }] }], columns }) })
     expect(r.status).toBe(400)
   })
+
+  it('tests who approved a run and why it was routed by the words the columns show', async () => {
+    const approved = await rows([{ field: 'run:approvedBy', op: 'exists', value: '' }])
+    expect(approved.length).toBeGreaterThan(0)
+    expect(approved.every((r) => r.values[5] !== null)).toBe(true)
+    expect((await rows([{ field: 'run:approvedBy', op: 'eq', value: 'lead' }])).every((r) => r.values[5] === 'lead')).toBe(true)
+    const why = await rows([{ field: 'run:why', op: 'eq', value: 'The change does only what its place lets pass alone' }])
+    expect(why.length).toBeGreaterThan(0)
+    expect(why.every((r) => r.values[1] === 'No one')).toBe(true)
+  })
 })
