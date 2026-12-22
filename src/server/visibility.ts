@@ -926,9 +926,14 @@ export class Visibility {
     return this.ownership.settled()
   }
 
-  /** Waits, `ms` at most, until what people own has read everything written before the call. Whether it has. */
-  ownershipReadNow(ms: number): Promise<boolean> {
-    return this.ownership.readNow(ms)
+  /** A mark of now for `ownershipReadPast`: every write committed before it. */
+  ownershipMark(): Promise<bigint | null> {
+    return this.ownership.mark()
+  }
+
+  /** Waits, `ms` at most, until what people own has read every write before `at` (`ownershipMark`). Whether it has. */
+  ownershipReadPast(at: bigint | null, ms: number): Promise<boolean> {
+    return this.ownership.readPast(at, ms)
   }
 
   /** Told that a page asked the keeper for someone it keeps nothing for yet: a keeper keeps them first. */

@@ -10,7 +10,10 @@
 // and those are judged on what people own (`ownership.ts`), which reads a
 // write a moment after it commits. So a pass tells only once what people own
 // has read every record it found: told sooner, a product's first read finds
-// the record without its Approve, and keeps that until its next read.
+// the record without its Approve, and keeps that until its next read. It waits
+// for a mark taken when it first found them, never one taken on each pass:
+// a mark that moves on with every pass is never reached while nothing else
+// moves.
 // The event is a hint: it says whose list to read again,
 // never what is on it, so a person named who is not one of the record's
 // approvers any longer only costs a read, and a person it missed is caught
@@ -45,8 +48,10 @@ export interface WaitsEventsDeps {
   /** The estate's approvals blueprint, or null when the hub keeps none. */
   approvals: () => Promise<string | null>
   person: () => PersonSetting | null
-  /** Waits, `ms` at most, until what people own has read every write committed before the call. Whether it has. */
-  ownedReadNow: (ms: number) => Promise<boolean>
+  /** A mark of now: every write committed before it. */
+  ownedMark: () => Promise<bigint | null>
+  /** Waits, `ms` at most, until what people own has read every write before `at`. Whether it has. */
+  ownedReadPast: (at: bigint | null, ms: number) => Promise<boolean>
   log: Logger
   post?: typeof fetch
 }
@@ -64,6 +69,8 @@ export class WaitsEvents {
   private readonly post: typeof fetch
   /** Rows above the mark this hub already told of: the mark waits for rows to settle, so they come up again until it passes them. */
   private readonly sent = new Set<string>()
+  /** The mark the records found so far wait for, and the newest row it covers; a row past it takes a new mark. */
+  private held: { at: bigint | null; last: string } | null = null
 
   constructor(deps: WaitsEventsDeps, targets: ProductTarget[]) {
     this.deps = deps
@@ -87,13 +94,18 @@ export class WaitsEvents {
       if (rows.rows.length < BATCH) break
       after = rows.rows.at(-1)!.id
     }
-    if (fresh.length && !(await this.deps.ownedReadNow(OWNED_WAIT_MS))) {
-      this.deps.log.info('approvals changed; held until what people own reads them', { records: fresh.length, waitedMs: OWNED_WAIT_MS })
-      return 0
+    if (fresh.length) {
+      const last = fresh.at(-1)!.id
+      if (!this.held || BigInt(last) > BigInt(this.held.last)) this.held = { at: await this.deps.ownedMark(), last }
+      if (!(await this.deps.ownedReadPast(this.held.at, OWNED_WAIT_MS))) {
+        this.deps.log.info('approvals changed; held until what people own reads them', { records: fresh.length, waitedMs: OWNED_WAIT_MS })
+        return 0
+      }
     }
     const people = fresh.length ? await this.approversOf(blueprint, [...new Set(fresh.map((r) => r.key))], fresh.flatMap((r) => r.ended ?? [])) : []
     if (people.length) for (const target of this.targets) await this.tell(target, people, fresh.at(-1)!.id)
     for (const r of fresh) this.sent.add(r.id)
+    this.held = null
     if (await moveMark(this.deps.db, MARK_KEY, mark, ceiling)) for (const id of this.sent) if (BigInt(id) <= BigInt(ceiling!)) this.sent.delete(id)
     if (people.length) this.deps.log.info('approvals changed; products told', { records: fresh.length, people: people.length, targets: this.targets.length })
     return people.length

@@ -446,11 +446,21 @@ export class Ownership {
     if (at !== null) await this.covered(at, Infinity)
   }
 
-  /** Waits, `ms` at most, until a pass read every write committed before the call. Whether one did; true where nothing is kept. */
-  async readNow(ms: number): Promise<boolean> {
-    if (!this.shape) return true
-    const at = await this.xactNow()
-    return at === null || (await this.covered(at, ms))
+  /** A transaction id taken now: a pass that reads past it has read every write committed before. Null where nothing is kept. */
+  async mark(): Promise<bigint | null> {
+    return this.shape ? this.xactNow() : null
+  }
+
+  /**
+   * Waits, `ms` at most, until a pass read past `at` (`mark`). Whether one
+   * did; true where nothing is kept. A keeper passes for it now: a pass that
+   * finds nothing new says where it stands only when asked, so with nothing
+   * else moving the wait would last until the keeper next says it still keeps.
+   */
+  async readPast(at: bigint | null, ms: number): Promise<boolean> {
+    if (!this.shape || at === null) return true
+    if (this.keeps && !(this.state && this.state.covers > at)) void this.kick(false, true)
+    return this.covered(at, ms)
   }
 
   /** Reads again where the keeping stands: another hub's pass moved it. */
