@@ -61,6 +61,7 @@ beforeAll(async () => {
   expect((await put('open', {})).status).toBe(200)
   expect((await put('fixed', { approval: true, selfApproval: false })).status).toBe(200)
   expect((await put('optional', { inputs: { plan: { type: 'change' } } })).status).toBe(200)
+  expect((await put('planned', { inputs: { plan: { type: 'change', required: true }, planned: { type: 'planned' } } })).status).toBe(200)
 })
 
 afterAll(async () => {
@@ -314,5 +315,42 @@ describe('a change set of judged runs', () => {
     const runs = (await hub.db.query<{ state: string; route_asks: unknown }>('SELECT state, route_asks FROM action_runs WHERE change_set = $1', [set])).rows
     expect(runs.map((r) => r.state)).toEqual(['queued', 'queued'])
     expect(runs.map((r) => r.route_asks)).toEqual([{ grants: [{ values: ['sec'] }], need: 1 }, { grants: [{ values: ['sec'] }], need: 1 }])
+  })
+})
+
+describe('runs in a query, by their route', () => {
+  const columns = ['run:action', 'run:route', 'run:why', 'run:waited', 'run:decidedAt', 'run:approvedBy', 'run:plan']
+  const rows = async (clauses: { field: string; op: string; value: string }[]) => {
+    const r = await session('/v1/query', { method: 'POST', ...body({ sources: [{ blueprint: '$runs', clauses }], columns }) })
+    expect(r.status, JSON.stringify(await r.clone().json())).toBe(200)
+    return (await json<{ rows: { key: string; values: unknown[] }[] }>(r)).rows
+  }
+
+  it('says whom the judge sent each run to and why, who approved it, and what it changes', async () => {
+    reply = () => Response.json({ judge: JUDGE, route: { to: 'no_one' }, reasons: [{ rule: 'change.passes-alone', says: 'The change does only what its place lets pass alone' }] })
+    const alone = await session('/v1/actions/planned/run', { method: 'POST', ...body({ inputs: { plan: statement, planned: { items: [] } } }) })
+    expect(alone.status).toBe(201)
+    const passed = await json<ActionRun>(alone)
+    reply = answer({ to: 'people', grants: [{ values: ['lead'] }], quorum: 1 })
+    const held = await ask('open', statement)
+    expect((await approve('lead', held.id)).status).toBe(200)
+
+    const byKey = new Map((await rows([{ field: 'run:createdAt', op: 'within', value: '1d' }])).map((r) => [r.key, r.values]))
+    const [, route, why, , , approvedBy, plan] = byKey.get(passed.id)!
+    expect({ route, why, approvedBy, plan }).toEqual({ route: 'No one', why: 'The change does only what its place lets pass alone', approvedBy: null, plan: 'Changes nothing.' })
+    const people = byKey.get(held.id)!
+    expect(people[1]).toBe('People')
+    expect(people[2]).toBe('stops-in-place')
+    expect(people[4]).toEqual(expect.any(String))
+    expect(people[5]).toBe('lead')
+    expect(people[6]).toBeNull()
+  })
+
+  it('tests a run by its route, and refuses a test of what it changes', async () => {
+    const people = await rows([{ field: 'run:route', op: 'eq', value: 'People' }])
+    expect(people.length).toBeGreaterThan(0)
+    expect(people.every((r) => r.values[1] === 'People')).toBe(true)
+    const r = await session('/v1/query', { method: 'POST', ...body({ sources: [{ blueprint: '$runs', clauses: [{ field: 'run:plan', op: 'eq', value: 'x' }] }], columns }) })
+    expect(r.status).toBe(400)
   })
 })
