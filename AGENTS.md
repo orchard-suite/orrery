@@ -567,7 +567,12 @@ never restate it.
     activity log; never write them where a run or schedule is decided.
     `waits-events.ts` tells the products at `APPROVALS_EVENTS` whose
     approvals moved, from the activity log's writes to that blueprint and a
-    mark of its own; the event names people, never what waits on them. A run
+    mark of its own; the event names people, never what waits on them.
+    `log-events.ts` is the one way the hub tells products of what the log
+    names by a list of names: `run-events.ts` (`RUN_EVENTS`, the runs that
+    ended) and `entity-events.ts` (`ENTITY_EVENTS`, the entities that
+    changed) each give it only their kinds and what a row names. A new
+    event of that shape is a spec there, never a second forwarder. A run
     that `revises` another is the next round of the same ask, and the rounds
     of one ask are one record (`roundsOf` in `actions.ts` is the one walk of
     them): a round that revises a run still waiting supersedes it. A

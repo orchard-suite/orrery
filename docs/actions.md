@@ -2669,6 +2669,30 @@ its page is `<hub>/actions/runs/{id}`. A run that person may not see
 answers `404`, as an unknown one does. The event is only a hint: a product
 keeps a timed read of the runs it still waits on, for an event it missed.
 
+#### When an entity changes
+
+A product that waits on one fact of a thing in the catalog, such as a step
+in a hub that is done when a workload reads healthy, hears when the thing
+changed and reads it then (Orchard decisions 1008 and 1019). With
+`ENTITY_EVENTS` set, each entity that changes is told, a few seconds
+later, to each product the setting names: a CloudEvent
+`orrery.entities.changed` with data
+`{ "entities": ["<blueprint>/<key>", ...] }`, POSTed to the product's
+event door with the same kind of app token `APPROVALS_EVENTS` uses, a
+thousand entities to an event at most. An entity changes when it is made,
+written, deleted, restored, merged into another, found missing by its
+source, or shown a new light. The event names every entity that changed,
+and says nothing of what changed. The first pass of a hub starts at the
+newest row of the activity log, so a product is never told of everything
+the hub held before the setting was there. A product that does not take
+the event keeps the hub's mark where it is, and the next pass sends again.
+
+The product reads each entity it waits on with its own token, as the
+person it reads for: `GET /v1/entities/{blueprint}/{key}?for=<address>`,
+with a token that holds `catalog.read`. The answer is the entity as that
+person may see it. The event is only a hint: a product keeps a timed read
+of what it still waits on, for an event it missed.
+
 #### A member's approvals
 
 A member of the suite that holds approvals of its own, such as Vantage's

@@ -13,6 +13,7 @@ import { NoticeForwarder } from './notices.ts'
 import { DispatchChanges } from './dispatch-changes.ts'
 import { WaitsEvents } from './waits-events.ts'
 import { RunEvents } from './run-events.ts'
+import { EntityEvents } from './entity-events.ts'
 import { identityFromEnv, tokenSource } from './workload.ts'
 import { createLogger } from './log.ts'
 import { observeFields, observeProcess, startMetrics, timed } from './metrics.ts'
@@ -95,6 +96,13 @@ if (runTargets.length) {
   const ended = new RunEvents({ db: hub.db, log: createLogger('run-events') }, runTargets.map((t) => ({ url: t.url, token: tokenSource(identity, t.scope), source: t.source ?? `app:${identity.clientId}` })))
   jobs.add('run events', config.RUN_EVENTS_EVERY_SECONDS * 1000, () => timed('runs.events', () => ended.pass()).catch((error) => log.warn('run events not sent; they go on the next pass', { error })))
 } else log.info('run events off', { reason: 'RUN_EVENTS unset' })
+// The products that wait on a thing in the catalog hear when entities changed, and read each one they wait on then.
+const entityTargets = parseProductTargets(config.ENTITY_EVENTS, 'ENTITY_EVENTS')
+if (entityTargets.length) {
+  const identity = identityFromEnv(process.env)
+  const changed = new EntityEvents({ db: hub.db, log: createLogger('entity-events') }, entityTargets.map((t) => ({ url: t.url, token: tokenSource(identity, t.scope), source: t.source ?? `app:${identity.clientId}` })))
+  jobs.add('entity events', config.ENTITY_EVENTS_EVERY_SECONDS * 1000, () => timed('entities.events', () => changed.pass()).catch((error) => log.warn('entity events not sent; they go on the next pass', { error })))
+} else log.info('entity events off', { reason: 'ENTITY_EVENTS unset' })
 
 const stopWork = async () => {
   await jobs.stop()

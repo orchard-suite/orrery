@@ -6,6 +6,7 @@ import type { ActionRun } from '../shared/model.ts'
 import { loadConfig, parseProductTargets } from './config.ts'
 import { createHub, type Hub } from './hub.ts'
 import { createLogger } from './log.ts'
+import { EntityEvents, ENTITIES_CHANGED_EVENT } from './entity-events.ts'
 import { RunEvents, RUNS_ENDED_EVENT } from './run-events.ts'
 
 // Orchard decision 1019, point 3: a product that tracks work waiting on a run hears when the run ended, as a hint
@@ -112,9 +113,31 @@ describe('products told when runs ended', () => {
     expect((await machine(`/v1/action-runs/nope?for=ada%40example.com`, portal)).status).toBe(404)
   })
 
+  it('hear each entity that changed by blueprint and key, once, and nothing the hub held before the first pass', async () => {
+    const admin = (path: string, init?: RequestInit) => as('admin@example.com', path, init)
+    expect((await admin('/v1/blueprints/workload', { method: 'PUT', ...body({ title: 'Workload', fields: { health: { type: 'string' } }, relations: {} }) })).status).toBeLessThan(300)
+    await hub.sources.save('estate', { title: 'The estate', class: 'pusher', blueprints: ['workload'], deleteGrant: [], cadence: null })
+    const source = (await hub.sources.issueToken('source', 'estate', { source: 'estate' })).token
+    const write = async (key: string, health: string) => expect((await machine(`/v1/ingest/entities/workload/${key}`, source, { method: 'PUT', ...body({ title: key, fields: { health } }) })).status).toBeLessThan(300)
+    const events: { type: string; data: { entities: string[] } }[] = []
+    const changed = new EntityEvents({ db: hub.db, log: createLogger('entity-events'), post: async (_url, init) => (events.push(JSON.parse(String(init?.body))), new Response('{}', { status: 202 })) }, [{ url: 'https://product.example.com/api/v1/events', token: async () => 'app-token', source: 'app:hub-app' }])
+    // A product is never told of the whole catalog: what was written before the first pass is not named.
+    await write('pricing-service', 'down')
+    expect(await changed.pass()).toBe(0)
+    await write('pricing-service', 'healthy')
+    await write('pricing-service', 'healthy')
+    await write('fee-report', 'healthy')
+    expect(await changed.pass()).toBe(2)
+    expect(events).toEqual([expect.objectContaining({ type: ENTITIES_CHANGED_EVENT, data: { entities: ['workload/pricing-service', 'workload/fee-report'] } })])
+    await settle()
+    expect(await changed.pass()).toBe(0)
+    expect(events).toHaveLength(1)
+  })
+
   it('read the products to tell from their own setting', () => {
     expect(parseProductTargets(undefined, 'RUN_EVENTS')).toEqual([])
     expect(() => parseProductTargets('[{"url":"nope"}]', 'RUN_EVENTS')).toThrow('RUN_EVENTS')
     expect(() => loadConfig({ DATABASE_URL, RUN_EVENTS: 'not json' })).toThrow('RUN_EVENTS is not JSON')
+    expect(() => loadConfig({ DATABASE_URL, ENTITY_EVENTS: 'not json' })).toThrow('ENTITY_EVENTS is not JSON')
   })
 })

@@ -179,6 +179,14 @@ const schema = z.object({
   RUN_EVENTS: z.string().optional(),
   /** Seconds between passes that tell those products. */
   RUN_EVENTS_EVERY_SECONDS: z.coerce.number().positive().default(5),
+  /**
+   * The products to tell when entities changed (Orchard decisions 1008 and 1019), in the same JSON as
+   * `APPROVALS_EVENTS`. Each gets a CloudEvent `orrery.entities.changed` naming each entity as `<blueprint>/<key>`,
+   * sent with the same kind of app token.
+   */
+  ENTITY_EVENTS: z.string().optional(),
+  /** Seconds between passes that tell those products. */
+  ENTITY_EVENTS_EVERY_SECONDS: z.coerce.number().positive().default(5),
   /** The dispatch desk's address for people. Set, the web app's profile menu links to the page where a person says how they are told. */
   DISPATCH_PUBLIC_URL: z.string().url().optional(),
   /**
@@ -204,13 +212,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     parseDelegates(parsed.data.AUTH_DELEGATES)
     parseProductTargets(parsed.data.APPROVALS_EVENTS, 'APPROVALS_EVENTS')
     parseProductTargets(parsed.data.RUN_EVENTS, 'RUN_EVENTS')
+    parseProductTargets(parsed.data.ENTITY_EVENTS, 'ENTITY_EVENTS')
   } catch (error) {
     throw new Error(`Invalid configuration: ${error instanceof Error ? error.message : String(error)}`)
   }
   return parsed.data
 }
 
-/** One product the hub tells of what moved, as `APPROVALS_EVENTS` or `RUN_EVENTS` names it. */
+/** One product the hub tells of what moved, as `APPROVALS_EVENTS`, `RUN_EVENTS`, or `ENTITY_EVENTS` names it. */
 export interface ProductTargetSetting {
   url: string
   scope: string

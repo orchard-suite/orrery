@@ -1488,6 +1488,8 @@ issue it a token from the Sources page, then point a pusher at
 | `APPROVALS_EVENTS_EVERY_SECONDS` | `5` | How often those products are told |
 | `RUN_EVENTS` | (none) | The products to tell when runs ended, in the same JSON as `APPROVALS_EVENTS`: each gets a CloudEvent `orrery.runs.ended` naming the runs by id. Needs the pod's workload identity (docs/actions.md, When a run ends) |
 | `RUN_EVENTS_EVERY_SECONDS` | `5` | How often those products are told |
+| `ENTITY_EVENTS` | (none) | The products to tell when entities changed, in the same JSON as `APPROVALS_EVENTS`: each gets a CloudEvent `orrery.entities.changed` naming each entity as `<blueprint>/<key>`. Needs the pod's workload identity (docs/actions.md, When an entity changes) |
+| `ENTITY_EVENTS_EVERY_SECONDS` | `5` | How often those products are told |
 | `DISPATCH_EVERY_SECONDS` | `5` | How often runs are told to dispatch, and change events sent to it |
 | `DISPATCH_APPROVERS_GROUP` | (none) | A group on the desk that hears of a run waiting for approval when no rule names who decides it, or more than twenty people are named. Unset, such a run is for nobody by name |
 | `DISPATCH_REMIND_HOURS` | `24` | How long a run waits for approval before its deciders are told once more. `0` never reminds |
