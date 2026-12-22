@@ -628,7 +628,7 @@ export class Reports {
     const narratives = layout.blocks.flatMap((b, i) => (b.kind === 'narrative' ? [{ b, i }] : []))
     if (narratives.length) await pen.step('Write')
     for (const { b, i } of narratives) {
-      prose.set(i, await this.written(layout.writer!, report, owner, ownerView, b.instruction, writerData(b.data, data, headline)))
+      prose.set(i, await this.written(layout.writer!, report, owner, ownerView, b.instruction, writerData(b.data, data, headline, { ...(zone ? { zone } : {}), ...(period ? { period } : {}) })))
       const got = prose.get(i)!
       await pen.line('text' in got ? `narrative on line ${b.line}: ${got.text.length.toLocaleString('en-US')} characters` : `narrative on line ${b.line}: ${got.gap}`)
     }
