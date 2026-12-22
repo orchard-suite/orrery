@@ -537,8 +537,8 @@ describe('what a person owns', () => {
     expect((await admin('/v1/access/person', put({ blueprint: 'user', owns: ['nowhere'] }))).status).toBe(400)
     // An estate names a path for each role it counts, so the setting holds many; a runaway list is still refused.
     const roles = (n: number) => Array.from({ length: n }, (_, i) => ({ as: `role_${i}`, path: '<-primary_user' }))
-    expect((await admin('/v1/access/person', put({ blueprint: 'user', owns: roles(60) }))).status).toBe(200)
-    expect((await admin('/v1/access/person', put({ blueprint: 'user', owns: roles(61) }))).status).toBe(400)
+    expect((await admin('/v1/access/person', put({ blueprint: 'user', owns: roles(200) }))).status).toBe(200)
+    expect((await admin('/v1/access/person', put({ blueprint: 'user', owns: roles(201) }))).status).toBe(400)
     expect((await admin('/v1/access/person', put({ blueprint: 'user', owns: ['<-primary_user'] }))).status).toBe(200)
     // A badge is theirs too, but only the platform team sees badges.
     const save = async (id: string, spec: Record<string, unknown>) => expect((await admin(`/v1/blueprints/${id}`, put({ id, ...spec }))).status).toBe(200)

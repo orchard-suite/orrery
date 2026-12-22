@@ -266,8 +266,8 @@ const signalSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('error'), type: z.string().max(200), message: z.string().max(2000), stack: z.string().max(TELEMETRY_LIMITS.stack).optional(), page: z.string().max(100).optional() }),
 ])
 const telemetrySchema = z.object({ session: z.string().min(1).max(64), signals: z.array(signalSchema).max(TELEMETRY_LIMITS.events) }) satisfies z.ZodType<TelemetryBatch>
-/** How many ownership paths the person setting holds at most: a guard against a runaway list, well above what an estate's roles need. */
-const OWNS_MOST = 60
+/** How many ownership paths the person setting holds at most: a guard against a runaway list, well above what a busy estate's roles need, each member's kinds among them. */
+const OWNS_MOST = 200
 const personSchema = z.object({ blueprint: z.string().min(1), field: z.string().min(1).optional(), owns: z.array(z.union([z.string().trim().min(1), z.object({ as: z.string().trim().min(1).max(40).optional(), path: z.string().trim().min(1) })])).max(OWNS_MOST).optional() }).nullable()
 const postureTargetSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('blueprint'), id: z.string().min(1) }),
