@@ -291,6 +291,23 @@ describe('an inherited relation with cases', () => {
     expect(await team('portal')).toEqual(['identity'])
   })
 
+  it('fills again, when a value moves, by the keys of the entities whose values moved', async () => {
+    const passes = hub.rules as unknown as { inherit: (blueprint: string, relation: string, def: unknown, only?: string[] | null) => Promise<boolean> }
+    const inherit = vi.spyOn(passes, 'inherit')
+    try {
+      expect((await edit('gadget', 'docs', { fields: { kind: 'frontend' } })).status).toBe(200)
+      expect(await team('docs')).toEqual(['identity'])
+      const asked = inherit.mock.calls.filter(([blueprint, relation]) => blueprint === 'gadget' && relation === 'team').map(([, , , only]) => only)
+      expect(asked.length).toBeGreaterThan(0)
+      // By key, never every gadget.
+      for (const only of asked) expect(only).toContain('docs')
+    } finally {
+      inherit.mockRestore()
+    }
+    await edit('gadget', 'docs', { fields: { kind: 'other' } })
+    expect(await team('docs')).toEqual(['platform'])
+  })
+
   it('gives way to a team set on the entity, and follows the program when it moves', async () => {
     expect((await edit('gadget', 'ledger', { relations: { team: 'platform' } })).status).toBe(200)
     expect((await get('gadget', 'ledger')).outgoing.find((o) => o.relation === 'team')?.layer).toBe('ui')

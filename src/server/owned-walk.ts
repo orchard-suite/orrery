@@ -372,8 +372,12 @@ export interface MoveSaid {
   steps: number
   pairs: number
   depths: { candidates: number; changed: number; ms: number }[]
+  /** How long reading the links that moved took. */
+  linksMs: number
   /** How long working out the end nodes of the pairs took. */
   endsMs?: number
+  /** How long keeping what moved took: the pairs' rows, the roots' versions, and the shared owners newly reached. */
+  keepMs: number
 }
 
 /**
@@ -389,7 +393,8 @@ export interface MoveSaid {
  * that reaches it, never once a person.
  */
 export async function move(c: pg.ClientBase, shape: Shape, version: string, rows: { blueprint: string; key: string; relation: string | null; targetBlueprint: string | null; targetKey: string | null }[]): Promise<{ moved: Moved; said: MoveSaid }> {
-  const said: MoveSaid = { links: 0, candidates: 0, steps: 0, pairs: 0, depths: [] }
+  const said: MoveSaid = { links: 0, candidates: 0, steps: 0, pairs: 0, depths: [], linksMs: 0, keepMs: 0 }
+  const began = performance.now()
   const moved: Moved = { roots: new Set(), kinds: new Set() }
   if (!rows.length) return { moved, said }
   await c.query('INSERT INTO own_moved SELECT * FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[])', [rows.map((r) => r.blueprint), rows.map((r) => r.key), rows.map((r) => r.relation), rows.map((r) => r.targetBlueprint), rows.map((r) => r.targetKey)])
@@ -401,6 +406,7 @@ export async function move(c: pg.ClientBase, shape: Shape, version: string, rows
        UNION SELECT r.blueprint, r.key, r.relation, r.target_blueprint, r.target_key FROM own_moved m JOIN relations r ON r.target_blueprint = m.blueprint AND r.target_key = m.key WHERE m.relation IS NULL
      ) l WHERE l.relation IN (SELECT relation FROM own_nodes)`,
   )).rowCount ?? 0
+  said.linksMs = Math.round(performance.now() - began)
   if (said.links > MOVE_MOST_LINKS) return { moved, said: { ...said, whole: true } }
   if (said.links > MEASURE_ABOVE) await c.query('ANALYZE own_links')
   // Only what lies in the span of the root that reaches it: a person's first hop, or the nodes under a shared owner's.
@@ -487,10 +493,14 @@ export async function move(c: pg.ClientBase, shape: Shape, version: string, rows
     at.push(`SELECT p.root, p.blueprint, p.key, o.node FROM own_pairs p JOIN owned_roots o ON o.id = p.root AND o.blueprint = p.blueprint AND o.key = p.key
       JOIN own_endat e ON e.top = o.node AND e.node = o.node`)
     said.endsMs = await settle(c, `WITH ${links.join(', ')} SELECT root, blueprint, key, array_agg(DISTINCT node ORDER BY node) AS nodes FROM (${at.join(' UNION ALL ')}) AS a GROUP BY 1, 2, 3`)
+    const kept = performance.now()
     await keepRows(c, version, 'own_pairs', noting(moved, null))
+    said.keepMs = Math.round(performance.now() - kept)
   }
+  const keeping = performance.now()
   for (const r of (await c.query<{ root: string }>('SELECT DISTINCT root::text AS root FROM own_chg WHERE depth = 1')).rows) moved.roots.add(r.root)
   if (moved.roots.size) await c.query('UPDATE owned_roots SET version = $1 WHERE id = ANY($2::bigint[])', [version, [...moved.roots]])
   await reached(c, shape, version, null, moved)
+  said.keepMs += Math.round(performance.now() - keeping)
   return { moved, said }
 }

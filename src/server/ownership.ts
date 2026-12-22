@@ -961,10 +961,16 @@ export class Ownership {
    */
   private async look(shape: owned.Shape, print: string, heard: boolean): Promise<void> {
     const began = performance.now()
-    // How long the pass waited for its connection: a slow pass says whether it was slow or only waited.
-    let waitMs = 0
+    // Where a pass's time went, step by step, its wait for a connection first: a slow pass says which step was slow.
+    const steps = { waitMs: 0, readMs: 0, arriveMs: 0, beginMs: 0, moveMs: 0, stateMs: 0 }
+    let at = began
+    const step = (name: keyof typeof steps) => {
+      const now = performance.now()
+      steps[name] = Math.round(now - at)
+      at = now
+    }
     const done = await this.keeping(async (c) => {
-      waitMs = Math.round(performance.now() - began)
+      step('waitMs')
       const state = (await c.query<StateRow & { age: number | null }>('SELECT tree, seen, version::text, covers, looked_at, rebuild::text, extract(epoch FROM now() - looked_at) * 1000 AS age FROM owned_state')).rows[0]!
       if (state.tree !== print) {
         // What was kept is of other paths: none of it is read again.
@@ -987,6 +993,7 @@ export class Ownership {
         return null
       }
       const { snapshot, moved } = await journalAfter(c, [state.seen])
+      step('readMs')
       this.counts.read += moved.length
       if (!moved.length && !heard && Number(state.age) < LOOKED_EVERY_MS) return { rows: 0, result: null }
       // Who arrived: kept before everyone else, as a page would ask for them.
@@ -1002,13 +1009,16 @@ export class Ownership {
           this.due = true
         }
       }
+      step('arriveMs')
       let result: { kinds: Set<string>; said: owned.MoveSaid; roots: number } | null = null
       let version: string | null = null
       if (moved.length) {
         await owned.begin(c, shape)
+        step('beginMs')
         version = (await c.query<{ v: string }>("SELECT nextval('owned_version')::text AS v")).rows[0]!.v
         await c.query('SAVEPOINT own_move')
         const { moved: m, said } = await owned.move(c, shape, version, moved)
+        step('moveMs')
         if (said.whole) {
           // Too much moved to follow: nothing of the move stays, and everything is walked afresh while the sets are still read.
           await c.query('ROLLBACK TO SAVEPOINT own_move')
@@ -1022,6 +1032,7 @@ export class Ownership {
         if (!m.roots.size) version = null
       }
       await c.query(`UPDATE owned_state SET seen = $1, covers = $2, looked_at = now()${version ? ', version = $3' : ''}`, [snapshot, String(xmaxOf(snapshot)), ...(version ? [version] : [])])
+      step('stateMs')
       this.counts.wrote++
       // Now and then, when nothing else says so, the keeper looks for what it has to walk.
       if (!moved.length && !heard) this.due = true
@@ -1030,7 +1041,7 @@ export class Ownership {
     if (!done) return
     const ms = performance.now() - began
     const res = done.result
-    const said = { rows: done.rows, ms: Math.round(ms), waitMs, ...(res ? { roots: res.roots, links: res.said.links, candidates: res.said.candidates, steps: res.said.steps, pairs: res.said.pairs, depths: res.said.depths, endsMs: res.said.endsMs ?? 0 } : {}) }
+    const said = { rows: done.rows, ms: Math.round(ms), ...steps, ...(res ? { roots: res.roots, links: res.said.links, candidates: res.said.candidates, steps: res.said.steps, pairs: res.said.pairs, linksMs: res.said.linksMs, depths: res.said.depths, endsMs: res.said.endsMs ?? 0, keepMs: res.said.keepMs } : {}) }
     if (ms >= SLOW_LOOK_MS) this.log.info('a pass over what people own moved took long', said)
     else if (done.rows) this.log.debug('a pass moved what people own', said)
     if (done.result?.kinds.size) this.onMoved([...done.result.kinds].sort())

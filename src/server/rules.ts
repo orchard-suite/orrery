@@ -722,6 +722,7 @@ export class Rules {
   private async inheritMoved(due: ((d: Inherited) => boolean) | null, rounds = ROUNDS): Promise<void> {
     const defs = this.inherited()
     for (let round = 0; defs.length && round < rounds; round++) {
+      const since = this.lookedAt
       const looked = await journalSince(this.db, this.horizon)
       const moves = looked.moved.filter((m) => !this.seen.has(m.seq))
       this.horizon = looked.horizon
@@ -732,16 +733,12 @@ export class Rules {
       let changed = false
       for (const d of defs) {
         try {
-          let only: string[] | null = null
-          if (inheritCases(d.def).some((c) => c.when)) {
-            if (!asked(d)) {
-              this.log.debug('inherited relation skipped: nothing it reads moved', { blueprint: d.blueprint, relation: d.relation })
-              continue
-            }
-          } else {
-            only = await this.movedUnder(d, moves)
-            if (only && !only.length) continue
+          if (inheritCases(d.def).some((c) => c.when) && !asked(d)) {
+            this.log.debug('inherited relation skipped: nothing it reads moved', { blueprint: d.blueprint, relation: d.relation })
+            continue
           }
+          const only = await this.movedUnder(d, moves, since)
+          if (only && !only.length) continue
           const keys = only
           changed = (await timed('rules.inherit', () => this.inherit(d.blueprint, d.relation, d.def, keys))) || changed
         } catch (error) {
@@ -763,12 +760,24 @@ export class Rules {
    * cleared, or a link moved, or an entity came or went, somewhere along a
    * path it inherits by. Each is found by walking the path back, over the
    * links as they stand, from where the move is: the entity holding a link
-   * that moved still reaches back to whoever read through it. It may name an
+   * that moved still reaches back to whoever read through it. A relation
+   * with a case that reads the entity's values (`when`) also names each
+   * entity whose values or derived values moved since `since`. It may name an
    * entity nothing changed for, never miss one. Null is every entity.
    */
-  private async movedUnder(d: Inherited, moves: Moved[]): Promise<string[] | null> {
-    if (!moves.length) return []
+  private async movedUnder(d: Inherited, moves: Moved[], since: number): Promise<string[] | null> {
     const keys = new Set<string>()
+    if (inheritCases(d.def).some((c) => c.when)) {
+      // A value moves no link and is not journalled: what changed is read from when it changed, a margin for clocks before.
+      const valued = await this.db.query<{ key: string }>(
+        `SELECT e.key FROM entities e LEFT JOIN derived dv ON dv.blueprint = e.blueprint AND dv.key = e.key
+         WHERE e.blueprint = $1 AND e.state IN ('active', 'missing') AND (e.updated_at >= $2 OR dv.derived_at >= $2)`,
+        [d.blueprint, new Date(since - CLOCK_MARGIN_MS)],
+      )
+      if (valued.rows.length > WHOLE) return null
+      for (const r of valued.rows) keys.add(r.key)
+    }
+    if (!moves.length) return [...keys]
     for (const m of moves) if (m.blueprint === d.blueprint && (m.relation === null || m.relation === d.relation)) keys.add(m.key)
     for (const c of inheritCases(d.def)) {
       if (!c.path) {
