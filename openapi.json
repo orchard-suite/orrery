@@ -6257,7 +6257,7 @@
     },
     "/v1/action-runs/{id}/report": {
       "post": {
-        "summary": "What a backend says about a run: body {state?: running|succeeded|failed, label?, link?, summary?, log?: [lines], step?, outputs?: {name: text|number|boolean|null}, suspends?} (needs actions.report, or, from a job's own container, the credential made for its run, orr_run_, which reports on that run alone and never carries a state). Every report says the run is alive, an empty body too: a run under way that is not heard from for the hub's time (ACTION_TIMEOUT_MINUTES) ends unknown. running starts a queued run; on a serial action it answers 409 while another run of its line is running. step starts a named step, as does a line \"::step:: <name>\" (\"::step icon=<icon>:: <name>\" names the icon it is drawn with) or a JSON line with a step (and an icon); outputs sets named values (null takes one away), as does a line \"::output:: <name>=<value>\"; a run holds at most 50, and whoever may see the run sees them, so never a secret. A line \"::refresh:: <field>=<json>\" hands back a value of the run's entity, held until the run ends and written on it as its owning source once it succeeds, only for a field the action refreshes; anything else is dropped with a log line",
+        "summary": "What a backend says about a run: body {state?: running|succeeded|failed, label?, link?, summary?, log?: [lines], lines?: [{text, stream?: stdout|stderr}], step?, outputs?: {name: text|number|boolean|null}, suspends?} (needs actions.report, or, from a job's own container, the credential made for its run, orr_run_, which reports on that run alone and never carries a state). Every report says the run is alive, an empty body too: a run under way that is not heard from for the hub's time (ACTION_TIMEOUT_MINUTES) ends unknown. running starts a queued run; on a serial action it answers 409 while another run of its line is running. step starts a named step, as does a line \"::step:: <name>\" (\"::step icon=<icon>:: <name>\" names the icon it is drawn with) or a JSON line with a step (and an icon); outputs sets named values (null takes one away), as does a line \"::output:: <name>=<value>\"; a run holds at most 50, and whoever may see the run sees them, so never a secret. A line \"::refresh:: <field>=<json>\" hands back a value of the run's entity, held until the run ends and written on it as its owning source once it succeeds, only for a field the action refreshes; anything else is dropped with a log line. A report carries log or lines, never both: lines says each line's stream, log's lines are stdout. A tool's answer, and a report narrative's prose, is what its run wrote to stdout; a stderr line stays in the run's log, marked, and is never part of it",
         "security": [
           {
             "bearerAuth": []
@@ -6285,7 +6285,7 @@
     },
     "/v1/ingest/runner/jobs": {
       "get": {
-        "summary": "Claim the queued action runs that name this runner, rendered as jobs (runner token). wait holds the call open, up to 30 seconds, until a job is queued; max is how many to claim, 1 to 50",
+        "summary": "Claim the queued action runs that name this runner, rendered as jobs (runner token): {jobs: [{run, action, command, env, timeoutMs, streams: true}]}, streams saying the hub reads lines with their stream on the job's reports. wait holds the call open, up to 30 seconds, until a job is queued; max is how many to claim, 1 to 50",
         "security": [
           {
             "bearerAuth": []

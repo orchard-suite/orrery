@@ -42,11 +42,24 @@ export function outputText(value: unknown): string {
 /** A value a run ended with. */
 export type OutputValue = string | number | boolean
 
-/** One line of a run's log, under the step that was under way when it came. */
+/**
+ * Which stream of a command a line came from. A command's result is what it writes to stdout; what it writes to stderr
+ * is a note for whoever reads the run's log, kept there marked so, and never part of the result.
+ */
+export type LineStream = 'stdout' | 'stderr'
+
+/** A line a backend reports with the stream it came from: one with no stream is stdout. */
+export interface ReportedLine {
+  text: string
+  stream?: LineStream
+}
+
+/** One line of a run's log, under the step that was under way when it came. `stream` is `stderr` for a note the command wrote there, and absent for everything else. */
 export interface RunLine {
   at: string
   message: string
   step?: string
+  stream?: 'stderr'
 }
 
 /** A step a backend named, when it started, and the icon it is drawn with, where the backend named one. */
@@ -154,12 +167,15 @@ export interface Reading {
 /**
  * Reads a report's lines in order. `step` is the step the run is in before the first line, and
  * `held` the names of the outputs it holds: an output that would take the run past `OUTPUTS_MAX`
- * stays a line.
+ * stays a line. A line marks the run the same from either stream; a line kept from stderr is
+ * kept marked so.
  */
-export function readLines(lines: readonly string[], from: { step: string | null; held: readonly string[] }, at: string): Reading {
+export function readLines(lines: readonly (string | ReportedLine)[], from: { step: string | null; held: readonly string[] }, at: string): Reading {
   const held = new Set(from.held)
   const read: Reading = { log: [], steps: [], outputs: {}, refresh: {}, under: from.step, final: false }
-  for (const message of lines) {
+  for (const line of lines) {
+    const message = typeof line === 'string' ? line : line.text
+    const noted = typeof line !== 'string' && line.stream === 'stderr'
     const mark = readMark(read.under, message)
     if (mark.kind === 'final') {
       read.final = true
@@ -179,7 +195,7 @@ export function readLines(lines: readonly string[], from: { step: string | null;
       read.under = mark.name
       if (!mark.kept) continue
     }
-    read.log.push(read.under === null ? { at, message } : { at, message, step: read.under })
+    read.log.push({ at, message, ...(read.under === null ? {} : { step: read.under }), ...(noted ? { stream: 'stderr' as const } : {}) })
   }
   return read
 }

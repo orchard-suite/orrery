@@ -238,6 +238,11 @@ function Lines({ lines, start, earlier, onEarlier }: { lines: Line[]; start: str
             <time dateTime={line.at} title={exact(line.at)} className="w-12 shrink-0 text-right tabular-nums text-ink-400">
               {since(start, line.at)}
             </time>
+            {line.stderr && (
+              <span title="Written to stderr: a note for this log, never part of what the run answers" className="shrink-0 self-start rounded-sm border border-ink-700 px-1 text-[11px] leading-[18px] text-ink-300">
+                stderr
+              </span>
+            )}
             <span className={`min-w-0 whitespace-pre-wrap break-words ${line.level === 'error' ? 'text-red' : line.level === 'warn' ? 'text-amber' : 'text-ink-200'}`} title={line.text === line.raw ? undefined : line.raw}>
               {line.level !== 'info' && <span className="font-semibold">{line.level === 'error' ? 'Error: ' : 'Warning: '}</span>}
               <AnsiText text={line.text} />

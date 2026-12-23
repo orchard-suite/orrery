@@ -78,6 +78,16 @@ describe('reading the lines of a report', () => {
     expect(read.outputs).toEqual({ was: 'running' })
     expect(read.under).toBe('Start')
   })
+  it('keeps a line from stderr marked, and reads a mark from either stream', () => {
+    const read = readLines([{ text: 'prose', stream: 'stdout' }, { text: 'a note', stream: 'stderr' }, { text: '::step:: Check', stream: 'stderr' }, { text: '::output:: kept=yes', stream: 'stderr' }, { text: 'more' }], { step: null, held: [] }, at)
+    expect(read.log).toEqual([
+      { at, message: 'prose' },
+      { at, message: 'a note', stream: 'stderr' },
+      { at, message: 'more', step: 'Check' },
+    ])
+    expect(read.steps).toEqual([{ name: 'Check', at }])
+    expect(read.outputs).toEqual({ kept: 'yes' })
+  })
   it('keeps the icon a step names on the step', () => {
     const read = readLines(['::step icon=terraform:: Terraform apply', 'applying', '::step:: Verify'], { step: null, held: [] }, at)
     expect(read.steps).toEqual([{ name: 'Terraform apply', at, icon: 'terraform' }, { name: 'Verify', at }])

@@ -112,6 +112,8 @@ export interface Line extends ReadLine {
   at: string
   /** The line as it came. */
   raw: string
+  /** The command wrote it to stderr: a note for the log, never part of what the run answers. */
+  stderr: boolean
 }
 
 /** Consecutive lines under one step, or under none. */
@@ -143,7 +145,7 @@ export function groups(log: readonly RunLine[], steps: readonly RunStep[]): Grou
       out.push({ step, name, continued: step !== null && seen.has(step), lines: [] })
       if (step !== null) seen.add(step)
     }
-    out.at(-1)!.lines.push({ n, at: line.at, raw: line.message, ...readLine(line.message) })
+    out.at(-1)!.lines.push({ n, at: line.at, raw: line.message, stderr: line.stream === 'stderr', ...readLine(line.message) })
   })
   return out
 }
@@ -193,7 +195,7 @@ export function searched(all: Group[], query: string): { groups: Group[]; found:
   return { groups: kept, found: kept.reduce((n, g) => n + g.lines.length, 0), of }
 }
 
-/** The whole log as plain text, a line each with its time, to copy or to keep as a file. */
+/** The whole log as plain text, a line each with its time, and `stderr` before a line written there, to copy or to keep as a file. */
 export function logText(log: readonly RunLine[]): string {
-  return log.map((l) => `${l.at} ${plain(l.message)}\n`).join('')
+  return log.map((l) => `${l.at} ${l.stream === 'stderr' ? 'stderr ' : ''}${plain(l.message)}\n`).join('')
 }

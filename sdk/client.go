@@ -318,6 +318,12 @@ func (c *Client) send(ctx context.Context, method, path, contentType string, pay
 // ActionReport is what a backend tells the hub about an action run. Log
 // lines are appended; a terminal State (succeeded or failed) closes the run.
 //
+// Lines are appended the same, each with the stream it came from, and a
+// report carries Log or Lines, never both. A run's result, what a tool
+// answers and a report's narrative reads, is its stdout: a line from stderr
+// stays in the run's log, marked, and is never part of it. Log's lines are
+// stdout.
+//
 // Step names the step the run is in from here on: the report's lines are kept
 // under it, and the run page shows how long it took. A backend's last step is
 // named Verify, and checks that the effect was observed. Outputs are the
@@ -337,12 +343,26 @@ type ActionReport struct {
 	Link    string         `json:"link,omitempty"`
 	Summary string         `json:"summary,omitempty"`
 	Log     []string       `json:"log,omitempty"`
+	Lines   []ReportLine   `json:"lines,omitempty"`
 	Step    string         `json:"step,omitempty"`
 	Outputs map[string]any `json:"outputs,omitempty"`
 	// Suspends is a starter's word alone, as it starts a run's job: its
 	// platform can suspend that job and bring it back.
 	Suspends bool `json:"suspends,omitempty"`
 }
+
+// ReportLine is one line of a run's output and the stream it came from:
+// StreamStdout, StreamStderr, or empty for stdout.
+type ReportLine struct {
+	Text   string `json:"text"`
+	Stream string `json:"stream,omitempty"`
+}
+
+// The streams a ReportLine names.
+const (
+	StreamStdout = "stdout"
+	StreamStderr = "stderr"
+)
 
 // ReportActionRun reports progress on an action run from a backend such as a
 // workflow or a webhook target. The token is an access token whose role holds

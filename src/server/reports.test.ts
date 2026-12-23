@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { inflateRawSync } from 'node:zlib'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { QueryAnswer, ReportEditionRead, ReportPage, ReportSectionRead, ReportsResponse, RunnerJob, SavedQuery, TokenIssued } from '../shared/api.ts'
+import type { ActionReport, QueryAnswer, ReportEditionRead, ReportPage, ReportSectionRead, ReportsResponse, RunnerJob, SavedQuery, TokenIssued } from '../shared/api.ts'
 import { EDITION_BLUEPRINT, REPORT_BLUEPRINT, isFinished, type ActionRun, type Entity } from '../shared/model.ts'
 import { loadConfig } from './config.ts'
 import { createHub, type Hub } from './hub.ts'
@@ -59,6 +59,9 @@ instruction: Say how the week went in two sentences.
 /** The writer and the data tool, as a runner answers them: the prose a model would write, and a table. */
 const answering = (job: RunnerJob): string[] => (job.action === 'write_prose' ? ['The crew grew. Nothing broke.'] : [JSON.stringify([{ thing: 'a', things: 2 }, { thing: 'b', things: 5 }])])
 
+/** How the runner answers a job: as `answering` says, on stdout alone, unless a test plays it another way. */
+let play = (job: RunnerJob): ActionReport => ({ state: 'succeeded', log: answering(job) })
+
 /** Asks for a run, then plays the runner until the run ends: a publish waits on its tools. */
 async function carried(who: ReturnType<typeof as>, action: string, entity: { blueprint: string; key: string } | null, inputs: Record<string, unknown> = {}): Promise<ActionRun> {
   const res = await who(`/v1/actions/${action}/run`, post({ ...(entity ? { entity } : {}), inputs }))
@@ -71,7 +74,7 @@ async function playedOut(id: string): Promise<ActionRun> {
   for (let i = 0; i < 200; i++) {
     const run = (await hub.actions.getRun(id))!
     if (isFinished(run.state)) return run
-    for (const job of await hub.actions.claim('report-runner')) await hub.actions.report(job.run, { state: 'succeeded', log: answering(job) }, { kind: 'runner', source: 'report-runner' })
+    for (const job of await hub.actions.claim('report-runner')) await hub.actions.report(job.run, play(job), { kind: 'runner', source: 'report-runner' })
     await new Promise((r) => setTimeout(r, 20))
   }
   throw new Error(`run ${id} did not end`)
@@ -295,6 +298,56 @@ describe('a report', () => {
     expect(shown.content.blocks.find((b) => b.kind === 'narrative')).toMatchObject({ text: 'The crew grew. Nothing broke.' })
     expect((await hub.db.query(`SELECT 1 FROM entities WHERE blueprint = $1`, [EDITION_BLUEPRINT])).rowCount).toBe(0)
     expect((await report(key)).fields.editions).toBe(0)
+  })
+
+  /** The newest run of the report's writer. */
+  const writerRun = async (): Promise<ActionRun> => (await hub.actions.getRun((await hub.db.query<{ id: string }>(`SELECT id FROM action_runs WHERE action = 'write_prose' ORDER BY created_at DESC LIMIT 1`)).rows[0]!.id))!
+
+  /** Plays the runner one way for the length of a test. */
+  async function playing<T>(how: typeof play, then: () => Promise<T>): Promise<T> {
+    const was = play
+    play = how
+    try {
+      return await then()
+    } finally {
+      play = was
+    }
+  }
+
+  it('writes its narrative from what the writer said on stdout, and keeps its stderr notes in the run\'s log alone', async () => {
+    const note = 'dropped, cites what the data does not hold: the crew doubled'
+    const run = await playing(
+      (job) => (job.action === 'write_prose' ? { state: 'succeeded', lines: [{ text: 'The crew grew.', stream: 'stdout' }, { text: note, stream: 'stderr' }, { text: 'Nothing broke.' }] } : { state: 'succeeded', log: answering(job) }),
+      () => carried(ada, 'preview_report', { blueprint: REPORT_BLUEPRINT, key }),
+    )
+    expect(run.state, run.log.map((l) => l.message).join('\n')).toBe('succeeded')
+    const shown = await json<ReportEditionRead>(await ada(`/v1/reports/${key}/previews/${run.id}`))
+    expect(shown.content.blocks.find((b) => b.kind === 'narrative')).toMatchObject({ text: 'The crew grew.\nNothing broke.' })
+    expect(JSON.stringify(shown.content)).not.toContain('dropped')
+    const wrote = await writerRun()
+    expect(wrote.log.filter((l) => l.stream === 'stderr').map((l) => l.message)).toEqual([note])
+    expect(wrote.log.find((l) => l.message === 'The crew grew.')?.stream).toBeUndefined()
+  })
+
+  it('says its narrative has no prose, and never what the writer wrote to stderr, when the writer fails with stderr alone', async () => {
+    const note = 'no data to write from'
+    const run = await playing(
+      (job) => (job.action === 'write_prose' ? { state: 'failed', lines: [{ text: note, stream: 'stderr' }] } : { state: 'succeeded', log: answering(job) }),
+      () => carried(ada, 'preview_report', { blueprint: REPORT_BLUEPRINT, key }),
+    )
+    expect(run.state, run.log.map((l) => l.message).join('\n')).toBe('succeeded')
+    const shown = await json<ReportEditionRead>(await ada(`/v1/reports/${key}/previews/${run.id}`))
+    const narrative = shown.content.blocks.find((b) => b.kind === 'narrative')
+    expect(narrative).toMatchObject({ text: null })
+    expect(narrative && 'gap' in narrative ? narrative.gap : '').toContain('tool write_prose failed')
+    expect(JSON.stringify(shown.content)).not.toContain(note)
+    const wrote = await writerRun()
+    expect(wrote.state).toBe('failed')
+    expect(wrote.log.filter((l) => l.stream === 'stderr').map((l) => l.message)).toEqual([note])
+  })
+
+  it('refuses a report that carries its lines both as log and as lines', async () => {
+    await expect(hub.actions.report((await writerRun()).id, { log: ['a'], lines: [{ text: 'b' }] }, { kind: 'runner', source: 'report-runner' })).rejects.toThrow(/never both/)
   })
 
   it('publishes an edition read as its owner, keeps it, and tells only the recipients who may see it', async () => {

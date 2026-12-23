@@ -243,6 +243,7 @@ const reportSchema = z.object({
   link: z.string().optional(),
   summary: z.string().optional(),
   log: z.array(z.string()).max(1000).optional(),
+  lines: z.array(z.object({ text: z.string(), stream: z.enum(['stdout', 'stderr']).optional() })).max(1000).optional(),
   step: z.string().trim().min(1, 'A step has a name').max(STEP_NAME_MAX, `A step's name holds at most ${STEP_NAME_MAX} characters`).optional(),
   outputs: z
     .record(

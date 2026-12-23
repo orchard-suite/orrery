@@ -241,3 +241,59 @@ func TestAStoppingRunnerReportsTheJobItCutShort(t *testing.T) {
 		t.Fatalf("expected the cut job to be reported failed, got %+v", last)
 	}
 }
+
+// collected gathers the reports a job makes, safe from the job's own goroutines.
+func collected() (func(sdk.ActionReport), func() []sdk.ActionReport) {
+	var mu sync.Mutex
+	var reports []sdk.ActionReport
+	return func(r sdk.ActionReport) {
+			mu.Lock()
+			defer mu.Unlock()
+			reports = append(reports, r)
+		}, func() []sdk.ActionReport {
+			mu.Lock()
+			defer mu.Unlock()
+			return reports
+		}
+}
+
+func TestRunJobMarksEachLineWithItsStream(t *testing.T) {
+	collect, got := collected()
+	state, _ := runJob(context.Background(), job{Run: "both", Streams: true, Command: []string{"sh", "-c", "echo prose; echo 'dropped, cites what the data does not hold' >&2; echo more prose"}, TimeoutMs: 5000}, collect)
+	if state != "succeeded" {
+		t.Fatalf("expected success, got %s", state)
+	}
+	streams := map[string]string{}
+	for _, r := range got() {
+		if len(r.Log) > 0 {
+			t.Fatalf("a hub that reads streams is told lines, never a log: %+v", r)
+		}
+		for _, l := range r.Lines {
+			streams[l.Text] = l.Stream
+		}
+	}
+	want := map[string]string{"prose": "", "more prose": "", "dropped, cites what the data does not hold": sdk.StreamStderr}
+	if len(streams) != len(want) {
+		t.Fatalf("expected %v, got %v", want, streams)
+	}
+	for text, stream := range want {
+		if s, ok := streams[text]; !ok || s != stream {
+			t.Fatalf("line %q: expected stream %q, got %q (present %v)", text, stream, s, ok)
+		}
+	}
+}
+
+func TestRunJobThatFailsWithStderrAloneSaysSoAsStderr(t *testing.T) {
+	collect, got := collected()
+	state, summary := runJob(context.Background(), job{Run: "broke", Streams: true, Command: []string{"sh", "-c", "echo 'no data to write from' >&2; exit 2"}, TimeoutMs: 5000}, collect)
+	if state != "failed" || summary != "exit 2" {
+		t.Fatalf("expected exit 2, got %s %s", state, summary)
+	}
+	var lines []sdk.ReportLine
+	for _, r := range got() {
+		lines = append(lines, r.Lines...)
+	}
+	if len(lines) != 1 || lines[0].Text != "no data to write from" || lines[0].Stream != sdk.StreamStderr {
+		t.Fatalf("expected the one stderr line marked, got %+v", lines)
+	}
+}

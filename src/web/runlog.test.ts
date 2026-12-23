@@ -77,7 +77,8 @@ describe("a run's log under its steps", () => {
       [2, 'Stop', false, [6]],
       [null, null, false, [7]],
     ])
-    expect(read[1]!.lines[0]).toEqual({ n: 1, at: at(2), text: 'stopping', level: 'info', raw: 'stopping' })
+    expect(read[1]!.lines[0]).toEqual({ n: 1, at: at(2), text: 'stopping', level: 'info', raw: 'stopping', stderr: false })
+    expect(groups([{ at: at(0), message: 'a note', stream: 'stderr' }], [])[0]!.lines[0]!.stderr).toBe(true)
   })
 
   it('is one group under no heading from a hub that names no steps', () => {
@@ -120,6 +121,7 @@ describe("a run's log under its steps", () => {
 
   it('is plain text to copy or keep, a line each, with no escape left in it', () => {
     expect(logText([{ at: at(0), message: 'claimed' }, { at: at(1), message: `${ESC}[32mok${ESC}[0m`, step: 'Stop' }])).toBe(`${at(0)} claimed\n${at(1)} ok\n`)
+    expect(logText([{ at: at(0), message: 'prose' }, { at: at(1), message: 'a note', stream: 'stderr' }])).toBe(`${at(0)} prose\n${at(1)} stderr a note\n`)
     expect(logText([])).toBe('')
   })
 })
