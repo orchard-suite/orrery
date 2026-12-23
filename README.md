@@ -2454,7 +2454,7 @@ entity through the actions they may ask for there. An admin says on each
 runner's source which tiers it serves, which sources may put a tool on it,
 and which entities a tool on it may be declared from. `GET /v1/tools` lists
 what a caller may reach and `POST /v1/tools/{id}/call` runs one and answers
-what it printed; agents have `list_tools` and `call_tool`. A product calls
+what it wrote to stdout (stderr stays in its run's log, marked); agents have `list_tools` and `call_tool`. A product calls
 in a person's name with `tools.lend`, and an assistant that only looks holds
 `tools.read`. `docs/actions.md` has the details under Tools.
 

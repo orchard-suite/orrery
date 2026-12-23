@@ -1224,7 +1224,14 @@ A list renders two ways:
   each key. Use it only for a list that comes last, since an empty one leaves
   no argument to mark where it was.
 The runner runs the command, streams its output into the log, and finishes
-the run with the exit code. A command that writes JSON lines names the run's
+the run with the exit code. The run's result is what the command writes to
+stdout: a tool's answer, a data set's table, and a report's prose are read
+from stdout alone. What it writes to stderr is a note for whoever reads the
+run: the log keeps each such line, marked `stderr`, and nothing that reads
+the run's result ever sees it. A marker line (`::step::`, `::output::`,
+`::refresh::`, `::final::`) works from either stream. A runner older than
+this, or one talking to an older hub, says both streams as one log, read as
+stdout. A command that writes JSON lines names the run's
 summary with a `summary` on a line, the last one wins; without one the
 summary is the exit code. The run page shows a JSON line as its `msg` and
 what else it carries, an error or a warning marked so, and the raw line on
@@ -1472,6 +1479,12 @@ POST /v1/action-runs/{id}/report
 ```
 
 Every field is optional. Log lines are appended with the time they arrive.
+`lines` carries them in place of `log`, each with the stream it came from,
+`[{ "text": "...", "stream": "stdout" | "stderr" }]` (no stream is stdout);
+a report carries one or the other, never both, and is refused with 400 for
+both. A `stderr` line is kept in the log marked so, and is never part of
+what a tool answers. A runner reads `streams: true` on each job it claims
+as the hub's word that it reads `lines`.
 `running` starts a run that is `queued`; on a serial action it is refused
 with 409 while another run of its line is running (One at a time, below), and
 on an action with a `concurrency` while it has no room (A few at a time,
@@ -3171,13 +3184,15 @@ each with its `tier` and `inputs`. The call queues the job, waits for the
 runner, and answers on the same call:
 
 ```json
-{ "run": "…", "state": "succeeded", "summary": "exit 0", "text": "…what the command printed…", "truncated": false, "outputs": {} }
+{ "run": "…", "state": "succeeded", "summary": "exit 0", "text": "…what the command wrote to stdout…", "truncated": false, "outputs": {} }
 ```
 
 - A call waits as long as the tool's `timeout`. A tool no runner took in
   that time is cancelled, so nothing runs after its caller stopped waiting.
 - `text` is at most 64 KB, its head kept, with `truncated: true` beyond
   that. A run holds at most 256 KB of what a tool printed.
+- `text` is stdout alone. What the tool wrote to stderr stays in its run's
+  log, marked `stderr`, for whoever reads the run, and is never in `text`.
 - Every call is a run, with an `action.requested` and an `action.finished`
   activity row that carry `tool: <tier>`, so Annals holds each look and
   each change. Tool runs stay out of the run lists people read; `GET
@@ -4609,7 +4624,7 @@ by its `index`. A set that is asked answers `approve`, the link to its page,
 where the person reads every change and approves them all at once.
 
 `list_tools` lists the tools the agent holds the tier for, on an entity or
-of none, and `call_tool` calls one and answers what it printed (Tools,
+of none, and `call_tool` calls one and answers what it wrote to stdout (Tools,
 above). An agent calls only with its own tiers; lending in a person's name
 is the REST door's alone.
 

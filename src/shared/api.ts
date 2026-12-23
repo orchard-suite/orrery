@@ -1,7 +1,7 @@
 import type { LayoutColumn } from './columns.ts'
 import type { AccessGrant, DatasetColumn, FILTER_OPS, ScorecardOrigin, FieldFormat, FieldType, FoldMark, ActionInputDef, ActionRun, ActionRunState, ActionTrigger, ActionView, Blueprint, Change, Entity, EntityDetail, EntityRef, EntityState, Filter, Finding, Home, Identity, PersonSetting, PersonShown, Pin, RelationRule, RoleDef, Run, RunError, Source, StatusLevel, ToolTier, User } from './model.ts'
 import type { CustomIconType } from './icons.ts'
-import type { OutputValue } from './run-marks.ts'
+import type { OutputValue, ReportedLine } from './run-marks.ts'
 import type { BatchEstimate } from './estimate.ts'
 import type { Cadence } from './cadence.ts'
 import type { DataSet, EditionContent, EditionStat } from './report.ts'
@@ -1531,7 +1531,9 @@ export interface ToolCallResponse {
 
 /**
  * What a backend tells the hub about a run. Every report says the run is alive, one that carries nothing too.
- * `log` lines are appended; a terminal `state` closes the run.
+ * `log` lines are appended; a terminal `state` closes the run. `lines` are appended the same, each with the
+ * stream it came from: a report carries `log` or `lines`, never both. A tool's answer is its stdout alone, so
+ * a line from stderr stays in the run's log, marked, and is never read as what the tool said.
  * `step` starts a step before the lines are read, and a line may start one or set an output itself
  * (`run-marks.ts`). `outputs` are merged into what the run holds, and null takes one away.
  */
@@ -1542,6 +1544,7 @@ export interface ActionReport {
   link?: string
   summary?: string
   log?: string[]
+  lines?: ReportedLine[]
   step?: string
   outputs?: Record<string, OutputValue | null>
   /** A starter's word alone, as it starts a run's job: whether its platform can suspend that job and bring it back. */
@@ -1577,6 +1580,8 @@ export interface RunnerJob {
   command: string[]
   env: Record<string, string>
   timeoutMs: number
+  /** The hub reads `lines` on this job's reports: a runner reports each line with its stream, and a runner that does not says them all as `log`, read as stdout. */
+  streams: true
 }
 
 /**

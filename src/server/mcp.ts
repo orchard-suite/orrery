@@ -664,7 +664,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
         // What the run does to each list it edits, against the list kept as it was asked for: tell the person this.
         const changed = Object.entries(runChanges(a.inputs, run.inputs, run.current))
         const lists = changed.length ? { changes: Object.fromEntries(changed.map(([name, c]) => [name, { added: c.added, removed: c.removed, unchanged: c.unchanged.length }])) } : {}
-        return text({ run: run.id, state: run.state, url: run.link, ...lists, ...waits, ...revealedTo(run), log: run.log.map((l) => l.message) })
+        return text({ run: run.id, state: run.state, url: run.link, ...lists, ...waits, ...revealedTo(run), log: run.log.map((l) => (l.stream === 'stderr' ? `stderr: ${l.message}` : l.message)) })
       } catch (error) {
         if (error instanceof ActionError) return text(error.input === undefined ? { error: error.message } : { error: error.message, input: error.input })
         throw error
@@ -892,7 +892,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
   server.registerTool(
     'call_tool',
     {
-      description: 'Call a tool from list_tools and wait for what it says. Give the entity it is called on when the tool has one, and its inputs. Answers the run id, its state, the summary, the text the tool printed (truncated says it was cut), and its outputs. A state of queued or running means it had not ended when the wait ran out: read it later with get_action_run. Every call is in the activity log under your name.',
+      description: 'Call a tool from list_tools and wait for what it says. Give the entity it is called on when the tool has one, and its inputs. Answers the run id, its state, the summary, the text the tool wrote to stdout (truncated says it was cut; what it wrote to stderr is only in its run\'s log), and its outputs. A state of queued or running means it had not ended when the wait ran out: read it later with get_action_run. Every call is in the activity log under your name.',
       inputSchema: { tool: z.string(), entity: z.string().optional().describe('blueprint:key'), inputs: z.record(z.string(), z.unknown()).default({}) },
     },
     async ({ tool, entity, inputs }) => {

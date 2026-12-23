@@ -866,7 +866,7 @@ describe('runner jobs', () => {
     expect(r.state).toBe('queued')
     expect((await machine('/v1/ingest/runner/jobs', {}, pusher)).status).toBe(403)
     const claimed = await json<{ jobs: RunnerJob[] }>(await machine('/v1/ingest/runner/jobs', {}, runner))
-    expect(claimed.jobs).toEqual([{ run: r.id, action: 'restart', command: ['kubectl', 'rollout', 'restart', 'deployment/orrery'], env: { NAMESPACE: 'k8s_namespace:home/orrery', WHY: 'stuck' }, timeoutMs: 300_000 }])
+    expect(claimed.jobs).toEqual([{ run: r.id, action: 'restart', command: ['kubectl', 'rollout', 'restart', 'deployment/orrery'], env: { NAMESPACE: 'k8s_namespace:home/orrery', WHY: 'stuck' }, timeoutMs: 300_000, streams: true }])
     expect((await json<{ jobs: RunnerJob[] }>(await machine('/v1/ingest/runner/jobs', {}, runner))).jobs).toEqual([])
     const running = await json<ActionRun>(await session(`/v1/action-runs/${r.id}`))
     expect(running.state).toBe('running')

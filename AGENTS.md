@@ -393,7 +393,12 @@ never restate it.
     `taken` is the `unique` check: the hub's own read of every active
     entity, whoever asks, answering only that a value is held. Then the hand-off to a webhook, a GitHub workflow, a runner job, or a
     starter's job (or to nobody, for `caller`: whoever asked does the work and reports), the
-    `record` backend's one entity write, and the run's log. An action's
+    `record` backend's one entity write, and the run's log. A run's result
+    (what a tool answers, a data set's table, a narrative's prose) is
+    `said` alone: its stdout, after its runner's claim. A line a backend
+    reports from stderr (`lines` with `stream: stderr`) is kept in the log
+    marked so and is never part of it; never read a result from the log
+    another way. An action's
     `retry` tries a failed run again in the same row: every failure the hub
     may retry goes through `nextTry`, which alone decides whether it is
     tried again (the action's tries, the try's `final`), and `requeue`

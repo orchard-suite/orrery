@@ -938,7 +938,12 @@ instead, so an edition published again reads the same days.
 
 The **writer** is a runner tool on `orrery_report` with two inputs,
 `instruction` and `data`. Its command calls whatever model the estate uses
-and prints the prose. The hub never calls a model.
+and prints the prose to stdout. The hub never calls a model. The narrative
+is what the writer wrote to stdout and nothing else: a note for whoever
+reads its run (why it dropped a sentence, what it retried) goes to stderr,
+where the run's log keeps it marked `stderr` and no reader of the report
+ever sees it. A writer that fails gives no prose; the block says the tool
+failed, with the run's summary, and never what it wrote to stderr.
 
 `data` is JSON: `period`, the period the edition covers, where it covers one,
 as its `name` and the moments it runs `from` and `until`; `headline`, the

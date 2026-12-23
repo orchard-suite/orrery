@@ -18,13 +18,16 @@ import (
 	"github.com/orchard-suite/orrery/v3/sdk"
 )
 
-// job is a queued action run the hub rendered for this runner.
+// job is a queued action run the hub rendered for this runner. Streams says
+// the hub reads each line with the stream it came from; a hub that does not
+// is told every line as one log, as it always was.
 type job struct {
 	Run       string            `json:"run"`
 	Action    string            `json:"action"`
 	Command   []string          `json:"command"`
 	Env       map[string]string `json:"env"`
 	TimeoutMs int               `json:"timeoutMs"`
+	Streams   bool              `json:"streams"`
 }
 
 // How many log lines travel in one report, and how long a partial batch waits.
@@ -137,7 +140,9 @@ func work(ctx context.Context, client *sdk.Client, j job, log *slog.Logger) {
 }
 
 // runJob runs one job's command with its env on top of the runner's own,
-// streaming stdout and stderr lines through report in batches, and saying
+// streaming stdout and stderr lines through report in batches, each marked
+// with its stream where the hub reads them so (the run's result is its
+// stdout; stderr is a note for its log), and saying
 // that it still holds a command that prints nothing. It returns
 // the terminal state and a one-line summary: the `summary` of the last JSON
 // line that carries one, else how the command ended. A command still running
@@ -169,25 +174,29 @@ func runJob(ctx context.Context, j job, report func(sdk.ActionReport)) (string, 
 	if err := cmd.Start(); err != nil {
 		return "failed", "cannot start: " + err.Error()
 	}
-	lines := make(chan string, 256)
+	lines := make(chan sdk.ReportLine, 256)
 	var readers sync.WaitGroup
-	for _, r := range []io.Reader{out, errOut} {
+	for stream, r := range map[string]io.Reader{sdk.StreamStdout: out, sdk.StreamStderr: errOut} {
 		readers.Add(1)
-		go func(r io.Reader) {
+		go func() {
 			defer readers.Done()
 			sc := bufio.NewScanner(r)
 			sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
 			for sc.Scan() {
-				lines <- sc.Text()
+				line := sdk.ReportLine{Text: sc.Text()}
+				if stream == sdk.StreamStderr {
+					line.Stream = stream
+				}
+				lines <- line
 			}
-		}(r)
+		}()
 	}
 	go func() {
 		readers.Wait()
 		close(lines)
 	}()
 	said := ""
-	batch := make([]string, 0, batchLines)
+	batch := make([]sdk.ReportLine, 0, batchLines)
 	spoke := time.Now()
 	flush := func() {
 		if len(batch) == 0 {
@@ -197,9 +206,9 @@ func runJob(ctx context.Context, j job, report func(sdk.ActionReport)) (string, 
 			}
 			return
 		}
-		report(sdk.ActionReport{Log: batch})
+		report(linesReport(batch, j.Streams))
 		spoke = time.Now()
-		batch = make([]string, 0, batchLines)
+		batch = make([]sdk.ReportLine, 0, batchLines)
 	}
 	ticker := time.NewTicker(batchWait)
 	defer ticker.Stop()
@@ -210,7 +219,7 @@ func runJob(ctx context.Context, j job, report func(sdk.ActionReport)) (string, 
 				open = false
 				break
 			}
-			if s := summaryOf(line); s != "" {
+			if s := summaryOf(line.Text); s != "" {
 				said = s
 			}
 			batch = append(batch, line)
@@ -235,6 +244,19 @@ func runJob(ctx context.Context, j job, report func(sdk.ActionReport)) (string, 
 		return "failed", err.Error()
 	}
 	return "succeeded", orElse(said, "exit 0")
+}
+
+// linesReport is a batch of lines as a report: each with its stream where the
+// hub reads streams, else every line's text as one log.
+func linesReport(batch []sdk.ReportLine, streams bool) sdk.ActionReport {
+	if streams {
+		return sdk.ActionReport{Lines: batch}
+	}
+	texts := make([]string, len(batch))
+	for i, l := range batch {
+		texts[i] = l.Text
+	}
+	return sdk.ActionReport{Log: texts}
 }
 
 // summaryOf is the `summary` a JSON log line carries, or nothing.

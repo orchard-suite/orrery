@@ -2457,10 +2457,16 @@ export class Actions {
     return Math.min(action.backend.type === 'runner' ? parseDuration(action.backend.timeout ?? RUNNER_TIMEOUT) : max, max)
   }
 
-  /** What a tool printed, from its run: the lines after its runner's claim, without the hub's own closing line, cut at what one call carries. */
+  /**
+   * What a tool said, from its run: the lines after its runner's claim, without the hub's own closing line, cut at
+   * what one call carries. A line from stderr is a note for the run's log, never part of what the tool said.
+   */
   said(run: ActionRun): { text: string; truncated: boolean } {
     const from = run.log.findLastIndex((l) => l.message.startsWith(CLAIMED))
-    const lines = run.log.slice(from + 1, isFinished(run.state) && from >= 0 ? -1 : undefined).map((l) => l.message)
+    const lines = run.log
+      .slice(from + 1, isFinished(run.state) && from >= 0 ? -1 : undefined)
+      .filter((l) => l.stream !== 'stderr')
+      .map((l) => l.message)
     const text = from < 0 ? '' : lines.join('\n')
     const cut = lines.includes(CUT)
     return text.length > TOOL_TEXT_MAX ? { text: text.slice(0, TOOL_TEXT_MAX), truncated: true } : { text, truncated: cut }
@@ -2474,6 +2480,7 @@ export class Actions {
    * the report is read and written, and two reports at once land one after the other.
    */
   async report(id: string, report: ActionReport, by: Reporter): Promise<ActionRun> {
+    if (report.log !== undefined && report.lines !== undefined) throw new ActionError('A report carries its lines as log or as lines, never both: lines says the stream of each', 400)
     const asked = await this.requireRun(id)
     if (by.kind === 'runner' && asked.claimedBy !== by.source) throw new ActionError(`Run "${id}" was not claimed by runner "${by.source}"`, 403)
     if (by.kind === 'job' && by.run !== id) throw new ActionError(`A run's own credential reports on that run alone, not on "${id}"`, 403)
@@ -2536,7 +2543,7 @@ export class Actions {
         under = report.step
         steps.push({ name: under, at: stamp })
       }
-      const read = readLines(report.log ?? [], { step: under, held: [...names] }, stamp)
+      const read = readLines(report.lines ?? report.log ?? [], { step: under, held: [...names] }, stamp)
       // What the backend hands back to write on the entity waits on the run until it ends: only the fields the action refreshes.
       const back = heldBack(this.get(run.action), read.refresh)
       for (const message of back.lines) read.log.push({ at: stamp, message })
@@ -2693,7 +2700,7 @@ export class Actions {
       const started = await this.start(run, runner)
       if (!('started' in started)) continue
       this.deps.log.info('action job claimed', { run: run.id, action: action.id, runner })
-      jobs.push({ run: run.id, action: action.id, command, env, timeoutMs: parseDuration(action.backend.timeout ?? RUNNER_TIMEOUT) })
+      jobs.push({ run: run.id, action: action.id, command, env, timeoutMs: parseDuration(action.backend.timeout ?? RUNNER_TIMEOUT), streams: true })
     }
     return jobs
   }
