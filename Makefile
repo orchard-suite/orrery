@@ -26,7 +26,7 @@ db:
 # openapi.json against the same file at the latest tag. It runs in a
 # container with git, the checkout and its git directory mounted at their
 # own paths so a worktree works too.
-TRELLIS := ghcr.io/orchard-suite/trellis:6.0.0
+TRELLIS := ghcr.io/orchard-suite/trellis:6.18.0
 GIT_COMMON := $(shell cd "$$(git rev-parse --git-common-dir)" && pwd)
 api:
 	@printf 'FROM $(TRELLIS) AS trellis\nFROM alpine/git:2.49.1\nCOPY --from=trellis /app/trellis /usr/local/bin/trellis\nENTRYPOINT ["trellis"]\n' \
