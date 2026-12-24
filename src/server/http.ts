@@ -2191,8 +2191,8 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   app.get('/v1/action-batches/:id', async (c) => c.json((await batches.get(c.req.param('id'), c.get('identity'), await viewOf(c))) satisfies ActionBatchResponse))
   // One approval of a batch approves each of its waiting runs as one alone would be, by `mayDecide` on each.
   app.post('/v1/action-batches/:id/approve', allow(null, 'action.approved', { deep: true }), async (c) => {
-    const { note } = z.object({ note: z.string().max(4000).optional() }).safeParse(await c.req.json().catch(() => ({}))).data ?? {}
-    return c.json((await batches.approve(c.req.param('id'), c.get('identity'), await viewOf(c), note)) satisfies BatchApproval)
+    const { note, inputs } = z.object({ note: z.string().max(4000).optional(), inputs: z.record(z.string(), z.unknown()).optional() }).safeParse(await c.req.json().catch(() => ({}))).data ?? {}
+    return c.json((await batches.approve(c.req.param('id'), c.get('identity'), await viewOf(c), note, inputs)) satisfies BatchApproval)
   })
   app.post('/v1/action-batches/:id/stop', async (c) => c.json((await batches.stop(c.req.param('id'), c.get('identity'))) satisfies ActionBatchSummary))
   const againSchema = z.object({ entities: z.array(refSchema).min(1).max(BATCH_MAX).optional(), states: z.array(z.enum(ACTION_RUN_STATES)).min(1).optional() }).refine((r) => !!r.entities !== !!r.states, 'Name the entities, or the states whose runs to ask again, not both') satisfies z.ZodType<BatchAgainRequest>
@@ -2291,8 +2291,9 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   app.post('/v1/action-runs/:id/approve', allow(null, 'action.approved', { deep: true }), async (c) => {
     await seenRun(c, c.req.param('id'))
     // A run that states a change is approved for the statement the approver was shown: its digest, when the caller sends it.
-    const { note, digest } = z.object({ note: z.string().max(4000).optional(), digest: z.string().regex(/^sha256:[0-9a-f]{64}$/).optional() }).safeParse(await c.req.json().catch(() => ({}))).data ?? {}
-    return c.json(await actions.approve(c.req.param('id'), c.get('identity'), await viewOf(c), note, undefined, digest))
+    // What the action asks of whoever approves comes with the yes, as inputs.
+    const { note, digest, inputs } = z.object({ note: z.string().max(4000).optional(), digest: z.string().regex(/^sha256:[0-9a-f]{64}$/).optional(), inputs: z.record(z.string(), z.unknown()).optional() }).safeParse(await c.req.json().catch(() => ({}))).data ?? {}
+    return c.json(await actions.approve(c.req.param('id'), c.get('identity'), await viewOf(c), note, undefined, digest, inputs))
   })
   app.post('/v1/action-runs/:id/decline', allow(null, 'action.declined', { deep: true }), async (c) => {
     await seenRun(c, c.req.param('id'))

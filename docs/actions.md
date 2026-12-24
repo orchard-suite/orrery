@@ -328,7 +328,8 @@ Each event's key is the run's: `<run id>.stated`, `.routed`, `.decided.<n>`
 (the nth answer), and `.ended`, and each after the first names the stated
 one. The check comes from what the applier reports as outputs:
 `statement_check` is `matched`, `differed`, or `unchecked` (unchecked when it
-reports none), and `statement_differs` names the statement's fields that
+reports none; for a statement the hub wrote and applies, the hub reports it
+itself before the backend is called, below), and `statement_differs` names the statement's fields that
 differed, comma-separated. A statement that differed was refused by its
 applier and ends `refused`. A run that is declined, sent back, or cancelled
 before it ran ends `refused`; one stopped while it ran, or whose outcome is
@@ -399,6 +400,119 @@ of every blueprint it runs on; the save is refused otherwise. A statement
 the hub could not write within the contract refuses the run with 409. From
 there the run is routed, judged, decided, and ended exactly as one whose
 statement was sent.
+
+**The hub proves it before the backend is called** (ORC-6003). A run whose
+statement the hub wrote, and which the hub applies (`applier: hub`), is
+checked as it is handed to its backend: the hub works the statement out
+again from what would run, the action, the entity, and the inputs the run
+holds, and compares its digest with the one approved (`statementDigest`).
+The same, the run goes on, with `statement_check: matched` in its outputs
+and a line in its log. Different, the backend is never called: the run
+fails with `statement_check: differed` and `statement_differs` naming the
+statement's fields that differ, its log says `refused: what would run is
+not the change approved`, and its `change.ended` event says `refused`.
+
+**A value its approver gives** (An input whoever approves gives, above) is
+part of what runs, so the statement covers it. A run of such an action is
+stated, routed, and held for approval as any other, but its change events
+wait: the yes that lets it start joins the values to the inputs, and the
+hub states the change again over all of them. Only the `artifact` changes,
+since its digest covers every input. That digest becomes the run's
+`statementDigest`, the yes binds to it, and the hub then writes
+`change.stated`, `change.routed`, and a `change.decided` for each yes, all
+with that digest, so every event names one statement and the desk takes
+them whole. Its log says `its change is stated over what was given`. A run
+that ends before that yes (declined, sent back, withdrawn, or expired) has
+its events written then, over the statement it was asked with, and ends
+`refused`.
+
+#### A feature flag
+
+A flag turned on or off is changed in place, and turning it back undoes it:
+
+```yaml
+id: flip_flag
+title: Turn a feature flag on or off
+blueprint: feature_flag
+inputs:
+  enabled: { type: boolean, title: Turn it on }
+  change:
+    type: change
+    title: The change
+    states:
+      effects:
+        - { kind: cuts, path: in-place, undo: "yes" }
+judge: true
+backend:
+  type: webhook
+  url: https://flags.example.org/flags/{{ entity.key }}
+  method: PUT
+  secretRef: flags-token
+  body: { enabled: "{{ inputs.enabled }}" }
+```
+
+Asked to turn `acme-checkout` on, the run carries the statement the hub
+wrote, and its `change.stated` and `change.routed` events go out at once:
+
+```json
+{
+  "key": "<run id>",
+  "writer": { "name": "orrery", "version": "<hub version>" },
+  "actor": { "kind": "person", "id": "user@example.org" },
+  "things": [{ "blueprint": "feature_flag", "key": "acme-checkout" }],
+  "artifact": { "kind": "action-run", "digest": "sha256:..." },
+  "applier": "hub",
+  "effects": [{ "kind": "cuts", "path": "in-place", "undo": "yes",
+    "subject": { "blueprint": "feature_flag", "key": "acme-checkout" },
+    "claim": { "from": "writer", "rule": "flip_flag" } }]
+}
+```
+
+The judge routes it, and a person approves it. Before the call to the flag
+service the hub works the artifact out again from `enabled: true`. Had
+anything changed the run's inputs since the yes, say to `enabled: false`,
+the digest would differ, the flag service would not be called, and the run
+would end `refused` with `statement_differs: artifact`.
+
+#### A configuration value its approver types
+
+The person who knows the value is the one who approves it:
+
+```yaml
+id: set_setting
+title: Set a configuration value
+blueprint: setting
+inputs:
+  value: { type: string, title: The value, from: approver, required: true }
+  change:
+    type: change
+    title: The change
+    states:
+      effects:
+        - { kind: cuts, path: in-place, undo: "yes" }
+judge: true
+backend:
+  type: webhook
+  url: https://config.example.org/settings/{{ entity.key }}
+  method: PUT
+  secretRef: config-token
+  body: { value: "{{ inputs.value }}" }
+```
+
+1. Someone asks for `acme-theme` to be set. Nothing they send for `value`
+   is kept. The run waits, and its record in the approvals blueprint says
+   `Whoever approves gives: The value (required)`.
+2. The approver approves with `{"inputs": {"value": "blue"}}`. Without a
+   value the yes is refused, naming `value`.
+3. The hub joins `value: blue` to the inputs, states the change again over
+   them, binds the yes to the new digest, and writes `change.stated`,
+   `change.routed`, and `change.decided` with it. The log says
+   `approved by user@example.org; user@example.org gave The value; its
+   change is stated over what was given, sha256:...`.
+4. Before the configuration service is called, the hub works the artifact
+   out again from `value: blue`. The same, it sets the value and the run
+   ends `ok`, `matched`. Different, the service is not called and the run
+   ends `refused`.
 
 ### Approval by the judge
 
@@ -2727,6 +2841,15 @@ backend: { type: decide, verdict: approve }    # or decline, with note: "{{ inpu
 It decides as the person who ran it, judged as their own decision on the run
 or schedule would be: someone who may not decide it gets a failed run that
 says why, and the run or schedule is left as it was.
+
+A run whose action asks its approver for values (An input whoever approves
+gives) is approved from its record the same way. The record's `reason` ends
+`Whoever approves gives: <title> (required), ...` while the run waits for
+them, `GET /v1/mine/approvals?rows=` lists those inputs on the Approve
+action, first, beside the action's own, and the `decide` backend hands
+their values to the run as its approve call would. A required one left out
+of the yes that lets the run start refuses the press with 400, naming it,
+and the run keeps waiting.
 
 A held entity that waits to be vetted (ORY-2005, `holds` in the access
 policy) is an approval too: the hub writes it under the key

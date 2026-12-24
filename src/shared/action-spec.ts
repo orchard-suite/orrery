@@ -71,6 +71,7 @@ const inputSchema = z.object({
     .optional(),
   unique: z.object({ blueprint: z.string().min(1), field: z.string().min(1) }).optional(),
   show: z.array(z.string().min(1)).min(1).max(SHOW_MAX).optional(),
+  from: z.literal('approver').optional(),
 })
 
 const backendSchema = z.discriminatedUnion('type', [
@@ -197,6 +198,32 @@ export type ActionSpec = z.infer<typeof actionSchema>
 export interface SpecIssue {
   path: (string | number)[]
   message: string
+}
+
+/**
+ * What is wrong with the inputs an action asks of whoever approves a run: the
+ * action must wait for approval, and such an input is one a person types or
+ * picks, given after the run is asked, so nothing asked or worked out before
+ * it may read it, and a statement a tool sent cannot cover it.
+ */
+function approverIssues(spec: ActionSpec, reads: Map<string, { what: 'when' | 'value'; read: string }[]>, issues: SpecIssue[]): void {
+  const asked = Object.keys(spec.inputs).filter((name) => spec.inputs[name]!.from === 'approver')
+  if (!asked.length) return
+  const waits = !!spec.approval || !!spec.judge || (spec.access?.rules ?? []).some((r) => !!r.approval)
+  const sent = Object.entries(spec.inputs).find(([, def]) => INPUT_KINDS[def.type]?.shows === 'change' && !def.states)
+  for (const name of asked) {
+    const def = spec.inputs[name]!
+    const at = (key: string) => ['inputs', name, key]
+    const no = (key: string, why: string) => issues.push({ path: at(key), message: `input "${name}": it is asked of whoever approves the run, so ${why}` })
+    if (!waits) no('from', 'the action waits for approval: set approval, a rule with approval, or judge')
+    if (INPUT_KINDS[def.type]?.shows === 'change') no('from', 'it is never a change statement: the statement is the writer\'s own')
+    if (def.value !== undefined) no('value', 'it is given, never worked out')
+    if (editsList(def)) no('current', 'it never changes a list the entity holds: that change is reviewed as the run is asked')
+    if (def.narrows) no('narrows', 'it never narrows what the action runs on')
+    if (def.when) no('when', 'it is always asked of them, and has no when')
+    if (sent) no('from', `the action states its change with states: the statement "${sent[0]}" a tool sends could not cover what the approver gives`)
+  }
+  for (const [name, read] of reads) for (const r of read) if (asked.includes(r.read)) issues.push({ path: ['inputs', name, r.what], message: `input "${name}": its ${r.what} reads "${r.read}", which whoever approves gives after the run is asked` })
 }
 
 export type CheckedAction = { spec: ActionSpec; issues: [] } | { spec: null; issues: SpecIssue[] }
@@ -328,6 +355,7 @@ export function checkAction(input: unknown, blueprints?: Pick<Blueprint, 'id' | 
       }
     }
   }
+  approverIssues(spec, reads, issues)
   if (spec.walk && !spec.sections?.length) issues.push({ path: ['walk'], message: 'walk: a form is walked one section at a time, so the action needs sections' })
   if (spec.sections) {
     const seen = new Map<string, number>()

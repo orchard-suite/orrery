@@ -1327,7 +1327,8 @@ export function useBatchControl(id: string) {
   return {
     stop: useMutation({ mutationFn: () => call<ActionBatchSummary>(`/v1/action-batches/${enc(id)}/stop`, { method: 'POST' }), onSettled: settle }),
     again: useMutation({ mutationFn: (request: BatchAgainRequest) => call<{ asked: number; refused: BatchRefusal[] }>(`/v1/action-batches/${enc(id)}/again`, { method: 'POST', body: JSON.stringify(request) }), onSettled: settle }),
-    approve: useMutation({ mutationFn: () => call<BatchApproval>(`/v1/action-batches/${enc(id)}/approve`, { method: 'POST', body: '{}' }), onSettled: settle }),
+    // What the action asks of whoever approves goes with the yes, the same for every run.
+    approve: useMutation({ mutationFn: (inputs?: Record<string, unknown>) => call<BatchApproval>(`/v1/action-batches/${enc(id)}/approve`, { method: 'POST', body: JSON.stringify(inputs && Object.keys(inputs).length ? { inputs } : {}) }), onSettled: settle }),
   }
 }
 /** Where an image a run reported is read, as an image. */
@@ -1392,7 +1393,8 @@ export function useDecideRun(id: string, digest?: string) {
     void client.invalidateQueries({ queryKey: ['action-runs'] }, { cancelRefetch: false })
   }
   return {
-    approve: useSingle(useMutation({ mutationFn: (note?: string) => call<ActionRun>(`/v1/action-runs/${enc(id)}/approve`, { method: 'POST', body: JSON.stringify({ ...(note ? { note } : {}), ...(digest ? { digest } : {}) }) }), onSuccess: decided, onSettled: settle })),
+    // What the run asks of whoever approves it goes with the yes.
+    approve: useSingle(useMutation({ mutationFn: (yes?: { note?: string; inputs?: Record<string, unknown> }) => call<ActionRun>(`/v1/action-runs/${enc(id)}/approve`, { method: 'POST', body: JSON.stringify({ ...(yes?.note ? { note: yes.note } : {}), ...(digest ? { digest } : {}), ...(yes?.inputs && Object.keys(yes.inputs).length ? { inputs: yes.inputs } : {}) }) }), onSuccess: decided, onSettled: settle })),
     decline: useSingle(useMutation({ mutationFn: (reason: string) => call<ActionRun>(`/v1/action-runs/${enc(id)}/decline`, { method: 'POST', body: JSON.stringify({ reason }) }), onSuccess: decided, onSettled: settle })),
     sendBack: useSingle(useMutation({ mutationFn: (note: string) => call<ActionRun>(`/v1/action-runs/${enc(id)}/return`, { method: 'POST', body: JSON.stringify({ note }) }), onSuccess: decided, onSettled: settle })),
     withdraw: useSingle(useMutation({ mutationFn: () => call<ActionRun>(`/v1/action-runs/${enc(id)}/withdraw`, { method: 'POST', body: '{}' }), onSuccess: decided, onSettled: settle })),

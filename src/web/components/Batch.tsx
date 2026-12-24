@@ -11,8 +11,9 @@
 import { CalendarClock, Check, ChevronRight, Circle, CircleHelp, Hourglass, ImageOff, Minus, RotateCcw, Square, X } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import type { ActionBatchResponse, BatchItem, BatchRequest } from '../../shared/api.ts'
-import { isFinished, type ActionRunState, type ActionView } from '../../shared/model.ts'
+import { isFinished, type Action, type ActionRunState, type ActionView } from '../../shared/model.ts'
 import { unbatchable } from '../../shared/action-spec.ts'
+import { approverInputs } from '../../shared/asked.ts'
 import { inputEmpty } from '../../shared/input-kinds.ts'
 import { iconOf, inputShown } from '../actions.ts'
 import { runImageUrl, useActionBatch, useActions, useBatchControl, useBatchPreview, useBlueprintName, useStartBatch } from '../api.ts'
@@ -20,7 +21,7 @@ import { roughly } from '../../shared/estimate.ts'
 import { ago, duration } from '../format.ts'
 import { Icon } from '../icons.tsx'
 import { navigate } from '../router.ts'
-import { ActionForm } from './ActionForm.tsx'
+import { ActionForm, ApproverFields, refusedInput } from './ActionForm.tsx'
 import { STATE_WORD } from './ActionRun.tsx'
 import { BAR, ORDER, batchTook } from './BatchLine.tsx'
 import { ScheduleDrawer, startCadence } from './Schedules.tsx'
@@ -193,7 +194,7 @@ export function BatchPage({ id }: { id: string }) {
   const items = b.items.filter((i) => (show === 'all' || i.state === show) && (!q || i.title.toLowerCase().includes(q) || i.key.toLowerCase().includes(q)))
   return (
     <div className="space-y-5 py-6">
-      <Header batch={b} title={action?.title ?? b.action} icon={action ? iconOf(action) : 'rocket'} />
+      <Header batch={b} action={action} title={action?.title ?? b.action} icon={action ? iconOf(action) : 'rocket'} />
       <Counts batch={b} show={show} onShow={setShow} />
       <div className="flex flex-wrap items-center gap-2">
         <input type="search" aria-label="Find a thing in the batch" placeholder={`Find among ${b.items.length.toLocaleString('en-US')}`} className={`${input} w-72`} value={query} onChange={(e) => setQuery(e.target.value)} />
@@ -235,8 +236,11 @@ function batchHeading(batch: ActionBatchResponse): string {
   return `${asked ? `${asked} on ` : ''}${n.toLocaleString('en-US')} ${n === 1 ? 'thing' : 'things'}`
 }
 
-function Header({ batch, title, icon }: { batch: ActionBatchResponse; title: string; icon: string }) {
+function Header({ batch, action, title, icon }: { batch: ActionBatchResponse; action: Action | undefined; title: string; icon: string }) {
   const control = useBatchControl(batch.id)
+  // What the action asks of whoever approves: given once, for every run approved.
+  const gives = action ? approverInputs(action.inputs) : []
+  const [given, setGiven] = useState<Record<string, unknown>>({})
   const failed = batch.counts.failed ?? 0
   const open = (batch.counts.queued ?? 0) + (batch.counts.awaiting ?? 0)
   const waiting = batch.counts.awaiting ?? 0
@@ -259,7 +263,7 @@ function Header({ batch, title, icon }: { batch: ActionBatchResponse; title: str
       {(batch.canAct || (batch.canDecide && waiting > 0)) && (
         <div className="flex flex-wrap gap-2">
           {batch.canDecide && waiting > 0 && (
-            <Button kind="solid" disabled={control.approve.isPending} onClick={() => control.approve.mutate()}>
+            <Button kind="solid" disabled={control.approve.isPending} onClick={() => control.approve.mutate(given)}>
               <span className="flex items-center gap-1.5">
                 <Check className="size-3.5" /> Approve the {waiting.toLocaleString('en-US')} waiting
               </span>
@@ -277,6 +281,11 @@ function Header({ batch, title, icon }: { batch: ActionBatchResponse; title: str
               Stop
             </Button>
           )}
+        </div>
+      )}
+      {action && batch.canDecide && waiting > 0 && gives.length > 0 && (
+        <div className="basis-full">
+          <ApproverFields action={action} run={{ id: batch.id, inputs: batch.inputs, createdAt: batch.createdAt, by: batch.by }} names={gives} values={given} onChange={(name, value) => setGiven((prev) => ({ ...prev, [name]: value }))} refused={refusedInput(control.approve.error, gives)} />
         </div>
       )}
       <ErrorNote error={control.again.error ?? control.stop.error ?? control.approve.error} />

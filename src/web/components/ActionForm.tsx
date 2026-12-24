@@ -1222,3 +1222,29 @@ export function EntityActions({ entity, size = 'md', except = [] }: { entity: En
 
 /** The colour and the word for a run's state. */
 export const RUN_STATE: Record<ActionRun['state'], string> = { awaiting: 'text-amber', queued: 'text-ink-300', running: 'text-orbit', succeeded: 'text-green', failed: 'text-red', unknown: 'text-amber', declined: 'text-ink-400', cancelled: 'text-ink-400', returned: 'text-amber' }
+
+/**
+ * The inputs a run asks of whoever approves it, drawn beside its Approve as
+ * the form draws each kind, over the run's own inputs: what the approver
+ * gives goes with the yes. `refused` is the input the hub refused, with why.
+ */
+export function ApproverFields({ action, run, names, values, onChange, refused }: { action: Action; /** The run, or the batch, they are given for. */ run: Pick<ActionRun, 'id' | 'inputs' | 'createdAt' | 'by'>; names: string[]; values: Record<string, unknown>; onChange: (name: string, value: unknown) => void; refused: { input: string; message: string } | null }) {
+  const people = useActions().data?.person ?? null
+  const id = useId()
+  const today = new Date().toISOString().slice(0, 10)
+  const scope: Scope = { action: { id: action.id, title: action.title }, entity: null, inputs: { ...run.inputs, ...values }, run: { id: run.id, url: '', at: run.createdAt }, by: { name: run.by } }
+  return (
+    <div className="grid gap-3">
+      {names.map((name) => {
+        const def = action.inputs[name]!
+        const fieldId = `${id}-${name}`
+        const label = def.title ?? name
+        return (
+          <Field key={name} id={fieldId} label={label} hint={def.description ? text(render(def.description, scope)) : undefined} error={refused?.input === name ? refused.message : null} optional={!def.required} group={groupOf(def)}>
+            {(aria) => <Input {...aria} name={name} label={label} def={def} scope={scope} picks={inputPicks(def, people)} today={today} value={values[name]} onChange={(value) => onChange(name, value)} />}
+          </Field>
+        )
+      })}
+    </div>
+  )
+}

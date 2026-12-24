@@ -408,8 +408,10 @@ export class Batches {
    * each run is approved as it would be alone, judged on its own entity, and
    * one the approver may not decide is left waiting and counted with why. A
    * run made as a person runs as the approver, from this request's sign-in.
+   * `given` is what the approver gives for the inputs the action asks of
+   * whoever approves: each run takes the same values.
    */
-  async approve(id: string, identity: Identity, view: View, note?: string): Promise<BatchApproval> {
+  async approve(id: string, identity: Identity, view: View, note?: string, given: Record<string, unknown> = {}): Promise<BatchApproval> {
     const row = await this.row(id)
     if (!row || !(await this.sees(row, identity, view))) throw new ActionError(`Unknown batch "${id}"`, 404)
     const waiting = await this.deps.db.query<{ id: string }>(`SELECT id FROM action_runs WHERE batch = $1 AND state = 'awaiting' ORDER BY created_at, id`, [id])
@@ -419,7 +421,7 @@ export class Batches {
     const why = new Map<string, number>()
     for (const { id: run } of waiting.rows) {
       try {
-        const done = await this.deps.actions.approve(run, identity, view, note)
+        const done = await this.deps.actions.approve(run, identity, view, note, undefined, undefined, given)
         if (done.state === 'awaiting') voted++
         else approved++
       } catch (error) {
