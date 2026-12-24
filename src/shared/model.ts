@@ -1485,6 +1485,13 @@ export interface ActionInputDef extends InputRules {
    * `change.ts`).
    */
   states?: ChangeStating
+  /**
+   * `approver`: the input is asked of whoever approves the run, never of
+   * whoever asks for it. Asking drops a value sent for it; the yes that makes
+   * the approval enough gives it, checked as an asked input is, and it joins
+   * the run's inputs before the run is queued (`approverInputs` in `asked.ts`).
+   */
+  from?: 'approver'
   /** For a value of text or a number: no active entity of this blueprint may already hold it in this field (`key`, `title`, or a field of the blueprint). Text is compared without regard to case. */
   unique?: InputUnique
   /** For an input that picks an entity: fields of each option shown under its title, at most four. A field the reader may not see is left out. */
@@ -2058,12 +2065,14 @@ export function owedWords(owed: Record<ApprovalPart, number>): string {
   return parts.length ? parts.join(' and ') : 'no more'
 }
 
-/** One yes a run was given: who, when, the digest of the statement they approved, and what it counts for. A yes kept before the hub said what it counts for counts for the action. */
+/** One yes a run was given: who, when, the digest of the statement they approved, what it counts for, and the inputs it gave. A yes kept before the hub said what it counts for counts for the action. */
 export interface Approval {
   by: string
   at: string
   digest?: string
   for?: ApprovalPart[]
+  /** The inputs asked of whoever approves that this yes gave, by name. */
+  gave?: string[]
 }
 
 export interface ActionRun {

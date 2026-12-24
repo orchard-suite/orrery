@@ -32,9 +32,10 @@
 // hub as runs.
 
 import type { MyApprovals, WaitingApproval } from '../shared/api.ts'
-import { kindOf } from '../shared/input-kinds.ts'
+import { approverInputs } from '../shared/asked.ts'
+import { inputEmpty, kindOf } from '../shared/input-kinds.ts'
 import { changeLines, runChanges } from '../shared/list-change.ts'
-import { actionTargets, entityId, parseEntityId, type Action, type ActionInputDef, type ActionRun, type Blueprint, type Entity, type EntityRef, type Identity } from '../shared/model.ts'
+import { actionTargets, entityId, parseEntityId, type Action, type ActionInputDef, type ActionRun, type ActionRunState, type Blueprint, type Entity, type EntityRef, type Identity } from '../shared/model.ts'
 import { madeAsPerson, type Actions } from './actions.ts'
 import { askingFor } from './behalf.ts'
 import type { Blueprints } from './blueprints.ts'
@@ -131,11 +132,14 @@ const isPlanned = (v: unknown): v is Planned => !!v && typeof v === 'object' && 
  * a part of its own; a plan thing by thing stays whole; any other value that is
  * not text reads as its kind says it.
  */
-export function reasonOf(defs: Record<string, ActionInputDef> | undefined, run: Pick<ActionRun, 'inputs' | 'current'>): ReasonPart[] {
+export function reasonOf(defs: Record<string, ActionInputDef> | undefined, run: Pick<ActionRun, 'inputs' | 'current'> & { state?: ActionRunState }): ReasonPart[] {
   const changed = runChanges(defs, run.inputs, run.current)
   const declared = Object.keys(defs ?? {}).filter((k) => k in run.inputs)
   const order = [...declared, ...Object.keys(run.inputs).filter((k) => !declared.includes(k))]
-  return order
+  // While it waits, what its approver must still give is a line of its own, so whoever decides knows to give it with the yes.
+  const owed = run.state === 'awaiting' ? approverInputs(defs).filter((k) => inputEmpty(defs![k]!, run.inputs[k])) : []
+  const toGive: ReasonPart[] = owed.length ? [`Whoever approves gives: ${owed.map((k) => `${defs![k]!.title ?? k}${defs![k]!.required ? ' (required)' : ''}`).join(', ')}`] : []
+  return [...order
     .map((k): [string, unknown] => [k, run.inputs[k]])
     .filter(([, v]) => v !== null && v !== '')
     .flatMap(([k, v]): ReasonPart[] => {
@@ -146,7 +150,7 @@ export function reasonOf(defs: Record<string, ActionInputDef> | undefined, run: 
       if (def && kindOf(def.type).shows === 'planned' && isPlanned(v)) return [{ title, planned: v }]
       const text = typeof v !== 'object' ? String(v) : def ? kindOf(def.type).text(v) : JSON.stringify(v)
       return text.includes('\n') ? [{ title, text: text.replace(/^\n+/, '').replace(/\s+$/, '') }] : [{ title, value: text }]
-    })
+    }), ...toGive]
 }
 
 /** A part as one line or a block: the words it says. */
@@ -575,6 +579,7 @@ export class Approvals {
     const signedIn = askingFor()?.toLowerCase() === identity.name.toLowerCase()
     return Promise.all(entities.map(async (e) => {
       const asApprover = !signedIn && offered.some((a) => isApprove(a)) && (await this.madeAsApprover(e.key))
+      const asks = offered.some((a) => isApprove(a)) ? await this.deps.actions.approverAsks(e.key) : {}
       return {
         key: e.key,
         title: e.title,
@@ -584,7 +589,9 @@ export class Approvals {
         actions: offered.flatMap((a, i) => {
           const on = open[i]!.get(entityId(e))
           if (!on) return []
-          const inputs = Object.fromEntries(Object.entries(a.inputs).filter(([, def]) => def.value === undefined))
+          // An approve also asks what the run it decides asks of whoever approves it, so one card holds the values and the yes.
+          const ownInputs = Object.entries(a.inputs).filter(([, def]) => def.value === undefined)
+          const inputs = Object.fromEntries([...(isApprove(a) ? Object.entries(asks).filter(([name]) => !(name in a.inputs)) : []), ...ownInputs])
           const ownSignIn = !signedIn && (!!madeAsPerson(a) || (asApprover && isApprove(a)))
           return [{ id: a.id, title: a.title, description: a.description ?? '', approval: on.approval, inputs, ...(ownSignIn ? { ownSignIn: true as const } : {}) }]
         }),

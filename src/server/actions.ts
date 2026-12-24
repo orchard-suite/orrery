@@ -9,15 +9,15 @@ import { z } from 'zod'
 import { ROUTE_WORDS } from '../shared/api.ts'
 import type { GridClause, ActionReport, EndRunRequest, ActionTargetsResponse, RunActionRequest, RunnerJob, ServerEvent, StarterJob, StarterRun, ToolCaller, ToolCallRequest, ToolSummary } from '../shared/api.ts'
 import { checkAction, jobTemplate, narrowedBy, narrowValue, templateReads, unbatchable, type ActionSpec } from '../shared/action-spec.ts'
-import { isAsked, workedOut } from '../shared/asked.ts'
+import { approverInputs, isAsked, workedOut } from '../shared/asked.ts'
 import { changeInput, countError, INPUT_KINDS, inputEmpty, listOf, twiceIn, withoutAttached } from '../shared/input-kinds.ts'
-import { readStatement, verdictText, type ChangeGrant, type ChangeReason, type ChangeRouting, type ChangeStatement } from '../shared/change.ts'
+import { CHANGE_SENDER, CHECK_OUTPUT, DIFFERS_OUTPUT, readStatement, STATEMENT_FIELDS, verdictText, type ChangeGrant, type ChangeReason, type ChangeRouting, type ChangeStatement } from '../shared/change.ts'
 import { changes, editsList, heldList, runChanges } from '../shared/list-change.ts'
 import { ACTION_ICON, HELD_MAX_MS, REVEAL_WAIT_MS, byHand, reservedForPeople, type ActionAccess, JOB_CEILING, RESERVED_PREFIX, SCHEDULE_BLUEPRINT, namesSelf, TOOL_TIERS, actionTargets, can, entityId, isFinished, narrowingInputs, parseDuration, retryWait, type BatchWidth, parseEntityId, entityIdFor, inputPicks, type Action, type ActionBackend, type Home, type ActionInputDef, type ActionRun, type ActionRunState, type HeldFor, type AccessGrant, type Approval, type ApprovalPart, type RouteAsks, owedOf, owedWords, type ActionOrigin, type ActionStats, type ActionRule, type ActionTool, type ActionTrigger, type ActionView, type Entity, type EntityRef, type Filter, type Identity, type InputUnique, type Outcome, type Source, type ToolTier, type WroteBack } from '../shared/model.ts'
 import { OUTPUTS_MAX, isImageOutput, readLines, type OutputValue, type RunLine, type RunStep } from '../shared/run-marks.ts'
 import { pathsOf, render, scopeEntity, type Scope } from '../shared/template.ts'
 import { record } from './activity.ts'
-import { checkOf, decidedEvent, digestOf, endedEvent, outcomeOf, routedEvent, routingOf, stated, statedEvent, type ChangeAsker, type JudgedRoute } from './change-events.ts'
+import { artifactOf, checkOf, decidedEvent, digestOf, endedEvent, outcomeOf, routedEvent, routingOf, stated, statedEvent, type ChangeAsker, type JudgedRoute } from './change-events.ts'
 import type { ChangeJudgeClient } from './judge.ts'
 import { recordActionRun, type RunnerReading } from './metrics.ts'
 import { approvalOf } from './approvals.ts'
@@ -271,6 +271,8 @@ interface RunRow {
   statement_digest: string | null
   /** When its change.ended event was written: once, whatever ends the run. */
   change_ended_at: Date | null
+  /** Its change events wait for the yes that gives what its approver is asked (`stateLate`). */
+  change_later: boolean
   /** Its change's route, as its change.routed event says it; null for a run that states no change. */
   routed: ChangeRouting | null
   /** What its route asks beside the action's own approval; null when it asks nothing more. */
@@ -1227,11 +1229,13 @@ export class Actions {
     const requested = { at: requestedAt.toISOString(), message: waits ? `requested by ${who}; waiting for approval${madeAsPerson(action) ? '; it runs as whoever approves it' : ''}` : `requested by ${who}` }
     const noted = differs.map((d) => ({ at: requestedAt.toISOString(), message: `input "${d.input}" differs from what the hub filled in for whoever asked: ${asText(d.filled)} filled in, ${asText(d.sent)} sent` }))
     const stated = await this.statementOf(action, inputs, waits ? waiting : null, judged)
+    // A change whose approver gives values is stated once they are in: its events wait for that yes, or for the run to end without it.
+    const later = !!stated && waits && approverInputs(action.inputs).length > 0
     // The judge's verdict is written on the run in words, a pass with why as much as a hold.
     if (judged && stated) noted.push({ at: requestedAt.toISOString(), message: verdictText(judged.answer, judged.fences, judged.own, stated.statement) })
     // The run, the row that says it was asked, and its change events are written together: what was stated is never lost to a run that failed to be written, nor the run to its events.
     await this.deps.db.tx(async (client) => {
-      await client.query('INSERT INTO action_runs (id, action, blueprint, key, inputs, actor, state, log, created_at, tiers, revises, approvals_needed, held_for, approvers, requested_for, by_address, current, statement_digest, routed, route_asks, agent, requester_decides) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)', [
+      await client.query('INSERT INTO action_runs (id, action, blueprint, key, inputs, actor, state, log, created_at, tiers, revises, approvals_needed, held_for, approvers, requested_for, by_address, current, statement_digest, routed, route_asks, agent, requester_decides, change_later) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)', [
         runId,
         action.id,
         entity?.blueprint ?? null,
@@ -1254,11 +1258,12 @@ export class Actions {
         stated && routeAsks ? JSON.stringify(routeAsks) : null,
         identity.agent ?? null,
         requesterDecides,
+        later,
       ])
       // The row says who really called, the tier a tool reached with, and what the run asked to be granted, each only when there is one.
       const told = { ...(how.through ? { via: how.through } : {}), ...(requestedFor ? { requestedFor } : {}), ...(requesterDecides ? { requesterDecides } : {}), ...(action.tool ? { tool: action.tool.tier } : {}), ...(tiers.length ? { tiers } : {}), ...(revises ? { revises } : {}), ...(differs.length ? { differs: differs.map((d) => d.input) } : {}), ...(listed.length ? { current: kept } : {}) }
       await record(client, 'action.requested', entity, null, identity.name, { action: action.id, run: runId, inputs: withoutAttached(action.inputs, inputs), state, ...told })
-      if (stated) await this.recordStated(client, { id: runId, action: action.id, entity }, stated, requestedAt)
+      if (stated && !later) await this.recordStated(client, { id: runId, action: action.id, entity }, stated, requestedAt)
     })
     this.deps.log.info('action requested', { action: action.id, run: runId, entity: entity?.id, by: identity.name, through: how.through ?? null, requestedFor: !!requestedFor, state, tiers, revises })
     this.deps.events.emit({ type: 'action_run', id: runId })
@@ -1352,6 +1357,8 @@ export class Actions {
     // The lists the entity holds now, for the inputs that change one: rendered here, as the run is asked for, and kept on it as they are.
     const kept: Record<string, unknown[]> = {}
     const inputs = await this.inputsFor(action, sent, scope, view, runId, (d) => differs.push(d), kept)
+    // An approve of an approvals record also takes what the run it stands for asks of whoever approves it, and hands that on with the yes.
+    Object.assign(inputs, await this.passedThrough(action, entity, body.inputs ?? {}, identity, view))
     if (differs.length) this.deps.log.info('action run: inputs differ from what the hub filled in for who asks', { action: id, run: runId, by: identity.name, inputs: differs.map((d) => d.input) })
     const listed = Object.keys(kept)
     if (listed.length) {
@@ -1581,6 +1588,8 @@ export class Actions {
    */
   async judgeItem(id: string, item: { entity?: EntityRef; inputs: Record<string, unknown> }, identity: Identity, view: View, how: { via: 'form' | 'tool'; through?: string }): Promise<JudgedRun> {
     const action = this.require(id)
+    const asked = approverInputs(action.inputs)
+    if (asked.length) throw new ActionError(`Action "${id}" asks whoever approves its run for ${asked.join(', ')}, and a change set is decided with one press that gives none: ask for it alone`, 400, asked[0])
     await this.admit(action, identity, how.via, how.through)
     return this.judge(action, { ...(item.entity ? { entity: item.entity } : {}), inputs: item.inputs }, identity, view, how.through ? { through: how.through } : {})
   }
@@ -2087,30 +2096,37 @@ export class Actions {
    * `set` is the change set deciding the run as one of its own, when one is.
    * `digest` is the digest of the statement the approver was shown, when the
    * run states a change: an approval binds to it, so one shown another
-   * statement is refused. Each yes keeps the digest it was given for, and
-   * what it counts for: the action's own approval, what the route asks, or
-   * both. The yes that leaves nothing owed starts the run, or, when its route
-   * names a start still to come, queues it for then.
+   * statement is refused. `given` holds what the yes gives for the inputs the
+   * action asks of whoever approves, each checked as an asked input is: they
+   * join the run's inputs with the yes, and a required one must come by the
+   * yes that leaves nothing owed. Each yes keeps the digest it was given for,
+   * what it counts for (the action's own approval, what the route asks, or
+   * both), and the inputs it gave. The yes that leaves nothing owed starts the
+   * run, or, when its route names a start still to come, queues it for then.
+   * For a run whose change waits for its approver's values, that yes states
+   * the change over the full inputs, and binds to that statement.
    */
-  async approve(id: string, identity: Identity, view?: View, note?: string, set?: string, digest?: string): Promise<ActionRun> {
+  async approve(id: string, identity: Identity, view?: View, note?: string, set?: string, digest?: string, given: Record<string, unknown> = {}): Promise<ActionRun> {
     const run = await this.decidable(id, identity, view, set)
+    const action = this.get(run.action)
+    const changeName = changeInput(action?.inputs ?? {})
     if (run.statementDigest) {
       if (digest !== undefined && digest !== run.statementDigest) {
         this.deps.log.warn('run approval refused: it was given for another statement', { run: id, action: run.action, by: identity.name, digest, carries: run.statementDigest })
         throw new ActionError(`The statement you approve (${digest}) is not the one this run carries (${run.statementDigest}): a different statement is a different run. Read the run again and decide what it carries`, 409)
       }
-      const name = changeInput(this.get(run.action)?.inputs ?? {})
-      const held = name ? (run.inputs[name] as ChangeStatement | null) : null
+      const held = changeName ? (run.inputs[changeName] as ChangeStatement | null) : null
       if (!held || digestOf(held) !== run.statementDigest) {
         this.deps.log.error('run approval refused: the statement it carries no longer has the digest it was asked with', { run: id, action: run.action, by: identity.name })
         throw new ActionError('The statement this run carries is not the one it was asked with, so it cannot be approved', 409)
       }
     } else if (digest !== undefined) this.deps.log.info('approval names a statement, and the run states none: the digest is passed over', { run: id, action: run.action, by: identity.name })
+    const gives = action ? await this.approverGiven(run, action, given, view) : { values: {}, defaults: {} }
+    const asked = action ? approverInputs(action.inputs) : []
     const said = note?.trim() ? `: ${note.trim()}` : ''
     // Whether the approver asked it themselves: never so of a person deciding what their agent asked, where the hub lets them (ORY-2002).
     const own = this.asked(run, identity)
     const at = new Date()
-    const action = this.get(run.action)
     // A run made as a person starts as whoever gives the approval that makes it enough, with their own sign-in: one that carries none leaves it waiting.
     const asThem = !!action && !!madeAsPerson(action)
     const signedIn = askingFor()?.toLowerCase() === identity.name.toLowerCase()
@@ -2119,10 +2135,11 @@ export class Actions {
     // The earliest its route lets it start: a run made enough before then is queued for then, and handed on when it comes.
     const start = run.routed?.route.to === 'people' && run.routed.route.start ? new Date(run.routed.route.start) : null
     const later = start && start.getTime() > at.getTime() ? start : null
+    const gave = Object.keys(gives.values)
     // One approval adds a name, and the one that leaves nothing owed starts the run. Under a lock on the row, so two people approving
     // at once are two names, never the same count twice, and exactly one of them starts it.
     type Owed = Record<ApprovalPart, number>
-    type Vote = { gone: string } | { again: Owed } | { adds: Owed } | { unsigned: true } | { names: Approval[]; enough: boolean; left: Owed; counts: ApprovalPart[] }
+    type Vote = { gone: string } | { again: Owed } | { adds: Owed } | { unsigned: true } | { missing: string } | { unstated: string } | { names: Approval[]; enough: boolean; left: Owed; counts: ApprovalPart[] }
     const voted = await this.deps.db.tx(async (client): Promise<Vote> => {
       const held = (await client.query<RunRow>('SELECT * FROM action_runs WHERE id = $1 FOR UPDATE', [id])).rows[0]
       if (!held || held.state !== 'awaiting') return { gone: held?.state ?? 'gone' }
@@ -2133,18 +2150,51 @@ export class Actions {
       const before = owedOf(now)
       const counts = run.counts.filter((part) => before[part] > 0)
       if (!counts.length) return { adds: before }
-      names.push({ by: identity.name, at: at.toISOString(), ...(held.statement_digest ? { digest: held.statement_digest } : {}), for: counts })
-      const left = owedOf({ ...now, approvedBy: names })
+      const left = owedOf({ ...now, approvedBy: [...names, { by: identity.name, at: at.toISOString(), for: counts }] })
       const enough = left.action === 0 && left.route === 0
+      // What the approver gives joins the inputs with the yes; the yes that leaves nothing owed fills each still empty from its default, and must leave none required empty.
+      const inputs = { ...held.inputs, ...gives.values }
+      if (enough) {
+        for (const [name, value] of Object.entries(gives.defaults)) if (inputEmpty(action!.inputs[name]!, inputs[name])) inputs[name] = value
+        const missing = asked.find((name) => action!.inputs[name]!.required && inputEmpty(action!.inputs[name]!, inputs[name]))
+        if (missing) return { missing }
+      }
       if (enough && asThem && !signedIn) return { unsigned: true }
-      await client.query(`UPDATE action_runs SET approved_by = $2::jsonb${enough ? `, state = 'queued', decided_by = $3, decided_at = $4, note = $5, behalf_grant = $6, retry_at = $7` : ''} WHERE id = $1`, enough ? [id, JSON.stringify(names), identity.name, at, note?.trim() || null, grant, later] : [id, JSON.stringify(names)])
-      // Each yes is its own change.decided event, counted in the order the yeses came, and written with the yes itself.
-      if (held.statement_digest) await this.recordDecided(client, run, held.statement_digest, at, names.length, identity.name, 'yes')
+      // A change stated before its approver gave its values is stated again over the full inputs, so what is approved is what runs.
+      let bound = held.statement_digest
+      if (enough && held.change_later && changeName && run.entity) {
+        const statement = inputs[changeName] as ChangeStatement
+        const others = Object.fromEntries(Object.entries(inputs).filter(([n]) => n !== changeName))
+        const checked = readStatement({ ...statement, artifact: artifactOf(run.action, run.entity, others) })
+        if (!checked.ok) return { unstated: checked.error }
+        inputs[changeName] = checked.statement
+        bound = digestOf(checked.statement)
+      }
+      names.push({ by: identity.name, at: at.toISOString(), ...(bound ? { digest: bound } : {}), for: counts, ...(gave.length ? { gave } : {}) })
+      const stillLater = held.change_later && !enough
+      await client.query(
+        `UPDATE action_runs SET approved_by = $2::jsonb, inputs = $3::jsonb, statement_digest = $4, change_later = $5${enough ? `, state = 'queued', decided_by = $6, decided_at = $7, note = $8, behalf_grant = $9, retry_at = $10` : ''} WHERE id = $1`,
+        [id, JSON.stringify(names), JSON.stringify(inputs), bound, stillLater, ...(enough ? [identity.name, at, note?.trim() || null, grant, later] : [])],
+      )
+      if (held.change_later && enough && bound && held.routed) {
+        // The change is stated now, with its route as it was asked, and every yes it was given, each bound to the statement that runs.
+        const ran = { id, action: run.action, entity: run.entity }
+        await this.recordStated(client, ran, { statement: inputs[changeName!] as ChangeStatement, digest: bound, routing: held.routed }, at)
+        for (const [i, n] of names.entries()) await this.recordDecided(client, ran, bound, i === names.length - 1 ? at : new Date(n.at), i + 1, n.by, 'yes')
+      } else if (!held.change_later && bound) await this.recordDecided(client, run, bound, at, names.length, identity.name, 'yes')
       return { names, enough, left, counts }
     })
     if ('gone' in voted) throw new ActionError(`Run "${id}" is ${voted.gone}, not awaiting approval`, 409)
     if ('again' in voted) throw new ActionError(`You already approved it; it waits for ${owedWords(voted.again)}`, 409)
     if ('adds' in voted) throw new ActionError(`Your approval adds nothing it still waits for: it waits for ${owedWords(voted.adds)}`, 409)
+    if ('missing' in voted) {
+      this.deps.log.info('run approval refused: it leaves a required input its approver gives empty', { run: id, action: run.action, by: identity.name, input: voted.missing })
+      throw new ActionError(`Input "${voted.missing}" is given by whoever approves this run, and your approval is the one that lets it run: give ${action!.inputs[voted.missing]!.title ?? voted.missing} with your yes`, 400, voted.missing)
+    }
+    if ('unstated' in voted) {
+      this.deps.log.error('run approval refused: the change stated over the approver\'s values breaks the contract', { run: id, action: run.action, by: identity.name, reason: voted.unstated })
+      throw new ActionError(`Action "${run.action}" cannot state its change over what you gave: ${voted.unstated}`, 409, changeName ?? undefined)
+    }
     if ('unsigned' in voted) {
       this.deps.log.warn('run approval refused: the run is made as whoever approves it, and the approval carries no sign-in of theirs', { run: id, action: run.action, by: identity.name, signedInAs: askingFor() })
       needsOwnSignIn(identity.name, 'Approving this run')
@@ -2153,18 +2203,24 @@ export class Actions {
     const need = run.approvalsNeeded ?? 1
     const routeNeed = run.routeAsks?.need ?? 0
     const counted = voted.counts.includes('route') && routeNeed ? (voted.counts.includes('action') && need ? ', for the action and its route' : ', for its route') : ''
-    const bound = run.statementDigest ? { digest: run.statementDigest } : {}
+    const digestNow = voted.names.at(-1)?.digest
+    const bound = digestNow ? { digest: digestNow } : {}
+    // Who gave what the approver is asked is said on the run and in its activity, by the inputs' titles.
+    const gaveWords = gave.length ? `; ${identity.name} gave ${gave.map((n) => action!.inputs[n]!.title ?? n).join(', ')}` : ''
+    const gaveDetail = gave.length ? { gave } : {}
+    if (gave.length) this.deps.log.info('approver gave the inputs the run asks of them', { run: id, action: run.action, by: identity.name, inputs: gave })
     if (!voted.enough) {
-      await this.update(id, {}, `approved by ${identity.name}${counted}; ${run.routeAsks ? `waiting for ${owedWords(voted.left)}` : `${voted.names.length} of ${need}, waiting for ${voted.left.action} more`}${said}`)
-      await record(this.deps.db, 'action.voted', run.entity, null, identity.name, { action: run.action, run: id, requestedBy: run.by, given: voted.names.length, needed: need, ...(run.routeAsks ? { routeNeeded: routeNeed, for: voted.counts } : {}), ...bound, ...setOf(run) })
+      await this.update(id, {}, `approved by ${identity.name}${counted}; ${run.routeAsks ? `waiting for ${owedWords(voted.left)}` : `${voted.names.length} of ${need}, waiting for ${voted.left.action} more`}${gaveWords}${said}`)
+      await record(this.deps.db, 'action.voted', run.entity, null, identity.name, { action: run.action, run: id, requestedBy: run.by, given: voted.names.length, needed: need, ...(run.routeAsks ? { routeNeeded: routeNeed, for: voted.counts } : {}), ...bound, ...gaveDetail, ...setOf(run) })
       this.deps.log.info('action run approved by one of several', { run: id, action: run.action, by: identity.name, given: voted.names.length, needed: need, routeNeeded: routeNeed, counts: voted.counts })
       return this.requireRun(id)
     }
     const total = need + routeNeed
     const others = voted.names.slice(0, -1).map((n) => n.by)
     const theirs = this.forThem(run, identity)
-    await this.update(id, {}, `approved by ${identity.name}${own ? ', who asked for it' : ''}${theirs ? ', the person it was asked for' : ''}${counted}${others.length ? `; ${voted.names.length} of ${total}, with ${others.join(', ')}` : ''}${run.tiers.length ? `; granted ${run.tiers.join(', ')}` : ''}${asThem ? `; it runs as ${identity.name}, from their own signed-in approval` : ''}${said}`)
-    await record(this.deps.db, 'action.approved', run.entity, null, identity.name, { action: run.action, run: id, requestedBy: run.by, ...(run.agent ? { requestedByAgent: run.agent } : {}), selfApproved: own, ...(theirs ? { requesterDecided: true } : {}), ...(total > 1 ? { approvedBy: voted.names.map((n) => n.by), needed: need } : {}), ...(run.routeAsks ? { routeNeeded: routeNeed } : {}), ...(run.tiers.length ? { tiers: run.tiers } : {}), ...(asThem ? { runsAs: identity.name } : {}), ...bound, ...setOf(run) })
+    const restated = digestNow && run.statementDigest && digestNow !== run.statementDigest ? `; its change is stated over what was given, ${digestNow}` : ''
+    await this.update(id, {}, `approved by ${identity.name}${own ? ', who asked for it' : ''}${theirs ? ', the person it was asked for' : ''}${counted}${others.length ? `; ${voted.names.length} of ${total}, with ${others.join(', ')}` : ''}${run.tiers.length ? `; granted ${run.tiers.join(', ')}` : ''}${asThem ? `; it runs as ${identity.name}, from their own signed-in approval` : ''}${gaveWords}${restated}${said}`)
+    await record(this.deps.db, 'action.approved', run.entity, null, identity.name, { action: run.action, run: id, requestedBy: run.by, ...(run.agent ? { requestedByAgent: run.agent } : {}), selfApproved: own, ...(theirs ? { requesterDecided: true } : {}), ...(total > 1 ? { approvedBy: voted.names.map((n) => n.by), needed: need } : {}), ...(run.routeAsks ? { routeNeeded: routeNeed } : {}), ...(run.tiers.length ? { tiers: run.tiers } : {}), ...(asThem ? { runsAs: identity.name } : {}), ...bound, ...gaveDetail, ...setOf(run) })
     this.deps.log.info(own ? 'action run approved by whoever asked for it' : theirs ? 'action run approved by the person it was asked for' : 'action run approved', { run: id, action: run.action, by: identity.name, tiers: run.tiers, needed: need, routeNeeded: routeNeed, runsAs: asThem ? identity.name : null })
     if (later) {
       await this.update(id, {}, `its route lets it start no earlier than ${later.toISOString()}: queued until then`)
@@ -2173,6 +2229,79 @@ export class Actions {
     }
     await this.dispatch(await this.requireRun(id), await this.scopeOf(await this.requireRun(id)))
     return this.requireRun(id)
+  }
+
+  /**
+   * What a yes gives for the inputs an action asks of whoever approves its
+   * run, each checked as an asked input is, over the run's scope; and what
+   * each one left empty takes from its default. A value for an input the run
+   * does not ask of its approver is refused, naming it, as is one its kind
+   * refuses.
+   */
+  private async approverGiven(run: ActionRun, action: Action, given: Record<string, unknown>, view?: View): Promise<{ values: Record<string, unknown>; defaults: Record<string, unknown> }> {
+    const names = approverInputs(action.inputs)
+    const stray = Object.entries(given).find(([name, value]) => !names.includes(name) && value !== undefined && value !== null && value !== '')
+    if (stray) throw new ActionError(`Input "${stray[0]}" is not asked of whoever approves this run`, 400, stray[0])
+    if (!names.length) return { values: {}, defaults: {} }
+    const scope = await this.scopeOf(run)
+    const values: Record<string, unknown> = {}
+    const defaults: Record<string, unknown> = {}
+    for (const name of names) {
+      const def = action.inputs[name]!
+      if (inputEmpty(def, given[name])) {
+        const filled = def.default === undefined ? undefined : render(def.default, scope)
+        if (!inputEmpty(def, filled)) defaults[name] = (await this.check(name, def, filled, scope, view)).stored
+        continue
+      }
+      values[name] = (await this.check(name, def, given[name], scope, view)).stored
+    }
+    return { values, defaults }
+  }
+
+  /**
+   * What an approve of an approvals record hands on to the run the record
+   * stands for: the values sent for the inputs that run asks of whoever
+   * approves it, beside the approve's own, each checked as the run's approval
+   * will check it. When this yes would leave the run owing nothing, a required
+   * one left empty refuses the ask, naming it, so a portal is told at once.
+   */
+  private async passedThrough(action: Action, record: Entity | null, sent: Record<string, unknown>, identity: Identity, view: View | undefined): Promise<Record<string, unknown>> {
+    if (action.backend.type !== 'decide' || action.backend.verdict !== 'approve' || !record) return {}
+    const of = approvalOf(record.key)
+    const run = of?.kind === 'run' ? (await this.roundsOf(of.id))?.latest : undefined
+    const target = run?.state === 'awaiting' ? this.get(run.action) : undefined
+    if (!run || !target) return {}
+    const names = approverInputs(target.inputs).filter((name) => !(name in action.inputs))
+    if (!names.length) return {}
+    const gives = await this.approverGiven(run, target, Object.fromEntries(names.map((n) => [n, sent[n]])), view)
+    const counts = await this.counts(identity, view, run)
+    if (!('why' in counts)) {
+      const owed = owedOf(run)
+      const left = owedOf({ ...run, approvedBy: [...(run.approvedBy ?? []), { by: identity.name, at: new Date().toISOString(), for: counts.counts.filter((p) => owed[p] > 0) }] })
+      const missing = left.action === 0 && left.route === 0 ? names.find((n) => target.inputs[n]!.required && inputEmpty(target.inputs[n]!, gives.values[n] ?? gives.defaults[n] ?? run.inputs[n])) : undefined
+      if (missing) throw new ActionError(`Input "${missing}" is given by whoever approves this run, and your approval is the one that lets it run: give ${target.inputs[missing]!.title ?? missing} with your yes`, 400, missing)
+    }
+    this.deps.log.debug('approve of a record hands on what its run asks of whoever approves it', { action: action.id, run: run.id, inputs: Object.keys(gives.values) })
+    return gives.values
+  }
+
+  /**
+   * The inputs the run an approvals record stands for asks of whoever
+   * approves it, while it waits: what a portal draws beside the record's
+   * Approve, to post with the press. None for any other record.
+   */
+  async approverAsks(key: string): Promise<Record<string, ActionInputDef>> {
+    const of = approvalOf(key)
+    if (of?.kind !== 'run') return {}
+    const run = (await this.roundsOf(of.id))?.latest
+    const action = run?.state === 'awaiting' ? this.get(run.action) : undefined
+    if (!action) return {}
+    // An input the approver already gave on an earlier yes is asked again, holding what they gave, so a later yes may keep or change it.
+    return Object.fromEntries(approverInputs(action.inputs).map((name) => {
+      const def = action.inputs[name]!
+      const had = run!.inputs[name]
+      return [name, inputEmpty(def, had) ? def : { ...def, default: had }]
+    }))
   }
 
   /**
@@ -2208,6 +2337,7 @@ export class Actions {
     await this.update(id, { state: 'declined', decided_by: identity.name, decidedAt: new Date(), finishedAt: new Date(), note: reason?.trim() || null }, `declined by ${identity.name}${theirs ? ', the person it was asked for' : ''}${reason?.trim() ? `: ${reason.trim()}` : ''}`)
     await record(this.deps.db, 'action.declined', run.entity, null, identity.name, { action: run.action, run: id, requestedBy: run.by, reason: reason ?? null, ...(theirs ? { requesterDecided: true } : {}), ...setOf(run) })
     if (run.statementDigest) {
+      await this.stateLate(id)
       await this.recordDecided(this.deps.db, run, run.statementDigest, new Date(), (run.approvedBy ?? []).length + 1, identity.name, 'no')
       await this.endChange(run, 'declined')
     }
@@ -3091,6 +3221,7 @@ export class Actions {
    */
   private async dispatch(run: ActionRun, scope: Scope, tell?: (answer: string, cut: boolean) => void, quiet = false): Promise<void> {
     const action = this.require(run.action)
+    if (!(await this.proven(run, action))) return
     const backend = action.backend
     if (backend.type === 'runner') {
       // A runner waiting for work may claim the run before this line is written; then the line would sit among what the job printed, so it is left out.
@@ -3411,7 +3542,10 @@ export class Actions {
     try {
       if (target.kind === 'run') {
         const view = await this.deps.seenBy(who)
-        if (approve) await this.approve(decided, who, view)
+        // What the record's approve was given beside its own inputs is what the run asks of whoever approves it.
+        const own = this.get(run.action)?.inputs ?? {}
+        const passed = Object.fromEntries(Object.entries(run.inputs).filter(([name]) => !(name in own)))
+        if (approve) await this.approve(decided, who, view, undefined, undefined, undefined, passed)
         else await this.decline(decided, who, note, view)
       } else if (target.kind === 'set') {
         if (!this.sets) return fail('the hub decides no change sets here')
@@ -3799,6 +3933,13 @@ export class Actions {
    * proof of (`unknown`); no answer is `judge_down`.
    */
   private async route(action: Action, inputs: Record<string, unknown>, run: string, waits: boolean, selfHeld: boolean): Promise<{ waits: boolean; selfHeld: boolean; needed: number; judged: JudgedRoute | null }> {
+    // A value only whoever approves gives comes with a yes: a run that would start at once without one waits for its asker's own, as a rule that says self holds it.
+    const owed = approverInputs(action.inputs).filter((n) => action.inputs[n]!.required)
+    if (!waits && owed.length) {
+      this.deps.log.info('action run waits for its asker\'s own yes: only whoever approves gives what it asks', { action: action.id, run, inputs: owed })
+      waits = true
+      selfHeld = true
+    }
     const own = { waits, selfHeld, needed: waits ? needed(action) : 1 }
     if (!action.judge) return { ...own, judged: null }
     const name = changeInput(action.inputs)
@@ -3885,6 +4026,7 @@ export class Actions {
    */
   private async endChange(run: Pick<ActionRun, 'id' | 'action' | 'entity' | 'statementDigest'>, state: ActionRunState, stopped = false): Promise<void> {
     if (!run.statementDigest) return
+    await this.stateLate(run.id)
     const held = await this.deps.db.query<{ statement_digest: string; outputs: Record<string, OutputValue> }>(`UPDATE action_runs SET change_ended_at = now() WHERE id = $1 AND statement_digest IS NOT NULL AND change_ended_at IS NULL RETURNING statement_digest, outputs`, [run.id])
     const row = held.rows[0]
     if (!row) {
@@ -3896,6 +4038,60 @@ export class Actions {
     if (check === 'differed' && !differs.length) this.deps.log.warn('applier said the statement differed, and named no field that did', { run: run.id, action: run.action })
     this.deps.log.info('change ended', { run: run.id, action: run.action, state, outcome, check, differs })
     await record(this.deps.db, 'change.ended', run.entity, null, null, { action: run.action, run: run.id, state, ...(stopped ? { stopped } : {}), ...(reason ? { reason } : {}), event: endedEvent(run.id, row.statement_digest, new Date(), outcome, check, differs) }, new Date(), outcome === 'ok' ? 'ok' : 'failed')
+  }
+
+  /**
+   * Writes the change events of a run whose change waited for its approver's
+   * values, once it ends without the yes that gives them (declined, sent
+   * back, cancelled, or expired): the change as it was stated when asked, its
+   * route, and each yes it was given. Nothing for a run whose events are
+   * written.
+   */
+  private async stateLate(id: string): Promise<void> {
+    await this.deps.db.tx(async (client) => {
+      const row = (await client.query<RunRow>('SELECT * FROM action_runs WHERE id = $1 AND change_later FOR UPDATE', [id])).rows[0]
+      if (!row) return
+      await client.query('UPDATE action_runs SET change_later = false WHERE id = $1', [id])
+      const name = changeInput(this.get(row.action)?.inputs ?? {})
+      const statement = name ? (row.inputs[name] as ChangeStatement | null) : null
+      if (!statement || !row.statement_digest || !row.routed) return
+      const run = toRun(row)
+      await this.recordStated(client, run, { statement, digest: row.statement_digest, routing: row.routed }, new Date())
+      for (const [i, n] of (row.approved_by ?? []).entries()) await this.recordDecided(client, run, row.statement_digest, new Date(n.at), i + 1, n.by, 'yes')
+      this.deps.log.info('change stated as its run ended without the yes that gives its approver\'s values', { run: id, action: row.action, state: row.state })
+    })
+  }
+
+  /**
+   * The applier's check, for a run whose statement the hub wrote and applies
+   * (ORC-6003 point 7): before its backend is called, the statement is worked
+   * out again from the inputs as they will be sent and compared with the one
+   * approved. A match is the run's check; a difference refuses the run,
+   * naming the parts that differ, and nothing is called. True when the run
+   * may go on.
+   */
+  private async proven(run: ActionRun, action: Action): Promise<boolean> {
+    const name = changeInput(action.inputs)
+    if (!run.statementDigest || !run.entity || !name || !action.inputs[name]!.states) return true
+    const held = run.inputs[name] as ChangeStatement | null
+    if (!held || held.applier !== 'hub' || held.writer?.name !== CHANGE_SENDER) return true
+    const others = Object.fromEntries(Object.entries(run.inputs).filter(([n]) => n !== name))
+    const expected: ChangeStatement = { ...held, artifact: artifactOf(action.id, run.entity, others) }
+    if (digestOf(expected) === run.statementDigest) {
+      await this.write(this.deps.db, run.id, {}, { log: [{ at: new Date().toISOString(), message: 'the hub worked its change out again from what runs: it is the change approved' }], outputs: { [CHECK_OUTPUT]: 'matched' } })
+      this.deps.log.info('stated change proven before its backend is called', { run: run.id, action: action.id, digest: run.statementDigest })
+      return true
+    }
+    // The statement approved is the one its change.stated event carries; each part that differs from it is named.
+    const approved = (await this.deps.db.query<{ statement: ChangeStatement }>(`SELECT detail->'event'->'statement' AS statement FROM changes WHERE kind = 'change.stated' AND detail->>'run' = $1 ORDER BY id DESC LIMIT 1`, [run.id])).rows[0]?.statement ?? held
+    const differ = STATEMENT_FIELDS.filter((f) => stable(expected[f] ?? null) !== stable(approved[f] ?? null))
+    const differs = differ.length ? differ : ['artifact' as const]
+    const at = new Date()
+    await this.write(this.deps.db, run.id, { state: 'failed', finishedAt: at }, { log: [{ at: at.toISOString(), message: `refused: what would run is not the change approved (${differs.join(', ')} differ), so its backend was not called` }], outputs: { [CHECK_OUTPUT]: 'differed', [DIFFERS_OUTPUT]: differs.join(',') } })
+    this.deps.events.emit({ type: 'action_run', id: run.id })
+    this.deps.log.warn('action run refused: what would run is not the change approved', { run: run.id, action: action.id, differs, approved: run.statementDigest })
+    await this.finished(run, null, null, { action: action.id, run: run.id, state: 'failed', reason: 'statement differs', differs }, 'failed')
+    return false
   }
 
   /** A change the hub makes to a run itself, with the lines that say so. They are under no step. */

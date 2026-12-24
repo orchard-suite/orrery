@@ -56,17 +56,28 @@ export function stated(how: { run: string; action: string; version: string; by: 
   )
   const seen = new Set<string>()
   const things = [ref(how.entity), ...effects.map((e) => e.subject)].filter((t) => !seen.has(`${t.blueprint}:${t.key}`) && !!seen.add(`${t.blueprint}:${t.key}`))
-  const asked = { action: how.action, entity: ref(how.entity), inputs: how.inputs }
   return {
     key: how.run,
     writer: { name: CHANGE_SENDER, version: how.version },
     actor: actorOf(how.by),
     things,
-    artifact: { kind: 'action-run', digest: `sha256:${createHash('sha256').update(canonical(asked)).digest('hex')}` },
+    artifact: artifactOf(how.action, how.entity, how.inputs),
     applier: how.applier,
     ...(effects.length ? { effects } : {}),
     ...(how.states.unknown?.length ? { unknown: how.states.unknown.map((u) => ({ thing: ref(how.entity), part: u.part, why: u.why })) } : {}),
   }
+}
+
+/**
+ * The artifact of a statement the hub writes: the digest of the canonical form
+ * of what was asked, the action, the entity, and every input but the
+ * statement itself. The hub works it out as it states the change, again as
+ * an approver's values join the inputs, and again before the run's backend is
+ * called, to prove what runs is what was approved.
+ */
+export function artifactOf(action: string, entity: EntityRef, inputs: Record<string, unknown>): ChangeStatement['artifact'] {
+  const asked = { action, entity: { blueprint: entity.blueprint, key: entity.key }, inputs }
+  return { kind: 'action-run', digest: `sha256:${createHash('sha256').update(canonical(asked)).digest('hex')}` }
 }
 
 /** The key of a run's change.stated event, which every later event of the run names as `of`. Keys are the run's own, so a pass sent twice is one record. */

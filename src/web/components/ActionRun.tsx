@@ -15,7 +15,8 @@ import { happened, iconOf, pickedUp, inputShown, named, outputsOf, ranInputs, ta
 import { decidable, RUNS_PAGE, runImageUrl, useActionRun, useActionRuns, useActions, useApprovals, useCan, useDecideRun, useScheduleApprovals, useSetApprovals, useViewingAs, useWhoAmI } from '../api.ts'
 import { ago, day, duration, stamp, when } from '../format.ts'
 import { Icon } from '../icons.tsx'
-import { RUN_STATE, RunDrawer } from './ActionForm.tsx'
+import { ApproverFields, refusedInput, RUN_STATE, RunDrawer } from './ActionForm.tsx'
+import { approverInputs } from '../../shared/asked.ts'
 import { ListChangeView } from './ListChange.tsx'
 import { Markdown } from './Markdown.tsx'
 import { AnsiText, RunLog } from './RunLog.tsx'
@@ -333,7 +334,7 @@ export function ActionRunPage({ id }: { id: string }) {
           {r.decidedBy && r.note && <DecisionNote run={r} />}
           {!r.changeSet && (
             <div className="md:sticky md:bottom-4 md:z-10">
-              <Decide run={r} />
+              <Decide run={r} action={action} />
             </div>
           )}
           {record}
@@ -748,11 +749,15 @@ function DecisionNote({ run }: { run: ActionRun }) {
 }
 
 /** Approve, send back, or decline, for whoever may. A run sent back says what to change; a declined one is over. */
-function Decide({ run }: { run: ActionRun }) {
+function Decide({ run, action }: { run: ActionRun; action: Action | undefined }) {
   const viewing = useViewingAs()
   const me = useWhoAmI()
   const decide = useDecideRun(run.id, run.statementDigest)
   const [note, setNote] = useState('')
+  // What the run asks of whoever approves it: given here, and sent with the yes. An earlier yes's values are where these start.
+  const gives = action ? approverInputs(action.inputs) : []
+  const [given_, setGiven] = useState<Record<string, unknown>>(() => Object.fromEntries(gives.filter((n) => run.inputs[n] !== null && run.inputs[n] !== undefined).map((n) => [n, run.inputs[n]])))
+  const refused = refusedInput(decide.approve.error, gives)
   const own = me.data?.identity.name === run.by
   const canApprove = !!run.canDecide && !viewing
   const need = run.approvalsNeeded ?? 1
@@ -776,7 +781,9 @@ function Decide({ run }: { run: ActionRun }) {
         )}
         {run.routeAsks && <span>{`It waits for ${owedWords(owedOf(run))}`}</span>}
         {so && <span>{so}</span>}
+        {!canApprove && gives.length > 0 && <span>{`Whoever approves gives ${gives.map((n) => `${action!.inputs[n]!.title ?? n}${action!.inputs[n]!.required ? ' (required)' : ''}`).join(', ')}`}</span>}
       </p>
+      {canApprove && action && gives.length > 0 && <ApproverFields action={action} run={run} names={gives} values={given_} onChange={(name, value) => setGiven((prev) => ({ ...prev, [name]: value }))} refused={refused} />}
       {canApprove && (
         <div className="flex min-w-0 flex-col gap-2 md:flex-row md:flex-wrap md:items-center">
           <input
@@ -792,7 +799,7 @@ function Decide({ run }: { run: ActionRun }) {
           <Button className="min-h-11 justify-center md:min-h-0" onClick={() => decide.sendBack.mutate(note.trim())} disabled={busy || !note.trim()} title={note.trim() ? undefined : 'Write what to change first'}>
             Send back
           </Button>
-          <Button kind="solid" className="min-h-11 justify-center md:min-h-0" onClick={() => decide.approve.mutate(note.trim() || undefined)} disabled={busy}>
+          <Button kind="solid" className="min-h-11 justify-center md:min-h-0" onClick={() => decide.approve.mutate({ ...(note.trim() ? { note: note.trim() } : {}), inputs: given_ })} disabled={busy}>
             <span className="flex items-center gap-1.5">
               <Check aria-hidden className="size-3.5" />
               Approve
@@ -876,6 +883,14 @@ function Stop({ run }: { run: ActionRun }) {
 /** Approve or decline one run from the list of those waiting, without opening it. A reason for declining is given on its page, and so is the note that sends it back. */
 export function RowDecide({ run, what }: { run: ActionRun; what: string }) {
   const decide = useDecideRun(run.id, run.statementDigest)
+  const action = useActions().data?.actions.find((a) => a.id === run.action)
+  // A run that asks its approver for values is decided on its page, where they are given with the yes.
+  if (action && approverInputs(action.inputs).length)
+    return (
+      <Link to={{ page: 'action-run', id: run.id }} className="text-sm text-ink-100 underline hover:text-ink-50">
+        Give what it asks, and decide, on its page
+      </Link>
+    )
   return <DecideButtons what={what} busy={decide.approve.isPending || decide.decline.isPending} error={decide.approve.error ?? decide.decline.error} onApprove={() => decide.approve.mutate()} onDecline={() => decide.decline.mutate('')} />
 }
 
