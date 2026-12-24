@@ -1115,6 +1115,19 @@ export function endLabelsAt(wanted: readonly number[], top: number, bottom: numb
   return out
 }
 
+/** The least room left of a chart's plot for the values along its axis. */
+const AXIS_LEAST = 48
+/** About how wide a character of an axis label stands, in the picture's units, a little over the face's own: a narrow mark, a digit, and anything else. */
+const AXIS_NARROW = 3.4
+const AXIS_DIGIT = 7
+const AXIS_WIDE = 7.6
+
+/** The room left of a chart's plot: its widest value along the axis, set right of its gridline's start, never under the least. */
+export function axisGutter(labels: readonly string[]): number {
+  const width = (words: string) => [...words].reduce((w, c) => w + (/[.,:;'\s]/.test(c) ? AXIS_NARROW : /\d/.test(c) ? AXIS_DIGIT : AXIS_WIDE), 0)
+  return Math.max(AXIS_LEAST, Math.ceil(Math.max(0, ...labels.map(width)) + 12))
+}
+
 function webTrend({ series, x, format, max, min, axes, ends: asked, lines: marked, dashed }: Pick<Chart, 'series' | 'x' | 'format' | 'max' | 'min' | 'axes' | 'ends' | 'lines' | 'dashed'>, W = CHART_W): string {
   const amount = (v: number | null) => amountOf(v, { format })
   const H = 200
@@ -1125,8 +1138,8 @@ function webTrend({ series, x, format, max, min, axes, ends: asked, lines: marke
   if (!values.length) return '<p class="rp-gap">nothing to draw</p>'
   const lastOf = (s: ChartSeries) => s.points.findLastIndex((p) => p.value !== null)
   const endWords = asked ? series.map((s) => { const at = lastOf(s); return at < 0 ? s.name : `${s.name} ${amount(s.points[at]!.value)}` }) : []
-  const pad = { l: 48, r: ends ? Math.max(12, Math.ceil(Math.max(...endWords.map((w) => w.length)) * END_CHAR) + 14) : 12, t: 12, b: 28 }
   const { lo, hi, ticks } = trendAxis([...values, ...acrossAt(marked)], { max, min, axes })
+  const pad = { l: axisGutter(ticks.map(amount)), r: ends ? Math.max(12, Math.ceil(Math.max(...endWords.map((w) => w.length)) * END_CHAR) + 14) : 12, t: 12, b: 28 }
   const n = Math.max(...series.map((s) => s.points.length))
   const px = (i: number) => pad.l + (n <= 1 ? (W - pad.l - pad.r) / 2 : (i / (n - 1)) * (W - pad.l - pad.r))
   // A value past a fixed end of the axis stands at that end.
@@ -1236,7 +1249,7 @@ function webColumns(b: Chart, W = CHART_W): string {
   const several = b.series.length > 1
   const tallest = rows.map((r) => (b.grouped ? Math.max(0, ...r.values) : r.values.reduce((a, v) => a + v, 0)))
   const { lo, hi, ticks } = trendAxis([0, ...tallest, ...acrossAt(b.lines)], { ...(b.max !== undefined ? { max: b.max } : {}), min: 0, axes: 'full' })
-  const pad = { l: 48, r: 12, t: 12, b: 28 }
+  const pad = { l: axisGutter(ticks.map(amount)), r: 12, t: 12, b: 28 }
   const band = (W - pad.l - pad.r) / n
   const cx = (i: number) => pad.l + band * (i + 0.5)
   const py = (v: number) => pad.t + (1 - (Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo)) * (H - pad.t - pad.b)

@@ -172,3 +172,38 @@ describe('a printed report', () => {
     expect(all).not.toMatch(/TTgg|IInn|CCll/)
   })
 })
+
+/** Charts whose axis reaches 2,000,000, as a real browser draws them on the page at a desk's width and a phone's, in each theme. */
+describe("a chart's axis", () => {
+  const big = set(['month', 'value'], ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'].map((m, i) => [m, 400_000 + i * 300_000]))
+  const charts = `---\ndata:\n  big: { query: b }\n---\n# Axis\n\n\`\`\`chart\ntype: trend\ntitle: Trend\ndata: big\nx: month\ny: value\naxes: full\n\`\`\`\n\n\`\`\`chart\ntype: bars\ndirection: columns\ntitle: Columns\ndata: big\nx: month\ny: [value]\n\`\`\`\n`
+
+  it('keeps every value along it inside the drawing, 2,000,000 included', async () => {
+    const { layout, issues } = parseLayout(charts)
+    expect(issues).toEqual([])
+    const content = buildContent(layout!, { big }, new Map(), null, { title: 'Axis', number: 1, publishedAt: '2026-11-30T12:00:00Z' })
+    const outside: string[] = []
+    const seen = new Set<string>()
+    for (const [width, column] of [[1280, COLUMN], [390, 342]] as const) {
+      for (const theme of ['dark', 'light']) {
+        const drawn = drawEdition(content, 'web', undefined, undefined, false, column)
+        const html = `<!doctype html><html lang="en" data-theme="${theme}"><head><meta charset="utf-8"><link rel="stylesheet" href="web/assets/${css}"></head><body><div class="rr-drawn" style="width:${column}px">${drawn}</div></body></html>`
+        writeFileSync(join(dir, 'axis.html'), html)
+        const page = await browser.newPage({ viewport: { width, height: 900 } })
+        await page.goto(pathToFileURL(join(dir, 'axis.html')).href)
+        await page.evaluate(() => document.fonts.ready)
+        const labels = await page.evaluate(() => [...document.querySelectorAll<SVGSVGElement>('svg.rp-chart')].flatMap((svg) => {
+          const box = svg.getBoundingClientRect()
+          return [...svg.querySelectorAll<SVGTextElement>('text.rp-axis')].map((t) => { const r = t.getBoundingClientRect(); return { words: t.textContent ?? '', left: r.left - box.left, right: box.right - r.right } })
+        }))
+        await page.close()
+        for (const l of labels) {
+          seen.add(l.words)
+          if (l.left < 0 || l.right < 0) outside.push(`${l.words} at ${width} wide in ${theme}: ${l.left.toFixed(1)} left, ${l.right.toFixed(1)} right`)
+        }
+      }
+    }
+    expect(seen).toContain('2,000,000')
+    expect(outside).toEqual([])
+  })
+})
