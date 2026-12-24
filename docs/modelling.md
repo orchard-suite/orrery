@@ -633,6 +633,53 @@ number or a chart is changed in its query. What a reader must click to
 change belongs on the Query page, or in the estate's analysis tool, and a
 report links to it.
 
+### Designing a report
+
+A report is read at a glance. People open it to see how a thing stands and
+where it moves, and a picture shows that faster than rows of numbers. These
+rules hold for every report an agent writes or changes:
+
+- **Pictures first.** Every section opens with a chart, a flow, a
+  scorecard, or stats. A table is the exception: it is for rows a reader
+  must read as text to act on, such as an error to fix or a name to chase.
+  It stands last in its section, with a `limit`, and only the columns that
+  act needs.
+- **A table never repeats a picture.** Every block's rows stay one click
+  away on the page: **Rows** opens them, **Excel** downloads them, and
+  **Open query** opens the saved query behind them. A grid is never needed
+  to make the data available, so never add one for that.
+- **Pick the form from the question:**
+
+  | The question | The form |
+  | --- | --- |
+  | What share of the whole is each kind (space, cost, time)? | A `flow`, or stacked `bars`; in a table, a `split` cell |
+  | How did it change over time? | A `trend`, or upright columns (`direction: columns`), with `lines` for a target or the day something changed |
+  | How do these things compare? | `bars` of rows, coloured by `color` or chipped by `tag` |
+  | How far along is it (a backfill, a migration, a fill)? | A stat with `also` (done / total), and stacked columns of done, partly done, and left |
+  | How healthy is each thing? | A `scorecard` with its `mark` and a `trend` |
+  | How fresh is it, or how far behind? | A stat judged with `good` and `bad`, with a `spark` |
+
+- **A head ribbon.** The report opens with one stats block before its first
+  heading: 4 to 8 judged numbers, one of them the `lead`, each with a
+  `spark` where a daily series exists.
+- **Shape each data set for its picture.** Never one wide grid per source,
+  one row a thing and many columns: only a table can show that. Build a long
+  series for a trend (one row a day or a month, oldest first), a breakdown
+  for a flow or bars (one row a part), and one row a thing with trend
+  columns for a scorecard. More, narrower data sets are right. The saved
+  query or the tool does the shaping, since a report does no math of its own.
+- **Cover what the subject has.** Not only what the first query hits:
+  volume and size, rate over time, freshness, completeness, failures, and
+  load or cost, each where the subject has it. Show the short window (a week
+  or a month) and the long one where the history exists.
+- **A floor.** At least as many pictures as tables. A section that is only
+  a table needs a reason a picture cannot give.
+- **Read it back.** Preview the edition before you publish, and walk each
+  question the person asked. Each is answered by a picture they read at a
+  glance, or the report is not done.
+
+The example under The layout follows these rules.
+
 ### The layout
 
 A layout is a short Markdown document. Front matter names the data sets and
@@ -645,75 +692,117 @@ in one style, for its page and for mail.
 writer: write_prose            # a runner tool on orrery_report; needed only for narrative blocks
 covers: 7                      # the days each edition covers, its publish day the last; or day, week, month, or quarter (Periods, below)
 data:
-  suites: { query: q_8f2c }    # a saved query, read as the report's owner
-  flaky: { tool: flaky_tests, entity: repo:api, inputs: { days: 7 }, behind: q_3e07 }   # a runner tool, called as the owner; behind: the saved query of the rows its numbers come from
+  daily: { query: q_8f2c }     # a saved query, read as the report's owner: one row a day, oldest first
   by_stage: { query: q_51d0 }  # grouped by stage, adding up minutes
-  by_suite: { query: q_7a19 }  # one row a suite: its stage and its minutes
+  by_suite: { query: q_7a19 }  # one row a suite: its stage, minutes, results, and four weeks of pass rate
+  flaky: { tool: flaky_tests, entity: repo:api, inputs: { days: 7 }, behind: q_3e07 }   # a runner tool, called as the owner; behind: the saved query of the rows its numbers come from
 ---
 
 # Weekly test automation
 
-What ran across the team's suites this week.
-
 ```stats
-data: suites
+data: daily
 items:
-  - { name: passed, title: Passed, of: sum, column: passed, better: up }
-  - { name: failed, title: Failed, of: sum, column: failed, better: down, good: 0, bad: 10 }
-  - { name: suites, title: Suites, of: count }
-  - { name: flaky_tests, title: Flaky tests, data: flaky, of: count }   # an item may count its own data set
+  - { name: pass_rate, title: Pass rate, of: last, column: pass_rate, unit: "%", good: 95, bad: 90, spark: pass_rate, lead: true }
+  - { name: passed, title: Passed, of: sum, column: passed, better: up, spark: passed }
+  - { name: failed, title: Failed, of: sum, column: failed, good: 0, bad: 10, spark: failed }
+  - { name: minutes, title: Minutes, of: sum, column: minutes, unit: " min", better: down, spark: minutes }
+  - { name: suites, title: Suites, data: by_suite, of: count }   # an item may count its own data set
+  - { name: flaky_tests, title: Flaky tests, data: flaky, of: count, good: 0, bad: 5 }
 ```
 
 ```narrative
-data: [suites, flaky]
+data: [daily, by_suite, flaky]
 instruction: Say in two sentences how the week went, and name the worst suite.
 ```
 
+## Day by day
+
 ```chart
-type: delta                    # trend, bars, or delta
-title: Failures by suite
-data: suites
-x: title                       # the label, or the column along the bottom for a trend
-y: failed                      # the number; a trend takes a list
+type: trend
+title: Pass rate
+data: daily
+x: day
+y: [pass_rate, last_year]
+dashed: [last_year]            # drawn as a dashed line, its key dashed too
+max: 100                       # the top of the axis; min the bottom
+axes: full                     # even gridlines with values, up to seven labels along the bottom
+ends: true                     # each line named at its end with its last value
+lines:
+  - { y: 95, label: Target }              # dashed, across at a value
+  - { x: 2026-03-02, label: New runner }  # dashed, upright at the point whose x says it
 ```
 
+```chart
+type: bars
+direction: columns             # one upright column a row, time along the bottom
+title: Runs a day
+data: daily
+x: day
+y: [passed, failed, skipped]   # several columns stack
+colors: [good, bad, plain]     # a role (series, good, watch, bad, plain) or a hue, one a column
+key: amounts                   # each part's total after its name in the key
+```
+
+## Where the minutes go
+
 ```flow
-title: Where the minutes go
+title: Minutes by stage and suite
+colors: { Build: blue, Test: teal, Deploy: purple }   # a node and the bands at it in its colour
 links:                         # each row of a data set is one link
   - { data: by_stage, from: "All runs", to: stage, value: minutes_sum }   # quoted: a node's own name
   - { data: by_suite, from: stage, to: title, value: minutes }            # bare: a column, whose value names the node
 ```
 
-```table
-data: flaky
-columns: [test, failures]      # left out, every column
-limit: 20                      # at most 200
-health:
-  failures: { good: 0, bad: 5 }   # marks each number: on track, to watch, or off track
-```
+## Suites
 
 ```scorecard
 title: Suites
-data: suites
+data: by_suite
 label: title                   # what names each row; left out, the first column
 columns: [pass_rate, nights_lost]
 health:
   pass_rate: { good: 95, bad: 90 }
   nights_lost: { good: 0, bad: 2 }
-trend: { columns: [week_1, week_2, week_3, week_4], title: Four weeks, good: 80, bad: 50, as: line }   # as: bars, the default, or line
+trend: { columns: [week_1, week_2, week_3, week_4], title: Four weeks, good: 95, bad: 90, as: line }   # as: bars, the default, or line
 mark: { title: Health, names: { good: Healthy, watch: Watch, bad: Act } }                             # the mark as its own last column
 ```
 
 ```chart
-type: bars
-title: Runs by suite
-data: suites
-x: title
-y: [passed, failed, skipped]   # several columns stack, one bar a row
-colors: [good, bad, plain]     # a role (series, good, watch, bad, plain) or a hue, one a column
-note: summary                  # a text column written after each bar
+type: delta                    # trend, bars, or delta
+title: Failures against last week
+data: by_suite
+x: title                       # the label, or the column along the bottom for a trend
+y: failed                      # the number; a trend takes a list
 ```
 
+## Flaky tests
+
+```chart
+type: bars
+title: Failures by test
+data: flaky
+x: test
+y: failures
+note: last_seen                # a text column written after each bar
+```
+
+```table
+data: flaky
+columns: [test, failures, last_error]   # the error is what a reader acts on, so it stands as text; left out, every column
+limit: 10                      # at most 200
+health:
+  failures: { good: 0, bad: 5 }   # marks each number: on track, to watch, or off track
+wrap: [last_error]
+```
+````
+
+That layout is what a report should look like: a ribbon of judged numbers,
+then one section a question, each opened by a picture, and one short table
+last, for the errors a reader must read to act. The rest of each block's
+options follow one at a time. They are pieces to borrow, not a report:
+
+````markdown
 ```chart
 type: bars
 title: Hours by month
@@ -725,13 +814,35 @@ colors: [purple, teal]         # a hue: blue, orange, green, purple, teal, pink,
 ```
 
 ```chart
+type: bars
+data: by_team
+x: team
+y: hours
+color: tint                    # a column holding each row's colour word, such as grey for other work
+```
+
+```chart
+type: bars
+data: by_crew
+x: crew
+y: [planned, unplanned]
+tag: shift                     # a chip of each row's shift before its label
+```
+
+```chart
 type: trend
-data: by_month
-x: month
-y: [pass_rate]
-max: 100                       # the top of the axis; min the bottom
-axes: full                     # even gridlines with values, up to seven labels along the bottom
-ends: true                     # each line named at its end with its last value
+data: weekly
+x: week
+y: [rate]
+lines:
+  - { y: { column: goal, of: first }, label: Goal }   # across at a value of the chart's own data
+```
+
+```stats
+data: backfill
+items:
+  - { name: done, title: Backfilled, of: last, column: done, also: { column: total }, spark: done, lead: true }   # 41,200 / 60,000, drawn larger
+  - { name: open, title: Open, of: last, column: open, note: summary }   # a text column written small under the number
 ```
 
 ```table
@@ -745,60 +856,9 @@ totals:
 blanks: dash                   # an empty number reads as a dash
 ```
 
-```stats
-data: weekly
-items:
-  - { name: open, title: Open, of: last, column: open, spark: open }   # a small line of the column, row by row
-  - { name: worked, of: sum, column: worked, unit: " h", also: { column: capacity, unit: " h" }, lead: true }   # 240 h / 465 h, drawn larger
-```
-
-```chart
-type: trend
-data: weekly
-x: week
-y: [rate, last_year]
-dashed: [last_year]                      # drawn as a dashed line, its key dashed too
-lines:
-  - { y: 0.75, label: Target }           # dashed, across at a value
-  - { x: 2026-03-02, label: New intake } # dashed, upright at the point whose x says it
-  - { y: { column: goal, of: first }, label: Goal }   # across at a value of the chart's own data
-```
-
-```chart
-type: bars
-data: by_team
-x: team
-y: hours
-color: tint                    # a column holding each row's colour word, such as grey for other work
-```
-
-```chart
-type: bars
-direction: columns             # one upright column a row, time along the bottom
-data: weekly
-x: week
-y: [built, fixed]              # stacked; stack: false stands them side by side
-key: amounts                   # each part's total after its name in the key
-lines: [{ y: 40, label: Capacity }]
-```
-
-```chart
-type: bars
-data: by_crew
-x: crew
-y: [planned, unplanned]
-tag: shift                     # a chip of each row's shift before its label
-```
-
-```flow
-colors: { Planned: blue, Unplanned: orange }   # a node and the bands at it in its colour (plain for plain ink); the rest keep the palette
-links:
-  - { data: hours, from: "All hours", to: kind, value: hours }
-```
-
 ```table
 data: teams
-columns: [team, code, used, build, trend]
+columns: [team, owner, code, tags, used, build, trend, hours, change, about]
 cells:
   code: { as: code }                                # a short id in a monospace chip
   used: { as: bar, max: 1, target: 0.8 }            # a bar, a tick at its target
@@ -827,7 +887,9 @@ signed: [change]               # +12 on a gain, −4 on a fall, 0 with no sign
 
 The shortest block names only its data: `data: cost` under `stats`,
 `chart`, or `table` shows the saved query as the query shapes it. That is
-what the form on the Reports page writes.
+what the form on the Reports page writes. It is a start, not a design: a
+data set shaped as one wide grid shows only as a table. Shape each data set
+for the picture it feeds (Designing a report, above).
 
 A number is judged by two marks, `good` and `bad`, set together: on a
 `stats` item, or for a column under `health`. Higher is better where `good`

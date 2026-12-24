@@ -114,7 +114,7 @@ A person names things in their own words, never a blueprint, a field, or a filte
 An answer of none is not yet an answer: when a search or a query matches nothing, it says which condition matched nothing alone and what that field holds. Mend the question and ask again before you tell the person there is none. Words a person uses for a thing, such as infrastructure, are usually in its title: search them with q or a search condition, not as a guessed field value.
 5. Count, find the newest, the oldest, or the most, and group with run_query: it answers in one small table. Never page through everything to work an answer out yourself.
 Health: get_status and list_findings count first; name a blueprint or a kind to list them.
-Reports: a report is a kind of thing like any other (Report, with its editions as Report edition). get_report reads one: its newest edition, one by number or by the period it covers (2026-03), or two side by side. A report is made, changed, previewed, and published by running its actions (list_actions on the report); check_report_layout reads a layout and names every problem before you run an edit. A block shows a saved query as the query shapes it, so change a number or a chart by changing its query.
+Reports: a report is a kind of thing like any other (Report, with its editions as Report edition). get_report reads one: its newest edition, one by number or by the period it covers (2026-03), or two side by side. A report is made, changed, previewed, and published by running its actions (list_actions on the report); check_report_layout reads a layout and names every problem before you run an edit. Before you write a layout, read Designing a report in modelling_guide: pictures first, a table only for rows a reader acts on. A block shows a saved query as the query shapes it, so change a number or a chart by changing its query.
 Links: a person may give you a link to a page of this hub, such as a saved query, a thing, a run, or a report. Read it with open_link, which answers what that page shows them. Never fetch the link: the page needs a browser's sign-in, and open_link reads it as the person you answer for.
 Datasets: list_datasets names the tables published from outside the catalog. Read one with run_query, as the source "$data:<id>", like a blueprint: its columns are its fields.
 Change the model only when the person asks: read the part with get_model_definition, then change it on the hub with edit_model, delete_from_model, rename_blueprint, or fold_blueprint. A model change goes to the hub, never into a file.
@@ -854,7 +854,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
   server.registerTool(
     'check_report_layout',
     {
-      description: 'Reads a report layout and names every problem with its line, as an edit would refuse it: the grammar, the blocks, and each data set\'s saved query or tool, judged as you. An empty answer means it reads. The grammar is in the modelling guide, under Reports.',
+      description: 'Reads a report layout and names every problem with its line, as an edit would refuse it: the grammar, the blocks, and each data set\'s saved query or tool, judged as you. An empty answer means it reads. The grammar is in the modelling guide, under Reports; design the report as its Designing a report says before you write one.',
       inputSchema: { layout: z.string().optional() },
     },
     async ({ layout }) => {
