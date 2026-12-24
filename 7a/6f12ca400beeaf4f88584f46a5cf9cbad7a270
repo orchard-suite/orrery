@@ -1,0 +1,12 @@
+release-damnit landing proof v1
+tree d3d0715f62fdafd5616a67aa0c3855d3fb08c8ab
+check make check
+result pass
+time 2026-12-24T18:11:49Z
+signer SHA256:gErT9ucSfhKBc1sz6L7OG3dqkVGEmtUIwflKcOfylUY
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgS4GnL1WDcJityCLp11gQ4NUsAd
+lwuOnfulH5kRWsbpQAAAAWcmVsZWFzZS1kYW1uaXQtbGFuZGluZwAAAAAAAAAGc2hhNTEy
+AAAAUwAAAAtzc2gtZWQyNTUxOQAAAEB/yFttVKKY+wt034ndG44X1TEpXYTpKe1X6D7pDk
+RdlxjLiGQvg1q6F/gJw2retOhKQF+NiQmoj2vdZkSpzFgP
+-----END SSH SIGNATURE-----
