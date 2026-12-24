@@ -276,6 +276,24 @@ describe('a webhook called as the person who asked', () => {
     expect(holding).toEqual([])
   })
 
+  it('waits for a revealed answer as long as its timeout says, up to two minutes, and says plainly when it cut one off', async () => {
+    const saved = async (timeout?: string) => (await admin('/v1/actions/slow_reveal', { method: 'PUT', ...body(unlock({ method: 'GET', finish: 'reveal', body: undefined, url: `${apiUrl}/users/{{ entity.key }}/rows`, ...(timeout ? { timeout } : {}) })) })).status
+    expect(await saved('3m')).toBe(400)
+    expect(await saved('2m')).toBe(200)
+    expect((await admin('/v1/actions/short_reveal', { method: 'PUT', ...body(unlock({ method: 'GET', finish: 'reveal', body: undefined, url: `${apiUrl}/users/{{ entity.key }}/rows` })) })).status).toBe(200)
+    let open = () => {}
+    apiGate = new Promise((r) => (open = r))
+    const ask = (id: string) => session('dev@example.org', `/v1/actions/${id}/run`, { method: 'POST', ...body({ entity: { blueprint: 'account', key: 'ada' } }) }).then(run)
+    const asked = Promise.all([ask('slow_reveal'), ask('short_reveal')])
+    // Past the half minute a revealed answer waits for when its action names no timeout.
+    setTimeout(open, 32_000)
+    const [slow, short] = await asked
+    expect(slow).toMatchObject({ state: 'succeeded', told: '{"unlocked":true}' })
+    expect(short.state).toBe('unknown')
+    expect(short.told).toBeUndefined()
+    expect(short.log.at(-1)!.message).toBe('webhook did not answer within 30 seconds, so the hub stopped waiting and closed its request. A backend that stops when its caller goes did not finish; one that carries on may have done its work: check before running it again. Its answer was revealed to nobody and is gone')
+  }, 60_000)
+
   it('refuses a revealed answer that would go to nobody', async () => {
     const saved = async (spec: Record<string, unknown>) => {
       const res = await admin('/v1/actions/bad', { method: 'PUT', ...body(spec) })

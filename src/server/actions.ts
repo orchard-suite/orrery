@@ -13,7 +13,7 @@ import { isAsked, workedOut } from '../shared/asked.ts'
 import { changeInput, countError, INPUT_KINDS, inputEmpty, listOf, twiceIn, withoutAttached } from '../shared/input-kinds.ts'
 import { readStatement, verdictText, type ChangeGrant, type ChangeReason, type ChangeRouting, type ChangeStatement } from '../shared/change.ts'
 import { changes, editsList, heldList, runChanges } from '../shared/list-change.ts'
-import { ACTION_ICON, byHand, reservedForPeople, type ActionAccess, JOB_CEILING, RESERVED_PREFIX, SCHEDULE_BLUEPRINT, namesSelf, TOOL_TIERS, actionTargets, can, entityId, isFinished, narrowingInputs, parseDuration, retryWait, type BatchWidth, parseEntityId, entityIdFor, inputPicks, type Action, type ActionBackend, type Home, type ActionInputDef, type ActionRun, type ActionRunState, type HeldFor, type AccessGrant, type Approval, type ApprovalPart, type RouteAsks, owedOf, owedWords, type ActionOrigin, type ActionStats, type ActionRule, type ActionTool, type ActionTrigger, type ActionView, type Entity, type EntityRef, type Filter, type Identity, type InputUnique, type Outcome, type Source, type ToolTier, type WroteBack } from '../shared/model.ts'
+import { ACTION_ICON, HELD_MAX_MS, REVEAL_WAIT_MS, byHand, reservedForPeople, type ActionAccess, JOB_CEILING, RESERVED_PREFIX, SCHEDULE_BLUEPRINT, namesSelf, TOOL_TIERS, actionTargets, can, entityId, isFinished, narrowingInputs, parseDuration, retryWait, type BatchWidth, parseEntityId, entityIdFor, inputPicks, type Action, type ActionBackend, type Home, type ActionInputDef, type ActionRun, type ActionRunState, type HeldFor, type AccessGrant, type Approval, type ApprovalPart, type RouteAsks, owedOf, owedWords, type ActionOrigin, type ActionStats, type ActionRule, type ActionTool, type ActionTrigger, type ActionView, type Entity, type EntityRef, type Filter, type Identity, type InputUnique, type Outcome, type Source, type ToolTier, type WroteBack } from '../shared/model.ts'
 import { OUTPUTS_MAX, isImageOutput, readLines, type OutputValue, type RunLine, type RunStep } from '../shared/run-marks.ts'
 import { pathsOf, render, scopeEntity, type Scope } from '../shared/template.ts'
 import { record } from './activity.ts'
@@ -162,14 +162,10 @@ export const STARTER_SEEN_MAX = 1000
 export const WEBHOOK_TIMEOUT = '15m'
 /** How long the hub waits for GitHub to take a workflow's dispatch. */
 const GITHUB_WAIT_MS = 30_000
-/** How long a revealed answer is waited for: the person's own request holds it, and what stands in front of the hub cuts a request held longer. */
-const REVEAL_WAIT_MS = 30_000
 /** How long whatever hands a run on waits for its backend's answer before the call carries on behind it, so a batch hands its calls out one after another and nobody's request is held. */
 export const HOLD_MS = 2_000
 /** How many tries a run the hub carries itself gets when each hub carrying it stops before it ends (`strays`). */
 const CARRY_TRIES = 3
-/** The longest the door holds a tool call open for its run to end. */
-export const TOOL_WAIT_MS = 120_000
 /** The most jobs one claim hands a runner. */
 export const CLAIM_MAX = 50
 /** The SQL of each run column a query of runs filters on: the words the column shows, so a test matches what a reader sees. */
@@ -2783,7 +2779,7 @@ export class Actions {
         await this.finished(run, null, null, { action: run.action, run: run.id, state: 'failed', reason: why, stray: true }, 'failed')
         this.deps.log.warn('action run failed: each hub carrying it stopped before it ended', { run: run.id, action: run.action, hub: row.carried_by, attempt: run.attempt })
       } else {
-        await this.unknown(run, `${gone}, while it waited for its backend to answer`, { stray: true })
+        await this.unknown(run, `${gone}, while it waited for its backend to answer. ${HANDED}`, { stray: true })
       }
     }
     if (settled) await this.retryDue()
@@ -2812,7 +2808,7 @@ export class Actions {
       late++
       // Past its ceiling is said first: it is so however often the run was heard from.
       const why = over ? `no result after ${spoken(life.ceilingMs!)}; given up` : `not heard from for ${spoken(life.silenceMs)}; given up`
-      await this.unknown(toRun(row), why, { timedOut: true, ...(over ? {} : { silent: true }) })
+      await this.unknown(toRun(row), `${why}. ${HANDED}`, { timedOut: true, ...(over ? {} : { silent: true }) })
       this.deps.log.warn(over ? 'action run passed its ceiling' : 'action run went silent', { run: row.id, action: row.action, startedAt: row.started_at, heardAt: row.heard_at, ceilingMs: life.ceilingMs, silenceMs: life.silenceMs })
     }
     if (!late) this.deps.log.debug('every action run under way is within its ceiling and heard from', { running: running.rows.length })
@@ -3155,7 +3151,7 @@ export class Actions {
       return
     }
     const reveal = backend.type === 'webhook' && backend.finish === 'reveal' ? tell : undefined
-    const wait = backend.type === 'github_workflow' ? GITHUB_WAIT_MS : reveal ? Math.min(REVEAL_WAIT_MS, this.waitFor(action)) : this.waitFor(action)
+    const wait = backend.type === 'github_workflow' ? GITHUB_WAIT_MS : this.waitFor(action)
     const sent = new Date()
     const call = this.hand(run, action, backend, req, sent, wait, as, reveal)
     // A revealed answer is the request's to give; any other slow answer carries on behind whatever handed the run on.
@@ -3173,11 +3169,16 @@ export class Actions {
     this.deps.log.info('action run waits for its backend to answer, behind whatever handed it on', { run: run.id, action: action.id, backend: backend.type, waitMs: wait })
   }
 
-  /** How long the hub waits for a webhook of this action to answer: its `timeout`, never past how long a run may go unheard from, or its ceiling. */
+  /**
+   * How long the hub waits for a webhook of this action to answer: its `timeout`, never past how long a run may go unheard from, or its ceiling.
+   * A revealed answer is waited for on the request that asked, so it waits `REVEAL_WAIT_MS` unless it names a `timeout`, and never past `HELD_MAX_MS`.
+   */
   private waitFor(action: Action): number {
-    const named = action.backend.type === 'webhook' && action.backend.timeout ? parseDuration(action.backend.timeout) : parseDuration(WEBHOOK_TIMEOUT)
+    const backend = action.backend
+    const reveals = backend.type === 'webhook' && backend.finish === 'reveal'
+    const named = backend.type === 'webhook' && backend.timeout ? parseDuration(backend.timeout) : reveals ? REVEAL_WAIT_MS : parseDuration(WEBHOOK_TIMEOUT)
     const life = this.lifeOf(action)
-    return Math.min(named, life.silenceMs, life.ceilingMs ?? Infinity)
+    return Math.min(named, reveals ? HELD_MAX_MS : Infinity, life.silenceMs, life.ceilingMs ?? Infinity)
   }
 
   /**
@@ -3194,7 +3195,7 @@ export class Actions {
       if (res.status === 504) {
         // Something in front of the backend gave up waiting on it: the backend had the request, and may still have done the work.
         const text = (await res.text().catch(() => '')).slice(0, 200)
-        return await this.unknown(run, `${req.what} answered 504${text ? `: ${text}` : ''}: something in front of it stopped waiting`, { status: 504 })
+        return await this.unknown(run, `${req.what} answered 504${text ? `: ${text}` : ''}: something in front of it stopped waiting. ${HANDED}`, { status: 504 }, !tell)
       }
       if (!res.ok) {
         const text = (await res.text().catch(() => '')).slice(0, 200)
@@ -3241,8 +3242,9 @@ export class Actions {
       if (!(await this.stillOpen(run))) return
       const reason = error instanceof Error ? error.message : String(error)
       if (mayHaveLanded(error)) {
-        const why = error instanceof Error && error.name === 'TimeoutError' ? `${req.what} did not answer within ${spoken(wait)}` : `${req.what} closed the connection before it answered (${causeOf(error) ?? reason})`
-        return await this.unknown(run, why, { reason })
+        const timedOut = error instanceof Error && error.name === 'TimeoutError'
+        if (timedOut) return await this.unknown(run, `${req.what} did not answer within ${spoken(wait)}, so the hub stopped waiting and closed its request. A backend that stops when its caller goes did not finish; one that carries on may have done its work: check before running it again`, { reason, cut: true }, !tell)
+        return await this.unknown(run, `${req.what} closed the connection before it answered (${causeOf(error) ?? reason}). ${HANDED}`, { reason }, !tell)
       }
       const cause = causeOf(error)
       const said = `${req.what} could not be reached: ${reason}${cause ? ` (${cause})` : ''}`
@@ -3258,8 +3260,8 @@ export class Actions {
    * as a failure, and never tried again, since it may have done its work.
    * Its backend may still report how it ended.
    */
-  private async unknown(run: ActionRun, why: string, detail: Record<string, unknown>): Promise<void> {
-    await this.update(run.id, { state: 'unknown', finishedAt: new Date() }, `${why}. It was handed on, so it may have done its work: check before running it again. Its backend may still report how it ended`)
+  private async unknown(run: ActionRun, why: string, detail: Record<string, unknown>, reports = true): Promise<void> {
+    await this.update(run.id, { state: 'unknown', finishedAt: new Date() }, reports ? `${why}. Its backend may still report how it ended` : `${why}. Its answer was revealed to nobody and is gone`)
     await this.finished(run, null, null, { action: run.action, run: run.id, state: 'unknown', ...detail })
     this.deps.log.warn('action run outcome unknown: the hub stopped waiting before its backend said how it ended', { run: run.id, action: run.action, why, ...detail })
   }
@@ -4058,6 +4060,9 @@ function fitting(held: RunLine[], lines: RunLine[]): RunLine[] {
   }
   return out
 }
+
+/** What a run whose backend had it, and never said how it ended, says of what it may have done. */
+const HANDED = 'It was handed on, so it may have done its work: check before running it again'
 
 /** A wait in words: "15 minutes", "30 seconds", and past two days, "7 days". */
 function spoken(ms: number): string {

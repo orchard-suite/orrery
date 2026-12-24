@@ -10,7 +10,7 @@ import { aKind, defIssues, INPUT_KINDS } from './input-kinds.ts'
 import { editsList } from './list-change.ts'
 import { REPORT_INPUTS, REPORT_VERBS, type ReportVerb } from './report.ts'
 import { hasTemplate, pathsOf, render } from './template.ts'
-import { ACTION_INPUT_TYPES, DATASET_TYPES, BATCH_MAX, QUORUM_MAX, SCHEDULE_MIN_MS, RETRY_BACKOFF_MAX_MS, RETRY_TRIES_MAX, actionTargets, entityId, FILTER_OPS, inputPicks, isDerived, parseDuration, parseEntityId, RANGE_INPUTS, REPORT_BLUEPRINT, SHOW_MAX, TOOL_TIERS, type ActionInputDef, type Blueprint, type Entity, type FieldDef, type Filter } from './model.ts'
+import { ACTION_INPUT_TYPES, DATASET_TYPES, BATCH_MAX, QUORUM_MAX, SCHEDULE_MIN_MS, RETRY_BACKOFF_MAX_MS, RETRY_TRIES_MAX, HELD_MAX_MS, actionTargets, entityId, FILTER_OPS, inputPicks, isDerived, parseDuration, parseEntityId, RANGE_INPUTS, REPORT_BLUEPRINT, SHOW_MAX, TOOL_TIERS, type ActionInputDef, type Blueprint, type Entity, type FieldDef, type Filter } from './model.ts'
 
 const NAME = /^[a-z][a-z0-9_]*$/
 /** A name in a change statement: an effect's kind or its path. */
@@ -486,7 +486,10 @@ export function checkAction(input: unknown, blueprints?: Pick<Blueprint, 'id' | 
   }
   if ((spec.backend.type === 'runner' || spec.backend.type === 'caller' || spec.backend.type === 'webhook') && spec.backend.timeout) {
     try {
-      if (!parseDuration(spec.backend.timeout)) issues.push({ path: ['backend', 'timeout'], message: 'backend: a timeout of 0 would wait for nothing: name how long, such as 15m' })
+      const wait = parseDuration(spec.backend.timeout)
+      if (!wait) issues.push({ path: ['backend', 'timeout'], message: 'backend: a timeout of 0 would wait for nothing: name how long, such as 15m' })
+      // The person's own request holds a revealed answer, and the hub holds no request longer than this.
+      else if (spec.backend.type === 'webhook' && spec.backend.finish === 'reveal' && wait > HELD_MAX_MS) issues.push({ path: ['backend', 'timeout'], message: `backend: a revealed answer is waited for on the request that asks for it, which the hub holds open for ${HELD_MAX_MS / 60_000} minutes at most: name a timeout of ${HELD_MAX_MS / 60_000}m or less` })
     } catch (error) {
       issues.push({ path: ['backend', 'timeout'], message: error instanceof Error ? error.message : String(error) })
     }

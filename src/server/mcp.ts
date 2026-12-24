@@ -12,7 +12,7 @@ import { z } from 'zod'
 import { QUERY_GROUPS_MAX, QUERY_TOTALS, type Budgets as BudgetSet, type LoadResponse, type ChangesRead, type QueryAnswerGroup, type QueryRange, type ReportEditionRead, type SummaryResponse, type WriteLog } from '../shared/api.ts'
 import { attachedInputs, INPUT_KINDS, INPUT_RULES, withoutAttached } from '../shared/input-kinds.ts'
 import { runChanges } from '../shared/list-change.ts'
-import { ENTITY_STATES, datasetOf, FILTER_OPS, actionTargets, blueprintNamer, can, entityId, inputPicks, isFinished, parseEntityId, REPORT_BLUEPRINT, type Action, type ActionRun, type Entity, type EntityState, type Filter, type Identity, type Permission } from '../shared/model.ts'
+import { ENTITY_STATES, HELD_MAX_MS, datasetOf, FILTER_OPS, actionTargets, blueprintNamer, can, entityId, inputPicks, isFinished, parseEntityId, REPORT_BLUEPRINT, type Action, type ActionRun, type Entity, type EntityState, type Filter, type Identity, type Permission } from '../shared/model.ts'
 import { listActivity, record } from './activity.ts'
 import { MODEL_CHANGES, MODEL_KINDS, modelRefusal, type ModelEdits, type ModelKind } from './model-edit.ts'
 import { namedBudgets } from './budgets.ts'
@@ -31,7 +31,7 @@ import { decodeCursor, encodeCursor, type CursorQuestion } from './cursor.ts'
 import type { Sources } from './sources.ts'
 import type { Scorecards } from './scorecards.ts'
 import { partFilters, partFor, partsOf, topOf } from '../shared/scorecard.ts'
-import { ActionError, TOOL_WAIT_MS, madeAsPerson, type Actions } from './actions.ts'
+import { ActionError, madeAsPerson, type Actions } from './actions.ts'
 import { ChangeSetRefused, type ChangeSets } from './change-sets.ts'
 import { seenPartly, type View, type Visibility } from './visibility.ts'
 import { sendUsage } from './telemetry.ts'
@@ -902,7 +902,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
       if (!a?.tool || !view.seesAction(a) || (ref && (!view.seesBlueprint(ref.blueprint) || !view.seesEntity(ref)))) return text({ error: `no tool ${tool}` })
       try {
         const asked = await actions.call(tool, { ...(ref ? { entity: ref } : {}), inputs }, identity, view)
-        const run = await actions.settled(asked.id, actions.waitOf(a, TOOL_WAIT_MS))
+        const run = await actions.settled(asked.id, actions.waitOf(a, HELD_MAX_MS))
         return text({ run: run.id, state: run.state, summary: run.summary, ...actions.said(run), outputs: shownOutputs(run.outputs) })
       } catch (error) {
         if (error instanceof ActionError) return text(error.input === undefined ? { error: error.message } : { error: error.message, input: error.input })

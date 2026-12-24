@@ -16,11 +16,11 @@ import { OUTPUT_IMAGE_MAX, OUTPUT_NAME, OUTPUT_VALUE_MAX, STEP_NAME_MAX, isImage
 import { modellingGuide } from './guide.ts'
 import { importModel, listTemplates, readTemplate } from './catalog.ts'
 import { isHubBlueprint, setHubAccess } from './builtin.ts'
-import { ACTION_RUN_STATES, BATCH_MAX, CHANGE_SET_MAX, ENTITY_STATES, FILTER_OPS, MOST_PINS, isFinished, PERMISSIONS, PIN_KINDS, RESERVED_PREFIX, SOURCE_BLUEPRINT, TITLE_FIELD, blueprintNamer, byHand, can, entityId, parseEntityId, type AccessGrant, type ActionRun, type AccessRule, type ActionOrigin, type ScorecardOrigin, type ActionRunState, type Blueprint, type BlueprintNamer, type BlueprintInput, type Entity, type EntityRef, type FieldDef, type Filter, type Finding, type Identity, type Permission, type Pin, type StatusLevel, type User } from '../shared/model.ts'
+import { ACTION_RUN_STATES, BATCH_MAX, HELD_MAX_MS, CHANGE_SET_MAX, ENTITY_STATES, FILTER_OPS, MOST_PINS, isFinished, PERMISSIONS, PIN_KINDS, RESERVED_PREFIX, SOURCE_BLUEPRINT, TITLE_FIELD, blueprintNamer, byHand, can, entityId, parseEntityId, type AccessGrant, type ActionRun, type AccessRule, type ActionOrigin, type ScorecardOrigin, type ActionRunState, type Blueprint, type BlueprintNamer, type BlueprintInput, type Entity, type EntityRef, type FieldDef, type Filter, type Finding, type Identity, type Permission, type Pin, type StatusLevel, type User } from '../shared/model.ts'
 import { parsePeriod, PERIOD_EXAMPLES, type Period } from '../shared/period.ts'
 import { withoutAttached } from '../shared/input-kinds.ts'
 import { AccessError, type Access } from './access.ts'
-import { ActionError, CLAIM_MAX, RUNNER_WIDTH_MAX, STARTER_SEEN_MAX, TOOL_WAIT_MS, type Actions, type Lent } from './actions.ts'
+import { ActionError, CLAIM_MAX, RUNNER_WIDTH_MAX, STARTER_SEEN_MAX, type Actions, type Lent } from './actions.ts'
 import { SignInAgain, type Behalf } from './behalf.ts'
 import type { Batches } from './batches.ts'
 import { ChangeSetRefused, type ChangeSets } from './change-sets.ts'
@@ -2369,7 +2369,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const call = () => actions.call(action.id, body, c.get('identity'), view, lent)
     const asked = await (lent && !lent.as.agent ? spokenFor(lent.person, call) : call())
     // The caller is an agent in the middle of its work: it gets the answer on this call, not a run to poll.
-    const run = await actions.settled(asked.id, actions.waitOf(action, TOOL_WAIT_MS), c.req.raw.signal)
+    const run = await actions.settled(asked.id, actions.waitOf(action, HELD_MAX_MS), c.req.raw.signal)
     return c.json({ run: run.id, state: run.state, summary: run.summary, ...actions.said(run), outputs: run.outputs } satisfies ToolCallResponse, 201)
   })
 

@@ -460,7 +460,10 @@ never restate it.
     retry a run the hub timed out: its job may still be going. A webhook's
     answer holds whatever handed the run on for `HOLD_MS` at most, then is
     waited for behind it, up to the action's `timeout` (`WEBHOOK_TIMEOUT`
-    when it names none): never hold a request for a backend. A call that gets
+    when it names none): never hold a request for a backend. A revealed answer
+    is the one exception: the request that asked holds it, for its `timeout`
+    (`REVEAL_WAIT_MS` when it names none), never past `HELD_MAX_MS`, the most
+    any request is held, which a tool call's wait shares. A call that gets
     no answer in time, whose connection closes after it went out, or that a
     gateway answers 504 may have done its work (`mayHaveLanded`): the run
     ends `unknown`, which is no failure, is never tried again, and is still

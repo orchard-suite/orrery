@@ -188,7 +188,7 @@ describe('a webhook the hub stops waiting for', () => {
     expect(run.state).toBe('unknown')
     expect(run.attempt).toBe(1)
     const said = run.log.at(-1)!.message
-    expect(said).toMatch(/^webhook did not answer within 1 second\. It was handed on, so it may have done its work/)
+    expect(said).toMatch(/^webhook did not answer within 1 second, so the hub stopped waiting and closed its request\. A backend that stops when its caller goes did not finish; one that carries on may have done its work/)
     expect(said).not.toMatch(/could not be reached/)
     // It is no failure the action is counted by.
     const shown = await json<ActionView>(await session('/v1/actions/past_time'))

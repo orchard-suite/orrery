@@ -991,7 +991,8 @@ leaves `finish` out and reports (Writing back what a run changed, below).
 #### How long the hub waits
 
 The hub waits for a webhook's answer for its `timeout`: 15 minutes when the
-action names none, and never longer than a run may go unheard from
+action names none (30 seconds, and 2 minutes at most, for a revealed answer,
+below), and never longer than a run may go unheard from
 (`ACTION_TIMEOUT_MINUTES`), or than the action's `ceiling`. Whatever handed the run on (the request that
 asked for it, an approval, a batch, a retry) waits two seconds at most. A
 slower answer puts the run in `running`, with `waiting for webhook to answer,
@@ -1032,6 +1033,20 @@ says only that it was given, and to whom. So the call is made as the person
 (`onBehalf`, below), the action has no batch, and a run handed on by anything
 but the request that asked for it fails without calling the API. A `GET`
 carries no body.
+
+The request that asked holds the answer while the hub waits for it, so a
+revealed answer is waited for 30 seconds unless the action names a `timeout`,
+and never longer than 2 minutes, the most the hub holds a request open (a
+save that names more is refused). That holds the same from the browser, the
+API, and an agent's `run_action`, which returns once the run ends. Whatever
+stands in front of the hub (the login proxy, an ingress) must hold a request
+as long, or the asker loses the answer though the run succeeds.
+
+When the wait runs out, the hub closes its request and the run ends
+`unknown`, with `webhook did not answer within 2 minutes, so the hub stopped
+waiting and closed its request` in its log. A backend that stops when its
+caller goes did not finish; one that carries on may have done its work. The
+answer was revealed to nobody and is gone: run it again to read it.
 
 ### Calling an API as the person who asked
 

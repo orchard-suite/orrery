@@ -1939,6 +1939,10 @@ export const SCHEDULE_MIN_MS = 60 * 60_000
 export const RETRY_TRIES_MAX = 5
 /** The longest first wait an action may ask for between tries. */
 export const RETRY_BACKOFF_MAX_MS = 10 * 60_000
+/** The longest a request is held open for its run to end: a tool call's, and one that waits for a revealed answer. */
+export const HELD_MAX_MS = 120_000
+/** How long a revealed answer is waited for when its webhook names no `timeout`. */
+export const REVEAL_WAIT_MS = 30_000
 
 /** How long a run waits after its `failed`th failed try: `backoffMs`, three times longer after each try, and up to a fifth more at random. */
 export function retryWait(backoffMs: number, failed: number, random: () => number = Math.random): number {
