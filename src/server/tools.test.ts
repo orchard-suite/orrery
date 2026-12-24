@@ -691,6 +691,52 @@ describe('a tool lent to a person\'s request', () => {
   })
 })
 
+describe('a tool lent to a product\'s own agent', () => {
+  const asDesk = machineAs(() => desk)
+  const lent = (action: string, agent = 'cost-review') => ({ agent, action, entity: api })
+  beforeAll(async () => {
+    // A lane the desk asks as itself, carrying read: the agent it runs for nobody holds read through it.
+    expect((await session('/v1/actions/lane_agent', put(lane('Run the agent', { grants: [{ values: ['desk'] }], tiers: ['read'] })))).status).toBe(200)
+  })
+
+  it('reaches as the product, named for its agent, with the tiers of the lane the product may ask in', async () => {
+    const asked = call(asDesk, 'app_show', { entity: api, inputs: { app: 'acme-api-test' }, as: lent('lane_agent') })
+    await answer('acme-reader', ['ok'])
+    const said = await json<ToolCallResponse>(await asked)
+    expect(said).toMatchObject({ state: 'succeeded', text: 'ok' })
+    const run = await json<ActionRun>(await session(`/v1/action-runs/${said.run}`))
+    expect(run).toMatchObject({ action: 'app_show', by: 'desk', agent: 'cost-review' })
+    expect(run.requestedFor ?? null).toBeNull()
+    expect(await listed(asDesk, 'entity=repo:acme-api&agent=cost-review&action=lane_agent')).toEqual(['app_show'])
+  })
+
+  it('holds nothing in a lane the product may not ask in, whoever may', async () => {
+    const r = await call(asDesk, 'app_show', { entity: api, inputs: { app: 'x' }, as: lent('lane_developer') })
+    expect(r.status).toBe(403)
+    expect((await json(r)).error).toMatch(/needs the read tier on repo:acme-api, which this request was not granted/)
+    expect(await listed(asDesk, 'entity=repo:acme-api&agent=cost-review&action=lane_developer')).toEqual([])
+  })
+
+  it('reaches only the entity it is lent on', async () => {
+    const r = await call(asDesk, 'app_show', { entity: web, inputs: { app: 'x' }, as: lent('lane_agent') })
+    expect(r.status).toBe(403)
+    expect((await json(r)).error).toMatch(/called on the entity the request is on, and nowhere else/)
+  })
+
+  it('names an agent or a person, never both, and carries no run', async () => {
+    expect((await call(asDesk, 'app_show', { entity: api, inputs: { app: 'x' }, as: { ...lent('lane_agent'), person: 'ada@example.org' } })).status).toBe(400)
+    expect((await call(asDesk, 'app_show', { entity: api, inputs: { app: 'x' }, as: { ...lent('lane_agent'), run: 'r1' } })).status).toBe(400)
+    expect((await call(asDesk, 'app_show', { entity: api, inputs: { app: 'x' }, as: { action: 'lane_agent', entity: api } })).status).toBe(400)
+    expect((await asDesk('/v1/tools?entity=repo:acme-api&agent=cost-review&for=ada@example.org&action=lane_agent')).status).toBe(400)
+  })
+
+  it('is a product\'s to do, with the permission', async () => {
+    const sent = { entity: api, inputs: { app: 'x' }, as: lent('lane_agent') }
+    expect((await call(session, 'app_show', sent)).status).toBe(403)
+    expect((await call(machineAs(() => assistant), 'app_show', sent)).status).toBe(403)
+  })
+})
+
 describe('a runner\'s claim', () => {
   it('is handed no more jobs than it has room for', async () => {
     expect((await session('/v1/actions/sweep', put({ title: 'Sweep', inputs: { n: { type: 'string' } }, backend: { type: 'runner', runner: 'plain-runner', command: ['sweep', '{{ inputs.n }}'], timeout: '30s' } }))).status).toBe(200)

@@ -205,7 +205,10 @@ const PRUNE_CHUNK = 5000
 /** The widest a runner may say it is. */
 export const RUNNER_WIDTH_MAX = 1000
 
-/** Whose request a lent tool call works, as the hub read it: the person's identity and view, and what the caller named. */
+/**
+ * Whose request a lent tool call works, as the hub read it: the person's identity and view, and what the caller named.
+ * For a call lent to the lender's own agent, the identity is the lender's, named for that agent, and the view its own.
+ */
 export interface Lent {
   person: Identity
   view: View
@@ -2256,13 +2259,22 @@ export class Actions {
    * run is theirs when they asked it, or when the lender asked it as itself
    * for them and may still ask for it there: then its tiers reach them though
    * they may not ask for the action. Never what the person holds through
-   * another action: a request stays in its lane.
+   * another action: a request stays in its lane. A call lent to the
+   * lender's own agent holds the tiers of the action while the lender may
+   * ask for it on that entity, and no run's.
    */
   private async tiersLent(lent: Lent): Promise<Set<ToolTier>> {
     const out = new Set<ToolTier>()
     const lane = this.get(lent.as.action)
     const id = entityId(lent.as.entity)
     if (!lane || lane.tool) return out
+    if (lent.as.agent) {
+      const mayAsk = (await this.targets(lent.lender, undefined, lane, [lent.as.entity])).has(id)
+      if (mayAsk) for (const t of lane.access?.tiers ?? []) out.add(t)
+      if (!mayAsk) this.deps.log.info("lent call holds no tier: the agent's lender may not ask for that action there", { action: lane.id, entity: id, agent: lent.as.agent, lender: lent.lender.name })
+      else this.deps.log.debug("lent call holds its lender's tiers", { action: lane.id, entity: id, agent: lent.as.agent, lender: lent.lender.name, tiers: [...out] })
+      return out
+    }
     const run = lent.as.run ? await this.getRun(lent.as.run) : null
     const live = !!run && run.action === lane.id && !!run.entity && entityId(run.entity) === id && (run.state === 'queued' || run.state === 'running')
     // A run the lender asked as itself for this person is theirs while the lender may still ask for it there: its approver granted its tiers to that request.
@@ -2327,7 +2339,8 @@ export class Actions {
     const action = this.require(id)
     const who = lent?.person ?? identity
     const seen = lent?.view ?? view
-    const through = lent ? identity.name : undefined
+    // A call lent to the lender's own agent is the lender's, and names the agent; one lent to a person names its lender.
+    const through = lent && !lent.as.agent ? identity.name : undefined
     const refuse = async (reason: string, message: string): Promise<never> => {
       await record(this.deps.db, 'access.refused', body.entity ?? firstTarget(action), null, who.name, { action: id, reason, ...(through ? { via: through } : {}) }, new Date(), 'refused')
       this.deps.log.warn('tool call refused', { action: id, by: who.name, through: through ?? null, entity: body.entity ? entityId(body.entity) : null, reason })

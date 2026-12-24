@@ -6053,7 +6053,7 @@
     },
     "/v1/tools": {
       "get": {
-        "summary": "The tools the caller may call on an entity, or the tools of no entity: {tools: [{id, title, description?, tier, inputs}]}. A tool is listed when the caller holds its tier there and its runner serves it. With for and action (a machine access token with tools.lend), the tools a call lent to that person's request reaches",
+        "summary": "The tools the caller may call on an entity, or the tools of no entity: {tools: [{id, title, description?, tier, inputs}]}. A tool is listed when the caller holds its tier there and its runner serves it. With for and action (a machine access token with tools.lend), the tools a call lent to that person's request reaches; with agent and action, the tools a call lent to the caller's own agent reaches",
         "security": [
           {
             "bearerAuth": []
@@ -6075,6 +6075,14 @@
               "type": "string"
             },
             "description": "The person whose request it is"
+          },
+          {
+            "name": "agent",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "The caller's own agent, in place of for"
           },
           {
             "name": "action",
@@ -6103,7 +6111,7 @@
     },
     "/v1/tools/{id}/call": {
       "post": {
-        "summary": "Call a tool and wait for what it printed: body {entity?: {blueprint, key}, inputs?, as?: {person, action, entity, run?}}. Answers 201 {run, state, summary, text, truncated, outputs}; text is at most 64 KB. The caller needs the tool's tier on the entity. as calls in a person's name (a machine access token with tools.lend), with the tiers of the action they asked in and of the live run named, on the entity their request is on; with the act tier, id may also be a plain action, asked for as that person. A tool no runner took while the call waited is cancelled",
+        "summary": "Call a tool and wait for what it printed: body {entity?: {blueprint, key}, inputs?, as?: {person | agent, action, entity, run?}}. Answers 201 {run, state, summary, text, truncated, outputs}; text is at most 64 KB. The caller needs the tool's tier on the entity. as calls in a person's name (a machine access token with tools.lend), with the tiers of the action they asked in and of the live run named, on the entity their request is on; with the act tier, id may also be a plain action, asked for as that person. as with agent in place of person calls for the caller's own agent that works for nobody: the call is the caller's, named for the agent, with the tiers of the action while the caller may ask for it on that entity, and no run's. A tool no runner took while the call waited is cancelled",
         "security": [
           {
             "bearerAuth": []
@@ -6150,6 +6158,9 @@
                       "person": {
                         "type": "string"
                       },
+                      "agent": {
+                        "type": "string"
+                      },
                       "action": {
                         "type": "string"
                       },
@@ -6173,7 +6184,6 @@
                       }
                     },
                     "required": [
-                      "person",
                       "action",
                       "entity"
                     ]

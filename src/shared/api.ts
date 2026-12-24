@@ -1506,9 +1506,16 @@ export interface ToolCallRequest {
   inputs?: Record<string, unknown>
   as?: ToolCaller
 }
-/** Whose request a lent call works: the person, the action they asked for, the entity they asked for it on, and the run that was approved, when one was. */
+/**
+ * Whose request a lent call works: the person, the action they asked for, the
+ * entity they asked for it on, and the run that was approved, when one was.
+ * Or, with `agent` in place of `person`, the lender's own agent that works for
+ * nobody, such as a scheduled job: the call is the lender's, named for that
+ * agent, with the tiers of the action the lender may ask for on the entity.
+ */
 export interface ToolCaller {
-  person: string
+  person?: string
+  agent?: string
   action: string
   entity: EntityRef
   run?: string
