@@ -232,7 +232,10 @@ const runActionSchema = z.object({
   requesterDecides: z.boolean().optional(),
 }) satisfies z.ZodType<RunActionRequest, Omit<RunActionRequest, 'inputs'> & { inputs?: Record<string, unknown> }>
 const returnRunSchema = z.object({ note: z.string().trim().min(1, 'Say what to change').max(4000) }) satisfies z.ZodType<ReturnRunRequest>
-const toolCallerSchema = z.object({ person: z.string().trim().min(1).max(320), action: z.string().min(1), entity: entityRefSchema, run: z.string().min(1).optional() }) satisfies z.ZodType<ToolCaller>
+const toolCallerSchema = z
+  .object({ person: z.string().trim().min(1).max(320).optional(), agent: z.string().trim().min(1).max(200).optional(), action: z.string().min(1), entity: entityRefSchema, run: z.string().min(1).optional() })
+  .refine((a) => !a.person !== !a.agent, 'as names a person or an agent, one of them')
+  .refine((a) => !(a.agent && a.run), "a call lent to an agent carries its lender's tiers, and no run's") satisfies z.ZodType<ToolCaller>
 const toolCallSchema = z.object({ entity: entityRefSchema.optional(), inputs: z.record(z.string(), z.unknown()).optional(), as: toolCallerSchema.optional() }) satisfies z.ZodType<ToolCallRequest>
 /** The longest a runner may hold its ask for jobs open, in seconds. */
 const JOBS_WAIT_MAX = 30
@@ -2332,18 +2335,27 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   // Tools: the door ---------------------------------------------------------------
 
   // No permission opens a tool: whoever holds its tier on the entity may call it, and the check inside records a refusal.
-  // A product that works a person's request reaches as that person, with what that request holds and no more.
+  // A product that works a person's request reaches as that person, with what that request holds and no more. Its own
+  // agent that works for nobody reaches as the product, named for that agent, with what the product's lane holds.
   const lentOf = async (c: Context<AppEnv>, as: ToolCaller | undefined): Promise<Lent | undefined> => {
     if (!as) return undefined
     await machineHolds(c, 'tools.lend')
-    return { ...(await standIn(as.person, false)), as, lender: c.get('identity') }
+    const lender = c.get('identity')
+    if (as.agent) return { person: { ...lender, agent: as.agent }, view: await viewOf(c), as, lender }
+    return { ...(await standIn(as.person!, false)), as, lender }
   }
   app.get('/v1/tools', async (c) => {
-    const q = z.object({ entity: z.string().optional(), for: z.string().optional(), action: z.string().optional(), run: z.string().optional() }).parse(c.req.query())
+    const q = z.object({ entity: z.string().optional(), for: z.string().optional(), agent: z.string().optional(), action: z.string().optional(), run: z.string().optional() }).parse(c.req.query())
     const entity = q.entity ? blueprints.parse(q.entity) : null
     if (q.entity && !entity) return c.json({ error: 'entity is <blueprint>:<key>' }, 400)
+    if (q.for && q.agent) return c.json({ error: 'A listing names a person or an agent, one of them' }, 400)
     if (q.for && !(q.action && entity)) return c.json({ error: 'A listing for a person names the action they asked for and the entity they asked for it on' }, 400)
-    const lent = q.for ? await lentOf(c, { person: q.for, action: q.action!, entity: entity!, ...(q.run ? { run: q.run } : {}) }) : undefined
+    if (q.agent && !(q.action && entity)) return c.json({ error: "A listing for an agent names its lender's action and the entity it works on" }, 400)
+    const lent = q.for
+      ? await lentOf(c, { person: q.for, action: q.action!, entity: entity!, ...(q.run ? { run: q.run } : {}) })
+      : q.agent
+        ? await lentOf(c, { agent: q.agent, action: q.action!, entity: entity! })
+        : undefined
     const view = await viewOf(c)
     if (entity) seen(lent?.view ?? view, entity.blueprint)
     return c.json({ tools: await actions.tools(c.get('identity'), view, entity, lent) } satisfies ToolsResponse)
@@ -2355,7 +2367,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const action = actions.get(c.req.param('id'))
     if (!action || !(lent?.view ?? view).seesAction(action)) throw new Hidden(`Unknown tool "${c.req.param('id')}"`)
     const call = () => actions.call(action.id, body, c.get('identity'), view, lent)
-    const asked = await (lent ? spokenFor(lent.person, call) : call())
+    const asked = await (lent && !lent.as.agent ? spokenFor(lent.person, call) : call())
     // The caller is an agent in the middle of its work: it gets the answer on this call, not a run to poll.
     const run = await actions.settled(asked.id, actions.waitOf(action, TOOL_WAIT_MS), c.req.raw.signal)
     return c.json({ run: run.id, state: run.state, summary: run.summary, ...actions.said(run), outputs: run.outputs } satisfies ToolCallResponse, 201)

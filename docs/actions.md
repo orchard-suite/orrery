@@ -1874,7 +1874,7 @@ changes from admins only, so nobody adds themselves to a team.
 | `actions.approve` | approve or decline any run that waits for it |
 | `actions.manage` | define and remove actions |
 | `actions.ask` | ask for an action in a named person's name (Asking in a person's name, below): for a product that takes a signed-in person's request. A machine access token only |
-| `tools.lend` | call a tool in a named person's name, with the tiers their request holds (Tools, below): for a product whose agent works that person's request. A machine access token only |
+| `tools.lend` | call a tool in a named person's name, with the tiers their request holds (Tools, below): for a product whose agent works that person's request; or for the product's own agent that works for nobody, with the tiers the product's lane holds. A machine access token only |
 | `tools.read` | call any tool of the `read` tier: for an assistant that only looks |
 | `queries.read` | list and run the saved queries a named person may open, `GET /v1/queries?for=<email>` and `GET /v1/queries/<id>/run?for=<email>`, run a query sent in their name, `POST /v1/query?for=<email>` and `POST /v1/query/export?for=<email>`, list the datasets they may read, `GET /v1/datasets?for=<email>`, and list and read the reports they may read, with their editions, `GET /v1/reports?for=<email>`, `GET /v1/reports/<key>?for=<email>`, `GET /v1/reports/<key>/editions/<number>?for=<email>`, `GET /v1/reports/<key>/periods/<period>?for=<email>`, and one section of the newest edition as Markdown, `GET /v1/reports/<key>/section?name=<section>&for=<email>`: for a portal that shows each person their own. It reads as that person and changes nothing; an admin is read as anyone else, so a query they did not save or have shared with them is not found, and a blueprint, field, or dataset hidden from them is left out |
 | `catalog.read` | read the catalog as a named person sees it: `GET /v1/blueprints?for=<email>`, `GET /v1/blueprints/<id>?for=<email>` (the fields their view withholds left out), `GET /v1/entities?for=<email>` (with `blueprint`, `q`, `filter`, `group`, `distribution`, `fields`, and `limit` as for anyone), and `GET /v1/entities/<blueprint>/<key>?for=<email>`. A blueprint or entity they may not see is not found. A machine access token only |
@@ -3223,6 +3223,28 @@ machine port, with a machine access token whose role holds `tools.lend`:
 - The run names the person, and `detail.via` names the product.
 - `GET /v1/tools?entity=…&for=<person>&action=<action>[&run=<id>]` lists
   what such a call may reach.
+
+**Lending a tool to a product's own agent.** An agent a product runs for
+nobody, such as a scheduled job that works for a whole team, has no person
+to lend to. The product names the agent in `as` in place of the person:
+
+```json
+{ "entity": { "blueprint": "repository", "key": "shop-api" }, "inputs": { "app": "shop-api-test" },
+  "as": { "agent": "cost-review", "action": "shop_agent_cost_review", "entity": { "blueprint": "repository", "key": "shop-api" } } }
+```
+
+- The call is the product's own, named for its agent: the run's `by` is
+  the product's token and its `agent` the name given, and nothing is
+  written in any person's name.
+- It holds the tiers of `action` while the product may ask for that action
+  on that entity, worked out on every call: an admin lets the agent in by
+  naming the product's token in the action's access, as a grant, and takes
+  it away the same way. It holds no run's tiers, so `run` is refused
+  beside `agent`.
+- As with a person's request, the call reaches only the entity named, and
+  a tier the product holds through some other action is not lent.
+- `GET /v1/tools?entity=…&agent=<name>&action=<action>` lists what such a
+  call may reach.
 
 ## Links that open a form filled in
 

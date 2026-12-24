@@ -1297,7 +1297,7 @@ export const PERMISSIONS = {
   'actions.list': 'List the actions a named person may run, for a portal that shows each person their own',
   'actions.ask': 'Ask for an action in a named person\'s name, for a product that takes a signed-in person\'s request and has the hub judge it as theirs',
   'events.send': 'Send the events that start actions, for the broker that carries a product\'s events to the hub',
-  'tools.lend': 'Call a tool in a named person\'s name, with the tiers one of their runs was granted, for a product whose agent works that person\'s request',
+  'tools.lend': 'Call a tool in a named person\'s name, with the tiers one of their runs was granted, for a product whose agent works that person\'s request; or for the product\'s own agent, with the tiers the product holds',
   'tools.read': 'Call any tool of the read tier, for an assistant that only looks',
   'queries.read': 'List and run the saved queries a named person may open, run a query sent in their name, and list and read the reports and editions they may read, as they see them, for a portal that shows each person their own',
   'catalog.read': 'List a blueprint and read one entity as a named person sees them, for a portal that shows each person their own',
