@@ -7,15 +7,17 @@ import type { Entity, Filter } from './model.ts'
 
 /**
  * How one rule stands on an entity: true when it passes, false when it
- * fails, null when its judge had no data, and undefined when it does not
- * apply. A rule the hub judges always applies, and passes or fails.
+ * fails, null when its judge had no data (`unknown`, or `not_read`: left
+ * unread on purpose), and undefined when it does not apply
+ * (`not_applicable`, or anything that is not a state). A rule the hub judges
+ * always applies, and passes or fails.
  */
 export function ruleOutcome(e: Entity, r: Pick<ScorecardRule, 'id' | 'where' | 'judged'>): boolean | null | undefined {
   if (!r.judged) return matches(e, r.where)
   const said = e.fields[r.judged.field]
   if (!said || typeof said !== 'object' || Array.isArray(said)) return undefined
   const state = (said as Record<string, unknown>)[r.judged.check ?? r.id]
-  return state === 'pass' ? true : state === 'fail' ? false : state === 'unknown' ? null : undefined
+  return state === 'pass' ? true : state === 'fail' ? false : state === 'unknown' || state === 'not_read' ? null : undefined
 }
 
 /** The level name of an entity in scope that passes no level. */

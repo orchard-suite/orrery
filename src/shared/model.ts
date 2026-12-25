@@ -12,15 +12,21 @@ export type FieldType = (typeof FIELD_TYPES)[number]
 
 export const AGGREGATION_FNS = ['count', 'sum', 'min', 'max', 'avg', 'median', 'p90', 'checks'] as const
 
-/** What another judge said of one of its rules on an entity: it passed, it failed, or it had no data to say. */
-export const CHECK_STATES = ['pass', 'fail', 'unknown'] as const
+/**
+ * What another judge said of one of its rules on an entity, least first: it
+ * does not apply, it passed, the judge leaves it unread on purpose, it had no
+ * data to say, or it failed. Not read and unknown are both no data to a
+ * scorecard; not applicable is no part of it.
+ */
+export const CHECK_STATES = ['not_applicable', 'pass', 'not_read', 'unknown', 'fail'] as const
 export type CheckValue = (typeof CHECK_STATES)[number]
 
 /**
  * What a `checks` aggregation holds: each of a judge's rules, by its id, with
  * what the records say of it. A record holds an object of rule id to state;
- * where several do, a failure wins, then no data. Anything that is not one of
- * the three states is no part of it. Null when no record says anything.
+ * where several do, the one latest in CHECK_STATES wins: a failure, then no
+ * data, then a pass. Anything that is not a state is no part of it. Null when
+ * no record says anything.
  */
 export function checksOf(records: readonly unknown[]): Record<string, CheckValue> | null {
   const out: Record<string, CheckValue> = {}
