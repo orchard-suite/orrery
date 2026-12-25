@@ -83,7 +83,7 @@ beforeAll(async () => {
   await create('team', 'sales')
   await create('user', 'ada@example.org', {}, { team: ['platform'] })
   await create('user', 'bob@example.org', {}, { team: ['sales'] })
-  for (const key of ['bronze', 'silver', 'unknown', 'na', 'unjudged']) await create('service', key)
+  for (const key of ['bronze', 'silver', 'unknown', 'na', 'unjudged', 'unread', 'mixed']) await create('service', key)
   // At Bronze: Silver's rule failed.
   await create('verdict', 'v-bronze', { pack: 'recoverable', checks: { 'vm.backed-up': 'pass', tagged: 'pass', recent: 'fail' } }, { service: 'bronze' })
   // At the top; another pack's failure on the same service is no part of this one.
@@ -93,6 +93,11 @@ beforeAll(async () => {
   await create('verdict', 'v-unknown', { pack: 'recoverable', checks: { 'vm.backed-up': 'pass', tagged: 'unknown', recent: 'pass', noise: 'maybe' } }, { service: 'unknown' })
   // The backup rules do not apply to it: it stands on what does.
   await create('verdict', 'v-na', { pack: 'recoverable', checks: { tagged: 'pass' } }, { service: 'na' })
+  // Left unread on purpose holds it below Bronze as no data does; said not to apply, a rule is left out.
+  await create('verdict', 'v-unread', { pack: 'recoverable', checks: { 'vm.backed-up': 'not_applicable', tagged: 'not_read', recent: 'pass' } }, { service: 'unread' })
+  // Several records: a failure over no data over a pass over not applying.
+  await create('verdict', 'v-mixed-1', { pack: 'recoverable', checks: { 'vm.backed-up': 'unknown', tagged: 'pass', recent: 'not_applicable' } }, { service: 'mixed' })
+  await create('verdict', 'v-mixed-2', { pack: 'recoverable', checks: { 'vm.backed-up': 'fail', tagged: 'not_read', recent: 'pass' } }, { service: 'mixed' })
 
   await hub.sources.save('judge', { title: 'Judge', class: 'pusher', blueprints: ['verdict'] })
   await hub.sources.save('rival', { title: 'Rival', class: 'pusher', blueprints: ['verdict'] })
@@ -109,6 +114,8 @@ describe('a checks aggregation', () => {
     expect(await fields(admin, 'bronze')).toMatchObject({ said: { 'vm.backed-up': 'pass', tagged: 'pass', recent: 'fail' } })
     expect((await fields(admin, 'unknown')).said).toEqual({ 'vm.backed-up': 'pass', tagged: 'unknown', recent: 'pass' })
     expect((await fields(admin, 'unjudged')).said).toBeNull()
+    expect((await fields(admin, 'unread')).said).toEqual({ 'vm.backed-up': 'not_applicable', tagged: 'not_read', recent: 'pass' })
+    expect((await fields(admin, 'mixed')).said).toEqual({ 'vm.backed-up': 'fail', tagged: 'not_read', recent: 'pass' })
   })
 
   it('is shown as a summary to a reader who may not see the records, and as nothing more', async () => {
@@ -146,6 +153,8 @@ describe('a scorecard a judge puts', () => {
     expect(by.unknown).toMatchObject({ level: -1, rules: { backed_up: true, tagged: null, recent: true } })
     expect(by.na!.rules).toEqual({ tagged: true })
     expect(by.na!.levelName).toBe('Silver')
+    expect(by.unread).toMatchObject({ level: -1, rules: { tagged: null, recent: true } })
+    expect(by.unread!.rules).not.toHaveProperty('backed_up')
     // Nothing the judge said of it: out of scope.
     expect(by.unjudged).toBeUndefined()
   })

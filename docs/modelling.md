@@ -1597,13 +1597,15 @@ knows the other:
 - **A judge's scorecard.** When another tool judges (a conformance board,
   a scanner), copy each of its rules, never one tier number: a level then
   shows what it asks, rule by rule. The judge writes, on its record about
-  each entity, an object of its rule ids to `pass`, `fail`, or `unknown`
-  (it had no data). An aggregation with `fn: checks` reads that object
+  each entity, an object of its rule ids to `pass`, `fail`, `unknown` (it
+  had no data), `not_read` (it leaves the rule unread on purpose), or
+  `not_applicable`. An aggregation with `fn: checks` reads that object
   onto the entity, the worst answer winning, and is marked a summary so
   everyone who sees the entity sees the answers and nothing else of the
   record. Each scorecard rule is then `judged: { field, check }`, its
-  state that entry: a failure and no data both hold the entity below the
-  level, and a rule the judge left out does not apply to it. Scope the
+  state that entry: a failure, `unknown`, and `not_read` hold the entity
+  below the level, and a rule the judge left out or said is
+  `not_applicable` does not apply to it. Scope the
   scorecard to `{ field, op: exists }`, what the judge answered on. A
   judge whose source holds the `scorecards` grant puts these scorecards
   itself, so a new rule is a new column with no hand edit.
