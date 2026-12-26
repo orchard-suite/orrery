@@ -65,3 +65,74 @@ describe('findings on a hub that only serves', () => {
     }
   })
 })
+
+describe('the scans of every link', () => {
+  type Ref = { blueprint: string; key: string }
+  type Moved = { entities: Map<string, Ref>; links: Map<string, Ref> }
+  type Scans = { danglingRows(scanned: unknown, moved: Moved | null): Promise<unknown[]>; lonelyRows(from: string[], defined: unknown, at: Ref[] | null): Promise<unknown[]>; scans: unknown }
+  const keys = (at: Ref[] | null) => at && at.map((r) => `${r.blueprint}:${r.key}`).sort()
+  const dangling = (found: { kind: string; title: string }[]) => found.filter((f) => f.kind === 'dangling_relation').map((f) => f.title).sort()
+  const scans = () => working.findings as unknown as Scans
+
+  beforeAll(async () => {
+    await working.blueprints.save({ id: 'widget', title: 'Widget', fields: {}, relations: { gadget: { target: 'gadget' } } }, { kind: 'ui' }, 'test', async () => [])
+    working.lists.moved(null)
+    await working.findings.list()
+  })
+
+  it('reads again only the entities the journal says moved', async () => {
+    const dangled = vi.spyOn(scans(), 'danglingRows')
+    const lonelies = vi.spyOn(scans(), 'lonelyRows')
+    try {
+      await working.entities.createFromUi({ blueprint: 'widget', key: 'w1', title: 'W1', relations: {} }, 'test')
+      working.lists.moved(null)
+      await vi.waitFor(async () => expect(lonely(await working.findings.list())).toEqual(['g1', 'g2', 'w1']))
+      expect(dangled.mock.calls.map(([, moved]) => moved && [keys([...moved.entities.values()]), moved.links.size])).toEqual([[['widget:w1'], 0]])
+      expect(lonelies.mock.calls.map(([, , at]) => keys(at))).toEqual([['widget:w1']])
+
+      // A pass with nothing moved reads neither.
+      dangled.mockClear()
+      lonelies.mockClear()
+      working.lists.moved(null)
+      await working.findings.list()
+      await vi.waitFor(() => expect((working.findings as unknown as { worked: boolean }).worked).toBe(true))
+      await new Promise((done) => setTimeout(done, 50))
+      expect(dangled).not.toHaveBeenCalled()
+      expect(lonelies).not.toHaveBeenCalled()
+    } finally {
+      dangled.mockRestore()
+      lonelies.mockRestore()
+    }
+  })
+
+  it('hears of an entity that is hidden, goes missing, or is renamed, though no link moved', async () => {
+    await working.entities.createFromUi({ blueprint: 'widget', key: 'w2', title: 'W2', relations: { gadget: ['g2'] } }, 'test')
+    working.lists.moved(null)
+    await vi.waitFor(async () => expect(lonely(await working.findings.list())).toEqual(['g1', 'w1']))
+    await working.db.query(`UPDATE entities SET hidden = true WHERE blueprint = 'gadget' AND key = 'g1'`)
+    await working.db.query(`UPDATE entities SET state = 'missing' WHERE blueprint = 'gadget' AND key = 'g2'`)
+    await working.db.query(`UPDATE entities SET title = 'W2 renamed' WHERE blueprint = 'widget' AND key = 'w2'`)
+    working.lists.moved(null)
+    await vi.waitFor(async () => {
+      const found = await working.findings.list()
+      expect(lonely(found)).toEqual(['w1'])
+      expect(dangling(found)).toEqual(['W2 renamed → gadget:g2 is missing'])
+    })
+    // A whole read finds the same.
+    const kept = await working.findings.list()
+    scans().scans = null
+    working.lists.moved(null)
+    const whole = vi.spyOn(scans(), 'danglingRows')
+    try {
+      await vi.waitFor(async () => {
+        await working.findings.list()
+        expect(whole.mock.calls.map(([, moved]) => moved)).toEqual([null])
+      })
+    } finally {
+      whole.mockRestore()
+    }
+    const found = await working.findings.list()
+    expect(lonely(found)).toEqual(lonely(kept))
+    expect(dangling(found)).toEqual(dangling(kept))
+  })
+})

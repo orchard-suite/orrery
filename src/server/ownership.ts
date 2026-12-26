@@ -886,7 +886,8 @@ export class Ownership {
     this.lastPass = Date.now()
     this.counts.passes++
     const began = performance.now()
-    await timed('ownership.look', () => this.look(shape, print, heard))
+    // A pass that found nothing to move is counted apart (`still`): it is the one every quiet moment pays for.
+    await timed('ownership.look', () => this.look(shape, print, heard), (moved) => (moved ? 'ok' : 'still'))
     this.lookMs = performance.now() - began
     if (this.inbox) await this.take(shape, print)
     while (this.due && !this.stopped && print === this.print && (full || this.asks || Date.now() >= this.restUntil)) {
@@ -959,7 +960,7 @@ export class Ownership {
    * or the keeping has not said for `LOOKED_EVERY_MS` that it still keeps. A
    * person who arrived is asked for, so the keeper keeps them first.
    */
-  private async look(shape: owned.Shape, print: string, heard: boolean): Promise<void> {
+  private async look(shape: owned.Shape, print: string, heard: boolean): Promise<boolean> {
     const began = performance.now()
     // Where a pass's time went, step by step, its wait for a connection first: a slow pass says which step was slow.
     const steps = { waitMs: 0, readMs: 0, arriveMs: 0, beginMs: 0, moveMs: 0, stateMs: 0 }
@@ -1038,13 +1039,14 @@ export class Ownership {
       if (!moved.length && !heard) this.due = true
       return { rows: moved.length, result }
     })
-    if (!done) return
+    if (!done) return true
     const ms = performance.now() - began
     const res = done.result
     const said = { rows: done.rows, ms: Math.round(ms), ...steps, ...(res ? { roots: res.roots, links: res.said.links, candidates: res.said.candidates, steps: res.said.steps, pairs: res.said.pairs, linksMs: res.said.linksMs, depths: res.said.depths, endsMs: res.said.endsMs ?? 0, keepMs: res.said.keepMs } : {}) }
     if (ms >= SLOW_LOOK_MS) this.log.info('a pass over what people own moved took long', said)
     else if (done.rows) this.log.debug('a pass moved what people own', said)
     if (done.result?.kinds.size) this.onMoved([...done.result.kinds].sort())
+    return done.rows > 0
   }
 
   /**

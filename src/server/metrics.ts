@@ -452,13 +452,17 @@ export function working<T>(name: string, fn: () => T): T {
 /** What a statement is counted under when no work was under way as it was sent, before its verb and table. */
 export const NO_WORK = 'other'
 
-/** Runs `fn` inside a span named by `task`, and records how long it took under `task`, failed or not. */
-export async function timed<T>(task: Task, fn: () => Promise<T>): Promise<T> {
+/**
+ * Runs `fn` inside a span named by `task`, and records how long it took under
+ * `task`, failed or not: `error`, or what `outcomeOf` says of its answer,
+ * `ok` with none.
+ */
+export async function timed<T>(task: Task, fn: () => Promise<T>, outcomeOf?: (out: T) => string): Promise<T> {
   const started = performance.now()
   let outcome = 'error'
   try {
     const out = await work.run(task, () => inSpan(task, fn))
-    outcome = 'ok'
+    outcome = outcomeOf?.(out) ?? 'ok'
     return out
   } finally {
     instruments().task.record((performance.now() - started) / 1000, { 'orrery.task': task, 'orrery.outcome': outcome })
@@ -483,6 +487,15 @@ function textOf(config: unknown): string {
 
 type QueryResultCallback = (error: Error | null, result?: pg.QueryResult) => void
 
+/** The caller's frames outside the pool and its timing, the runtime, and the libraries: who asked for a connection, or sent a statement. */
+export function callerOf(from: Error): string[] {
+  return (from.stack ?? '')
+    .split('\n')
+    .filter((line) => line.startsWith('    at ') && !line.includes('/db.ts') && !line.includes('/metrics.ts') && !line.includes('node:') && !line.includes('node_modules'))
+    .slice(0, 4)
+    .map((line) => line.trim().slice(3).replace(/(?:file:\/\/)?\/\S*?\/src\//, ''))
+}
+
 /**
  * Times every statement a pooled connection runs: `pool.query`, a
  * transaction's `client.query`, all of them. Wrapped once per connection,
@@ -497,13 +510,15 @@ export function timeQueries(pool: pg.Pool, log: Logger, spent?: (work: string, m
       const started = performance.now()
       // Read as the statement is sent: its answer comes back outside the work that asked.
       const under = work.getStore()
+      // Who sent it, read only when it is slow: the frames up to the caller's first wait.
+      const from = new Error('statement sent')
       const done = (failed: boolean, rows?: number | null) => {
         const ms = performance.now() - started
         const { verb, table } = operationOf(text)
         // A statement no work asked for is told apart by what it does: a verb and a table, both fixed sets.
         spent?.(under ?? `${NO_WORK} ${verb} ${table}`, ms, rows ?? 0)
         instruments().query.record(ms / 1000, { 'db.operation.name': verb, 'db.collection.name': table, 'orrery.outcome': failed ? 'error' : 'ok' })
-        if (ms >= SLOW_QUERY_MS) log.warn('slow query', { verb, table, ms: Math.round(ms), rows: rows ?? null, sql: text.replace(/\s+/g, ' ').slice(0, 240) })
+        if (ms >= SLOW_QUERY_MS) log.warn('slow query', { verb, table, ms: Math.round(ms), rows: rows ?? null, work: under ?? null, from: callerOf(from), sql: text.replace(/\s+/g, ' ').slice(0, 240) })
       }
       // pg's pool answers `pool.query` through the callback form; every other caller awaits the promise form.
       const last = args[args.length - 1]
