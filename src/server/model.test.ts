@@ -527,10 +527,22 @@ relationRules:
     await put('commit', 'by-name', { fields: { author: 'ann-home', author_email: 'noreply@example.net' } })
     await put('commit', 'by-address', { fields: { author: 'whoever', author_email: 'ANN@personal.example' } })
     await put('commit', 'bot', { fields: { author: 'release-bot', author_email: 'bot@example.net' } })
+    const list = vi.spyOn(hub.reader, 'list')
+    const one = vi.spyOn(hub.reader, 'withField')
     await hub.rules.evaluateAll()
+    // Each side reads the one worked-out field it matches on, never its entities whole.
+    expect(one.mock.calls.filter(([b]) => b === 'commit' || b === 'member').sort()).toEqual([['commit', 'author_ids'], ['member', 'identities']])
+    expect(list.mock.calls.filter(([o]) => o?.blueprint === 'commit' || o?.blueprint === 'member')).toEqual([])
+    list.mockRestore()
+    one.mockRestore()
     expect((await get('commit', 'by-name')).relations.by?.map((r) => r.key)).toEqual(['ann@example.org'])
     expect((await get('commit', 'by-address')).relations.by?.map((r) => r.key)).toEqual(['ann@example.org'])
     expect((await get('commit', 'bot')).relations.by ?? []).toEqual([])
+    // A member with no derived row stored is derived for the read, and still found.
+    await hub.db.query(`DELETE FROM derived WHERE blueprint = 'member'`)
+    await hub.db.query(`DELETE FROM relations WHERE blueprint = 'commit' AND relation = 'by'`)
+    await hub.rules.evaluateAll()
+    expect((await get('commit', 'by-name')).relations.by?.map((r) => r.key)).toEqual(['ann@example.org'])
   })
 })
 

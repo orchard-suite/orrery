@@ -177,7 +177,8 @@ never restate it.
     the entity (`pointed`, a digest the database works out, `pointedFor`, so
     a busy entity's links never leave it; kept only where a path of another
     blueprint steps through it that way, and of the links that path takes
-    alone, `Wanted.pointers`). A scorecard that asks who points
+    alone, `Wanted.pointers`, each read by the pointing index so links of
+    other kinds are never read). A scorecard that asks who points
     at an entity reads only the relations its rules name (`needScored`). What each blueprint reads of another comes from
     the model alone (`needs`). A row that only shows an entity beside it
     reads its title and state, which are in no stored row: whoever changes
@@ -299,6 +300,10 @@ never restate it.
     side in order, and the first member that finds anything decides; if that
     member finds several, it links the one still seen if the rest are
     missing, and otherwise none, and logs it: never pick one of them.
+    Each side reads only what it matches on: a stored value from the stored
+    rows (`Reader.stored`), a worked-out field of the blueprint as its
+    derived row holds it (`Reader.withField`, which derives a row that is
+    not current), and the entities whole only otherwise.
     After a commit, and on the lifecycle tick, it re-links only what reads a
     blueprint that moved since the last pass. Everything is re-linked when
     the model changes and every `RELINK_MINUTES`. Each pass keeps where it
