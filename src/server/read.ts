@@ -276,6 +276,9 @@ export function headedOnly(only: Only | undefined, add: (value: unknown) => stri
 }
 
 /** `SELECT` of an entity row with its derived row as one JSON column, null where none is stored yet. */
+/** What a relation rule reads of an entity: who it is, its state, and the values it matches on. */
+export type Matchable = Pick<Entity, 'blueprint' | 'key' | 'title' | 'state' | 'owner' | 'fields'>
+
 export const JOINED = `e.*, CASE WHEN d.blueprint IS NULL THEN NULL ELSE jsonb_build_object('fields', d.fields, 'relations', d.relations, 'icon', d.icon, 'level', d.level, 'reasons', d.reasons, 'levels', d.levels, 'derived_at', d.derived_at) END AS derived`
 export const JOIN = `FROM entities e LEFT JOIN derived d ON d.blueprint = e.blueprint AND d.key = e.key`
 
@@ -667,7 +670,9 @@ export class Reader {
    * Who points at each of `refs`, by entity id, as one short string that
    * changes when any of them comes or goes: worked out in the database, so a
    * busy entity's thousands of links never leave it. Only the links a read
-   * of another blueprint steps in through count (`Wanted.pointers`).
+   * of another blueprint steps in through count (`Wanted.pointers`). Each
+   * target is read through each of its counted pointers alone, by the
+   * pointing index, so a busy entity's links of other kinds are never read.
    */
   async pointedFor(refs: EntityRef[]): Promise<Map<string, string>> {
     const out = new Map<string, string>(refs.map((r) => [entityId(r), NO_POINTERS]))
@@ -687,9 +692,11 @@ export class Reader {
     const hits = await this.db.query<{ target_blueprint: string; target_key: string; digest: string }>(
       `SELECT t.target_blueprint, t.target_key, encode(sha256(convert_to(string_agg(t.line || chr(10), '' ORDER BY t.line COLLATE "C"), 'UTF8')), 'base64') AS digest
        FROM (SELECT DISTINCT r.target_blueprint, r.target_key, r.blueprint || '.' || r.relation || '>' || r.blueprint || ':' || r.key AS line
-             FROM relations r JOIN entities e ON e.blueprint = r.blueprint AND e.key = r.key
-             WHERE (r.target_blueprint, r.target_key) IN (SELECT * FROM unnest($1::text[], $2::text[])) AND e.state <> 'deleted'
-               AND (r.target_blueprint, r.blueprint, r.relation) IN (SELECT * FROM unnest($3::text[], $4::text[], $5::text[]))
+             FROM (SELECT DISTINCT * FROM unnest($1::text[], $2::text[])) q (tb, tk)
+             JOIN (SELECT DISTINCT * FROM unnest($3::text[], $4::text[], $5::text[])) p (tb, b, rel) ON p.tb = q.tb
+             CROSS JOIN LATERAL (SELECT * FROM relations r WHERE r.target_blueprint = q.tb AND r.target_key = q.tk AND r.relation = p.rel AND r.blueprint = p.b OFFSET 0) r
+             JOIN entities e ON e.blueprint = r.blueprint AND e.key = r.key
+             WHERE e.state <> 'deleted'
                AND NOT EXISTS (SELECT 1 FROM relations w WHERE w.blueprint = r.blueprint AND w.key = r.key AND w.relation = r.relation AND w.layer = ANY(${ABOVE}))) t
        GROUP BY 1, 2`,
       [refs.map((r) => r.blueprint), refs.map((r) => r.key), ...through],
@@ -960,6 +967,32 @@ export class Reader {
     ])
     for (const r of rows.rows) map.set(`${r.blueprint}:${r.key}`, { title: r.title, state: r.state, icon: r.icon })
     return map
+  }
+
+  /**
+   * A blueprint's active and missing entities, hidden ones too, each with
+   * one worked-out field alone, from their stored derived rows: what a
+   * relation rule reads when it matches on a derived value. A row whose
+   * derived row is not current is derived whole, as a list would; a
+   * blueprint whose standing is laid over as it is read is listed whole.
+   */
+  async withField(blueprint: string, field: string): Promise<Matchable[]> {
+    if (SOURCE_STANDING.includes(blueprint)) return (await this.list({ blueprint, includeHidden: true, limit: Infinity })).entities
+    await this.ensureDerived(blueprint, this.staleBefore(blueprint))
+    const res = await this.db.query<Pick<HeadedRow, 'blueprint' | 'key' | 'title' | 'state' | 'owner' | 'updated_at'> & { derived_at: Date | null; value: unknown }>(
+      `SELECT e.blueprint, e.key, e.title, e.state, e.owner, e.updated_at, d.derived_at, d.fields -> $2 AS value
+       FROM entities e LEFT JOIN derived d ON d.blueprint = e.blueprint AND d.key = e.key WHERE e.blueprint = $1 AND e.state IN ('active', 'missing')`,
+      [blueprint, field],
+    )
+    const stale = this.staleness()
+    const cold = (r: (typeof res.rows)[number]) => stale({ blueprint: r.blueprint, updated_at: r.updated_at, derived: r.derived_at ? { derived_at: r.derived_at } : null })
+    const whole = new Map((await this.hydrated(res.rows.filter(cold))).map((e) => [e.key, e]))
+    const out: Matchable[] = []
+    for (const r of res.rows) {
+      if (!cold(r)) out.push({ blueprint: r.blueprint, key: r.key, title: r.title, state: r.state, owner: r.owner, fields: { [field]: r.value } })
+      else if (whole.has(r.key)) out.push(whole.get(r.key)!)
+    }
+    return out
   }
 
   /**

@@ -27,7 +27,7 @@ import type { Events } from './events.ts'
 import { NO_QUEUE, type Queue } from './derive.ts'
 import type { EntityRef } from '../shared/model.ts'
 import type { Logger } from './log.ts'
-import type { Reader } from './read.ts'
+import type { Matchable, Reader } from './read.ts'
 import { stable } from './values.ts'
 import { timed } from './metrics.ts'
 import { NO_LOAD, relinkName, type Load } from './load.ts'
@@ -73,7 +73,7 @@ function parseSide(text: string, names: [string, string]): Side {
   return { side: m[1]!, path }
 }
 
-export function valueAt(e: Entity, path: string[]): unknown {
+export function valueAt(e: Matchable, path: string[]): unknown {
   const [head, ...rest] = path
   let cur: unknown
   if (head === 'key' || head === 'title' || head === 'state' || head === 'owner') cur = e[head]
@@ -313,11 +313,16 @@ export class Rules {
 
   /**
    * What one side of a rule reads, afresh each time: a blueprint's stored
-   * values alone when the side names a stored value, and its entities
+   * values alone when the side names a stored value, the one worked-out
+   * field it names when it names one of the blueprint's, and its entities
    * derived fields and all otherwise.
    */
-  private sideOf(blueprint: string, path: string[]): Promise<Entity[]> {
-    return this.side(blueprint, path).own ? this.reader.stored(blueprint) : this.entities(blueprint)
+  private sideOf(blueprint: string, path: string[]): Promise<Matchable[]> {
+    const side = this.side(blueprint, path)
+    if (side.own) return this.reader.stored(blueprint)
+    const def = side.field === null ? undefined : this.blueprints.get(blueprint)?.fields[side.field]
+    if (side.field !== null && def && def.light === undefined && !blueprint.startsWith(RESERVED_PREFIX)) return this.reader.withField(blueprint, side.field)
+    return this.entities(blueprint)
   }
 
   /**
@@ -944,7 +949,7 @@ export class Rules {
     // A list on either side matches on any one of its members: a person with several addresses is found by each. The source's
     // list is also an order of preference, read below.
     const members = (v: unknown): unknown[] => (v === undefined || v === null ? [] : Array.isArray(v) ? v.filter((x) => x !== undefined && x !== null) : [v])
-    const index = new Map<string, Entity[]>()
+    const index = new Map<string, Matchable[]>()
     for (const t of targets) {
       for (const v of new Set(members(valueAt(t, where.target)).map(stable))) {
         const list = index.get(v)
@@ -958,7 +963,7 @@ export class Rules {
     // the read happened to list first, and says so.
     const ambiguous: { source: string; targets: string[] }[] = []
     for (const s of sources) {
-      const seen = new Map<string, Entity>()
+      const seen = new Map<string, Matchable>()
       // A list on the source side is in order of preference: for a relation that holds one target, the first member that
       // finds anything decides, so a specific name ahead of a general one wins. A relation that holds several takes every hit.
       for (const v of members(valueAt(s, where.source))) {
