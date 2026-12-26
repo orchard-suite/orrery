@@ -6,7 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import pg from 'pg'
 import type { Config } from './config.ts'
 import type { Logger } from './log.ts'
-import { collecting, currentWork, recordConnectionWait } from './metrics.ts'
+import { callerOf, collecting, currentWork, recordConnectionWait } from './metrics.ts'
 import { identityFromEnv, tokenSource } from './workload.ts'
 
 /** Numbered SQL files, applied once each, in order, at start. */
@@ -150,15 +150,6 @@ export interface WaitSeen {
   ms: number
   work: string | null
   from: string[]
-}
-
-/** The caller's frames outside this file, the runtime, and the libraries: who asked for the connection. */
-function callerOf(from: Error): string[] {
-  return (from.stack ?? '')
-    .split('\n')
-    .filter((line) => line.startsWith('    at ') && !line.includes('/db.ts') && !line.includes('node:') && !line.includes('node_modules'))
-    .slice(0, 4)
-    .map((line) => line.trim().slice(3).replace(/(?:file:\/\/)?\/\S*?\/src\//, ''))
 }
 
 /** What the pool is held to: how many connections, and how long one statement may run. */
