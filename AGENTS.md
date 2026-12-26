@@ -349,7 +349,15 @@ never restate it.
     but for a kind that leaves by age (`lifecycle.expire`): what one points
     at is history and one that points at nothing is no gap, so the scans for
     dangling relations and for what is connected to nothing read none of its
-    entities but where another kind points at them (`scanned`).
+    entities but where another kind points at them (`scanned`). Those two
+    scans read every link only on a working hub's first pass, after the
+    model moved, after no pass for longer than the journal keeps, or when
+    more moved than `FOLLOW_MAX`; every other pass reads `link_journal`
+    from where the last stopped, its `shown` rows too (an entity whose
+    state, hidden flag, or title moved, `0094-entity-shown.sql`), and reads
+    again only each link that moved and every link an entity that moved
+    leaves or reaches (`linkScans`). So anything the two scans come to read
+    of an entity beyond its state, hidden flag, and title is journalled too.
     Only a hub that does background work works them out (the leader on its
     `findings` job, and whoever asks on such a hub); it keeps them in
     `findings_kept`, and a hub that only serves (`ROLE=api`) gives what was
@@ -752,7 +760,9 @@ never restate it.
     root at once): no link leaves the database, only what a reader asks
     for. The database writes every link that moves, and every entity that
     comes, goes, or crosses into or out of deleted, to `link_journal` (the
-    triggers in `0041-link-journal.sql`), whoever wrote it; a pass, started
+    triggers in `0041-link-journal.sql`), whoever wrote it; rows marked
+    `shown` (a state, hidden flag, or title that moved) are the findings'
+    alone, and a journal read leaves them out unless it asks; a pass, started
     as soon as the keeper hears that something moved and every
     `KEEP_EVERY_MS` besides, takes the rows the snapshot of the last pass
     does not show (`journalAfter` in `journal.ts`, the snapshot kept in

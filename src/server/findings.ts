@@ -16,6 +16,7 @@ import type { Reader } from './read.ts'
 import type { Rules } from './rules.ts'
 import type { Sources } from './sources.ts'
 import { timed } from './metrics.ts'
+import { STALE_MS, journalAfter, journalSnapshot } from './journal.ts'
 import { isDeepStrictEqual } from 'node:util'
 import type pg from 'pg'
 
@@ -27,6 +28,62 @@ const HUB_READER = '\u0000hub'
 const WHOLE = Object.freeze({})
 /** The one row of `findings_kept`. */
 const KEPT_ID = 'estate'
+
+/** More entities than this moved since the last pass: the link scans read everything again, which is then the cheaper read. */
+const FOLLOW_MAX = 20_000
+
+/** A link whose far end is not a live entity, as the link scan reads it. */
+interface DanglingRow {
+  blueprint: string
+  key: string
+  relation: string
+  target_blueprint: string
+  target_key: string
+  at: Date
+  target_state: string | null
+  title: string
+}
+
+/** A live, shown entity no defined link reaches or leaves. */
+interface LonelyRow {
+  blueprint: string
+  key: string
+  title: string
+}
+
+/**
+ * What the two scans that read every link found, kept between passes, with
+ * what they read it for (`model`) and the snapshot they read the link journal
+ * in (`seen`): the next pass reads only the rows that snapshot did not show,
+ * each once.
+ */
+interface LinkScans {
+  model: string
+  seen: string
+  lookedAt: number
+  dangling: DanglingRow[]
+  lonely: LonelyRow[]
+}
+
+/** What moved since the last pass, by id: entities that came, went, or whose state, hidden flag, or title moved, and links. */
+interface Moved {
+  entities: Map<string, EntityRef>
+  links: Map<string, LinkRef>
+}
+
+/** One link, by both its ends and its relation. */
+interface LinkRef {
+  blueprint: string
+  key: string
+  relation: string
+  target_blueprint: string
+  target_key: string
+}
+
+const linkId = (l: LinkRef) => JSON.stringify([l.blueprint, l.key, l.relation, l.target_blueprint, l.target_key])
+const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+const danglingOrder = (a: DanglingRow, b: DanglingRow) => byText(a.blueprint, b.blueprint) || byText(a.key, b.key) || byText(a.relation, b.relation) || byText(a.target_blueprint, b.target_blueprint) || byText(a.target_key, b.target_key)
+const lonelyOrder = (a: LonelyRow, b: LonelyRow) => byText(a.blueprint, b.blueprint) || byText(a.title, b.title) || byText(a.key, b.key)
 
 export class Findings {
   private readonly db: Db
@@ -46,6 +103,8 @@ export class Findings {
   private reading: Promise<void> | null = null
   /** Whether this hub has worked the findings out since it started. */
   private worked = false
+  /** What the link scans found at the last pass. */
+  private scans: LinkScans | null = null
 
   /**
    * `settleMs` is the least time from one answer to working out the next:
@@ -119,9 +178,10 @@ export class Findings {
 
   private async work(): Promise<Finding[]> {
     const out: Finding[] = []
-    out.push(...(await this.danglingRelations()))
+    const scans = await this.linkScans()
+    out.push(...this.danglingRelations(scans.dangling))
     out.push(...(await this.missingRequired()))
-    out.push(...(await this.noRelations()))
+    out.push(...this.noRelations(scans.lonely))
     out.push(...(await this.unmatchedRules()))
     out.push(...this.staleSources())
     out.push(...(await this.massDrops()))
@@ -171,24 +231,124 @@ export class Findings {
     })
   }
 
-  private async danglingRelations(): Promise<Finding[]> {
-    // The live entities of the kinds either end may be are read once and both ends of every relation are matched
-    // against that one read. Asked per relation instead, each end is a lookup by key: two for every relation in the
-    // estate, to name the few whose far end is gone. Only those few then look up what state the far end is in.
-    const { to, relations } = this.scanned()
-    const rows = await this.wide<{ blueprint: string; key: string; relation: string; target_blueprint: string; target_key: string; at: Date; target_state: string | null; title: string }>(
-      `WITH live AS MATERIALIZED (SELECT blueprint, key, title FROM entities WHERE blueprint = ANY($3) AND state = 'active')
+  /**
+   * The link scans, read again only where something moved: the first pass,
+   * one after the model moved, one after none for longer than the journal
+   * keeps, and one after more moved than is worth following read
+   * everything. Any other reads the link journal from where the last
+   * stopped, and reads again only the entities it names: either end of a
+   * link that moved, and an entity that came, went, or whose state, hidden
+   * flag, or title moved. Nothing moved, nothing is read.
+   */
+  private async linkScans(): Promise<LinkScans> {
+    const scanned = this.scanned()
+    const skipped = new Set([SOURCE_BLUEPRINT, RUNNER_BLUEPRINT, ...this.blueprints.list().filter((b) => b.standalone).map((b) => b.id)])
+    const lonelyFrom = scanned.from.filter((b) => !skipped.has(b))
+    const defined = this.blueprints.definedRelations()
+    const model = JSON.stringify([scanned, lonelyFrom, defined])
+    const was = this.scans
+    const looked = was && was.model === model && Date.now() - was.lookedAt <= STALE_MS ? await journalAfter(this.db, [was.seen], { shown: true }) : null
+    // An entity that moved changes every link it leaves or reaches; a link that moved changes itself, and whether either end stands alone.
+    const moved: Moved = { entities: new Map(), links: new Map() }
+    const ends = new Map<string, EntityRef>()
+    for (const m of looked?.moved ?? []) {
+      const ref = { blueprint: m.blueprint, key: m.key }
+      if (m.relation === null || m.targetBlueprint === null || m.targetKey === null) {
+        moved.entities.set(entityId(ref), ref)
+        ends.set(entityId(ref), ref)
+        continue
+      }
+      const link = { blueprint: m.blueprint, key: m.key, relation: m.relation, target_blueprint: m.targetBlueprint, target_key: m.targetKey }
+      moved.links.set(linkId(link), link)
+      const target = { blueprint: m.targetBlueprint, key: m.targetKey }
+      ends.set(entityId(ref), ref)
+      ends.set(entityId(target), target)
+    }
+    const count = moved.entities.size + moved.links.size
+    if (!was || !looked || count > FOLLOW_MAX) {
+      const seen = await journalSnapshot(this.db)
+      const dangling = await this.danglingRows(scanned, null)
+      const lonely = await this.lonelyRows(lonelyFrom, defined, null)
+      this.scans = { model, seen, lookedAt: Date.now(), dangling, lonely }
+      if (looked) this.log.info('read every link again: more moved than is worth following', { entities: moved.entities.size, links: moved.links.size })
+      return this.scans
+    }
+    let { dangling, lonely } = was
+    if (count) {
+      const at = (r: { blueprint: string; key: string }) => moved.entities.has(entityId(r))
+      dangling = [...dangling.filter((r) => !at(r) && !at({ blueprint: r.target_blueprint, key: r.target_key }) && !moved.links.has(linkId(r))), ...(await this.danglingRows(scanned, moved))].sort(danglingOrder)
+      lonely = [...lonely.filter((r) => !ends.has(entityId(r))), ...(await this.lonelyRows(lonelyFrom, defined, [...ends.values()]))].sort(lonelyOrder)
+      this.log.debug('read again the links that moved', { entities: moved.entities.size, links: moved.links.size, dangling: dangling.length, lonely: lonely.length })
+    }
+    this.scans = { model, seen: looked.snapshot, lookedAt: Date.now(), dangling, lonely }
+    return this.scans
+  }
+
+  /**
+   * Every link of a defined relation whose far end is not a live entity, of
+   * a live entity; with `at`, only those leaving or reaching one of them.
+   */
+  private async danglingRows(scanned: ReturnType<Findings['scanned']>, moved: Moved | null): Promise<DanglingRow[]> {
+    const { to, relations } = scanned
+    if (!moved) {
+      // The live entities of the kinds either end may be are read once and both ends of every relation are matched
+      // against that one read. Asked per relation instead, each end is a lookup by key: two for every relation in the
+      // estate, to name the few whose far end is gone. Only those few then look up what state the far end is in.
+      const rows = await this.wide<DanglingRow>(
+        `WITH live AS MATERIALIZED (SELECT blueprint, key, title FROM entities WHERE blueprint = ANY($3) AND state = 'active')
+         SELECT DISTINCT ON (r.blueprint, r.key, r.relation, r.target_blueprint, r.target_key)
+           r.blueprint, r.key, r.relation, r.target_blueprint, r.target_key, r.at, t.state AS target_state, e.title
+         FROM relations r JOIN live e ON e.blueprint = r.blueprint AND e.key = r.key
+         LEFT JOIN entities t ON t.blueprint = r.target_blueprint AND t.key = r.target_key
+         WHERE NOT EXISTS (SELECT 1 FROM live a WHERE a.blueprint = r.target_blueprint AND a.key = r.target_key)
+           AND (r.blueprint, r.relation) IN (SELECT * FROM unnest($1::text[], $2::text[]))`,
+        [...relations, to],
+      )
+      return rows.rows.sort(danglingOrder)
+    }
+    // What moved: each link by its key, and every link an entity that moved leaves or reaches, each found by its index.
+    // A link is found from the end it leaves (`OFFSET 0` keeps it there): its far end may be reached by thousands.
+    const entities = [...moved.entities.values()]
+    const links = [...moved.links.values()]
+    const rows = await this.db.query<DanglingRow>(
+      `WITH defined AS (SELECT * FROM unnest($1::text[], $2::text[]) AS d(blueprint, relation)),
+       at AS (SELECT * FROM unnest($4::text[], $5::text[]) AS a(blueprint, key)),
+       link AS (SELECT * FROM unnest($6::text[], $7::text[], $8::text[], $9::text[], $10::text[]) AS l(blueprint, key, relation, target_blueprint, target_key)),
+       moved AS MATERIALIZED (
+         SELECT r.blueprint, r.key, r.relation, r.target_blueprint, r.target_key, r.at FROM at JOIN relations r ON r.blueprint = at.blueprint AND r.key = at.key
+         WHERE (r.blueprint, r.relation) IN (SELECT * FROM defined)
+         UNION
+         SELECT r.blueprint, r.key, r.relation, r.target_blueprint, r.target_key, r.at FROM at JOIN relations r ON r.target_blueprint = at.blueprint AND r.target_key = at.key
+         WHERE (r.blueprint, r.relation) IN (SELECT * FROM defined)
+         UNION
+         SELECT r.blueprint, r.key, r.relation, r.target_blueprint, r.target_key, r.at FROM link
+         CROSS JOIN LATERAL (SELECT * FROM relations r WHERE r.blueprint = link.blueprint AND r.key = link.key AND r.relation = link.relation OFFSET 0) r
+         WHERE r.target_blueprint = link.target_blueprint AND r.target_key = link.target_key AND (r.blueprint, r.relation) IN (SELECT * FROM defined))
        SELECT DISTINCT ON (r.blueprint, r.key, r.relation, r.target_blueprint, r.target_key)
          r.blueprint, r.key, r.relation, r.target_blueprint, r.target_key, r.at, t.state AS target_state, e.title
-       FROM relations r JOIN live e ON e.blueprint = r.blueprint AND e.key = r.key
+       FROM moved r JOIN entities e ON e.blueprint = r.blueprint AND e.key = r.key AND e.state = 'active' AND e.blueprint = ANY($3)
        LEFT JOIN entities t ON t.blueprint = r.target_blueprint AND t.key = r.target_key
-       WHERE NOT EXISTS (SELECT 1 FROM live a WHERE a.blueprint = r.target_blueprint AND a.key = r.target_key)
-         AND (r.blueprint, r.relation) IN (SELECT * FROM unnest($1::text[], $2::text[]))`,
-      [...relations, to],
+       WHERE NOT coalesce(t.state = 'active' AND t.blueprint = ANY($3), false)
+       ORDER BY r.blueprint, r.key, r.relation, r.target_blueprint, r.target_key, r.at`,
+      [
+        ...relations,
+        to,
+        entities.map((r) => r.blueprint),
+        entities.map((r) => r.key),
+        links.map((l) => l.blueprint),
+        links.map((l) => l.key),
+        links.map((l) => l.relation),
+        links.map((l) => l.target_blueprint),
+        links.map((l) => l.target_key),
+      ],
     )
+    return rows.rows
+  }
+
+  private danglingRelations(rows: readonly DanglingRow[]): Finding[] {
     const now = Date.now()
     const out: Finding[] = []
-    for (const r of rows.rows) {
+    for (const r of rows) {
       const ref = { blueprint: r.blueprint, key: r.key }
       const target = `${r.target_blueprint}:${r.target_key}`
       if (r.target_state === null) {
@@ -218,18 +378,20 @@ export class Findings {
     return out
   }
 
-  private async noRelations(): Promise<Finding[]> {
-    const skipped = new Set([SOURCE_BLUEPRINT, RUNNER_BLUEPRINT, ...this.blueprints.list().filter((b) => b.standalone).map((b) => b.id)])
-    const rows = await this.wide<{ blueprint: string; key: string; title: string }>(
-      `WITH defined AS (SELECT * FROM unnest($2::text[], $3::text[]) AS d(blueprint, relation))
-       SELECT e.blueprint, e.key, e.title FROM entities e
+  /** Every live, shown entity of `from` that no defined link leaves or reaches; with `at`, only those of them. */
+  private async lonelyRows(from: string[], defined: [string[], string[]], at: EntityRef[] | null): Promise<LonelyRow[]> {
+    const text = `WITH defined AS (SELECT * FROM unnest($2::text[], $3::text[]) AS d(blueprint, relation))
+       SELECT e.blueprint, e.key, e.title FROM entities e${at ? ' JOIN unnest($4::text[], $5::text[]) AS a(blueprint, key) ON a.blueprint = e.blueprint AND a.key = e.key' : ''}
        WHERE e.state = 'active' AND e.hidden = false AND e.blueprint = ANY($1)
          AND NOT EXISTS (SELECT 1 FROM relations r WHERE r.blueprint = e.blueprint AND r.key = e.key AND (r.blueprint, r.relation) IN (SELECT * FROM defined))
-         AND NOT EXISTS (SELECT 1 FROM relations r WHERE r.target_blueprint = e.blueprint AND r.target_key = e.key AND (r.blueprint, r.relation) IN (SELECT * FROM defined))
-       ORDER BY e.blueprint, e.title`,
-      [this.scanned().from.filter((b) => !skipped.has(b)), ...this.blueprints.definedRelations()],
-    )
-    return rows.rows.map((r) => ({ kind: 'no_relations', level: 'grey', title: `${r.title} (${r.blueprint}) is connected to nothing`, detail: 'No relation points at it and it points at nothing. Add a relation, a relation rule, or a note on why it stands alone.', entity: r }))
+         AND NOT EXISTS (SELECT 1 FROM relations r WHERE r.target_blueprint = e.blueprint AND r.target_key = e.key AND (r.blueprint, r.relation) IN (SELECT * FROM defined))`
+    // Every entity is read in one pass that holds every link in memory; a few are looked up one by one.
+    const rows = at ? await this.db.query<LonelyRow>(text, [from, ...defined, at.map((r) => r.blueprint), at.map((r) => r.key)]) : await this.wide<LonelyRow>(text, [from, ...defined])
+    return rows.rows.sort(lonelyOrder)
+  }
+
+  private noRelations(rows: readonly LonelyRow[]): Finding[] {
+    return rows.map((r) => ({ kind: 'no_relations', level: 'grey', title: `${r.title} (${r.blueprint}) is connected to nothing`, detail: 'No relation points at it and it points at nothing. Add a relation, a relation rule, or a note on why it stands alone.', entity: { blueprint: r.blueprint, key: r.key, title: r.title } }))
   }
 
   private async unmatchedRules(): Promise<Finding[]> {
