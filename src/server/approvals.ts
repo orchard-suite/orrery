@@ -382,7 +382,7 @@ export class Approvals {
     const rounds = await this.deps.actions.roundsOf(id)
     if (!rounds) return null
     const run = rounds.latest
-    const asked = await this.deps.db.query('SELECT 1 FROM changes WHERE kind = $1 AND detail->>\'run\' = ANY($2) AND detail->>\'state\' = \'awaiting\' LIMIT 1', ['action.requested', rounds.ids])
+    const asked = await this.deps.db.query(`SELECT 1 FROM changes WHERE kind = 'action.requested' AND detail->>'run' = ANY($1) AND detail->>'state' = 'awaiting' LIMIT 1`, [rounds.ids])
     if (!asked.rowCount) return null
     const round = rounds.ids.length
     const action = this.deps.actions.get(run.action)

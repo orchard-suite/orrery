@@ -93,6 +93,29 @@ describe('migrations', () => {
     await db.query(`DELETE FROM runs WHERE source = 'plan-test'`)
   })
 
+  it('finds the runs whose refused writes still stand by one probe each, reading no run that was not asked about', async () => {
+    await db.query(`INSERT INTO runs (id, source, mode, scope, state, started_at, errors)
+      SELECT 'plan-' || i, 'plan-' || i % 20, 'snapshot', 'default', 'committed', now() - (i || ' seconds')::interval, CASE WHEN i % 4000 = 0 THEN '[{"reason": "refused"}]'::jsonb ELSE '[]'::jsonb END FROM generate_series(1, 20000) i`)
+    await db.query('VACUUM ANALYZE runs')
+    const plan = (await db.query<{ 'QUERY PLAN': string }>(`EXPLAIN SELECT r.id, r.source, r.errors FROM runs r
+       WHERE r.started_at > now() - interval '24 hours' AND r.errors <> '[]'::jsonb
+         AND NOT EXISTS (SELECT 1 FROM runs n WHERE n.source = r.source AND n.scope = r.scope AND n.state = 'committed' AND n.started_at > r.started_at)
+       ORDER BY r.started_at DESC`)).rows.map((r) => r['QUERY PLAN']).join('\n')
+    expect(plan).toContain('runs_refused')
+    expect(plan).toContain('runs_committed')
+    expect(plan).not.toContain('Seq Scan')
+    await db.query(`DELETE FROM runs WHERE source LIKE 'plan-%'`)
+  })
+
+  it('finds whether a run ever waited for a person by the run, reading no other ask in the activity log', async () => {
+    await db.query(`INSERT INTO changes (at, kind, category, outcome, actor_kind, detail)
+      SELECT now(), 'action.requested', 'estate', 'ok', 'user', jsonb_build_object('run', 'plan-' || i, 'state', CASE WHEN i % 10 = 0 THEN 'awaiting' ELSE 'running' END) FROM generate_series(1, 20000) i`)
+    await db.query('VACUUM ANALYZE changes')
+    const plan = (await db.query<{ 'QUERY PLAN': string }>(`EXPLAIN SELECT 1 FROM changes WHERE kind = 'action.requested' AND detail->>'run' = ANY(ARRAY['plan-10', 'plan-11']) AND detail->>'state' = 'awaiting' LIMIT 1`)).rows.map((r) => r['QUERY PLAN']).join('\n')
+    expect(plan).toContain('changes_asked')
+    await db.query(`DELETE FROM changes WHERE kind = 'action.requested'`)
+  })
+
   it('finds what a person set by hand from indexes of only those, reading none of what sources alone wrote', async () => {
     await db.query(`INSERT INTO entities (blueprint, key, title, owner, ui) SELECT 'thing', 'k' || i, 't', 'src', CASE WHEN i % 1000 = 0 THEN '{"team": {"value": "x"}}'::jsonb ELSE '{}'::jsonb END FROM generate_series(1, 6000) i`)
     await db.query(`INSERT INTO relations (blueprint, key, relation, layer, source, target_blueprint, target_key) SELECT 'thing', 'k' || i, 'team', CASE WHEN i % 1000 = 0 THEN 'ui' ELSE 'pushed' END, 'src', 'team', 't1' FROM generate_series(1, 6000) i`)
