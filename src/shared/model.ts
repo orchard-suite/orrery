@@ -1301,7 +1301,7 @@ export const PERMISSIONS = {
   'actions.approve': 'Approve or decline any run that waits for approval',
   'actions.manage': 'Define and remove self-service actions',
   'actions.list': 'List the actions a named person may run, for a portal that shows each person their own',
-  'actions.ask': 'Ask for an action in a named person\'s name, for a product that takes a signed-in person\'s request and has the hub judge it as theirs',
+  'actions.ask': 'Ask for an action in a named person\'s name, for a product that takes a signed-in person\'s request and has the hub judge it as theirs, and name who approves a run it asks for itself',
   'events.send': 'Send the events that start actions, for the broker that carries a product\'s events to the hub',
   'tools.lend': 'Call a tool in a named person\'s name, with the tiers one of their runs was granted, for a product whose agent works that person\'s request; or for the product\'s own agent, with the tiers the product holds',
   'tools.read': 'Call any tool of the read tier, for an assistant that only looks',
