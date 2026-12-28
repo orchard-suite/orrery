@@ -179,9 +179,9 @@ describe('the load ledger', () => {
     expect((await post('/v1/entities', { blueprint: 'probe', key: 'p1', title: 'P1', relations: { node: 'home/n1' } })).status).toBe(201)
     await hub.rules.evaluateAll()
     const { relinking, hourly } = await load()
-    // The rule reads every namespace and every system; it matches none of them, so it changes nothing.
+    // The rule reads the namespace that came; no system matches it, so it changes nothing. It is not read again while neither side moves.
     expect(relinking.find((r) => r.blueprint === 'k8s_namespace' && r.relation === 'system')).toMatchObject({ by: 'rule', changed: 0 })
-    expect(relinking.find((r) => r.relation === 'system')!.read).toBeGreaterThanOrEqual(2)
+    expect(relinking.find((r) => r.relation === 'system')!.read).toBeGreaterThanOrEqual(1)
     // The probe reads its node's cluster and takes it: one probe, one cluster reached, one link added.
     const inherited = relinking.find((r) => r.blueprint === 'probe' && r.relation === 'cluster')!
     expect(inherited).toMatchObject({ by: 'inherit', changed: 1 })

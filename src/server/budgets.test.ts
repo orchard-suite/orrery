@@ -19,6 +19,7 @@ const admin = (path: string, init?: RequestInit) => as(ADMIN, 'Admin', path, ini
 const machine = (bearer: string, path: string, init?: RequestInit) => Promise.resolve(hub.app.request(path, { ...init, headers: { 'content-type': 'application/json', authorization: `Bearer ${bearer}`, ...init?.headers } }, { surface: 'machine' }))
 const body = (v: unknown) => ({ body: JSON.stringify(v) })
 const set = (budgets: Partial<Budgets>) => admin('/v1/budgets', { method: 'PUT', ...body(budgets) })
+/** What the findings say of budgets now. A slow answer is the one before it, so ask until it says what is so. */
 const overBudget = async () => ((await (await admin('/v1/findings')).json()) as FindingsResponse).findings.filter((f) => f.kind === 'over_budget')
 const node = (key: string, cpu = 8) => ({ blueprint: 'k8s_node', key: `home/${key}`, title: key, fields: { cpu, memory_gb: 32, ready: true, health: 'green' }, relations: { cluster: 'home' } })
 
@@ -63,14 +64,14 @@ describe('budgets', () => {
     expect((await set({ changes: { 'k8s@home': { warn: 9, limit: 3 } } })).status).toBe(400)
     expect((await set({ changes: { 'k8s@home': {} } })).status).toBe(400)
     expect((await as('dev@example.org', 'User', '/v1/budgets', { method: 'PUT', ...body({}) })).status).toBe(403)
-    expect(await overBudget()).toEqual([])
+    await expect.poll(overBudget, { timeout: 15_000 }).toEqual([])
   })
 
   it('raises a finding for a source past its warning and still takes its writes', async () => {
     expect((await set({ changes: { '*': { warn: 2, limit: 5 } } })).status).toBe(200)
     expect(await snapshot([{ blueprint: 'k8s_cluster', key: 'home', title: 'home' }, node('n1'), node('n2')])).toMatchObject({ open: 201, batch: 200 })
+    await expect.poll(overBudget, { timeout: 15_000 }).toHaveLength(1)
     const findings = await overBudget()
-    expect(findings).toHaveLength(1)
     expect(findings[0]).toMatchObject({ level: 'amber', source: 'k8s@home', title: 'Source k8s@home changed 3 entities in an hour; its budget is 2' })
     const load = (await (await admin('/v1/load?hours=1')).json()) as LoadResponse
     expect(load.budgets.changes['*']).toEqual({ warn: 2, limit: 5 })
@@ -84,11 +85,11 @@ describe('budgets', () => {
     expect(Number(refused.headers.get('retry-after'))).toBeGreaterThan(0)
     expect(((await refused.json()) as { error: string }).error).toContain('Source "k8s@home" changed 5 entities this hour; its budget is 5')
     expect((await machine(pusher, '/v1/ingest/entities/k8s_node/home%2Fn1', { method: 'PATCH', ...body({ fields: { cpu: 4 } }) })).status).toBe(429)
-    expect((await overBudget())[0]).toMatchObject({ level: 'red', source: 'k8s@home' })
+    await expect.poll(async () => (await overBudget())[0], { timeout: 15_000 }).toMatchObject({ level: 'red', source: 'k8s@home' })
     // Its own budget wins over the one for every source.
     expect((await set({ changes: { '*': { warn: 2, limit: 5 }, 'k8s@home': { limit: 1000 } } })).status).toBe(200)
     expect((await machine(pusher, '/v1/ingest/entities/k8s_node/home%2Fn1', { method: 'PATCH', ...body({ fields: { cpu: 4 } }) })).status).toBe(200)
-    expect(await overBudget()).toEqual([])
+    await expect.poll(overBudget, { timeout: 15_000 }).toEqual([])
   })
 
   it('refuses a new entity of a blueprint that holds its limit, and still takes changes to what it holds', async () => {
@@ -100,7 +101,7 @@ describe('budgets', () => {
     expect((await hub.db.query(`SELECT 1 FROM entities WHERE blueprint = 'k8s_node'`)).rowCount).toBe(2)
     expect((await hub.db.query<{ cpu: number }>(`SELECT (pushed->'cpu'->>'value')::int AS cpu FROM entities WHERE key = 'home/n1'`)).rows[0]!.cpu).toBe(2)
     expect((await admin('/v1/entities', { method: 'POST', ...body({ blueprint: 'k8s_node', key: 'home/by-hand', title: 'by hand' }) })).status).toBe(409)
-    expect((await overBudget())[0]).toMatchObject({ level: 'red', blueprint: 'k8s_node' })
+    await expect.poll(async () => (await overBudget())[0], { timeout: 15_000 }).toMatchObject({ level: 'red', blueprint: 'k8s_node' })
   })
 
   it('refuses a token past its calls for the hour, and never a person', async () => {

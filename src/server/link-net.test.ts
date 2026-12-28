@@ -158,7 +158,6 @@ beforeAll(async () => {
   }
   // One of several that match may be missing, and one a path steps through may be gone.
   await hub.db.query(`UPDATE entities SET state = 'missing' WHERE blueprint = 'depot' AND key = ANY($1)`, [[depots[4], depots[9]]])
-  hub.rules.touch(['depot'])
   await hub.entities.tombstone([{ blueprint: 'shelf', key: shelves[3]! }, { blueprint: 'depot', key: depots[6]! }], 'estate', null, { reason: 'test' }, false)
   await settle()
 }, 60_000)
@@ -267,10 +266,10 @@ describe('saving a part of the model', () => {
 
   it('that one link depends on works out that one, and no other', async () => {
     const { everyEntity, passes } = await worked(() => patch('crate', { relations: { first_depot: { inherit: 'shelf.spare' } } }))
-    // The one whose cases ask what a crate says, and the rule that matches on a worked-out field, read the crate's definition too, whatever of it moved.
-    expect(everyEntity.sort()).toEqual(['crate.by_case', 'crate.first_depot'])
+    // Not the one whose cases ask what a crate says, nor the rule that matches on a worked-out field: neither value is defined another way.
+    expect(everyEntity).toEqual(['crate.first_depot'])
     expect(passes[0]?.fields).toMatchObject({ net: false })
-    expect((passes[0]?.fields.changed as string[]).sort()).toEqual(['inherit:crate.by_case', 'inherit:crate.first_depot', 'rule:crate.said'])
+    expect(passes[0]?.fields.changed).toEqual(['inherit:crate.first_depot'])
     const crates = (await hub.reader.list({ blueprint: 'crate' })).entities
     const shelves = new Map((await hub.reader.list({ blueprint: 'shelf' })).entities.map((s: Entity) => [s.key, s]))
     const firsts = crates.flatMap((c: Entity) => (c.relations.first_depot ?? []).map((d) => [c.key, d.key] as const))
@@ -302,7 +301,6 @@ describe('the pass that follows what moved', () => {
     const coded = async () => (await links()).filter((l) => l.startsWith('rule:crate.coded crate-z '))
     expect(await coded()).toEqual([])
     await hub.db.query(`UPDATE entities SET state = 'missing', updated_at = now() WHERE blueprint = 'depot' AND key = 'twin-one'`)
-    hub.rules.touch(['depot'])
     await settle()
     expect(await coded()).toEqual(['rule:crate.coded crate-z -> depot twin-two'])
     const { said } = await compare()
@@ -317,7 +315,6 @@ describe('the pass that follows what moved', () => {
     expect(await byCase()).toEqual(['inherit:crate.by_case crate-z -> depot twin-one'])
     // A move the hub reads from the journal alone: another hub's, whose word of it is not here yet.
     await hub.db.query(`UPDATE relations SET target_key = 'twin-two' WHERE blueprint = 'shelf' AND key = 'shelf-z' AND relation = 'depot'`)
-    hub.rules.touch(['region'])
     await settle()
     expect(await byCase()).toEqual(['inherit:crate.by_case crate-z -> depot twin-two'])
   })

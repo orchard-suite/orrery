@@ -652,7 +652,6 @@ export class Deriver implements Queue {
         const titled = [...new Set(changed.filter((r) => r.moved === null || r.moved.has(PART.status) || r.moved.has(PART.icon)).map((r) => r.blueprint))]
         this.events.emit({ type: 'derived', blueprints, titled })
         // A rule that matches on a derived value reads rows that have landed. The leader links; a hub that only derives beside it tells it through the event.
-        if (relink) this.rules.touch(blueprints)
         touched = true
       }
       if (Date.now() - began > budgetMs) break

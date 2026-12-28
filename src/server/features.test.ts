@@ -8,6 +8,7 @@ import { loadConfig } from './config.ts'
 import { MODEL_LAYOUT_GENERATION } from './layout.ts'
 import { loadFixtureCatalog } from './fixtures/load.ts'
 import { createHub, type Hub } from './hub.ts'
+import { drained } from './test-drain.ts'
 
 const DATABASE_URL = process.env.DATABASE_URL ?? 'postgres://orrery:orrery@localhost:5433/orrery'
 
@@ -248,6 +249,7 @@ describe('scorecards', () => {
     await session('/v1/entities', { method: 'POST', ...body({ blueprint: 'system', key: 'bare', title: 'Bare' }) })
     await machine('/v1/ingest/entities/k8s_workload/home%2Fshop%2Fstorefront', { method: 'PUT', ...body({ title: 'storefront', fields: { name: 'storefront', kind: 'Deployment', health: 'green', labels: { 'app.kubernetes.io/part-of': 'storefront' } }, relations: { namespace: 'home/shop' } }) })
     await hub.rules.evaluateAll()
+    await drained(hub)
     const results = await json<ScorecardResults>(await session('/v1/scorecards/system_readiness/results'))
     const storefront = results.rows.find((r) => r.entity.key === 'storefront')
     expect(storefront?.levelName).toBe('Silver')
@@ -556,6 +558,7 @@ describe('model layout and catalog columns', () => {
     await session('/v1/entities', { method: 'POST', ...body({ blueprint: 'service', key: 'storefront', title: 'Storefront' }) })
     await session('/v1/entities', { method: 'POST', ...body({ blueprint: 'workload', key: 'storefront', title: 'Storefront', relations: { environment: 'production' } }) })
     await hub.rules.evaluateAll()
+    await drained(hub)
     type Listed = { entities: { key: string; fields: Record<string, unknown>; incomingRefs?: Record<string, { key: string }[]> }[] }
     const repo = (await json<Listed>(await session('/v1/entities?blueprint=repository&incoming=true'))).entities.find((e) => e.key === 'github/example/storefront')
     expect(repo?.incomingRefs?.['argocd_app.repository']).toEqual([{ blueprint: 'argocd_app', key: 'home/argocd/storefront', title: 'storefront' }])
