@@ -1459,7 +1459,7 @@ export interface RunActionRequest {
   for?: string
   /**
    * Who decides the run, when it waits: grants judged on the decider's own person entity, as a rule's are. Named only
-   * with `for`, by the product asking. Then only someone they let in decides it: never its asker, and no admin or holder
+   * by a product, which holds `actions.ask`: with `for`, with `requestedFor`, or for a run it asks as itself alone. Then only someone they let in decides it: never its asker, and no admin or holder
    * of `actions.approve` by that alone.
    */
   approvers?: AccessGrant[]

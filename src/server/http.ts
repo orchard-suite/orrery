@@ -1940,7 +1940,9 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     if (person && body.requestedFor) return c.json({ error: 'name for, to ask as the person, or requestedFor, to ask as yourself for them: not both' }, 400)
     // Who decides a run is named only by a product that asks for someone else; a person never picks who approves their own.
     if (body.requesterDecides !== undefined && !body.requestedFor) return c.json({ error: 'requesterDecides is named only with requestedFor, by a product that asks as itself for a person' }, 400)
-    if (body.approvers && !person && !body.requestedFor) return c.json({ error: 'approvers are named only by a product that asks for a person, with for or requestedFor' }, 400)
+    if (body.approvers && c.get('identity').kind !== 'token') return c.json({ error: 'approvers are named only by a product, with a machine access token: a person never picks who approves their own run' }, 400)
+    // A product that asks for nobody but itself, such as a pipeline, names who decides its run the same way.
+    if (body.approvers && !person && !body.requestedFor) await machineHolds(c, 'actions.ask')
     if (body.requestedFor) {
       // A product that asks as itself for a person: its own access lets it run the action, and the person is kept on the run as data alone.
       await machineHolds(c, 'actions.ask')

@@ -1339,13 +1339,13 @@ export class Actions {
       this.deps.log.info('action run asks for tiers its action does not carry: it waits for someone who holds them', { action: id, by: identity.name, entity: entity.id, tiers })
       waits = true
     } else if (asked.length) this.deps.log.debug('action run asks for no tier beyond what its action carries', { action: id, by: identity.name, asked })
-    // A product that asks as itself for a person names them as data; naming approvers then asks for their decision.
+    // A product that asks as itself for a person names them as data; naming approvers as itself asks for their decision.
     const requestedFor = body.requestedFor ?? null
     // Whether the person it is asked for may decide it: the product's word, and only with requestedFor.
     const requesterDecides = !!requestedFor && body.requesterDecides === true
     const approvers = body.approvers?.length ? body.approvers : null
-    if (requestedFor && approvers && !waits) {
-      this.deps.log.info('action run asked for a person names approvers: it waits for them', { action: id, by: identity.name })
+    if (approvers && !waits && identity.kind === 'token') {
+      this.deps.log.info('action run a product asks as itself names approvers: it waits for them', { action: id, by: identity.name })
       waits = true
     }
     const revisedRun = how.tool ? null : await this.revised(action, entity, identity, body.revises)
