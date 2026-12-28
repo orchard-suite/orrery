@@ -1352,6 +1352,12 @@ export interface ChangeSetRequest {
   note?: string
   items: ChangeSetItemRequest[]
   for?: string
+  /**
+   * Its runs start one at a time, in its order, each only once the one before
+   * it succeeded; when one ends any other way, none after it starts
+   * (ORY-5029).
+   */
+  ordered?: boolean
 }
 
 /** One item a change set would not hold, by its place in the request, with why: the whole set is refused when any is. */
@@ -1378,6 +1384,10 @@ export interface ChangeSetSummary {
   through: string | null
   /** The set whose failed items this one asks again for. */
   retries: string | null
+  /** Its runs start one at a time, in its order, each once the one before it succeeded (ORY-5029). */
+  ordered: boolean
+  /** A job is still filling it: nobody decides it until that job seals it (ORY-5029). */
+  open: boolean
   createdAt: string
   decision: ChangeSetDecision
   decidedBy: string | null
@@ -1408,6 +1418,8 @@ export interface ChangeSetItem {
   inputTitles?: Record<string, string>
   state: ActionRunState
   summary: string | null
+  /** In an ordered set, the run before it that ended other than succeeded, so this one never started. */
+  stoppedBy?: string
   approvalsNeeded: number
   approvedBy: { by: string; at: string }[]
   attempt: number
@@ -1562,8 +1574,29 @@ export interface ActionReport {
 
 /** What a run's own job asks for: a run of `action`, on the entity its own run is on, in the name of whoever asked for that run. */
 export interface JobAsk {
-  action: string
+  /**
+   * The action asked for. Left out, the hub asks the one action on the entity
+   * that names the job's own action in `askedBy`, and refuses when none or
+   * several do.
+   */
+  action?: string
+  /** The entity the run is on: the job's own run's when left out. */
+  entity?: EntityRef
   inputs?: Record<string, unknown>
+  /**
+   * A change set still open to the run that asked for this job's run, or to
+   * this run itself: the run asked for joins it, in the next place, and waits
+   * for the set's one decision (ORY-5029).
+   */
+  set?: string
+}
+
+/** A change set a job opens, which the runs it asks for, and theirs, fill before it seals it (ORY-5029). */
+export interface JobSetRequest {
+  title: string
+  note?: string
+  /** Its runs start one at a time, in its order, each once the one before it succeeded. */
+  ordered?: boolean
 }
 
 /** The answer to a report that asks: the run asked for, and the id of every run of that action on that entity that has not ended, that one with them. */
@@ -1644,6 +1677,8 @@ export interface StarterRun {
   suspend: boolean
   /** What the run holds as its outputs, so a starter reports only what changed. */
   outputs: Record<string, OutputValue>
+  /** The template its job was started from: a starter that cannot read that template's jobs leaves the run alone (ORY-5029). Null for a run claimed before the hub kept it. */
+  template: string | null
 }
 
 /** Every run the starter holds that is still running, and each run it named that it once claimed. */

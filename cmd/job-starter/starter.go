@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -40,6 +41,52 @@ type Run struct {
 	Suspend bool `json:"suspend"`
 	// Outputs is what the run holds as its outputs.
 	Outputs map[string]any `json:"outputs"`
+	// Template is the template its job was started from, as the hub kept it
+	// when this starter claimed it.
+	Template string `json:"template"`
+}
+
+// Unread is what a platform says when it read the jobs of some templates and
+// not others: Seen still answers what it read, and each template named here,
+// with why, is judged by nothing until a pass reads it. One template that
+// cannot be read never keeps the others from being looked at.
+type Unread map[string]error
+
+func (u Unread) Error() string {
+	names := make([]string, 0, len(u))
+	for n := range u {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	parts := make([]string, 0, len(names))
+	for _, n := range names {
+		parts = append(parts, fmt.Sprintf("template %s: %v", n, u[n]))
+	}
+	return "some templates' jobs could not be read: " + strings.Join(parts, "; ")
+}
+
+// Unwrap is every reason a template could not be read.
+func (u Unread) Unwrap() []error {
+	out := make([]error, 0, len(u))
+	for _, err := range u {
+		out = append(out, err)
+	}
+	return out
+}
+
+// miss marks every template of names as unread, for err.
+func (u Unread) miss(names []string, err error) {
+	for _, n := range names {
+		u[n] = err
+	}
+}
+
+// or is the platform's answer: nil when every template was read.
+func (u Unread) or() error {
+	if len(u) == 0 {
+		return nil
+	}
+	return u
 }
 
 // Phase is where a job is on its platform.
@@ -101,6 +148,8 @@ type Platform interface {
 	// try, it starts nothing more. It answers the platform's name for the job.
 	Start(ctx context.Context, t Template, j Job) (string, error)
 	// Seen is every job this starter started that the platform still shows.
+	// When the jobs of some templates cannot be read, it answers the rest
+	// with an Unread that names them.
 	Seen(ctx context.Context) ([]Seen, error)
 	// Stop ends a job. One already gone is no error.
 	Stop(ctx context.Context, s Seen) error
@@ -225,6 +274,17 @@ func (s *Starter) Take(ctx context.Context, j Job) {
 		s.report(ctx, j.Run, sdk.ActionReport{State: "failed", Summary: fmt.Sprintf("template %q does not allow the image %q", j.Template, j.Image), Log: []string{"::final::", "the estate's starter config names the images each template may run"}})
 		return
 	}
+	// What the template sets is set over what the action rendered: the estate's word on its jobs.
+	if len(t.Env) > 0 {
+		env := make(map[string]string, len(j.Env)+len(t.Env))
+		for k, v := range j.Env {
+			env[k] = v
+		}
+		for k, v := range t.Env {
+			env[k] = v
+		}
+		j.Env = env
+	}
 	noun := s.noun()
 	ref, err := s.Platform.Start(ctx, t, j)
 	if err != nil {
@@ -257,10 +317,17 @@ func (s *Starter) noun() string {
 // one whose job ended is ended as the job did; one whose job is gone ends
 // unknown; and the job of a run that was cancelled, or ran past its ceiling,
 // or never started, is stopped. A platform or a hub that cannot be read
-// judges nothing: the pass is given up and the next one looks again.
+// judges nothing: the pass is given up and the next one looks again. A
+// template whose jobs cannot be read judges none of its own runs, and says
+// why; every other template's are judged as ever.
 func (s *Starter) Pass(ctx context.Context) error {
 	all, err := s.Platform.Seen(ctx)
-	if err != nil {
+	var unread Unread
+	if errors.As(err, &unread) {
+		for name, why := range unread {
+			s.Log.Error("template's jobs not read: none of its runs is judged this pass", "template", name, "error", why)
+		}
+	} else if err != nil {
 		return fmt.Errorf("reading the platform: %w", err)
 	}
 	now := s.now()
@@ -307,6 +374,10 @@ func (s *Starter) Pass(ctx context.Context) error {
 	}
 	for _, r := range runs {
 		if r.State != "running" || carried[r.Run] || s.isStarting(r.Run) {
+			continue
+		}
+		if _, missed := unread[r.Template]; missed {
+			s.Log.Debug("run kept: its template's jobs could not be read", "run", r.Run, "template", r.Template)
 			continue
 		}
 		if started, err := time.Parse(time.RFC3339Nano, r.StartedAt); err != nil || now.Sub(started) < settleFor {

@@ -48,8 +48,11 @@ const nobody = { admin: false, roles: [], permissions: [] }
 
 /** What a run's own credential starts with (`RUN_TOKEN_PREFIX` in `actions.ts`). */
 const RUN_TOKEN = 'orr_run_'
-/** The routes a run's own credential opens, for its own run: the report, and the read of the run. */
-const RUN_ROUTES = /^\/v1\/action-runs\/([^/]+)(\/report)?$/
+/**
+ * The routes a run's own credential opens, for its own run: posted, the report and the change sets its job opens,
+ * seals, and withdraws (ORY-5029); read, the run and each run its job asked for.
+ */
+const RUN_ROUTES = /^\/v1\/action-runs\/([^/]+)(?:(\/report|\/sets|\/sets\/[^/]+\/(?:seal|withdraw))|(\/asked\/[^/]+))?$/
 /** The name every run's job calls under: one name, so nothing that counts callers grows with the runs. */
 export const RUN_JOB = 'a run\'s own job'
 
@@ -143,7 +146,7 @@ export function authenticate(config: Config, sources: Sources, access: Access, l
         const opens = route && (route[2] ? c.req.method === 'POST' : c.req.method === 'GET')
         const run = opens && runOf ? await runOf(token) : null
         if (!route || !run || run !== decodeURIComponent(route[1]!)) {
-          log.warn('rejected run credential', { surface: c.env.surface, method: c.req.method, path: c.req.path, reason: !opens ? 'it opens only the report and the read of its own run' : !run ? 'no run under way holds it' : 'it is another run\'s' })
+          log.warn('rejected run credential', { surface: c.env.surface, method: c.req.method, path: c.req.path, reason: !opens ? 'it opens only its own run: the report, its change sets, and the read of it and of the runs it asked for' : !run ? 'no run under way holds it' : 'it is another run\'s' })
           recordAuth(c.env.surface, 'refused')
           return c.json({ error: 'Unknown token', docs: SPEC }, 401)
         }

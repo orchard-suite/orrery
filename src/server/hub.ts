@@ -315,6 +315,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
     await datasets.prune()
     await batches.ended()
     await changeSets.ended()
+    await changeSets.abandoned()
     await pruneActivity(db, config.ACTIVITY_DAYS, log)
     await presence.prune()
     await oauth.prune()

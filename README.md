@@ -1358,8 +1358,11 @@ long work and work that waits for a person is never held by whoever asked.
 It keeps no state, and holds one right on its platform: start a job, see
 it, and stop it. One action serves many templates, each with an identity of
 its own, when a locked field of the entity the run is on names which: the
-hub works the name out, and nobody who may run the action chooses it. The
-`orrery-job-starter` image holds it and nothing else.
+hub works the name out, and nobody who may run the action chooses it. A
+template's `env` sets what the estate says of its jobs, over anything the
+action renders. One template whose jobs cannot be read never stops the
+others' runs from being looked after. The `orrery-job-starter` image holds
+it and nothing else.
 An agent sandbox is for a session a product drives: the starter reports the
 sandbox's address as an output of the run, a template may hand the sandbox
 no credential, the product that asked ends the run `succeeded` or `failed`,

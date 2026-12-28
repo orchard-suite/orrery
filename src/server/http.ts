@@ -7,7 +7,7 @@ import { matchedRoutes, routePath } from 'hono/route'
 import { streamSSE } from 'hono/streaming'
 import { stringify as toYaml } from 'yaml'
 import { z } from 'zod'
-import type { ChangeSetApproval, ChangeSetRequest, ChangeSetResponse, ChangeSetSummary, ChangeSetsResponse, ActionInsights, DatasetsResponse, ReportsResponse, ActionSchedule, MyApprovals, ScheduleHistory, ScheduleRequest, SchedulesResponse, QueryAnswer, QueryRange, QueryResult, QuerySpec, SaveQueryRequest, SavedQueriesResponse, QueryAudiencesResponse, SavedQuery, AccessSettingsResponse, ActionBatchResponse, ActionBatchSummary, ActionBatchesResponse, BatchAgainRequest, BatchApproval, BatchPreview, BulkEditResponse, StreamHello, IconsResponse, MyPerson, PicturesResponse, ActionReport, EndRunRequest, JobAskResponse, ActionSummariesResponse, ActionSummary, ActionTriggered, ActionsTriggeredResponse, EventsTakenResponse, ActionRunsResponse, ActionTargetsResponse, ActionsLayout, ActionsResponse, ActionView, AssignedCheckView, BlueprintsResponse, ModelLayout, ModelPlacement, ChangesResponse, EntitiesResponse, FindResponse, LoadResponse, Budgets as BudgetSet, EntityPageResponse, FindingsResponse, GridLayout, GridLayoutPatch, MineResponse, NotGreenCounts, PinsResponse, StarResponse, StarsResponse, RolesResponse, RunActionRequest, ScorecardResults, SummaryResponse, UsersResponse, WallResponse, ProtectedResourceInfo, SignInInfo, WhoAmIResponse, MapIndexResponse, MapResponse, WalkResponse, GroundIndexResponse, GroundItemResponse, GroundResponse, PreviewsResponse, ReturnRunRequest, ToolCallRequest, ToolCallResponse, ToolCaller, ToolsResponse, StarterRunsRequest, StarterRunsResponse, BackfillResponse, ReportEditionRead, ReportSectionRead } from '../shared/api.ts'
+import type { JobSetRequest, ChangeSetApproval, ChangeSetRequest, ChangeSetResponse, ChangeSetSummary, ChangeSetsResponse, ActionInsights, DatasetsResponse, ReportsResponse, ActionSchedule, MyApprovals, ScheduleHistory, ScheduleRequest, SchedulesResponse, QueryAnswer, QueryRange, QueryResult, QuerySpec, SaveQueryRequest, SavedQueriesResponse, QueryAudiencesResponse, SavedQuery, AccessSettingsResponse, ActionBatchResponse, ActionBatchSummary, ActionBatchesResponse, BatchAgainRequest, BatchApproval, BatchPreview, BulkEditResponse, StreamHello, IconsResponse, MyPerson, PicturesResponse, ActionReport, EndRunRequest, JobAskResponse, ActionSummariesResponse, ActionSummary, ActionTriggered, ActionsTriggeredResponse, EventsTakenResponse, ActionRunsResponse, ActionTargetsResponse, ActionsLayout, ActionsResponse, ActionView, AssignedCheckView, BlueprintsResponse, ModelLayout, ModelPlacement, ChangesResponse, EntitiesResponse, FindResponse, LoadResponse, Budgets as BudgetSet, EntityPageResponse, FindingsResponse, GridLayout, GridLayoutPatch, MineResponse, NotGreenCounts, PinsResponse, StarResponse, StarsResponse, RolesResponse, RunActionRequest, ScorecardResults, SummaryResponse, UsersResponse, WallResponse, ProtectedResourceInfo, SignInInfo, WhoAmIResponse, MapIndexResponse, MapResponse, WalkResponse, GroundIndexResponse, GroundItemResponse, GroundResponse, PreviewsResponse, ReturnRunRequest, ToolCallRequest, ToolCallResponse, ToolCaller, ToolsResponse, StarterRunsRequest, StarterRunsResponse, BackfillResponse, ReportEditionRead, ReportSectionRead } from '../shared/api.ts'
 import { MONTH_DAY_MAX, WEEKDAYS } from '../shared/cadence.ts'
 import { SCHEDULE_TELLS } from '../shared/schedule.ts'
 import { CHART_TOTALS, clauseRelation, ENTITY_LINKS, QUERY_GROUPS_MAX, RELATION_MATCHES, type GridClause, QUERY_TOTALS, TARGET_PAGE_MAX, type QueryView } from '../shared/api.ts'
@@ -255,7 +255,7 @@ const reportSchema = z.object({
     )
     .optional(),
   suspends: z.boolean().optional(),
-  ask: z.object({ action: z.string().min(1).max(100), inputs: z.record(z.string(), z.unknown()).optional() }).optional(),
+  ask: z.object({ action: z.string().min(1).max(100).optional(), entity: z.object({ blueprint: z.string().min(1), key: z.string().min(1) }).optional(), inputs: z.record(z.string(), z.unknown()).optional(), set: z.string().min(1).max(40).optional() }).optional(),
 }) satisfies z.ZodType<ActionReport>
 const endRunSchema = z.object({ state: z.enum(['succeeded', 'failed']), summary: z.string().max(4000).optional() }) satisfies z.ZodType<EndRunRequest>
 const heldBlueprintSchema = z.object({ blueprint: z.string().min(1), audience: z.string().min(1) })
@@ -2205,8 +2205,10 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     title: z.string().trim().min(1).max(200),
     note: z.string().max(4000).optional(),
     items: z.array(z.object({ action: z.string().min(1).max(200), entity: refSchema.optional(), inputs: z.record(z.string(), z.unknown()).default({}) })).min(1).max(CHANGE_SET_MAX),
+    ordered: z.boolean().optional(),
     for: z.string().trim().min(1).max(320).optional(),
   }) satisfies z.ZodType<ChangeSetRequest, unknown>
+  const jobSetSchema = z.object({ title: z.string().trim().min(1).max(200), note: z.string().max(4000).optional(), ordered: z.boolean().optional() }) satisfies z.ZodType<JobSetRequest, unknown>
   // No permission gates a set: each item's action names who may run it, and each is judged as a run alone; the activity rows are written inside.
   app.post('/v1/change-sets', allow(null, 'action.set_requested', { deep: true }), async (c) => {
     const { for: person, ...body } = changeSetSchema.parse(await c.req.json())
@@ -2338,10 +2340,37 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
       const { ask, ...rest } = report
       if (Object.values(rest).some((v) => v !== undefined)) return c.json({ error: 'A report that asks for a run says nothing else: report the rest on its own' }, 400)
       // The run is the person's who asked for the job's: judged by their rules as they stand now, and never with an admin's override.
-      const asked = await actions.askFromJob(id.run!, ask, async (name) => (access.find(name) ? await standIn(name, false) : null))
+      const as = async (name: string) => (access.find(name) ? await standIn(name, false) : null)
+      const asked = ask.set ? await changeSets.addFromJob(id.run!, { ...ask, set: ask.set }, as) : await actions.askFromJob(id.run!, ask, as)
       return c.json(asked satisfies JobAskResponse, 201)
     }
     return c.json(await actions.report(c.req.param('id'), report, id.kind === 'run' ? { kind: 'job', run: id.run! } : { kind: 'caller', name: actor(c) }))
+  })
+
+  // A job of a run under way opens a change set, fills it with the runs it asks for, and seals it, as the person
+  // behind its run (ORY-5029). Its own credential opens these for its own run alone; the activity rows are written inside.
+  const jobSet = (c: Context<AppEnv>): string => {
+    const id = c.get('identity')
+    if (id.kind !== 'run' || id.run !== c.req.param('id')) throw new ActionError('Only a run\'s own job opens, seals, or withdraws its change sets, with the credential made for its run', 403)
+    return id.run!
+  }
+  const asPerson = async (name: string) => (access.find(name) ? await standIn(name, false) : null)
+  app.post('/v1/action-runs/:id/sets', allow('actions.report'), async (c) => {
+    const req = jobSetSchema.parse(await c.req.json().catch(() => ({})))
+    return c.json(await changeSets.openFromJob(jobSet(c), req, asPerson) satisfies ChangeSetSummary, 201)
+  })
+  app.post('/v1/action-runs/:id/sets/:set/seal', allow('actions.report'), async (c) => {
+    return c.json(await changeSets.sealFromJob(jobSet(c), c.req.param('set'), asPerson) satisfies ChangeSetSummary)
+  })
+  app.post('/v1/action-runs/:id/sets/:set/withdraw', allow('actions.report'), async (c) => {
+    const { reason } = z.object({ reason: z.string().max(500).optional() }).safeParse(await c.req.json().catch(() => ({}))).data ?? {}
+    return c.json(await changeSets.withdrawFromJob(jobSet(c), c.req.param('set'), asPerson, reason) satisfies ChangeSetSummary)
+  })
+  // A job reads each run its own run asked for (ORY-5029): how it stands, and what it handed back.
+  app.get('/v1/action-runs/:id/asked/:child', allow('actions.report'), async (c) => {
+    const asked = await actions.askedRun(jobSet(c), c.req.param('child'))
+    if (!asked) return c.json({ error: `Run "${c.req.param('id')}" asked for no run "${c.req.param('child')}"` }, 404)
+    return c.json(asked)
   })
 
   // Tools: the door ---------------------------------------------------------------

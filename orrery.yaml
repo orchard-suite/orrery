@@ -293,7 +293,7 @@ features:
   area: self-service
   status: released
   surfaces:
-    api: ["GET /v1/change-sets", "POST /v1/change-sets", "GET /v1/change-sets/{id}", "POST /v1/change-sets/{id}/approve", "POST /v1/change-sets/{id}/reject", "POST /v1/change-sets/{id}/withdraw", "POST /v1/change-sets/{id}/retry"]
+    api: ["GET /v1/change-sets", "POST /v1/change-sets", "GET /v1/change-sets/{id}", "POST /v1/change-sets/{id}/approve", "POST /v1/change-sets/{id}/reject", "POST /v1/change-sets/{id}/withdraw", "POST /v1/change-sets/{id}/retry", "POST /v1/action-runs/{id}/sets", "POST /v1/action-runs/{id}/sets/{set}/seal", "POST /v1/action-runs/{id}/sets/{set}/withdraw"]
     pages: [Change Set]
     tools: [propose_changes]
     events: [Change Set Requested, Change Set Approved, Change Set Rejected, Change Set Withdrawn]
@@ -332,7 +332,7 @@ features:
   area: self-service
   status: released
   surfaces:
-    api: ["GET /v1/ingest/runner/jobs", "POST /v1/ingest/runner/jobs/{id}/report", "GET /v1/ingest/starter/jobs", "POST /v1/ingest/starter/runs", "POST /v1/action-runs/{id}/report"]
+    api: ["GET /v1/ingest/runner/jobs", "POST /v1/ingest/runner/jobs/{id}/report", "GET /v1/ingest/starter/jobs", "POST /v1/ingest/starter/runs", "POST /v1/action-runs/{id}/report", "GET /v1/action-runs/{id}/asked/{child}"]
     commands: [runner, job-starter, orrery report]
 - id: sandbox-runs
   title: Agent sandbox runs

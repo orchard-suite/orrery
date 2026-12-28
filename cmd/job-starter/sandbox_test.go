@@ -350,7 +350,8 @@ func TestASandboxNoTemplateSuspendsNeedsNoRightToSnapshots(t *testing.T) {
 	}
 	// Where a template suspends, the starter needs that right and says so.
 	p.Config.Templates["desk"] = suspendTemplate
-	if _, err := p.Seen(context.Background()); err == nil || !apierrors.IsForbidden(errors.Unwrap(err)) {
+	var unread Unread
+	if _, err := p.Seen(context.Background()); !errors.As(err, &unread) || !apierrors.IsForbidden(errors.Unwrap(unread["desk"])) {
 		t.Fatalf("seen with no right to snapshots: %v", err)
 	}
 }

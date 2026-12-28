@@ -2515,6 +2515,45 @@ or the agent's `propose_changes` tool, and decided on its page.
   `action.set_withdrawn`), and for its end (`action.set_finished`), and each
   run's own rows name the set as `set`.
 
+#### A set that runs in order
+
+A set that says `"ordered": true` runs its changes one at a time, in the
+order it names them. Each starts only once every change before it
+succeeded. Once one ends any other way (failed, cancelled, unknown), none
+after it starts: each is cancelled, and the set's page says `Never started:
+change 2 did not succeed`, as `stoppedBy` on the item names the run. Nothing
+that already ran is undone. Use it where a later change reads what an
+earlier one makes.
+
+#### A set a job fills
+
+A job of a run under way may open a set, ask runs into it, and seal it once
+it is whole. Nothing of it is asked for while it is open: nobody is told of
+it, it is in no list, and nobody decides it.
+
+```bash
+# Open it, as the person who asked for this run.
+curl -fsS "$ORRERY_URL/v1/action-runs/$ORRERY_RUN/sets" -H "Authorization: Bearer $ORRERY_TOKEN" \
+  -d '{"title":"Three roots, in order","ordered":true}'
+# Ask a run into it, in its next place: a report's ask, with set.
+curl -fsS "$ORRERY_URL/v1/action-runs/$ORRERY_RUN/report" -H "Authorization: Bearer $ORRERY_TOKEN" \
+  -d '{"ask":{"entity":{"blueprint":"service","key":"app"},"inputs":{"plan":"..."},"set":"<set>"}}'
+# Seal it: it is asked for now, as a set asked whole is.
+curl -fsS -X POST "$ORRERY_URL/v1/action-runs/$ORRERY_RUN/sets/<set>/seal" -H "Authorization: Bearer $ORRERY_TOKEN"
+```
+
+- Each run asked into it is judged as a run of it alone would be, asked by
+  the person behind the job's run, and must name the job's action in its
+  `askedBy` (Asking for a run from a job, below).
+- The job that opened it asks into it, and so do the jobs of the runs that
+  job asked for, for the same person. So a job may ask each part of a change
+  to plan itself, and each plan's job asks its own apply into the set.
+- Only the job that opened it seals it, or withdraws it
+  (`.../sets/<set>/withdraw`, with a reason) while it is open or waits. A set
+  that holds nothing is never sealed. One nobody may decide whole is
+  withdrawn as it is sealed.
+- A set still open when the run that opened it ends is withdrawn by the hub.
+
 ### Trying again
 
 `retry` tries a failed run again, in the same run, before it is called
@@ -3873,8 +3912,13 @@ curl -fsS "$ORRERY_URL/v1/action-runs/$ORRERY_RUN/report" \
   -d '{"ask":{"action":"infra_apply","inputs":{"workspace":"network","plan":"..."}}}'
 ```
 
-- The run is asked on the entity the job's own run is on. A job never names
-  another.
+- The run is asked on the entity the job's own run is on, or on the one the
+  ask names as `entity`. With no `action`, the hub asks the one action on
+  that entity that names the job's action in `askedBy` and that the person
+  may run there: none, or several, is refused.
+- A job reads each run it asked for, as it stands and with its outputs:
+  `GET /v1/action-runs/$ORRERY_RUN/asked/<run>`, with its own credential.
+- `set` asks it into a change set the job opened (A set a job fills, above).
 - It is asked in the name of whoever asked for the job's run, as they stand
   now: the action's own `access`, rules, `approval`, and `judge` decide it
   just as if they had asked, and never with an admin's override. They never
@@ -3939,7 +3983,10 @@ those runs stand.
 | A job of a run the hub does not say is the starter's | Leaves it alone |
 
 A pass that cannot read the platform, or the hub, judges nothing: no run is
-called gone because an API did not answer. `unknown` is the starter's alone
+called gone because an API did not answer. A template whose jobs cannot be
+read (a namespace the starter lost its right to, a job it cannot sign in
+to) judges none of its own runs, and the starter logs which template and
+why; every other template's runs are judged as ever. `unknown` is the starter's alone
 to say: no other reporter may.
 
 It reads its config from `CONFIG` (default `/etc/job-starter/config.yaml`):
@@ -3955,10 +4002,15 @@ templates:
     container: main                # the container that takes the run's image, command, and environment; the first when left out
     namespace: infra-jobs          # kubernetes: the namespace its Jobs are made in
     manifest: infra-apply.yaml     # kubernetes: a Job manifest, in the config's own folder
+    env:                           # set in every job of the template, over what its action renders
+      INFRA_ROOT: github/example/app/infra
     # job: /subscriptions/<id>/resourceGroups/<group>/providers/Microsoft.App/jobs/infra-apply   # azure-container-apps: the job to start
 ```
 
-A template with no `images` allows none, and the config is refused. Its
+A template with no `images` allows none, and the config is refused. A
+template's `env` is the estate's word on the jobs it starts: it is set over
+whatever the action renders, so no project or action changes it. It never
+names the starter's own `ORRERY_` variables. Its
 environment: `ORRERY_URL` and `ORRERY_TOKEN` (a token of its runner
 source), `JOB_ORRERY_URL` when a job reaches the hub at another address,
 `INTERVAL` (default `15s`), and `JOBS`, the most runs it claims in one ask

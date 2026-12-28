@@ -700,3 +700,45 @@ templates:
 		}
 	}
 }
+
+func TestTakeSetsTheTemplatesOwnEnvironmentOverTheActions(t *testing.T) {
+	h, p := &fakeHub{}, &fakePlatform{}
+	s := newStarter(h, p)
+	tpl := s.Config.Templates["infra-apply"]
+	tpl.Env = map[string]string{"INFRA_ROOT": "repo/app", "INFRA_ROOTS": "- root: repo/app"}
+	s.Config.Templates["infra-apply"] = tpl
+	j := job("a1")
+	// What a project or an action renders never stands over what the estate says of the template's jobs.
+	j.Env = map[string]string{"INFRA_ROOT": "repo/other", "WORKSPACE": "network"}
+	s.Take(context.Background(), j)
+	if len(p.started) != 1 {
+		t.Fatalf("started %+v", p.started)
+	}
+	if got := p.started[0].Env; got["INFRA_ROOT"] != "repo/app" || got["INFRA_ROOTS"] != "- root: repo/app" || got["WORKSPACE"] != "network" {
+		t.Fatalf("env %+v", got)
+	}
+}
+
+func TestPassJudgesEveryTemplateItCouldReadWhenOneCannotBe(t *testing.T) {
+	h := &fakeHub{runs: []Run{
+		{Run: "readable", Try: 1, State: "running", StartedAt: ago(time.Hour), Template: "infra-apply"},
+		{Run: "unreadable", Try: 1, State: "running", StartedAt: ago(time.Hour), Template: "broken"},
+	}}
+	p := &fakePlatform{err: Unread{"broken": errors.New("jobs in elsewhere: forbidden")}}
+	if err := newStarter(h, p).Pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// The run of the template that was read is judged; the other is left for a pass that can read its jobs.
+	if len(h.reports) != 1 || h.reports[0].run != "readable" || h.reports[0].r.State != "unknown" {
+		t.Fatalf("reports %+v", h.reports)
+	}
+}
+
+func TestConfigHoldsATemplatesEnvironmentToNamesTheStarterDoesNotSet(t *testing.T) {
+	for env, ok := range map[string]bool{"INFRA_ROOT: repo/app": true, "ORRERY_TOKEN: stolen": false, "'bad name': x": false} {
+		_, err := ParseConfig([]byte("platform: kubernetes\ntemplates:\n  infra-apply:\n    images: [registry.example.com/infra/]\n    namespace: infra-jobs\n    manifest: job.yaml\n    env:\n      "+env+"\n"), "/etc/job-starter")
+		if (err == nil) != ok {
+			t.Errorf("env %q: %v", env, err)
+		}
+	}
+}

@@ -444,7 +444,15 @@ never restate it.
     the set (`change_set`, `set_index`) and are decided, withdrawn, and told
     only as the set: `undecidable` refuses a run of a set unless the set
     asks, and every activity row about one names it as `set`. `holdSet` says
-    who holds its runs and that someone decides them all. A run under way
+    who holds its runs and that someone decides them all. An ordered set
+    (ORY-5029) is held in line by `before`, which `start` and `dispatch`
+    ask, and `stopLine`, which every end of a run (`finished`, `cancel`,
+    `stop`) calls; `nextInLine` hands on the next run, and `lines` is its
+    backstop. A set a job opened is open (`sealed_at` null) until that job
+    seals it: `told`, `deciding`, `list`, and `overdue` pass over an open
+    set, and `abandoned`, on the leader, withdraws one whose opener ended.
+    A run a job asked for keeps that run as `asked_by_run`, which says who
+    may read it (`askedRun`) and who may ask into the opener's set. A run under way
     lives by being heard from (ORY-5010): `lifeOf` is the one reading of how
     long a run of an action may go unheard from and how long it may run at
     all, and `expire` the one place a run is given up, as `unknown`. Every
@@ -2205,7 +2213,11 @@ never restate it.
   `starter.go` is the whole of what it decides, over a `Platform` (start,
   seen, stop) that `kubernetes.go`, `azure.go`, and `sandbox.go` each are,
   and it keeps no state between passes, so nothing it must know may live
-  only in its memory. `sandbox.go` (ORY-4005) starts an agent sandbox and
+  only in its memory. A platform that cannot read one template's jobs
+  answers the rest with an `Unread` naming it, and `Pass` judges none of
+  that template's runs (the hub keeps each run's `job_template`). A
+  template's `env` is set over what the action renders, in `Take`, once,
+  for every platform. `sandbox.go` (ORY-4005) starts an agent sandbox and
   is a `Suspender` too: `Suspend` and `Resume` each move a sandbox one step
   and are asked again on the next pass, and what a suspend must keep (the
   sandbox's spec) is kept on the platform, on its snapshot trigger. Where a

@@ -187,23 +187,27 @@ func (k Kubernetes) Start(ctx context.Context, t Template, j Job) (string, error
 // name, each with how its pod stands.
 func (k Kubernetes) Seen(ctx context.Context) ([]Seen, error) {
 	selector := LabelStarter + "=" + labelValue(k.Starter)
-	spaces := map[string]bool{}
-	for _, t := range k.Config.Templates {
-		spaces[t.Namespace] = true
+	spaces := map[string][]string{}
+	for name, t := range k.Config.Templates {
+		spaces[t.Namespace] = append(spaces[t.Namespace], name)
 	}
 	var out []Seen
-	for ns := range spaces {
+	unread := Unread{}
+	for ns, names := range spaces {
 		jobs, err := k.Client.BatchV1().Jobs(ns).List(ctx, metav1.ListOptions{LabelSelector: selector})
 		if err != nil {
-			return nil, fmt.Errorf("jobs in %s: %w", ns, err)
+			unread.miss(names, fmt.Errorf("jobs in %s: %w", ns, err))
+			continue
 		}
 		pods, err := k.Client.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{LabelSelector: selector})
 		if err != nil {
-			return nil, fmt.Errorf("pods in %s: %w", ns, err)
+			unread.miss(names, fmt.Errorf("pods in %s: %w", ns, err))
+			continue
 		}
 		usage, err := usageIn(ctx, k.Metrics, ns, selector, LabelRun, LabelTry)
 		if err != nil {
-			return nil, err
+			unread.miss(names, err)
+			continue
 		}
 		// The newest pod of each Job says how its container stands.
 		newest := map[string]corev1.Pod{}
@@ -248,7 +252,7 @@ func (k Kubernetes) Seen(ctx context.Context) ([]Seen, error) {
 			out = append(out, s)
 		}
 	}
-	return out, nil
+	return out, unread.or()
 }
 
 // podStands says whether a pod's containers have started, and what the pod

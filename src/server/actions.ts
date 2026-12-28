@@ -260,6 +260,8 @@ interface RunRow {
   batch: string | null
   change_set: string | null
   set_index: number | null
+  asked_by_run: string | null
+  job_template: string | null
   attempt: number
   final: boolean
   retry_at: Date | null
@@ -1093,7 +1095,7 @@ export class Actions {
     return rows.rows.map(toRun)
   }
 
-  private async requireRun(id: string): Promise<ActionRun> {
+  async requireRun(id: string): Promise<ActionRun> {
     const run = await this.getRun(id)
     if (!run) throw new ActionError(`Unknown run "${id}"`, 404)
     return run
@@ -1145,12 +1147,12 @@ export class Actions {
    * person called from, given only when they asked for themselves, signed in.
    */
   /** `how.hand` says a person asked in their own browser, where an action only an agent runs is refused (`refuseByHand`). */
-  async request(id: string, body: RunActionRequest, identity: Identity, view?: View, how: { via?: 'form' | 'tool'; through?: string; address?: string; hand?: boolean } = {}): Promise<ActionRun> {
+  async request(id: string, body: RunActionRequest, identity: Identity, view?: View, how: { via?: 'form' | 'tool'; through?: string; address?: string; hand?: boolean; askedBy?: string } = {}): Promise<ActionRun> {
     const { via = 'form', through, address } = how
     const action = this.require(id)
     if (how.hand) await this.refuseByHand(action, identity)
     await this.admit(action, identity, via, through)
-    return this.ask(action, body, identity, view, { through, ...(address && !through ? { address } : {}) })
+    return this.ask(action, body, identity, view, { through, ...(address && !through ? { address } : {}), ...(how.askedBy ? { askedBy: how.askedBy } : {}) })
   }
 
   /**
@@ -1198,7 +1200,7 @@ export class Actions {
    * in the person's name. A tool's run never waits, and is not held to the
    * action's rules: its tier was the check.
    */
-  private async ask(action: Action, body: RunActionRequest, identity: Identity, view: View | undefined, how: { through?: string; tool?: boolean; address?: string }): Promise<ActionRun> {
+  private async ask(action: Action, body: RunActionRequest, identity: Identity, view: View | undefined, how: { through?: string; tool?: boolean; address?: string; askedBy?: string }): Promise<ActionRun> {
     const { entity, inputs, kept, listed, differs, tiers, requestedFor, requesterDecides, approvers, revisedRun, runId, requestedAt, scope, waits, selfHeld, needed: asks, judged } = await this.judge(action, body, identity, view, how)
     const revises = revisedRun?.id ?? null
     // A run of the line not started yet that asked for exactly this, by the same person, is the answer: asking again does not ask twice.
@@ -1235,7 +1237,7 @@ export class Actions {
     if (judged && stated) noted.push({ at: requestedAt.toISOString(), message: verdictText(judged.answer, judged.fences, judged.own, stated.statement) })
     // The run, the row that says it was asked, and its change events are written together: what was stated is never lost to a run that failed to be written, nor the run to its events.
     await this.deps.db.tx(async (client) => {
-      await client.query('INSERT INTO action_runs (id, action, blueprint, key, inputs, actor, state, log, created_at, tiers, revises, approvals_needed, held_for, approvers, requested_for, by_address, current, statement_digest, routed, route_asks, agent, requester_decides, change_later) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)', [
+      await client.query('INSERT INTO action_runs (id, action, blueprint, key, inputs, actor, state, log, created_at, tiers, revises, approvals_needed, held_for, approvers, requested_for, by_address, current, statement_digest, routed, route_asks, agent, requester_decides, change_later, asked_by_run) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)', [
         runId,
         action.id,
         entity?.blueprint ?? null,
@@ -1259,6 +1261,7 @@ export class Actions {
         identity.agent ?? null,
         requesterDecides,
         later,
+        how.askedBy ?? null,
       ])
       // The row says who really called, the tier a tool reached with, and what the run asked to be granted, each only when there is one.
       const told = { ...(how.through ? { via: how.through } : {}), ...(requestedFor ? { requestedFor } : {}), ...(requesterDecides ? { requesterDecides } : {}), ...(action.tool ? { tool: action.tool.tier } : {}), ...(tiers.length ? { tiers } : {}), ...(revises ? { revises } : {}), ...(differs.length ? { differs: differs.map((d) => d.input) } : {}), ...(listed.length ? { current: kept } : {}) }
@@ -1606,7 +1609,16 @@ export class Actions {
    */
   async holdSet(set: string, items: JudgedRun[], identity: Identity): Promise<{ held: HeldFor; decider: string } | { held: HeldFor; refused: { index: number; why: string }[] } | { held: HeldFor; none: string }> {
     const held: HeldFor = items.every((i) => !i.waits || i.selfHeld) ? 'self' : 'others'
-    const runs = items.map((i) => this.setWaiting(set, i, identity, held))
+    return this.holdRuns(set, items.map((i) => this.setWaiting(set, i, identity, held)), held, identity)
+  }
+
+  /** Whether `heldFor` would hold a run judged alone for its asker's own yes. */
+  heldOf(i: JudgedRun): HeldFor {
+    return !i.waits || i.selfHeld ? 'self' : 'others'
+  }
+
+  /** As `holdSet`, over a set's runs as they wait (ORY-5029: a set a job filled, as it is sealed). */
+  async holdRuns(set: string, runs: Waiting[], held: HeldFor, identity: Identity): Promise<{ held: HeldFor; decider: string } | { held: HeldFor; refused: { index: number; why: string }[] } | { held: HeldFor; none: string }> {
     const pool = await this.deps.deciding()
     for (const person of held === 'self' ? pool.filter((p) => p.name === identity.name) : pool) {
       if (await this.decidesAll(person, await this.deps.seenBy(person), runs, set)) {
@@ -1676,7 +1688,7 @@ export class Actions {
    * the set's own transaction: each is its own row naming the set and its
    * place in it, with the one activity row a run alone that waits writes.
    */
-  async putSet(client: Queryable, set: string, items: JudgedRun[], held: HeldFor, identity: Identity, through?: string): Promise<void> {
+  async putSet(client: Queryable, set: string, items: JudgedRun[], held: HeldFor, identity: Identity, through?: string, from = 0, askedBy?: string): Promise<void> {
     const who = through ? `${identity.name} through ${through}` : identity.name
     // Each run of a set waits for the set's one decision, so each that states a change is routed to the people who decide it in the set.
     const stated: (Stated | null)[] = []
@@ -1687,7 +1699,7 @@ export class Actions {
       const noted = i.differs.map((d) => ({ at, message: `input "${d.input}" differs from what the hub filled in for whoever asked: ${asText(d.filled)} filled in, ${asText(d.sent)} sent` }))
       const ofRun = stated[index]
       if (i.judged && ofRun) noted.push({ at, message: verdictText(i.judged.answer, i.judged.fences, i.judged.own, ofRun.statement) })
-      await client.query('INSERT INTO action_runs (id, action, blueprint, key, inputs, actor, state, log, created_at, tiers, approvals_needed, held_for, current, change_set, set_index, statement_digest, routed, route_asks, agent) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)', [
+      await client.query('INSERT INTO action_runs (id, action, blueprint, key, inputs, actor, state, log, created_at, tiers, approvals_needed, held_for, current, change_set, set_index, statement_digest, routed, route_asks, agent, asked_by_run) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)', [
         i.runId,
         i.action.id,
         i.entity?.blueprint ?? null,
@@ -1702,11 +1714,12 @@ export class Actions {
         held,
         i.listed.length ? JSON.stringify(i.kept) : null,
         set,
-        index,
+        from + index,
         stated[index]?.digest ?? null,
         stated[index] ? JSON.stringify(stated[index].routing) : null,
         stated[index] && i.judged?.asks ? JSON.stringify(i.judged.asks) : null,
         identity.agent ?? null,
+        askedBy ?? null,
       ])
       const told = { ...(through ? { via: through } : {}), ...(i.differs.length ? { differs: i.differs.map((d) => d.input) } : {}), ...(i.listed.length ? { current: i.kept } : {}) }
       await record(client, 'action.requested', i.entity, null, identity.name, { action: i.action.id, run: i.runId, inputs: withoutAttached(i.action.inputs, i.inputs), state: 'awaiting', set, ...told })
@@ -1833,6 +1846,18 @@ export class Actions {
       this.deps.log.info('action run waits for the start its route names', { run: run.id, action: run.action, start: from })
       return { waits: `its route lets it start no earlier than ${from}` }
     }
+    // A run of an ordered change set starts only once every run before it in the set succeeded (ORY-5029).
+    if (run.changeSet) {
+      const before = await this.before(run)
+      if (before.stopped) {
+        await this.cancel(run, neverStarted(before.stopped), null)
+        return { state: 'cancelled' }
+      }
+      if (before.waits) {
+        this.deps.log.debug('action run waits for the run before it in its ordered set', { run: run.id, action: run.action, set: run.changeSet, waits: before.waits })
+        return { waits: `run "${before.waits}" before it in its ordered change set has not succeeded yet` }
+      }
+    }
     const action = this.get(run.action)
     const line = action?.serial ? `${run.action}|${run.entity ? entityId(run.entity) : ''}|${lineOf(action.serial, run.inputs)}` : null
     const out = await this.deps.db.tx(async (client) => {
@@ -1865,6 +1890,77 @@ export class Actions {
     return out
   }
 
+  /**
+   * Where a run of a change set stands behind the runs before it, when its set
+   * is ordered (ORY-5029): the first of them still to succeed that has not
+   * ended (`waits`), or the first that ended any other way (`stopped`). An
+   * unordered set's run waits for none.
+   */
+  private async before(run: Pick<ActionRun, 'id' | 'changeSet'>): Promise<{ waits?: string; stopped?: { run: string; state: ActionRunState } }> {
+    const rows = await this.deps.db.query<{ id: string; state: ActionRunState }>(
+      `SELECT r.id, r.state FROM action_runs r JOIN change_sets s ON s.id = r.change_set
+       WHERE r.change_set = $1 AND s.ordered AND r.set_index < (SELECT set_index FROM action_runs WHERE id = $2) AND r.state <> 'succeeded'
+       ORDER BY r.set_index`,
+      [run.changeSet, run.id],
+    )
+    const ended = rows.rows.find((r) => isFinished(r.state))
+    if (ended) return { stopped: { run: ended.id, state: ended.state } }
+    return rows.rows[0] ? { waits: rows.rows[0].id } : {}
+  }
+
+  /**
+   * Once a run of an ordered change set ends any way but succeeded, every run
+   * after it in the set that has not started never starts (ORY-5029): each is
+   * cancelled, naming the run that stopped it. One still waiting for its
+   * approval is cancelled the same way once it is approved (`start`).
+   */
+  private async stopLine(run: Pick<ActionRun, 'id' | 'changeSet'>, ended: ActionRunState): Promise<void> {
+    if (!run.changeSet || ended === 'succeeded') return
+    const after = await this.deps.db.query<RunRow>(
+      `SELECT r.* FROM action_runs r JOIN change_sets s ON s.id = r.change_set
+       WHERE r.change_set = $1 AND s.ordered AND r.set_index > (SELECT set_index FROM action_runs WHERE id = $2) AND r.state = 'queued'
+       ORDER BY r.set_index`,
+      [run.changeSet, run.id],
+    )
+    if (!after.rows.length) return
+    for (const row of after.rows) await this.cancel(toRun(row), neverStarted({ run: run.id, state: ended }), null)
+    this.deps.log.info('ordered change set stopped: a run of it did not succeed, so none after it starts', { set: run.changeSet, run: run.id, state: ended, stopped: after.rows.length })
+  }
+
+  /**
+   * Hands on the next run of an ordered change set once every run before it
+   * succeeded. A runner's or a starter's run is only told its turn came: they
+   * claim it. Any other is handed on here. The leader's pass calls it too, so
+   * a turn is never lost to a hub that stopped as a run ended.
+   */
+  async nextInLine(set: string): Promise<void> {
+    const row = (await this.deps.db.query<RunRow>(
+      `SELECT r.* FROM action_runs r JOIN change_sets s ON s.id = r.change_set
+       WHERE r.change_set = $1 AND s.ordered AND r.state <> 'succeeded' ORDER BY r.set_index LIMIT 1`,
+      [set],
+    )).rows[0]
+    if (!row || row.state !== 'queued' || row.retry_at) return
+    const run = toRun(row)
+    const backend = this.get(run.action)?.backend
+    if (!backend || backend.type === 'runner' || backend.type === 'caller' || backend.type === 'job') return void this.deps.events.emit({ type: 'action_run', id: run.id })
+    let scope: Scope
+    try {
+      scope = await this.scopeOf(run)
+    } catch (error) {
+      await this.update(run.id, { state: 'failed', finishedAt: new Date() }, `cannot render the run: ${error instanceof Error ? error.message : String(error)}`)
+      return void (await this.finished(run, null, null, { action: run.action, run: run.id, state: 'failed', reason: 'render' }, 'failed'))
+    }
+    this.deps.log.info('ordered change set hands on its next run', { set, run: run.id, action: run.action })
+    await this.dispatch(run, scope, undefined, true)
+  }
+
+  /** The backstop for `nextInLine`: every ordered change set with a run still queued. How many it looked at. */
+  async lines(): Promise<number> {
+    const sets = await this.deps.db.query<{ id: string }>(`SELECT DISTINCT s.id FROM change_sets s JOIN action_runs r ON r.change_set = s.id WHERE s.ordered AND r.state = 'queued' AND r.retry_at IS NULL`)
+    for (const { id } of sets.rows) await this.nextInLine(id)
+    return sets.rows.length
+  }
+
   /** Ends a run nobody has started as cancelled, and says so in the activity log. False when it had already started or ended. */
   private async cancel(run: ActionRun, why: string, actor: string | null): Promise<boolean> {
     const at = new Date()
@@ -1877,6 +1973,7 @@ export class Actions {
     await record(this.deps.db, 'action.cancelled', run.entity, null, actor, { action: run.action, run: run.id, requestedBy: run.by, reason: why, ...(run.batch ? { batch: run.batch } : {}), ...setOf(run) })
     await this.endChange(run, 'cancelled')
     this.deps.log.info('action run cancelled', { run: run.id, action: run.action, by: actor, reason: why })
+    await this.stopLine(run, 'cancelled')
     return true
   }
 
@@ -1904,6 +2001,7 @@ export class Actions {
     await this.endChange(run, 'cancelled', true)
     this.deps.log.info('action run stopped while its job ran', { run: run.id, action: run.action, by: actor, starter: run.claimedBy, reason: why })
     this.freed(run.action)
+    await this.stopLine(run, 'cancelled')
     return true
   }
 
@@ -2612,33 +2710,70 @@ export class Actions {
   }
 
   /**
-   * Asks for a run on the word of a job (ORY-4002): run `id`'s own job asks
-   * for `ask.action`, on the entity its run is on, in the name of whoever
-   * asked for its run. The action asked must name the job's own action in
-   * `askedBy`, and the run is judged as that person's: `as` answers them and
-   * what they see now, by the rules alone and never as an admin. An agent
-   * that asked for the job's run is the agent this one is asked by. Nothing
-   * is asked for a caller who is no person, or for a run a product asked as
-   * itself: there is nobody to ask as.
+   * Who a job asks as, what it asks for, and on what (ORY-4002, ORY-5029):
+   * run `id`'s own job asks in the name of whoever asked for its run, for
+   * `ask.action` or, left out, the one action on the entity that names the
+   * job's own action in `askedBy`, on `ask.entity` or its own run's. The
+   * action asked must name the job's own action in `askedBy`, and the person
+   * is judged by the rules alone and never as an admin. An agent that asked
+   * for the job's run is the agent this one is asked by. Nothing is asked for
+   * a caller who is no person, or for a run a product asked as itself.
    */
-  async askFromJob(id: string, ask: JobAsk, as: (person: string) => Promise<{ person: Identity; view: View } | null>): Promise<JobAskResponse> {
+  async jobAsker(id: string, ask: JobAsk, as: (person: string) => Promise<{ person: Identity; view: View } | null>): Promise<{ run: ActionRun; action: Action; entity: EntityRef | null; asker: Identity; view: View; through: string }> {
     const run = await this.requireRun(id)
-    const refuse = (why: string, reason: string, status: 403 | 409 = 403): never => {
-      this.deps.log.warn('a job\'s ask was refused', { run: id, action: run.action, asks: ask.action, reason })
+    const asks = ask.action ?? '(the one that consents)'
+    const refuse = (why: string, reason: string, status: 403 | 409 | 400 = 403): never => {
+      this.deps.log.warn('a job\'s ask was refused', { run: id, action: run.action, asks, entity: ask.entity ? entityId(ask.entity) : null, reason })
       throw new ActionError(why, status)
     }
     if (run.state !== 'running') refuse(`Run "${id}" is ${run.state}: only a run under way asks for another`, 'its run is not under way', 409)
-    const action = this.get(ask.action)
-    // Said the same for one that is not there, so a job learns of no action that does not name it.
-    if (!action?.askedBy?.includes(run.action)) refuse(`No action "${ask.action}" takes a run asked for by a run of "${run.action}": the action asked for names it in askedBy`, 'the action does not name this one in askedBy')
     const them = run.requestedFor ? null : await as(run.by)
     if (!them) return refuse(`Run "${id}" was not asked for by a person the hub knows, so its job has nobody to ask as`, 'its run has no person behind it')
-    if (!them.view.seesAction(action!)) refuse(`Action "${ask.action}" is not open to ${run.by}`, 'the person does not see the action')
+    const entity = ask.entity ?? run.entity
+    let action: Action | undefined
+    if (ask.action) {
+      action = this.get(ask.action)
+      // Said the same for one that is not there, so a job learns of no action that does not name it.
+      if (!action?.askedBy?.includes(run.action)) refuse(`No action "${ask.action}" takes a run asked for by a run of "${run.action}": the action asked for names it in askedBy`, 'the action does not name this one in askedBy')
+    } else {
+      if (!entity) refuse('A job that names no action asks on an entity: the one action there that names its own in askedBy', 'no action and no entity', 400)
+      const consenting: Action[] = []
+      for (const a of this.cache) {
+        if (!a.askedBy?.includes(run.action) || !actionTargets(a).includes(entity!.blueprint) || !them.view.seesAction(a)) continue
+        if (await this.pick(entity!, (await this.filtersFor(them.person, a)).where(entity!.blueprint), them.view)) consenting.push(a)
+      }
+      if (consenting.length !== 1) refuse(consenting.length ? `${consenting.length} actions on ${entityId(entity!)} take a run asked for by a run of "${run.action}" (${consenting.map((a) => a.id).join(', ')}): name the one to ask` : `No action on ${entityId(entity!)} takes a run asked for by a run of "${run.action}": the action asked for names it in askedBy`, consenting.length ? 'several actions consent' : 'no action consents', consenting.length ? 409 : 403)
+      action = consenting[0]
+    }
+    if (!them.view.seesAction(action!)) refuse(`Action "${action!.id}" is not open to ${run.by}`, 'the person does not see the action')
     const asker: Identity = run.agent ? { ...them.person, agent: run.agent } : them.person
-    const asked = await this.request(ask.action, { ...(run.entity ? { entity: run.entity } : {}), inputs: ask.inputs ?? {} }, asker, them.view, { via: 'tool', through: `run ${id} of ${run.action}` })
-    const standing = await this.deps.db.query<{ id: string }>(`SELECT id FROM action_runs WHERE action = $1 AND blueprint IS NOT DISTINCT FROM $2 AND key IS NOT DISTINCT FROM $3 AND state = ANY($4) ORDER BY created_at`, [ask.action, run.entity?.blueprint ?? null, run.entity?.key ?? null, ['awaiting', 'queued', 'running']])
-    this.deps.log.info('a job asked for a run', { run: id, action: run.action, asks: ask.action, asked: asked.id, by: run.by, agent: run.agent ?? null, state: asked.state })
-    return { asked: { ...asked, inputs: withoutAttached(action!.inputs, asked.inputs) }, standing: standing.rows.map((r) => r.id) }
+    return { run, action: action!, entity, asker, view: them.view, through: `run ${id} of ${run.action}` }
+  }
+
+  /** The id of every run of an action on an entity that has not ended. */
+  async standing(action: string, entity: EntityRef | null): Promise<string[]> {
+    const rows = await this.deps.db.query<{ id: string }>(`SELECT id FROM action_runs WHERE action = $1 AND blueprint IS NOT DISTINCT FROM $2 AND key IS NOT DISTINCT FROM $3 AND state = ANY($4) ORDER BY created_at`, [action, entity?.blueprint ?? null, entity?.key ?? null, ['awaiting', 'queued', 'running']])
+    return rows.rows.map((r) => r.id)
+  }
+
+  /** The run a job's own run asked for, as that job reads it: null when its run asked for no such run. */
+  async askedRun(by: string, id: string): Promise<ActionRun | null> {
+    const row = (await this.deps.db.query<RunRow>('SELECT * FROM action_runs WHERE id = $1 AND asked_by_run = $2', [id, by])).rows[0]
+    if (!row) return null
+    const run = toRun(row)
+    return { ...run, inputs: withoutAttached(this.get(run.action)?.inputs, run.inputs) }
+  }
+
+  /**
+   * Asks for a run on the word of a job (ORY-4002, ORY-5029): as `jobAsker`
+   * says who asks, for what, and on what. A run asked into a change set is
+   * the set's to ask (`ChangeSets.addFromJob`).
+   */
+  async askFromJob(id: string, ask: JobAsk, as: (person: string) => Promise<{ person: Identity; view: View } | null>): Promise<JobAskResponse> {
+    const { run, action, entity, asker, view, through } = await this.jobAsker(id, ask, as)
+    const asked = await this.request(action.id, { ...(entity ? { entity } : {}), inputs: ask.inputs ?? {} }, asker, view, { via: 'tool', through, askedBy: id })
+    this.deps.log.info('a job asked for a run', { run: id, action: run.action, asks: action.id, entity: entity ? entityId(entity) : null, asked: asked.id, by: run.by, agent: run.agent ?? null, state: asked.state })
+    return { asked: { ...asked, inputs: withoutAttached(action.inputs, asked.inputs) }, standing: await this.standing(action.id, entity) }
   }
 
   /**
@@ -2805,7 +2940,7 @@ export class Actions {
       const started = await this.start(run, starter, false, 'starter')
       if (!('started' in started)) continue
       const token = `${RUN_TOKEN_PREFIX}${randomBytes(24).toString('base64url')}`
-      await this.deps.db.query('UPDATE action_runs SET job_token = $2, heard_at = now() WHERE id = $1', [run.id, hashRunToken(token)])
+      await this.deps.db.query('UPDATE action_runs SET job_token = $2, job_template = $3, heard_at = now() WHERE id = $1', [run.id, hashRunToken(token), rendered.template])
       this.deps.log.info('action job claimed by its starter', { run: run.id, action: action.id, starter, template: rendered.template, image: rendered.image, try: run.attempt })
       jobs.push({ run: run.id, action: action.id, try: run.attempt, ...rendered, token, ceilingMs: jobCeiling(action) })
     }
@@ -2826,7 +2961,7 @@ export class Actions {
       const action = this.get(row.action)
       // A run of an action gone since is still its starter's to end; one a runner's own job claimed is not a job's run.
       if (action && action.backend.type !== 'job') return []
-      return [{ run: row.id, try: row.attempt ?? 1, state: row.state, startedAt: row.started_at?.toISOString() ?? null, ceilingMs: jobCeiling(action), summary: row.summary, suspend: row.suspend ?? false, outputs: row.outputs ?? {} }]
+      return [{ run: row.id, try: row.attempt ?? 1, state: row.state, startedAt: row.started_at?.toISOString() ?? null, ceilingMs: jobCeiling(action), summary: row.summary, suspend: row.suspend ?? false, outputs: row.outputs ?? {}, template: row.job_template ?? null }]
     })
   }
 
@@ -3269,6 +3404,15 @@ export class Actions {
       if (queued.rowCount) this.deps.events.emit({ type: 'action_run', id: run.id })
       this.deps.log.info(queued.rowCount ? 'action run queued for its starter' : 'action run claimed before it was marked queued', { run: run.id, action: action.id, starter: backend.starter })
       return
+    }
+    // A run of an ordered change set is handed on only after every run before it in the set succeeded (ORY-5029); the one before it hands it on as it ends.
+    if (run.changeSet) {
+      const before = await this.before(run)
+      if (before.stopped) return void (await this.cancel(run, neverStarted(before.stopped), null))
+      if (before.waits) {
+        if (!quiet) await this.update(run.id, {}, `waits for run "${before.waits}" before it in its ordered change set`)
+        return
+      }
     }
     if (backend.type === 'record') return this.writeRecord(run, backend, scope)
     if (backend.type === 'decide') return this.decideRecord(run, backend, scope)
@@ -3862,6 +4006,8 @@ export class Actions {
     await record(this.deps.db, 'action.finished', run.entity, source, actor, { ...detail, requestedBy: run.by, backend: action?.backend.type ?? null, seconds, ...(action?.tool ? { tool: action.tool.tier } : {}), ...(run.batch ? { batch: run.batch } : {}), ...setOf(run) }, new Date(), outcome)
     await this.endChange(run, ended as ActionRunState)
     this.freed(run.action)
+    await this.stopLine(run, ended as ActionRunState)
+    if (ended === 'succeeded' && run.changeSet) await this.nextInLine(run.changeSet)
   }
 
   /** A run of the action left its turn: the next ones are handed on behind whatever ended it. */
@@ -4163,6 +4309,14 @@ function withheldBack(run: ActionRun, view: View): ActionRun {
 }
 
 /** What an activity row about a run says of the change set it was asked in: the set is told as one, so its runs' rows name it. */
+/** What a run of an ordered change set says when a run before it stopped the set (ORY-5029). The set's page reads it back. */
+export function neverStarted(stopped: { run: string; state: ActionRunState }): string {
+  return `${NEVER_STARTED} run "${stopped.run}" before it in its ordered change set ended ${stopped.state}`
+}
+
+/** How a never-started line begins. */
+export const NEVER_STARTED = 'never started:'
+
 function setOf(run: Pick<ActionRun, 'changeSet'>): { set?: string } {
   return run.changeSet ? { set: run.changeSet } : {}
 }
@@ -4246,6 +4400,7 @@ function toRun(r: RunRow): ActionRun {
     ...(r.current ? { current: r.current } : {}),
     batch: r.batch ?? null,
     changeSet: r.change_set ?? null,
+    askedByRun: r.asked_by_run ?? null,
     attempt: r.attempt ?? 1,
     retryAt: r.retry_at?.toISOString() ?? null,
     schedule: r.schedule ?? null,

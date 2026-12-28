@@ -405,14 +405,26 @@ func (p Sandboxes) spaces() map[string]bool {
 // namespace its templates name, one for each try of a run.
 func (p Sandboxes) Seen(ctx context.Context) ([]Seen, error) {
 	var out []Seen
+	unread := Unread{}
+	in := func(ns string) []string {
+		var names []string
+		for name, t := range p.Config.Templates {
+			if t.Namespace == ns {
+				names = append(names, name)
+			}
+		}
+		return names
+	}
 	for ns, suspends := range p.spaces() {
 		all, err := p.look(ctx, ns, LabelStarter+"="+labelValue(p.Starter), suspends)
 		if err != nil {
-			return nil, err
+			unread.miss(in(ns), err)
+			continue
 		}
 		usage, err := usageIn(ctx, p.Dynamic, ns, podLabel(LabelStarter)+"="+labelValue(p.Starter), podLabel(LabelRun), podLabel(LabelTry))
 		if err != nil {
-			return nil, err
+			unread.miss(in(ns), err)
+			continue
 		}
 		for _, h := range all {
 			s := p.seen(h)
@@ -422,7 +434,7 @@ func (p Sandboxes) Seen(ctx context.Context) ([]Seen, error) {
 			out = append(out, s)
 		}
 	}
-	return out, nil
+	return out, unread.or()
 }
 
 // look reads what the platform holds in one namespace under a label selector,
