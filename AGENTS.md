@@ -305,14 +305,26 @@ never restate it.
     derived row holds it (`Reader.withField`, which derives a row that is
     not current), and the entities whole only otherwise.
     After a commit, and on the lifecycle tick, it re-links only what reads a
-    blueprint that moved since the last pass. Everything is re-linked when
-    the model changes and every `RELINK_MINUTES`. Each pass keeps where it
-    stopped reading the journal, the model's fingerprint, and when everything
-    was last re-linked in `relink_state`; a hub that starts or takes the lead
+    blueprint that moved since the last pass. A model change re-links what it
+    changed the meaning of: each rule and each inherited relation has a print
+    of what it says and what it reads of the model (`prints`), and only one
+    whose print moved is worked out in full, so a save of a description
+    re-links nothing. Whatever a rule or a path comes to read of the model
+    goes into its print. Every `RELINK_MINUTES` the net is cast
+    (`castNet`, `link-net.ts`): every computed link is compared inside
+    Postgres with what its rule or path gives now, over scratch tables that
+    number entities and names, and only the keys of what differs leave it,
+    which the passes' own code works out again. What it finds nothing had
+    said was wrong, so it is logged as a warning: find what did not say so.
+    `link-net.ts` may name an entity that is right, never miss one that is
+    wrong: whoever changes how a link is worked out in `rules.ts` changes it
+    there too, and `link-net.test.ts` holds the two to one answer. Each pass
+    keeps where it stopped reading the journal, the prints, and when the net
+    was last cast in `relink_state`; a hub that starts or takes the lead
     takes up from there (`takeUp`), re-linking only what reads a blueprint
-    whose entities, values, derived values, or links moved since, and
-    re-links everything only when there is no such row, the fingerprint
-    differs, or the row is older than `STALE_MS`. A git pull that changed nothing a catalog defines
+    whose entities, values, derived values, or links moved since, or whose
+    print differs. It works every link out only when there is no such row,
+    and casts the net when the row is older than `STALE_MS`. A git pull that changed nothing a catalog defines
     announces no model change (`git.ts`), so a store tells a save of what it
     keeps by `equal` in `values.ts`, never by its text: what a hub reads back
     from Postgres holds an object's keys in Postgres's order. A commit, and a person's save of
@@ -331,7 +343,7 @@ never restate it.
     case is due when a blueprint it reads moved, and is filled for the
     entities the journal names and those whose row or derived row changed
     since the last look (a minute's margin for clocks): a value moves no
-    link and is not journalled. A pass over everything fills each inherited relation whole
+    link and is not journalled. An inherited relation whose print moved is filled whole
     once; the rounds after it, where one inherited relation feeds the next,
     follow the journal like any other pass. So whatever an inherited relation reads beyond links and
     whether an entity is deleted needs its own way to say it moved. A rule
@@ -343,8 +355,7 @@ never restate it.
     of what the rule can read of the side to match on, and a rule whose
     sides hold what they held is passed over (`asItWas`, `judge`). What is
     kept is read between two fresh stamps around the rule's own read, never
-    from what the pass read earlier: a side may move while a pass runs. A
-    pass over everything evaluates every rule. So a rule that comes to read
+    from what the pass read earlier: a side may move while a pass runs. So a rule that comes to read
     something beyond an entity's key, title, state, owner, and one field
     adds it to `digest`. A rule or an inherited relation that changes links
     says which blueprint moved as it changes it.
@@ -2566,6 +2577,11 @@ to owners through a relation path (`owners.through`), as a person who owns
 two of its fifty programs, cold, warm, and after a push moves a link, and
 fails when a warm read takes over half a second. Run it when you change what
 `owners.through` or `ownership.ts` reads. It uses `orrery_bench_through`.
+
+`bench/relink.ts` casts the net under the re-link passes three times over the
+copy `bench/copy.ts` reads, when no link needs a change, and prints for each
+the time and the rows Postgres read. Run it when you change `link-net.ts`. It
+clones the copy to `orrery_relink_bench`.
 
 `bench/history.ts` holds one kind of history of a million records
 (`BENCH_RECORDS`), each linked five ways and kept by `lifecycle.expire` on a

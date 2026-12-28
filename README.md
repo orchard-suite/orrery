@@ -184,7 +184,7 @@ relationRules:
     match: { target: system, where: "target.key == source.labels['app.kubernetes.io/part-of']" }
 ```
 
-They are re-evaluated continuously. Changing one re-links the whole estate.
+They are re-evaluated continuously. Changing one re-links what it fills.
 An entity a rule finds no target for is a finding, unless the rule says
 `optional: true`: for a rule most entities are expected not to match, such as
 workloads running images from outside the registry.
@@ -1471,7 +1471,7 @@ issue it a token from the Sources page, then point a pusher at
 | `STOP_SECONDS` | `20` | How long a stopping hub waits for the requests it holds before it cuts them |
 | `GIT_POLL_MINUTES` | `15` | How often git sources are pulled |
 | `LIFECYCLE_MINUTES` | `5` | How often grace and purge run, and what moved is re-linked |
-| `RELINK_MINUTES` | `60` | How often every relation rule and inherited relation is re-linked, whether or not anything it reads moved. A change is re-linked as it lands; this is the net under that |
+| `RELINK_MINUTES` | `60` | How often every link a relation rule or an inherited relation gives is compared, inside the database, with what it should be now; one that differs is worked out again. A change is re-linked as it lands; this is the net under that |
 | `TOMBSTONE_DAYS` | `90` | How long a deleted entity is kept for a return, where its blueprint's `lifecycle.keepDeleted` says nothing |
 | `RUN_KEEP_DAYS` | `365` | How long an ended action run is kept, with its log and outputs; its batch goes with its last run |
 | `REPORT_KEEP_DAYS` | `730` | How long a report's edition is kept from when it was published: its record, its body, and its data |

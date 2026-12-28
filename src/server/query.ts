@@ -199,6 +199,12 @@ export class Query {
     return `(${past.join(' OR ')})`
   }
 
+  /** A statement that gives the blueprint and key of every active or missing entity of a blueprint a filter matches, whoever asks: for a statement that works inside the database with what it matches. */
+  keysOf(blueprint: string, filter: Filter): { sql: string; values: unknown[] } {
+    const q = new Params()
+    return q.finish(`SELECT e.blueprint, e.key ${JOIN} WHERE ${this.where({ blueprint, states: ['active', 'missing'], includeHidden: true, filter }, ALL, q)}`)
+  }
+
   /** The references the question matches, in its order: what a bulk change reaches. */
   async refs(p: ListParams, view: Sight): Promise<{ blueprint: string; key: string; owner: string; hidden: boolean }[]> {
     const q = new Params()

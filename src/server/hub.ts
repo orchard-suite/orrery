@@ -346,6 +346,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
   }
   const catchUp = () => timed('hub.catch_up', async () => {
     await readAgain()
+    rules.missed()
     // Only this hub read again: the others kept up all along, and told them, every answer they keep would move.
     for (const type of ['blueprints', 'access', 'icons', 'sources', 'actions'] as const) events.local({ type })
     const all = blueprints.list().map((bp) => bp.id)
