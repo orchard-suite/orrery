@@ -204,6 +204,57 @@ describe('a job run', () => {
     await session(`/v1/action-runs/${second.id}/withdraw`, post({}))
   })
 
+  it('asks for a run in the name of whoever asked for its own, only of an action that names its action', async () => {
+    const access = { grants: [{ values: ['ada@example.org'] }] }
+    await define('plan_asks', apply({ access }))
+    await define('apply_asked', apply({ access, approval: true, serial: ['workspace'], askedBy: ['plan_asks'] }))
+    await define('apply_silent', apply({ access, approval: true }))
+    await define('apply_not_hers', apply({ access: { grants: [{ values: ['bob@example.org'] }] }, askedBy: ['plan_asks'] }))
+    const planned = await ask(ada, 'plan_asks')
+    const job = (await claim()).find((j) => j.run === planned.id)!
+    const asks = (body: Record<string, unknown>, bearer = job.token) => machine(`/v1/action-runs/${planned.id}/report`, post(body), bearer)
+
+    // The action asked gives the consent, and the person's own access still stands.
+    expect((await asks({ ask: { action: 'apply_silent', inputs: { workspace: 'network' } } })).status).toBe(403)
+    expect((await asks({ ask: { action: 'apply_not_hers', inputs: { workspace: 'network' } } })).status).toBe(403)
+    // It is asked on its own, by the run's own job and nothing else that reports.
+    expect((await asks({ ask: { action: 'apply_asked' }, summary: 'x' })).status).toBe(400)
+    expect((await asks({ ask: { action: 'apply_asked' } }, reporter)).status).toBe(400)
+
+    const plan = 'x'.repeat(900_000)
+    const answered = await asks({ ask: { action: 'apply_asked', inputs: { workspace: 'network', plan } } })
+    expect(answered.status).toBe(201)
+    const first = await json<{ asked: ActionRun; standing: string[] }>(answered)
+    expect(first.asked).toMatchObject({ action: 'apply_asked', by: 'ada@example.org', state: 'awaiting' })
+    expect(first.standing).toEqual([first.asked.id])
+    expect(JSON.stringify(first.asked).length).toBeLessThan(10_000)
+    const held = await run(first.asked.id)
+    expect(held.inputs.plan).toBe(plan)
+    expect(messages(held)[0]).toContain(`requested by ada@example.org through run ${planned.id} of plan_asks; waiting for approval`)
+    // Whoever asked for the plan asked for its apply: they never approve it.
+    expect((await ada(`/v1/action-runs/${first.asked.id}/approve`, post({}))).status).toBe(403)
+    // The next plan's apply takes the place of one not started yet.
+    const second = await json<{ asked: ActionRun; standing: string[] }>(await asks({ ask: { action: 'apply_asked', inputs: { workspace: 'network', plan: 'y' } } }))
+    expect(second.standing).toEqual([second.asked.id])
+    expect((await run(first.asked.id)).state).toBe('cancelled')
+
+    // An agent that asked for the plan is the agent the apply is asked by, so what is kept for people stays kept.
+    await hub.db.query(`UPDATE action_runs SET agent = 'planner' WHERE id = $1`, [planned.id])
+    const byAgent = await json<{ asked: ActionRun }>(await asks({ ask: { action: 'apply_asked', inputs: { workspace: 'network', plan: 'z' } } }))
+    expect(byAgent.asked.agent).toBe('planner')
+    await define('apply_people', apply({ access, people: true, askedBy: ['plan_asks'] }))
+    expect((await asks({ ask: { action: 'apply_people', inputs: { workspace: 'network' } } })).status).toBe(403)
+
+    // Ended, the run asks for nothing; one no person asked for never did.
+    await says(planned.id, { state: 'succeeded' })
+    expect((await asks({ ask: { action: 'apply_asked' } })).status).toBe(401)
+    const nobody = await ask(ada, 'plan_asks')
+    const theirs = (await claim()).find((j) => j.run === nobody.id)!
+    await hub.db.query(`UPDATE action_runs SET actor = 'a-product' WHERE id = $1`, [nobody.id])
+    expect((await machine(`/v1/action-runs/${nobody.id}/report`, post({ ask: { action: 'apply_asked', inputs: { workspace: 'network' } } }), theirs.token)).status).toBe(403)
+    await says(nobody.id, { state: 'failed' })
+  })
+
   it('is stopped by whoever asked, or an admin, and its starter is told to stop the job', async () => {
     const asked = await ask(ada, 'apply_workspace')
     const [job] = await claim()

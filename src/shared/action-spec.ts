@@ -117,6 +117,8 @@ const ruleSchema = z.object({
   where: filterSchema.optional(),
   approval: z.union([z.boolean(), z.literal('self')]).optional(),
 })
+/** The most job actions one action names as those whose runs may ask for it. */
+export const ASKED_BY_MAX = 20
 /** The most events one action names as what starts it. */
 export const ACTION_TRIGGERS_MAX = 50
 /** One event that starts a run of the action: its CloudEvents type, what its `data` must hold (each field read as text), and the person the run is asked for. */
@@ -179,6 +181,8 @@ export const actionSchema = z.object({
   people: z.literal(true).optional(),
   /** true: only an agent runs it, for its person; nothing a person browses offers it. */
   agents: z.literal(true).optional(),
+  /** The job actions whose runs may ask for a run of it, in the name of whoever asked for theirs. */
+  askedBy: z.array(z.string().regex(NAME)).min(1).max(ASKED_BY_MAX).refine((l) => new Set(l).size === l.length, 'name each action once').optional(),
   access: z.object({ everyone: z.boolean().optional(), grants: z.array(grantSchema).optional(), audiences: z.array(z.string().min(1)).optional(), home: ownsSchema.optional(), rules: z.array(ruleSchema).optional(), tiers: tiersSchema.optional() }).optional(),
   /** Makes the action a tool: called by an agent, answered in the call. */
   tool: z.object({ tier: z.enum(TOOL_TIERS), from: z.string().refine((id) => !!parseEntityId(id), 'a tool is declared from an entity id, as blueprint:key').optional() }).optional(),
@@ -457,6 +461,13 @@ export function checkAction(input: unknown, blueprints?: Pick<Blueprint, 'id' | 
     if (spec.approval || (spec.access?.rules ?? []).some((r) => r.approval)) issues.push({ path: ['approval'], message: 'approval: an answer that is revealed is given to the request that asks for the run, so the run cannot wait for approval' })
   }
   if (spec.backend.type === 'webhook' && spec.backend.method === 'GET' && spec.backend.body !== undefined) issues.push({ path: ['backend', 'body'], message: 'backend: a GET carries no body' })
+  if (spec.askedBy) {
+    // A job asks in the name of someone who is not there to be answered, so nothing that is answered in the call takes it.
+    if (spec.tool) issues.push({ path: ['askedBy'], message: 'askedBy: a tool is called and answered in the call; a run\'s job asks for an action' })
+    if (spec.backend.type === 'webhook' && spec.backend.onBehalf) issues.push({ path: ['askedBy'], message: 'askedBy: the call is made as a person, from their own request, and a run\'s job holds nobody\'s sign-in' })
+    const own = spec.askedBy.indexOf(spec.id)
+    if (own >= 0) issues.push({ path: ['askedBy', own], message: 'askedBy: an action whose runs ask for more runs of itself would never end: name another action' })
+  }
   if (spec.quorum) {
     const waits = !!spec.approval || (spec.access?.rules ?? []).some((r) => r.approval === true)
     if (!waits) issues.push({ path: ['quorum'], message: 'quorum: nobody approves this action, so there is no one to ask for more than one yes; set approval: true, or a rule with approval: true' })

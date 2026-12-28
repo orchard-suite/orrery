@@ -3803,7 +3803,8 @@ environment cannot carry one.
 
 The credential (`orr_run_...`) is a handle on one run, never a hub token. It
 opens two calls on the machine port, for its own run and no other: the
-report and the read. Every other call with it, a list, an entity, another
+report and the read. A report may ask for another run where that run's
+action allows it (Asking for a run from a job, below). Every other call with it, a list, an entity, another
 run, an agent's tool, answers 401. The hub makes it as the starter claims
 the run, hands it over once, and keeps only its hash. It ends when the run
 does, or when the run is put back to be tried again. On Kubernetes it is in
@@ -3841,6 +3842,55 @@ went. A run whose job said nothing at all still ends truthfully. When the
 job gave no summary, a failed run's summary is the platform's reason (`exit
 137: OOMKilled`); when it gave one, that stands and the platform's reason
 is a log line.
+
+### Asking for a run from a job
+
+Some work is two runs: a job plans a change, and another job applies
+exactly that plan once a person approves it. The one that made the plan is
+the one that knows what the apply changes, so it asks for the apply itself.
+Whoever asked for the plan then needs to hold neither the plan nor the
+systems it touched.
+
+The action that is asked for gives the consent, by naming the job actions
+whose runs may ask for it:
+
+```yaml
+- id: infra_apply
+  approval: true
+  serial: [workspace]
+  askedBy: [infra_plan]            # a run of infra_plan may ask for one, for whoever asked for that run
+  backend: { type: job, starter: job-starter, template: infra-apply, image: "{{ inputs.image }}" }
+```
+
+A job asks with a report that carries `ask` and nothing else, sent with its
+own run's credential:
+
+```bash
+curl -fsS "$ORRERY_URL/v1/action-runs/$ORRERY_RUN/report" \
+  -H "Authorization: Bearer $ORRERY_TOKEN" -H 'content-type: application/json' \
+  -d '{"ask":{"action":"infra_apply","inputs":{"workspace":"network","plan":"..."}}}'
+```
+
+- The run is asked on the entity the job's own run is on. A job never names
+  another.
+- It is asked in the name of whoever asked for the job's run, as they stand
+  now: the action's own `access`, rules, `approval`, and `judge` decide it
+  just as if they had asked, and never with an admin's override. They never
+  approve it where they could not approve their own.
+- An agent that asked for the job's run is the agent this one is asked by,
+  so an action kept for people (`people: true`) refuses it.
+- Its log says which run asked: `requested by ada@example.org through run
+  4f1c09a2b7de of infra_plan`.
+- The answer is 201 with `{asked, standing}`: the run, and the ids of every
+  run of that action on that entity that has not ended. A job that keeps
+  something for each run, such as a stored plan, clears what belongs to none
+  of them.
+- An action that does not name the job's own, a run nobody the hub knows
+  asked for, or one a product asked for as itself, is refused with 403. A
+  runner, a webhook, and a workflow cannot ask.
+
+`askedBy` is not for a tool, for a webhook called as a person (`onBehalf`),
+or for the action itself.
 
 ### How long it may run, and stopping it
 

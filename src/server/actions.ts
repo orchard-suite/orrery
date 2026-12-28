@@ -7,7 +7,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import { ROUTE_WORDS } from '../shared/api.ts'
-import type { GridClause, ActionReport, EndRunRequest, ActionTargetsResponse, RunActionRequest, RunnerJob, ServerEvent, StarterJob, StarterRun, ToolCaller, ToolCallRequest, ToolSummary } from '../shared/api.ts'
+import type { GridClause, ActionReport, EndRunRequest, JobAsk, JobAskResponse, ActionTargetsResponse, RunActionRequest, RunnerJob, ServerEvent, StarterJob, StarterRun, ToolCaller, ToolCallRequest, ToolSummary } from '../shared/api.ts'
 import { checkAction, jobTemplate, narrowedBy, narrowValue, templateReads, unbatchable, type ActionSpec } from '../shared/action-spec.ts'
 import { approverInputs, isAsked, workedOut } from '../shared/asked.ts'
 import { changeInput, countError, INPUT_KINDS, inputEmpty, listOf, twiceIn, withoutAttached } from '../shared/input-kinds.ts'
@@ -1225,7 +1225,7 @@ export class Actions {
       }
       this.deps.log.debug('action run waits for someone who may approve it', { action: action.id, by: identity.name, entity: entity?.id ?? null, decider: decider.by })
     }
-    const who = `${how.through ? `${identity.name} through ${how.through}` : identity.agent ? `${identity.agent}, the agent of ${identity.name}` : identity.name}${requestedFor ? ` for ${requestedFor}` : ''}`
+    const who = `${identity.agent ? `${identity.agent}, the agent of ${identity.name}` : identity.name}${how.through ? ` through ${how.through}` : ''}${requestedFor ? ` for ${requestedFor}` : ''}`
     const requested = { at: requestedAt.toISOString(), message: waits ? `requested by ${who}; waiting for approval${madeAsPerson(action) ? '; it runs as whoever approves it' : ''}` : `requested by ${who}` }
     const noted = differs.map((d) => ({ at: requestedAt.toISOString(), message: `input "${d.input}" differs from what the hub filled in for whoever asked: ${asText(d.filled)} filled in, ${asText(d.sent)} sent` }))
     const stated = await this.statementOf(action, inputs, waits ? waiting : null, judged)
@@ -2612,6 +2612,36 @@ export class Actions {
   }
 
   /**
+   * Asks for a run on the word of a job (ORY-4002): run `id`'s own job asks
+   * for `ask.action`, on the entity its run is on, in the name of whoever
+   * asked for its run. The action asked must name the job's own action in
+   * `askedBy`, and the run is judged as that person's: `as` answers them and
+   * what they see now, by the rules alone and never as an admin. An agent
+   * that asked for the job's run is the agent this one is asked by. Nothing
+   * is asked for a caller who is no person, or for a run a product asked as
+   * itself: there is nobody to ask as.
+   */
+  async askFromJob(id: string, ask: JobAsk, as: (person: string) => Promise<{ person: Identity; view: View } | null>): Promise<JobAskResponse> {
+    const run = await this.requireRun(id)
+    const refuse = (why: string, reason: string, status: 403 | 409 = 403): never => {
+      this.deps.log.warn('a job\'s ask was refused', { run: id, action: run.action, asks: ask.action, reason })
+      throw new ActionError(why, status)
+    }
+    if (run.state !== 'running') refuse(`Run "${id}" is ${run.state}: only a run under way asks for another`, 'its run is not under way', 409)
+    const action = this.get(ask.action)
+    // Said the same for one that is not there, so a job learns of no action that does not name it.
+    if (!action?.askedBy?.includes(run.action)) refuse(`No action "${ask.action}" takes a run asked for by a run of "${run.action}": the action asked for names it in askedBy`, 'the action does not name this one in askedBy')
+    const them = run.requestedFor ? null : await as(run.by)
+    if (!them) return refuse(`Run "${id}" was not asked for by a person the hub knows, so its job has nobody to ask as`, 'its run has no person behind it')
+    if (!them.view.seesAction(action!)) refuse(`Action "${ask.action}" is not open to ${run.by}`, 'the person does not see the action')
+    const asker: Identity = run.agent ? { ...them.person, agent: run.agent } : them.person
+    const asked = await this.request(ask.action, { ...(run.entity ? { entity: run.entity } : {}), inputs: ask.inputs ?? {} }, asker, them.view, { via: 'tool', through: `run ${id} of ${run.action}` })
+    const standing = await this.deps.db.query<{ id: string }>(`SELECT id FROM action_runs WHERE action = $1 AND blueprint IS NOT DISTINCT FROM $2 AND key IS NOT DISTINCT FROM $3 AND state = ANY($4) ORDER BY created_at`, [ask.action, run.entity?.blueprint ?? null, run.entity?.key ?? null, ['awaiting', 'queued', 'running']])
+    this.deps.log.info('a job asked for a run', { run: id, action: run.action, asks: ask.action, asked: asked.id, by: run.by, agent: run.agent ?? null, state: asked.state })
+    return { asked: { ...asked, inputs: withoutAttached(action!.inputs, asked.inputs) }, standing: standing.rows.map((r) => r.id) }
+  }
+
+  /**
    * What a backend says about a run. A runner may only speak for the job it claimed.
    *
    * A report is read against what the run holds: the step under way decides which lines start a
@@ -2619,6 +2649,7 @@ export class Actions {
    * the report is read and written, and two reports at once land one after the other.
    */
   async report(id: string, report: ActionReport, by: Reporter): Promise<ActionRun> {
+    if (report.ask) throw new ActionError('Only a run\'s own job asks for another run, with the credential made for its run: leave ask out', 400)
     if (report.log !== undefined && report.lines !== undefined) throw new ActionError('A report carries its lines as log or as lines, never both: lines says the stream of each', 400)
     const asked = await this.requireRun(id)
     if (by.kind === 'runner' && asked.claimedBy !== by.source) throw new ActionError(`Run "${id}" was not claimed by runner "${by.source}"`, 403)
