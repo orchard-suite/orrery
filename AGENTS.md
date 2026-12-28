@@ -2145,9 +2145,9 @@ never restate it.
   (`oauth.ts`), and the agent keeps their sign-in for `onBehalf` runs: a
   static `Authorization`, even an empty one, turns that sign-in off, so
   never send one. The header script prints as `Authorization` only a token
-  the identity provider signed (`own` in it): the tokens file's line for
-  the hub, else the person's broker token from `tender token <hub origin>`
-  when the estate's Tender names that origin, and nothing else. A key the
+  the identity provider signed (`own` in it): the person's broker token
+  from `tender token <hub origin>` when the estate's Tender names that
+  origin, else the tokens file's line for the hub, and nothing else. A key the
   hub made is never sent from there, since it holds the agent off the
   person's sign-in. A machine with no browser sets the `personal_key`
   setting (`userConfig`), sent in the static `x-orrery-key` header, which

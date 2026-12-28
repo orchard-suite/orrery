@@ -1121,13 +1121,13 @@ plugin sends no key the hub made unless the person sets one.
 The plugin sends the person's own token instead, and asks for no sign-in,
 when the machine already holds one for the hub:
 
-- The hub's line in `~/.config/orrery/tokens` (or the file
+- The person's broker token from `tender token <hub origin>`, when the
+  estate's Tender names the hub's origin.
+- Else the hub's line in `~/.config/orrery/tokens` (or the file
   `ORRERY_TOKENS_FILE` names), the sign-in the command line keeps, when its
   command prints a token the identity provider signed for the hub. A
   personal key there is the command line's alone: the plugin passes it over
   and signs in through the browser.
-- Else the person's broker token from `tender token <hub origin>`, when the
-  estate's Tender names the hub's origin.
 
 A machine with no browser sets a key, and then no sign-in is asked for:
 
