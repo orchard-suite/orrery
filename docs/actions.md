@@ -2120,7 +2120,9 @@ the run back: never the person it was asked for, and no admin or holder of
 `actions.approve` by that alone. The rules still say whether it waits; the
 approvers only say who decides it. A tool tier it asks for is still granted
 only by an approver who holds it. A person asking for themselves names no
-approvers: the hub refuses it. The product checks a decider itself before
+approvers: the hub refuses it. A product that asks for nobody but itself,
+such as a pipeline, names them the same way, with a machine access token
+holding `actions.ask`; its run then always waits for one of them. The product checks a decider itself before
 it acts on a decision with `POST /v1/access/lets-in` (`{address, grants}`,
 answered `{letsIn}`; a machine access token holding `actions.ask`). The run keeps them as `approvers`, and the
 approvals inbox names those people as its `approvers`.

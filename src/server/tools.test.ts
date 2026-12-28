@@ -462,10 +462,18 @@ describe('approvers a product names', () => {
     expect((await check(ada, 'dee@example.org')).status).toBe(403)
   })
 
-  it('are named only by a product asking for someone else', async () => {
+  it('decide a run a product asks for nobody but itself, which waits for them', async () => {
+    const run = await json<ActionRun>(await ask(machineAs(() => desk), 'lane_program', { entity: api, inputs: { request: 'a pipeline lands a change' }, approvers: architects }))
+    expect(run).toMatchObject({ state: 'awaiting', by: 'desk', heldFor: 'others', approvers: architects })
+    expect(run.requestedFor ?? null).toBeNull()
+    expect(await hub.actions.deciders((await hub.actions.getRun(run.id))!)).toEqual(['dee@example.org'])
+    await session(`/v1/action-runs/${run.id}/withdraw`, post())
+  })
+
+  it('are never named by a person for their own run', async () => {
     const r = await ask(ada, 'lane_careful', { entity: api, inputs: { request: 'my own approvers' }, approvers: [{ values: ['ada@example.org'] }] })
     expect(r.status).toBe(400)
-    expect((await json(r)).error).toMatch(/approvers are named only by a product that asks for a person/)
+    expect((await json(r)).error).toMatch(/approvers are named only by a product/)
   })
 })
 
