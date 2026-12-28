@@ -242,17 +242,21 @@ call it), `icon` (a name from the icon set, such as `azure_key_vaults`),
 `about` (what kind of thing it is, in a person's words), and `code` (the
 backend's own text of this change, at most 4,000 characters, folded under its
 line). A grant says who it lets in as `access`: `who` and `on`, each a thing
-(`title`, and `icon` and `about` if it has them), `can` (what they may do,
+(`title`, and `icon`, `about`, and `id` if it has them), `can` (what they may do,
 worded to read after "can" and before what it is on: `read the secret in`,
 `sign in as`), and `role` and `wide` if it has them (the backend's name for
 the grant, and how far it reaches where that is wider than one thing). A
-part may carry `title`, `was`, and `now`. The plan may say where it lands as
-`where`: a `name`, and `live` when people use what it changes.
+thing's `id` is its id where it lives, shown under its title, and under the
+heading where the whole plan is about one `who`. Where the backend could read
+no name, the title is the id and `unnamed` says why in a few words, such as
+`Name not found`, shown in the id's place. A part may carry `title`, `was`,
+and `now`. The plan may say where it lands as `where`: a `name`, and `live`
+when people use what it changes.
 
 ```json
 { "where": { "name": "prod", "live": true }, "items": [
   { "act": "add", "kind": "role_assignment", "name": "grant.reader",
-    "access": { "who": { "title": "reader-app", "icon": "azure_managed_identities" },
+    "access": { "who": { "title": "reader-app", "icon": "azure_managed_identities", "id": "11111111-1111-1111-1111-111111111111" },
                 "can": "read the secret in", "on": { "title": "app-token", "icon": "azure_key_vaults", "about": "secret" },
                 "role": "Key Vault Secrets User" } },
   { "act": "replace", "name": "insights", "title": "insights", "icon": "azure_application_insights",

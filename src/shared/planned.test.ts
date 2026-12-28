@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { INPUT_KINDS, withoutAttached } from './input-kinds.ts'
-import { plannedCounts, plannedGroups, plannedOrder, plannedText, readPlanned, type Planned, type PlannedThing } from './planned.ts'
+import { plannedCounts, plannedGroups, plannedOrder, plannedText, plannedWho, readPlanned, underTitle, type Planned, type PlannedThing } from './planned.ts'
 
 const plan: Planned = {
   items: [
@@ -68,6 +68,23 @@ describe('a plan said in plain words', () => {
     expect(plannedText({ items: [grant('read every profile in', 'User.Read.All'), grant('read every group in', 'GroupMember.Read.All')] })).toBe('reader-app gets 2 permissions on Directory.')
     const secret = (t: string) => ({ title: t, about: 'secret' })
     expect(plannedText({ items: [grant('read', 'r', 'remove', secret('a')), grant('read', 'r', 'remove', secret('b'))] })).toBe('reader-app loses access to 2 secrets.')
+  })
+
+  it('keeps the id under a name, and why a thing has none', () => {
+    const lets = (who: PlannedThing, act: 'add' | 'remove' = 'remove') => ({ act, name: 'g', access: { who, can: 'read', on: graph } })
+    const app = { title: 'reader-app', id: '11111111-1111-1111-1111-111111111111' }
+    const lost = { title: app.id, id: app.id, unnamed: 'Name not found' }
+    expect(readPlanned({ items: [lets(app), lets(lost)] })).toEqual({ ok: true, planned: { items: [lets(app), lets(lost)] } })
+    expect(readPlanned({ items: [lets({ ...app, id: '' })] })).toMatchObject({ ok: false, error: expect.stringContaining('who: id') })
+    expect(underTitle(app)).toBe(app.id)
+    expect(underTitle(lost)).toBe('Name not found')
+    expect(underTitle(graph)).toBeUndefined()
+    expect(plannedWho({ items: [lets(app), lets(app)] })).toEqual(app)
+    expect(plannedWho({ items: [lets(app), lets(app, 'add')] })).toBeUndefined()
+    // Two apps that share a name are two apps, never one that loses two permissions.
+    const twins: Planned = { items: [lets(app), lets({ ...app, id: '22222222-2222-2222-2222-222222222222' })] }
+    expect(plannedWho(twins)).toBeUndefined()
+    expect(plannedText(twins)).toBe('Takes 2 away.')
   })
 
   it('says any other plan by what it does, riskiest first', () => {

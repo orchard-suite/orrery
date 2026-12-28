@@ -31,6 +31,10 @@ export interface PlannedThing {
   title: string
   icon?: string
   about?: string
+  /** Its id where it lives, shown under its title. */
+  id?: string
+  /** Why the title is only an id, in the backend's words, shown in place of the id: "Name not found". */
+  unnamed?: string
 }
 
 /** Who a thing lets in, to do what, and on what: "k8s-graft can read the secret in graft-token". */
@@ -94,6 +98,11 @@ function readThing(v: unknown, at: string): { ok: true; thing: PlannedThing } | 
   if (t.about !== undefined) {
     if (!word(t.about, NAME_MOST)) return { ok: false, error: `${at}: expected what it is in at most ${NAME_MOST} characters` }
     thing.about = t.about
+  }
+  for (const k of ['id', 'unnamed'] as const) {
+    if (t[k] === undefined) continue
+    if (!word(t[k], NAME_MOST)) return { ok: false, error: `${at}: ${k} is at most ${NAME_MOST} characters` }
+    thing[k] = t[k]
   }
   return { ok: true, thing }
 }
@@ -208,22 +217,32 @@ const shared = <T>(values: T[]): T | undefined => (values.length && values.every
 /** Whether the backend said its plan in plain words: then the plan is said by what it does to whom. */
 const plain = (p: Planned) => p.items.some((i) => i.access || i.title || i.about)
 
+/** The line under a thing's title: why it has no name, or its id. */
+export const underTitle = (t: PlannedThing): string | undefined => t.unnamed ?? t.id
+
+/** The one person or thing a plan is all about: every item gives it access, or every item takes its access away. */
+export function plannedWho(p: Planned): PlannedThing | undefined {
+  const access = p.items.flatMap((i) => i.access ?? [])
+  if (!access.length || access.length !== p.items.length) return undefined
+  const act = shared(p.items.map((i) => i.act))
+  if (act !== 'add' && act !== 'remove') return undefined
+  // Two things may share a title: their ids tell them apart.
+  return shared(access.map((a) => `${a.who.title}\n${a.who.id ?? ''}`)) === undefined ? undefined : access[0]!.who
+}
+
 /** The plan in one sentence. A plan said in plain words is said by what it does: "k8s-graft loses access to 2 secrets.", "Makes 1 managed identity, gives 2 accesses, and takes 1 away."; any other by its counts: "Removes 1, replaces 1, and adds 3." */
 export function plannedText(p: Planned): string {
   if (!p.items.length) return 'Changes nothing.'
   if (!plain(p)) return sentence(listed(plannedCounts(p).map(([act, n]) => `${PLANNED_VERB[act]} ${num(n)}`)))
   const access = p.items.filter((i) => i.access)
   // One person or thing gaining, or losing, access is the whole plan: say it as that.
-  if (access.length === p.items.length) {
-    const who = shared(access.map((i) => i.access!.who.title))
-    const act = shared(access.map((i) => i.act))
-    if (who && (act === 'add' || act === 'remove')) {
-      const on = shared(access.map((i) => i.access!.on.title))
-      const about = shared(access.map((i) => i.access!.on.about?.toLowerCase()))
-      const n = access.length
-      if (act === 'add') return on ? `${who} gets ${counted(n, 'permission')} on ${on}.` : `${who} gets access to ${counted(n, about ?? 'thing')}.`
-      return on ? `${who} loses ${counted(n, 'permission')} on ${on}.` : `${who} loses access to ${counted(n, about ?? 'thing')}.`
-    }
+  const who = plannedWho(p)?.title
+  if (who) {
+    const on = shared(access.map((i) => i.access!.on.title))
+    const about = shared(access.map((i) => i.access!.on.about?.toLowerCase()))
+    const n = access.length
+    if (access[0]!.act === 'add') return on ? `${who} gets ${counted(n, 'permission')} on ${on}.` : `${who} gets access to ${counted(n, about ?? 'thing')}.`
+    return on ? `${who} loses ${counted(n, 'permission')} on ${on}.` : `${who} loses access to ${counted(n, about ?? 'thing')}.`
   }
   const things = p.items.filter((i) => !i.access)
   const of = (act: PlannedAct) => things.filter((i) => i.act === act)
