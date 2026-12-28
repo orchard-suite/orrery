@@ -44,11 +44,12 @@ describe('the plugin header script', () => {
     expect(headers(`${HUB} echo 'eyJ.a.b c'\n`)).toEqual({})
   })
 
-  it("sends Tender's broker token for the hub the estate named, after the person's own token in the tokens file", () => {
+  it("sends Tender's broker token for the hub the estate named, before the tokens file, which answers when Tender has none", () => {
     const tender = `#!/bin/sh\n[ "$1 $2" = "token ${HUB}" ] || exit 1\necho eyJ.broker.sig\n`
     expect(headers(null, tender)).toEqual({ Authorization: 'Bearer eyJ.broker.sig' })
     expect(headers(`${HUB} echo orr_usr_abc\n`, tender)).toEqual({ Authorization: 'Bearer eyJ.broker.sig' })
-    expect(headers(`${HUB} echo eyJ.line.sig\n`, tender)).toEqual({ Authorization: 'Bearer eyJ.line.sig' })
+    expect(headers(`${HUB} echo eyJ.line.sig\n`, tender)).toEqual({ Authorization: 'Bearer eyJ.broker.sig' })
+    expect(headers(`${HUB} echo eyJ.line.sig\n`, '#!/bin/sh\nexit 1\n')).toEqual({ Authorization: 'Bearer eyJ.line.sig' })
     expect(headers(null, '#!/bin/sh\nexit 1\n')).toEqual({})
     expect(headers(null, '#!/bin/sh\necho orr_usr_abc\n')).toEqual({})
   })
