@@ -999,9 +999,14 @@ describe('a pass over what moved', () => {
   /** The barges each fill of the relation was asked for: null is every barge. */
   const filled = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.filter(([blueprint, relation]) => blueprint === 'barge' && relation === 'team').map(([, , , only]) => only)
   const team = async (key: string) => keys((await get('barge', key)).relations?.team)
+  /** Passes until nothing waits, a newly watched value's one more look included: that waits for every transaction older than the watch, those of other databases too. */
   const settle = async () => {
-    await hub.rules.evaluateMoved()
-    await drained(hub)
+    const waits = hub.rules as unknown as { unheard: unknown }
+    await vi.waitFor(async () => {
+      await hub.rules.evaluateMoved()
+      await drained(hub)
+      expect(waits.unheard).toBeNull()
+    }, { timeout: 30_000, interval: 50 })
     await hub.rules.evaluateMoved()
     await drained(hub)
   }

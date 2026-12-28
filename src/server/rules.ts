@@ -504,6 +504,8 @@ export class Rules {
     let relinked = false
     // What a side holds was read under what its definition said then.
     for (const rule of this.cache) if (changed.has(ruleSource(rule))) for (const side of this.sidesOf(rule)) this.sides.delete(side.name)
+    // With nothing named since, what was read whole at the last pass is what stands now.
+    if (!named.length && !changed.size) this.readSince.clear()
     const moved = named.length || changed.size ? await this.sidesMoved(this.cache, named) : new Map<string, SideMoved>()
     if (moved.size || changed.size) {
       for (const rule of this.cache) {
