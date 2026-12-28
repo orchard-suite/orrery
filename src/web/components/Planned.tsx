@@ -5,7 +5,7 @@
 // and a word, never its colour alone.
 
 import { useState } from 'react'
-import { plannedCounts, plannedGroups, plannedText, type PartHow, type Planned, type PlannedAct, type PlannedGroup, type PlannedItem, type PlannedThing } from '../../shared/planned.ts'
+import { plannedCounts, plannedGroups, plannedText, plannedWho, underTitle, type PartHow, type Planned, type PlannedAct, type PlannedGroup, type PlannedItem, type PlannedThing } from '../../shared/planned.ts'
 import { Icon } from '../icons.tsx'
 
 /** Each act as a sign, a word, and its token colours: the text, the fill, a tinted ground, and a border. Whole class names, so the stylesheet keeps each one. */
@@ -51,9 +51,16 @@ export function WhereChip({ planned }: { planned: Planned }) {
   )
 }
 
-/** The sentence that says the plan, as the page's heading. */
+/** The sentence that says the plan, as the page's heading. A plan all about one person or thing shows its id under it. */
 export function PlannedHeadline({ planned, as: Tag = 'p' }: { planned: Planned; as?: 'h1' | 'p' }) {
-  return <Tag className="font-serif text-[24px] leading-tight font-normal text-ink-50 md:text-[30px]">{plannedText(planned)}</Tag>
+  const who = plannedWho(planned)
+  const under = who && underTitle(who)
+  return (
+    <div>
+      <Tag className="font-serif text-[24px] leading-tight font-normal text-ink-50 md:text-[30px]">{plannedText(planned)}</Tag>
+      {under && <p className="mt-1 font-mono text-[12px] leading-normal wrap-anywhere text-ink-400">{under}</p>}
+    </div>
+  )
 }
 
 /** How the plan splits, as a bar and its key: a sign, a count, and a word each. */
@@ -168,12 +175,16 @@ function tagOf(i: PlannedItem): string | undefined {
 /** Whether the line's sentence already says every part with a value, so its parts need no fold of their own. */
 const said = (i: PlannedItem) => !!i.parts?.every((p) => p.was !== undefined || p.now !== undefined)
 
-/** A thing as a chip: its picture and its title, kept whole. */
+/** A thing as a chip: its picture and its title, kept whole, and its id, or why it has no name, under the title. */
 function Thing({ thing }: { thing: PlannedThing }) {
+  const under = underTitle(thing)
   return (
-    <span className="my-0.5 inline-block max-w-full rounded-[7px] bg-ink-800 py-px pr-2 pl-1 align-middle leading-normal font-medium text-ink-50" title={thing.about}>
-      <Icon name={thing.icon ?? 'box'} className="mr-1.5 inline-block size-[18px] align-[-4px]" />
-      <span className="wrap-anywhere">{thing.title}</span>
+    <span className={`my-0.5 inline-block max-w-full rounded-[7px] bg-ink-800 py-px pr-2 pl-1 leading-normal font-medium text-ink-50 ${under ? 'align-top' : 'align-middle'}`} title={thing.about}>
+      <span className="grid grid-cols-[18px_minmax(0,1fr)] gap-x-1.5">
+        <Icon name={thing.icon ?? 'box'} className="mt-[2px] size-[18px]" />
+        <span className="wrap-anywhere">{thing.title}</span>
+        {under && <span className="col-start-2 pb-0.5 font-mono text-[12px] leading-[17px] font-normal wrap-anywhere text-ink-400">{under}</span>}
+      </span>
     </span>
   )
 }

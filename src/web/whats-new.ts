@@ -19,6 +19,11 @@ export interface ReleaseNote {
 /** Newest first. */
 export const NOTES: ReleaseNote[] = [
   {
+    after: '3.88.6',
+    title: 'See which app you give access to',
+    text: 'A run that gives or takes away access now shows the name of the app, person, or group, with its id under it, so you can decide without looking the id up elsewhere. When no name could be read, the page says so.',
+  },
+  {
     after: '3.84.1',
     title: 'Claude Code signs you in through the browser',
     text: 'The Orrery plugin for Claude Code no longer borrows the key the `orrery` command line keeps. Once it updates, open `/mcp` in Claude Code, pick **orrery**, choose **Authenticate**, and press **Connect** in the browser. Your agent then runs the actions that work as you in other systems, and stays signed in across restarts. The command line keeps its key for your scripts.',
