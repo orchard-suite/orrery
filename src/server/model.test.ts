@@ -182,9 +182,10 @@ describe('ownership and environment', () => {
     }
   })
 
-  it('are filled whole once in a whole pass, and in the rounds after only where the one before moved', async () => {
+  it('are filled whole once where no pass went before, and in the rounds after only where the one before moved', async () => {
     // The API inherits through the service, which inherits from the program: two rounds.
     await hub.db.query(`DELETE FROM relations WHERE layer = 'inherited' AND relation = 'team' AND ((blueprint = 'sw_service' AND key = 'directory-api') OR (blueprint = 'api' AND key = 'directory'))`)
+    await hub.db.query('DELETE FROM relink_state')
     const { said, log } = heard()
     const rules = new Rules(hub.db, hub.blueprints, hub.reader, hub.events, log)
     await rules.load()
@@ -208,14 +209,13 @@ describe('ownership and environment', () => {
     expect(said.map((s) => s.msg)).toContain('re-link taken up where the last pass stopped')
     expect(said.filter((s) => s.msg === 'relation inherited' && s.fields.asked === 'every entity')).toEqual([])
     expect(keys((await get('api', 'directory')).relations.team)).toEqual(['identity'])
-    // On another model, everything is filled.
-    await hub.db.query(`UPDATE relink_state SET model = 'another'`)
+    // Where the last pass knew one relation by another definition, that one is filled for every entity, and no other.
+    await hub.db.query(`UPDATE relink_state SET prints = jsonb_set(prints, '{inherit:sw_service.team}', '"another"')`)
     const again = heard()
     const restarted = new Rules(hub.db, hub.blueprints, hub.reader, hub.events, again.log)
     await restarted.load()
     await restarted.evaluateMoved()
-    expect(again.said.map((s) => s.msg)).toContain('everything is re-linked: the model moved since the last pass')
-    expect(again.said.filter((s) => s.msg === 'relation inherited' && s.fields.asked === 'every entity').length).toBeGreaterThan(0)
+    expect(again.said.filter((s) => s.msg === 'relation inherited' && s.fields.asked === 'every entity').map((s) => `${String(s.fields.blueprint)}.${String(s.fields.relation)}`)).toEqual(['sw_service.team'])
     await edit('program', 'ember', { relations: { team: 'platform' } })
   })
 

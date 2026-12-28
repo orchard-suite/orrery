@@ -35,6 +35,7 @@ export type Task =
   | 'rules.relink'
   | 'rules.evaluate'
   | 'rules.inherit'
+  | 'rules.net'
   | 'lifecycle.tick'
   | 'listing.build'
   | 'memo.build'

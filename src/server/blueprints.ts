@@ -1474,6 +1474,9 @@ const UNREAD_OF_RELATION = ['title', 'inverseTitle', 'description', 'display', '
 
 const without = <T extends object>(o: T, keys: readonly string[]): Partial<T> => Object.fromEntries(Object.entries(o).filter(([k]) => !keys.includes(k))) as Partial<T>
 
+/** What a value of a field is worked out from: its definition without how it is named, shown, and who sees it. */
+export const fieldShape = (def: FieldDef): Partial<FieldDef> => without(def, UNREAD_OF_FIELD)
+
 /**
  * A fingerprint of what derivation reads of a blueprint: everything but what
  * the lists above name. A stored row is current for its blueprint's model
@@ -1482,7 +1485,7 @@ const without = <T extends object>(o: T, keys: readonly string[]): Partial<T> =>
  * known not to be.
  */
 export function shapeOf(spec: BlueprintInput | Blueprint): string {
-  const fields = Object.fromEntries(Object.entries(spec.fields ?? {}).map(([name, def]) => [name, without(def, UNREAD_OF_FIELD)]))
+  const fields = Object.fromEntries(Object.entries(spec.fields ?? {}).map(([name, def]) => [name, fieldShape(def)]))
   const relations = Object.fromEntries(Object.entries(spec.relations ?? {}).map(([name, def]) => [name, without(def, UNREAD_OF_RELATION)]))
   return createHash('sha256').update(stable({ ...without(spec, UNREAD_OF_BLUEPRINT), fields, relations })).digest('hex').slice(0, 32)
 }

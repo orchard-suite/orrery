@@ -164,7 +164,7 @@ export async function importModel(deps: { blueprints: Blueprints; entities: Enti
   }
   // The re-link reads the whole estate and can outlast a request, so the import answers once the model is saved and the
   // relations it changes follow in the background, the same way any other model change takes effect.
-  void rules.evaluateAll().catch((error) => log.error('re-link after an import failed', { error }))
+  void rules.evaluateMoved().catch((error) => log.error('re-link after an import failed', { error }))
   log.info('model imported', { actor, created: report.blueprints.created, extended: report.blueprints.extended, kept: report.blueprints.kept.length, rules: report.rules.created.length, scorecards: report.scorecards.created.length, actions: report.actions.created.length, entities: report.entities.created, errors: report.errors.length })
   return report
 }

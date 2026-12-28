@@ -96,7 +96,7 @@ const schema = z.object({
   STOP_SECONDS: z.coerce.number().min(0).default(20),
   GIT_POLL_MINUTES: z.coerce.number().positive().default(15),
   LIFECYCLE_MINUTES: z.coerce.number().positive().default(5),
-  /** Minutes between passes that re-link every rule and inherited relation, whether or not anything they read moved. */
+  /** Minutes between passes that compare every link the hub computes with what it should be, whether or not anything it reads moved. */
   RELINK_MINUTES: z.coerce.number().positive().default(60),
   /** How often the built-in runner executes the checks assigned to it. */
   CHECK_MINUTES: z.coerce.number().positive().default(2),

@@ -22,7 +22,7 @@ import { rankedValues, resolve, type Layers } from './values.ts'
 import { rollupSources, type View } from './visibility.ts'
 
 /** Higher wins. UI relations act as overrides; git always wins. */
-const RELATION_LAYERS = ['inherited', 'rule', 'pushed', 'ui', 'git'] as const
+export const RELATION_LAYERS = ['inherited', 'rule', 'pushed', 'ui', 'git'] as const
 
 /** In SQL, the layers that win over `r.layer`: every one above it, and every one over a layer the list does not name. */
 export const ABOVE = `CASE r.layer ${RELATION_LAYERS.map((l, i) => `WHEN '${l}' THEN '{${RELATION_LAYERS.slice(i + 1).join(',')}}'::text[]`).join(' ')} ELSE '{${RELATION_LAYERS.join(',')}}'::text[] END`

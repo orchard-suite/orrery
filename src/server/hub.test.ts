@@ -930,19 +930,23 @@ describe('doing only the work a push calls for', () => {
     evaluate.mockRestore()
   })
 
-  it('re-links on the lifecycle tick only what moved, and everything once the slow clock comes round', async () => {
+  it('re-links on the lifecycle tick only what moved, and compares every link once the slow clock comes round', async () => {
     await hub.rules.evaluateAll()
     // The tick writes the sources as entities; a first one leaves nothing more to move.
     await hub.runs.tick(90, 30, 60)
     await hub.rules.settled()
     const evaluate = vi.spyOn(hub.rules, 'evaluate')
+    const compare = vi.spyOn(hub.rules as unknown as { castNet: () => Promise<void> }, 'castNet')
     await hub.runs.tick(90, 30, 60)
     await hub.rules.settled()
     expect(evaluate.mock.calls).toEqual([])
+    expect(compare).not.toHaveBeenCalled()
     await hub.runs.tick(90, 30, 1 / 60_000)
     await hub.rules.settled()
-    expect(evaluate.mock.calls.map(([rule]) => rule.id).sort()).toEqual(hub.rules.list().map((rule) => rule.id).sort())
-    expect(hub.rules.list().length).toBeGreaterThan(0)
+    expect(compare).toHaveBeenCalledOnce()
+    // Every link is right, so no rule is worked out for it.
+    expect(evaluate.mock.calls).toEqual([])
+    compare.mockRestore()
     evaluate.mockRestore()
   })
 
