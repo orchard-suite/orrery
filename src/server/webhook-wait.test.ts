@@ -138,8 +138,12 @@ describe('an action that runs a few at a time', () => {
     expect(approved.map((a) => a.approved)).toEqual([2, 2, 2])
     const ids = await runsOf('one_at_a_time')
     expect(ids).toHaveLength(6)
-    const waiting = await Promise.all(ids.map(read))
-    expect(waiting.filter((r) => r.state === 'running')).toHaveLength(1)
+    // One may have just ended, with the next not yet started.
+    const waiting = await vi.waitFor(async () => {
+      const all = await Promise.all(ids.map(read))
+      expect(all.filter((r) => r.state === 'running')).toHaveLength(1)
+      return all
+    }, { timeout: 30_000, interval: 50 })
     expect(waiting.filter((r) => r.state === 'queued').every((r) => r.log.some((l) => l.message.startsWith('waits its turn: ')))).toBe(true)
     const runs = await Promise.all(ids.map((id) => ended(id, 40_000)))
     expect(runs.map((r) => r.state)).toEqual(Array(6).fill('succeeded'))

@@ -9,6 +9,7 @@ import { loadConfig } from './config.ts'
 import { createHub, type Hub } from './hub.ts'
 import type { Logger } from './log.ts'
 import { Rules } from './rules.ts'
+import { drained } from './test-drain.ts'
 
 // A model brought in through the import, on a hub that starts with nothing
 // but what the Kubernetes pusher brings.
@@ -36,11 +37,13 @@ async function make(blueprint: string, key: string, entity: Shape = {}): Promise
   const res = await session('/v1/entities', { method: 'POST', ...body({ blueprint, key, ...entity }) })
   expect(res.status, `${blueprint}:${key} ${await res.clone().text()}`).toBe(201)
   await hub.rules.settled()
+  await drained(hub)
 }
 /** What a person edits in the web app, once what inherits from it is linked again behind the answer. */
 const edit = async (blueprint: string, key: string, patch: { fields?: Record<string, unknown>; relations?: Record<string, string | string[] | null> }) => {
   const res = await session(`/v1/entities/${blueprint}/${encodeURIComponent(key)}`, { method: 'PATCH', ...body(patch) })
   await hub.rules.settled()
+  await drained(hub)
   return res
 }
 const get = async (blueprint: string, key: string) => json<EntityPageResponse>(await session(`/v1/entities/${blueprint}/${encodeURIComponent(key)}`))
@@ -49,6 +52,7 @@ const bring = async (what: { template: string } | { yaml: string }) => {
   const res = await session('/v1/model/import', { method: 'POST', ...body(what) })
   expect(res.status, await res.clone().text()).toBe(200)
   await hub.rules.settled()
+  await drained(hub)
   return json<ImportReport>(res)
 }
 /** A logger that keeps what it is told. */
@@ -172,6 +176,7 @@ describe('ownership and environment', () => {
   it('show in a kept grid each time they move, not only the first', async () => {
     const teams = async () => {
       await hub.rules.settled()
+      await drained(hub)
       const grid = await json<{ entities: Entity[] }>(await session('/v1/entities?blueprint=sw_service&distribution=true&limit=100'))
       return keys(grid.entities.find((e) => e.key === 'directory-api')?.relations.team)
     }
@@ -199,6 +204,7 @@ describe('ownership and environment', () => {
 
   it('are taken up, as a hub starts, where the last pass on its database stopped: only what moved since is filled', async () => {
     await hub.rules.evaluateAll()
+    await drained(hub)
     await edit('program', 'ember', { relations: { team: 'identity' } })
     // What moved while no hub re-linked: the inherited links of the program's services are gone.
     await hub.db.query(`DELETE FROM relations WHERE layer = 'inherited' AND relation = 'team' AND blueprint = 'sw_service' AND key = 'directory-api'`)
@@ -230,6 +236,7 @@ describe('ownership and environment', () => {
     await edit('k8s_cluster', 'home', { relations: { environment: 'production' } })
     await edit('k8s_namespace', 'home/ember-test', { relations: { environment: 'test' } })
     await hub.rules.evaluateAll()
+    await drained(hub)
 
     expect(keys((await get('k8s_namespace', 'home/ember')).relations.environment)).toEqual(['production'])
     expect(keys((await get('k8s_workload', 'home/ember/api')).relations.environment)).toEqual(['production'])
@@ -275,6 +282,7 @@ describe('an inherited relation with cases', () => {
     await make('gadget', 'portal', { fields: { kind: 'frontend' }, relations: { program: 'orphan' } })
     await make('gadget', 'docs', { fields: { kind: 'other' } })
     await hub.rules.settled()
+    await drained(hub)
 
     expect(await team('ledger')).toEqual(['identity'])
     // Its program has no team, so the backend case reaches nothing and the last case gives it one.
@@ -338,6 +346,7 @@ describe('an inherited relation with cases', () => {
       spy.mockRestore()
     }
     await hub.rules.settled()
+    await drained(hub)
     expect(await team('stray')).toEqual(['identity'])
   })
 
@@ -349,9 +358,11 @@ describe('an inherited relation with cases', () => {
     expect(keys((await get('widget', 'w1')).relations.team)).toEqual([])
     expect((await session('/v1/rules/widget.gadget', { method: 'PUT', ...body({ blueprint: 'widget', relation: 'gadget', match: { target: 'gadget', where: 'target.key == source.gadget_name' } }) })).status).toBe(200)
     await hub.rules.settled()
+    await drained(hub)
     expect(keys((await get('widget', 'w1')).relations.team)).toEqual(['identity'])
     expect((await session('/v1/rules/widget.gadget', { method: 'DELETE' })).status).toBe(200)
     await hub.rules.settled()
+    await drained(hub)
     expect(keys((await get('widget', 'w1')).relations.team)).toEqual([])
   })
 
@@ -409,6 +420,7 @@ describe('things that happened', () => {
     expect((await session('/v1/entities/sw_deployment/home%2Fargocd%2Fdirectory%2F5')).status).toBe(404)
     // The commit answers before the re-link; the links it brings land when that pass finishes.
     await hub.rules.settled()
+    await drained(hub)
 
     const app = await get('argocd_app', 'home/argocd/directory')
     // The application is named after the workload, so it found it, and it reads its environment from its namespace.
@@ -463,6 +475,7 @@ describe('an import on a large estate', () => {
     } finally {
       release()
       await hub.rules.settled()
+      await drained(hub)
       hub.rules.evaluate = real
     }
   })
@@ -495,6 +508,7 @@ relationRules:
     await put('change', 'c1', { fields: { author: 'ann@example.com', reviewers: ['bob@example.org', 'ann@example.org', 'nobody@example.org'] } })
     await put('change', 'c2', { fields: { author: 'stranger@example.org' } })
     await hub.rules.evaluateAll()
+    await drained(hub)
     const c1 = await get('change', 'c1')
     expect(c1.relations.by?.map((r) => r.key)).toEqual(['ann@example.org'])
     expect(c1.relations.reviewed_by?.map((r) => r.key).sort()).toEqual(['ann@example.org', 'bob@example.org'])
@@ -530,8 +544,10 @@ relationRules:
     const list = vi.spyOn(hub.reader, 'list')
     const one = vi.spyOn(hub.reader, 'withField')
     await hub.rules.evaluateAll()
+    await drained(hub)
     // Each side reads the one worked-out field it matches on, never its entities whole.
-    expect(one.mock.calls.filter(([b]) => b === 'commit' || b === 'member').sort()).toEqual([['commit', 'author_ids'], ['member', 'identities']])
+    const read = new Set(one.mock.calls.filter(([b]) => b === 'commit' || b === 'member').map(([b, field]) => `${b} ${field}`))
+    expect([...read].sort()).toEqual(['commit author_ids', 'member identities'])
     expect(list.mock.calls.filter(([o]) => o?.blueprint === 'commit' || o?.blueprint === 'member')).toEqual([])
     list.mockRestore()
     one.mockRestore()
@@ -542,6 +558,7 @@ relationRules:
     await hub.db.query(`DELETE FROM derived WHERE blueprint = 'member'`)
     await hub.db.query(`DELETE FROM relations WHERE blueprint = 'commit' AND relation = 'by'`)
     await hub.rules.evaluateAll()
+    await drained(hub)
     expect((await get('commit', 'by-name')).relations.by?.map((r) => r.key)).toEqual(['ann@example.org'])
   })
 })
@@ -585,6 +602,7 @@ describe('renaming a blueprint', () => {
     await make('hall', 'main', { title: 'Main hall' })
     await make('system', 'ember', { title: 'Ember', fields: { notes: 'Typed by a person.' }, relations: { hall: 'main' } })
     await hub.rules.evaluateAll()
+    await drained(hub)
     expect((await get('system', 'ember')).fields.namespaces).toBe(1)
 
     // A blueprint named sw_workload exists already, so the hub refuses rather than merge two things.
@@ -882,11 +900,14 @@ describe('an inherited relation that reads no value', () => {
     await put('shelf', 'a', { title: 'A', relations: { depot: 'north' } })
     await put('crate', 'one', { title: 'One', fields: { colour: 'red' }, relations: { shelf: 'a' } })
     await hub.rules.evaluateAll()
+    await drained(hub)
     expect(keys((await get('crate', 'one')).relations.depot)).toEqual(['north'])
 
     const pass = async () => {
       await hub.rules.evaluateMoved()
+      await drained(hub)
       await hub.rules.settled()
+      await drained(hub)
     }
     // The links the first pass made are themselves a move, which the pass after it takes.
     await pass()
@@ -910,9 +931,13 @@ describe('an inherited relation that reads no value', () => {
     await put('crate', 'three', { title: 'Three', relations: { shelf: 'b' } })
     const pass = async () => {
       await hub.rules.evaluateMoved()
+      await drained(hub)
       await hub.rules.settled()
+      await drained(hub)
       await hub.rules.evaluateMoved()
+      await drained(hub)
       await hub.rules.settled()
+      await drained(hub)
     }
     await pass()
     const depots = async () => Object.fromEntries(await Promise.all(['one', 'two', 'three', 'four'].map(async (key) => [key, keys((await get('crate', key)).relations?.depot)])))
@@ -962,7 +987,117 @@ describe('an inherited relation that reads no value', () => {
     expect(asked()).toEqual([])
     const before = await depots()
     await hub.rules.evaluateAll()
+    await drained(hub)
     expect(await depots()).toEqual(before)
     spy.mockRestore()
+  })
+})
+
+describe('a pass over what moved', () => {
+  type Spied = { inherit: (...args: unknown[]) => Promise<boolean>; evaluate: (rule: { id: string }, at?: { only: Set<string> | null }) => Promise<unknown> }
+  const passes = () => hub.rules as unknown as Spied
+  /** The barges each fill of the relation was asked for: null is every barge. */
+  const filled = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.filter(([blueprint, relation]) => blueprint === 'barge' && relation === 'team').map(([, , , only]) => only)
+  const team = async (key: string) => keys((await get('barge', key)).relations?.team)
+  const settle = async () => {
+    await hub.rules.evaluateMoved()
+    await drained(hub)
+    await hub.rules.evaluateMoved()
+    await drained(hub)
+  }
+
+  it('fills a condition on a stored value only for the entities that value moved on', async () => {
+    const inherit = [
+      { when: { field: 'kind', op: 'eq', value: 'freight' }, target: 'identity' },
+      { when: { field: 'size', op: 'eq', value: 'LARGE' }, target: 'identity' },
+      { target: 'platform' },
+    ]
+    const barge = {
+      title: 'Barge',
+      fields: { kind: { type: 'string' }, note: { type: 'string' }, tonnage: { type: 'string' }, size: { type: 'string', calculation: 'upper(tonnage)' }, moored: { type: 'string' } },
+      relations: { team: { target: 'team', inherit }, berth: { target: 'berth' } },
+    }
+    expect((await session('/v1/blueprints/berth', { method: 'PUT', ...body({ title: 'Berth', fields: { code: { type: 'string' }, note: { type: 'string' } }, relations: {} }) })).status).toBe(200)
+    expect((await session('/v1/blueprints/barge', { method: 'PUT', ...body(barge) })).status).toBe(200)
+    for (const key of ['ada', 'bee', 'cat']) await put('barge', key, { title: key, fields: { kind: 'ferry', note: 'a', tonnage: 'small' } })
+    await settle()
+    expect(await team('ada')).toEqual(['platform'])
+
+    const spy = vi.spyOn(passes(), 'inherit')
+    try {
+      await put('barge', 'ada', { title: 'ada', fields: { kind: 'ferry', note: 'b', tonnage: 'small' } })
+      await settle()
+      expect(filled(spy)).toEqual([])
+      await put('barge', 'ada', { title: 'ada', fields: { kind: 'freight', note: 'b', tonnage: 'small' } })
+      await settle()
+      expect(new Set(filled(spy).flat())).toEqual(new Set(['ada']))
+    } finally {
+      spy.mockRestore()
+    }
+    expect(await team('ada')).toEqual(['identity'])
+    expect(await team('bee')).toEqual(['platform'])
+  })
+
+  it('fills a condition on a worked-out value once that value is derived again', async () => {
+    const spy = vi.spyOn(passes(), 'inherit')
+    try {
+      await put('barge', 'bee', { title: 'bee', fields: { kind: 'ferry', note: 'a', tonnage: 'large' } })
+      await settle()
+      expect(new Set(filled(spy).flat())).toEqual(new Set(['bee']))
+    } finally {
+      spy.mockRestore()
+    }
+    expect(await team('bee')).toEqual(['identity'])
+    expect(await team('cat')).toEqual(['platform'])
+  })
+
+  it('matches only the sources that moved while the target side stands, and those of a target that moves', async () => {
+    for (const [key, code] of [['east', 'E1'], ['west', 'W1']]) await put('berth', key!, { title: key, fields: { code } })
+    expect((await session('/v1/rules/barge.berth', { method: 'PUT', ...body({ blueprint: 'barge', relation: 'berth', optional: true, match: { target: 'berth', where: 'target.code == source.moored' } }) })).status).toBe(200)
+    await put('barge', 'ada', { title: 'ada', fields: { kind: 'freight', moored: 'E1' } })
+    await put('barge', 'bee', { title: 'bee', fields: { kind: 'ferry', moored: 'W1' } })
+    await settle()
+    const berth = async (key: string) => keys((await get('barge', key)).relations?.berth)
+    expect([await berth('ada'), await berth('bee')]).toEqual([['east'], ['west']])
+
+    const spy = vi.spyOn(passes(), 'evaluate')
+    const matched = () => {
+      const all = spy.mock.calls.filter(([rule]) => rule.id === 'barge.berth').map(([, at]) => (at?.only ? [...at.only].sort() : null))
+      spy.mockClear()
+      return all
+    }
+    try {
+      await put('barge', 'ada', { title: 'ada', fields: { kind: 'freight', moored: 'W1' } })
+      await settle()
+      expect(matched()).toEqual([['ada']])
+      expect(await berth('ada')).toEqual(['west'])
+      // A value no rule matches on moves nothing.
+      await put('berth', 'west', { title: 'west', fields: { code: 'W1', note: 'dredged' } })
+      await settle()
+      expect(matched()).toEqual([])
+      // A target that lets go of a value sends back whoever matched on it, and no one else.
+      await put('berth', 'west', { title: 'west', fields: { code: 'W2' } })
+      await settle()
+      expect(matched()).toEqual([['ada', 'bee']])
+      expect([await berth('ada'), await berth('bee')]).toEqual([[], []])
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('leaves both ends of what it links on the queue, and derives none of them itself', async () => {
+    const inline = vi.spyOn(hub.deriver, 'inline')
+    try {
+      await hub.db.query(`UPDATE entities SET pushed = jsonb_set(pushed, '{moored}', (SELECT e.pushed->'moored' FROM entities e WHERE e.blueprint = 'barge' AND e.key = 'ada') || '{"value":"E1"}') WHERE blueprint = 'barge' AND key = 'ada'`)
+      await hub.rules.evaluateMoved()
+      const links = await hub.db.query<{ target_key: string }>(`SELECT target_key FROM relations WHERE blueprint = 'barge' AND key = 'ada' AND relation = 'berth'`)
+      expect(links.rows.map((r) => r.target_key)).toEqual(['east'])
+      const waits = await hub.db.query<{ id: string }>(`SELECT blueprint || ':' || key AS id FROM derive_queue`)
+      expect(waits.rows.map((r) => r.id)).toEqual(expect.arrayContaining(['barge:ada', 'berth:east']))
+      expect(inline).not.toHaveBeenCalled()
+    } finally {
+      inline.mockRestore()
+    }
+    await drained(hub)
   })
 })

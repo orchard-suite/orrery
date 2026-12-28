@@ -131,7 +131,6 @@ else {
   // A run or an edit another hub committed: the leader links again what reads what it moved, as it does after its own.
   hub.events.onHeard((event) => {
     if (!leadership.isLeader) return
-    if ((event.type === 'estate' || event.type === 'derived') && event.blueprints) hub.rules.touch(event.blueprints)
     if (RELINKS.has(event.type)) void hub.rules.evaluateMoved().catch(() => undefined)
   })
 }

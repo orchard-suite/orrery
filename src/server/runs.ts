@@ -267,7 +267,6 @@ export class Runs {
         await this.queue.enqueue(client, newlyMissing)
         // What shows a missing entity beside its own rows carries its state.
         await this.queue.enqueueReaders(client, newlyMissing)
-        this.rules.touch(newlyMissing.map((e) => e.blueprint))
         for (const e of unseen) missed.add(e.blueprint)
         await client.query('INSERT INTO scope_seen (source, scope, seen_at) VALUES ($1, $2, $3) ON CONFLICT (source, scope) DO UPDATE SET seen_at = EXCLUDED.seen_at', [source.id, row.scope, now])
         snapshot = true
@@ -344,7 +343,6 @@ export class Runs {
     })
     if (!back.length) return 0
     const blueprints = [...new Set(back.map((e) => e.blueprint))]
-    this.rules.touch(blueprints)
     this.events.emit({ type: 'estate', blueprints })
     this.log.info('restored missing entities people keep', { entities: back.length, blueprints })
     return back.length

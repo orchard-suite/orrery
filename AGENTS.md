@@ -304,8 +304,15 @@ never restate it.
     rows (`Reader.stored`), a worked-out field of the blueprint as its
     derived row holds it (`Reader.withField`, which derives a row that is
     not current), and the entities whole only otherwise.
-    After a commit, and on the lifecycle tick, it re-links only what reads a
-    blueprint that moved since the last pass. A model change re-links what it
+    After a commit, and on the lifecycle tick, a pass reads what moved from
+    `link_journal` and nothing else, whoever wrote it: links, entities that
+    came or went, and the values a link is worked out from. Those values are
+    named in `relink_watch`, which each pass keeps in step with the rules and
+    the conditions (`prints` gives the watches, `watch` writes them), and the
+    triggers in `0099-link-journal-values.sql` journal an entity only when a
+    watched value of it moved, with the values' names (`fields`). So whatever
+    a rule or a condition comes to read of an entity is a watch, or its
+    links go stale until the net. A model change re-links what it
     changed the meaning of: each rule and each inherited relation has a print
     of what it says and what it reads of the model (`prints`), and only one
     whose print moved is worked out in full, so a save of a description
@@ -321,9 +328,8 @@ never restate it.
     there too, and `link-net.test.ts` holds the two to one answer. Each pass
     keeps where it stopped reading the journal, the prints, and when the net
     was last cast in `relink_state`; a hub that starts or takes the lead
-    takes up from there (`takeUp`), re-linking only what reads a blueprint
-    whose entities, values, derived values, or links moved since, or whose
-    print differs. It works every link out only when there is no such row,
+    takes up from there (`takeUp`), re-linking only what the journal names
+    since, or whose print differs. It works every link out only when there is no such row,
     and casts the net when the row is older than `STALE_MS`. A git pull that changed nothing a catalog defines
     announces no model change (`git.ts`), so a store tells a save of what it
     keeps by `equal` in `values.ts`, never by its text: what a hub reads back
@@ -340,24 +346,22 @@ never restate it.
     of the links a path steps along; `owned-walk.ts` reads the same links
     inside Postgres), and an
     entity's values only where a case reads them (`when`). One with such a
-    case is due when a blueprint it reads moved, and is filled for the
-    entities the journal names and those whose row or derived row changed
-    since the last look (a minute's margin for clocks): a value moves no
-    link and is not journalled. An inherited relation whose print moved is filled whole
+    case is filled for the entities the journal names a value of that the
+    case reads (`reading`), and no others. An inherited relation whose print moved is filled whole
     once; the rounds after it, where one inherited relation feeds the next,
     follow the journal like any other pass. So whatever an inherited relation reads beyond links and
-    whether an entity is deleted needs its own way to say it moved. A rule
-    reads its sides afresh each time it is evaluated: stored values alone
-    where it matches on a stored value, the entities whole where it matches
-    on a derived one. A rule that is due is evaluated only when what it
-    matches on moved: the pass keeps, by rule, a stamp of each side (it
-    moves when any entity of the side does, and reads no value) and a digest
-    of what the rule can read of the side to match on, and a rule whose
-    sides hold what they held is passed over (`asItWas`, `judge`). What is
-    kept is read between two fresh stamps around the rule's own read, never
-    from what the pass read earlier: a side may move while a pass runs. So a rule that comes to read
-    something beyond an entity's key, title, state, owner, and one field
-    adds it to `digest`. A rule or an inherited relation that changes links
+    whether an entity is deleted needs its own way to say it moved. Both
+    sides of every rule are held in memory by the hub that links
+    (`rule-side.ts`: each entity's members, and who holds each member), read
+    whole once and then only by the keys the journal names (`sidesMoved`).
+    A rule looks again only at the sources that moved and at those that hold
+    a member a target gained or let go (`asked`), and at every source only
+    when its print moved, a side could not say what moved, or its last
+    evaluation failed. A hub blueprint's live facts are stored nowhere, so
+    its sides are never held. A pass that finds nothing in the journal reads
+    nothing else. A pass derives nothing itself: both ends of a link it
+    moved wait on the derive queue, and only a rule a person saves derives
+    them on the request. A rule or an inherited relation that changes links
     says which blueprint moved as it changes it.
     `findings.ts` computes findings from current state, no more often
     than `FINDINGS_SETTLE_SECONDS` (`settle` on a kept page in
@@ -777,8 +781,10 @@ never restate it.
     for. The database writes every link that moves, and every entity that
     comes, goes, or crosses into or out of deleted, to `link_journal` (the
     triggers in `0041-link-journal.sql`), whoever wrote it; rows marked
-    `shown` (a state, hidden flag, or title that moved) are the findings'
-    alone, and a journal read leaves them out unless it asks; a pass, started
+    `shown` are the findings' and the re-link's (a state, hidden flag, or
+    title that moved) or the re-link's alone (those with `fields`, the
+    watched values that moved), and a journal read leaves each out unless it
+    asks (`shown`, `values`); a pass, started
     as soon as the keeper hears that something moved and every
     `KEEP_EVERY_MS` besides, takes the rows the snapshot of the last pass
     does not show (`journalAfter` in `journal.ts`, the snapshot kept in
@@ -2465,11 +2471,11 @@ never restate it.
   answered as `wanted`, to be sent in full. So a pusher keeps no state of its
   own to send less: anything that changes an entity's stored values moves its
   `updated_at`, or a sighting takes a digest that no longer stands.
-- Anything that changes an entity or its relations emits an `entity` event or
-  calls `touch` on the rules, and puts what it touched on the derive queue in
-  its own transaction, both ends of a relation included. That is how the
-  rules know what to re-link and the deriver what to derive; a change that
-  says nothing waits for the periodic pass and the reconcile.
+- Anything that changes an entity or its relations emits an `entity` event,
+  and puts what it touched on the derive queue in its own transaction, both
+  ends of a relation included. That is how a page knows what to read again
+  and the deriver what to derive; a change that says nothing waits for the
+  reconcile. The rules need no word of it: the database journals what moved.
 - That a source was seen, or a token used, is stored at most once a minute.
   Do not add a write to every request.
 - Logs are JSON lines on stdout. Log both branches of any decision that
@@ -2582,6 +2588,14 @@ fails when a warm read takes over half a second. Run it when you change what
 copy `bench/copy.ts` reads, when no link needs a change, and prints for each
 the time and the rows Postgres read. Run it when you change `link-net.ts`. It
 clones the copy to `orrery_relink_bench`.
+
+`bench/passes.ts` puts a day of changes back on the copy `bench/copy.ts`
+reads, a stretch at a time, runs the re-link passes each stretch asks for,
+and derives what they queue. It prints the time of the passes and of the
+deriving apart, the time and the rows of a pass that finds nothing moved,
+and whether every link is right at the end. Run it when you change what a
+pass reads, on both sides of the change. It clones the copy to
+`orrery_passes_bench`.
 
 `bench/history.ts` holds one kind of history of a million records
 (`BENCH_RECORDS`), each linked five ways and kept by `lifecycle.expire` on a

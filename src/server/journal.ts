@@ -12,7 +12,9 @@
 //
 // A row marked `shown` says an entity's state, hidden flag, or title moved
 // without crossing the deleted line. A read leaves those out unless it asks
-// for them (`shown`).
+// for them (`shown`). One that also names `fields` says values of the entity
+// moved that a link is worked out from (`relink_watch`), and is read only by
+// a read that asks for `values`.
 
 import type { Db } from './db.ts'
 
@@ -27,7 +29,7 @@ export const JOURNAL_MS = 60 * 60_000
 /** A row the database's own counter has not reached: it was written on another server, never here. */
 const CARRIED = 'j.xid >= pg_snapshot_xmax(pg_current_snapshot())'
 
-/** One row of the journal: a link that moved, or, with no relation, an entity that came, went, or crossed into or out of deleted (or, read with `shown`, whose state, hidden flag, or title moved). */
+/** One row of the journal: a link that moved, or, with no relation, an entity that came, went, or crossed into or out of deleted; or, with `shown`, one whose state, hidden flag, or title moved, or whose values named in `fields` did. */
 export interface Moved {
   seq: string
   blueprint: string
@@ -35,6 +37,8 @@ export interface Moved {
   relation: string | null
   targetBlueprint: string | null
   targetKey: string | null
+  shown: boolean
+  fields: string[] | null
 }
 
 /** The oldest transaction that may still be open: what a reader keeps before it reads the database whole. */
@@ -56,33 +60,27 @@ export async function journalSnapshot(db: Queryable): Promise<string> {
  * long an old transaction stays open. With `seen` empty, every row. The
  * snapshot to keep is the one this read was taken in.
  */
-export async function journalAfter(db: Queryable, seen: readonly string[], opts: { shown?: boolean } = {}): Promise<{ snapshot: string; moved: Moved[] }> {
+export async function journalAfter(db: Queryable, seen: readonly string[], opts: { shown?: boolean; values?: boolean } = {}): Promise<{ snapshot: string; moved: Moved[] }> {
   const from = seen.reduce<bigint | null>((least, s) => {
-    const xmin = BigInt(s.slice(0, s.indexOf(':')))
+    const xmin = BigInt(horizonOf(s))
     return least === null || xmin < least ? xmin : least
   }, null)
-  const rows = await db.query<{ snapshot: string; seq: string | null; blueprint: string | null; key: string | null; relation: string | null; target_blueprint: string | null; target_key: string | null }>(
-    `SELECT pg_current_snapshot()::text AS snapshot, j.seq::text AS seq, j.blueprint, j.key, j.relation, j.target_blueprint, j.target_key
-     FROM (SELECT 1) AS one LEFT JOIN link_journal j ON j.xid >= $1::xid8 AND NOT ${CARRIED}${opts.shown ? '' : ' AND NOT j.shown'}
+  const rows = await db.query<{ snapshot: string; seq: string | null; blueprint: string | null; key: string | null; relation: string | null; target_blueprint: string | null; target_key: string | null; shown: boolean; fields: string[] | null }>(
+    `SELECT pg_current_snapshot()::text AS snapshot, j.seq::text AS seq, j.blueprint, j.key, j.relation, j.target_blueprint, j.target_key, j.shown, j.fields
+     FROM (SELECT 1) AS one LEFT JOIN link_journal j ON j.xid >= $1::xid8 AND NOT ${CARRIED}${opts.shown ? '' : ' AND NOT j.shown'}${opts.values ? '' : ' AND j.fields IS NULL'}
        AND NOT coalesce((SELECT bool_and(pg_visible_in_snapshot(j.xid, s::pg_snapshot)) FROM unnest($2::text[]) AS s), false)`,
     [String(from ?? 0n), seen],
   )
   const moved: Moved[] = []
-  for (const r of rows.rows) if (r.seq !== null && r.blueprint !== null && r.key !== null) moved.push({ seq: r.seq, blueprint: r.blueprint, key: r.key, relation: r.relation, targetBlueprint: r.target_blueprint, targetKey: r.target_key })
+  for (const r of rows.rows) if (r.seq !== null && r.blueprint !== null && r.key !== null) moved.push({ seq: r.seq, blueprint: r.blueprint, key: r.key, relation: r.relation, targetBlueprint: r.target_blueprint, targetKey: r.target_key, shown: r.shown, fields: r.fields })
   return { snapshot: rows.rows[0]!.snapshot, moved }
 }
 
-/** Every row from `horizon` on, and the horizon to read from next time. */
-export async function journalSince(db: Queryable, horizon: string | null, opts: { shown?: boolean } = {}): Promise<{ horizon: string; moved: Moved[] }> {
-  const rows = await db.query<{ xmin: string; seq: string | null; blueprint: string | null; key: string | null; relation: string | null; target_blueprint: string | null; target_key: string | null }>(
-    `SELECT pg_snapshot_xmin(pg_current_snapshot())::text AS xmin, j.seq::text AS seq, j.blueprint, j.key, j.relation, j.target_blueprint, j.target_key
-     FROM (SELECT 1) AS one LEFT JOIN link_journal j ON j.xid >= $1::xid8 AND NOT ${CARRIED}${opts.shown ? '' : ' AND NOT j.shown'}`,
-    [horizon ?? '0'],
-  )
-  const moved: Moved[] = []
-  for (const r of rows.rows) if (r.seq !== null && r.blueprint !== null && r.key !== null) moved.push({ seq: r.seq, blueprint: r.blueprint, key: r.key, relation: r.relation, targetBlueprint: r.target_blueprint, targetKey: r.target_key })
-  return { horizon: rows.rows[0]!.xmin, moved }
-}
+/** The snapshot of a reader that keeps only a horizon: it shows what finished before it, and nothing from it on. */
+export const snapshotAt = (horizon: string): string => `${horizon}:${horizon}:`
+
+/** The oldest transaction that was still open in a snapshot. */
+export const horizonOf = (snapshot: string): string => snapshot.slice(0, snapshot.indexOf(':'))
 
 /** Lets go of the rows another server wrote, stamped past what this database has counted. How many. */
 export async function dropCarried(db: Queryable): Promise<number> {

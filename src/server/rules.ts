@@ -4,12 +4,14 @@
 // a path to inherit from is filled from that path while nothing else sets
 // it; that lands in the `inherited` layer, below everything.
 //
-// Re-linking reads whole blueprints, so it is done only where something
-// moved: the hub keeps the blueprints whose entities or relations changed
-// since the last pass, and a pass re-links only what reads one of them.
-// An inherited relation with no condition reads who is linked to whom and
-// no value, so it is filled again only where an entity came or went or a
-// link changed.
+// A pass reads the link journal (`journal.ts`) from where the last one
+// stopped, and nothing else tells it what moved: the database itself writes
+// there every link and entity that comes or goes, and every value a link is
+// worked out from. Which values those are is `relink_watch`, which the pass
+// keeps in step with the model. A pass that finds nothing there reads
+// nothing more. What a rule matches on is held in memory (`rule-side.ts`),
+// so a value that moves names the sources to look at again; an inherited
+// relation is filled again for the entities a move reaches.
 // A model change re-links what it changed the meaning of: each rule and each
 // inherited relation has a print of what it says and what it reads of the
 // model, and only one whose print moved is worked out again in full. Under
@@ -19,13 +21,15 @@
 // (`relink_state`), with the prints it ran on: a hub that starts or takes the
 // lead re-links only what moved or changed since, and casts the net when the
 // link journal no longer reaches back to it.
+// A pass derives nothing: both ends of a link it changes wait on the derive
+// queue, where one drain takes them for every rule at once.
 
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
-import { matches, parsePath, splitMirror, usesIncoming, type Hop } from '../shared/filter.ts'
-import { RESERVED_PREFIX, entityId, inheritCases, type DefinitionOrigin, type Entity, type RelationDef, type RelationRule } from '../shared/model.ts'
+import { META_FIELDS, matches, parsePath, type Hop } from '../shared/filter.ts'
+import { RESERVED_PREFIX, entityId, inheritCases, type DefinitionOrigin, type Entity, type FieldDef, type Filter, type RelationDef, type RelationRule } from '../shared/model.ts'
 import { record } from './activity.ts'
-import { fieldShape, shapeOf, type Blueprints } from './blueprints.ts'
+import { fieldShape, type Blueprints } from './blueprints.ts'
 import type { Db, Queryable } from './db.ts'
 import type { Events } from './events.ts'
 import { NO_QUEUE, type Queue } from './derive.ts'
@@ -37,7 +41,8 @@ import { timed } from './metrics.ts'
 import { NO_LOAD, relinkName, type Load } from './load.ts'
 import { reachAlong } from './links.ts'
 import { wrongLinks, type NetInherited, type NetRule } from './link-net.ts'
-import { STALE_MS, journalHorizon, journalSince, type Moved } from './journal.ts'
+import { STALE_MS, horizonOf, journalAfter, journalSnapshot, snapshotAt, type Moved } from './journal.ts'
+import { RuleSide } from './rule-side.ts'
 import { DefinitionError } from './definition-error.ts'
 
 export const ruleSchema = z.object({
@@ -102,29 +107,69 @@ interface Inherited {
 const ruleSource = (rule: Pick<RelationRule, 'id'>): string => `rule:${rule.id}`
 const inheritSource = (d: Pick<Inherited, 'blueprint' | 'relation'>): string => `inherit:${d.blueprint}.${d.relation}`
 
-/** The parts of an entity a rule can match on that are stored on it and read nothing else. */
-const OWN = new Set(['key', 'state', 'owner'])
+/** Whether a value of a field is worked out, and so stands in the derived row alone. */
+const isWorked = (def: FieldDef): boolean => !!def.mirror || !!def.aggregation || !!def.calculation || !!def.light
+
+/** What the journal calls the values that are no field: an entity's owner, its links as they are shown, and anything at all. */
+const OWNER = '$owner'
+const RELATIONS = '$relations'
+const ANYTHING = '*'
 
 /** One side of a rule: the blueprint it reads, the part every entity has or the field its path names, and whether it reads stored values alone. */
-interface RuleSide {
+interface SideOf {
   blueprint: string
+  path: string[]
   part: 'key' | 'title' | 'state' | 'owner' | null
   field: string | null
   own: boolean
+  /** Two rules that match on the same path of the same blueprint hold one side between them. */
+  name: string
 }
 
-/** What one side of a rule held when the rule was last evaluated: `stamp` moves when any of its entities does, `digest` only when what the rule matches on does. */
-interface SideSeen {
-  stamp: string
-  digest: string
+/** The values a definition reads of one blueprint: by name on the entity, by name on its derived row, and whether it reads what a `shown` row says moved. */
+interface Reading {
+  stored: Set<string>
+  worked: Set<string>
+  shown: boolean
+}
+
+/** A value the database journals as it moves. */
+interface Watch {
+  blueprint: string
+  field: string
+  worked: boolean
+}
+
+/** What a pass goes by, worked out from the model alone. */
+interface Prints {
+  at: string
+  model: string
+  prints: Map<string, string>
+  watches: Watch[]
+  /** By source, what the conditions of an inherited relation read. None for a relation with no condition. */
+  conditions: Map<string, Reading>
+}
+
+/** What a pass saw move on one side of a rule. */
+interface SideMoved {
+  /** The entities the journal named, whatever moved of them. */
+  named: number
+  /** Each entity whose members or state moved, with every member it held or holds. Null where the side was not held before, so nothing says what moved. */
+  moved: Map<string, string[]> | null
+}
+
+/** Two sides to match, and the sources alone to match. */
+interface At {
+  sides: [RuleSide, RuleSide]
+  only: ReadonlySet<string> | null
 }
 
 /** An inherited relation that more entities than this may have moved under is read whole: one read of the blueprint costs less than asking for so many by key. */
 const WHOLE = 2000
 /** The most rounds a pass fills the inherited relations in: one that flips every round stops here. */
 const ROUNDS = 8
-/** How far before the last pass a hub that takes it up reads what moved: the hubs' clocks and the database's may differ by this much. */
-const CLOCK_MARGIN_MS = 60_000
+/** A pass that finds nothing writes where it stopped reading no more often than this. */
+const KEEP_EVERY_MS = 60_000
 
 export class Rules {
   private cache: RelationRule[] = []
@@ -132,13 +177,11 @@ export class Rules {
   private readonly listeners: (() => void)[] = []
   /** The deriver's queue: a link added or dropped moves both its ends. The hub wires it. */
   queue: Queue = NO_QUEUE
-  /** Blueprints whose entities or relations moved since they were last re-linked. */
-  private moved = new Set<string>()
   /** When every link was last compared with what it should be. */
   private allAt = 0
   /** Whether the next pass compares every link with what it should be: asked for, or its time came. */
   private netDue = false
-  /** Whether this hub may have missed what moved, as one that just started has: the next pass reads from the database what moved since the last one. */
+  /** Whether this hub does not know where the last pass stopped, as one that just started does not: the next pass reads it from the database. */
   private behind = true
   /** What each rule and inherited relation said when its links were last worked out, by their source. Null until a pass has worked every one of them out. */
   private kept: Map<string, string> | null = null
@@ -148,20 +191,27 @@ export class Rules {
   private pass: Promise<void> = Promise.resolve()
   /** The pass waiting behind the running one, which every new commit joins. */
   private queued: Promise<void> | null = null
-  /** The oldest transaction that could still have been open when the link journal was last read. Null until a pass has re-linked everything. */
-  private horizon: string | null = null
+  /** What the database showed when the link journal was last read: a pass reads what it did not. Null until a pass has worked every link out. */
+  private seen: string | null = null
   private lookedAt = 0
-  /** The journal rows the last look read: one read again from a transaction that was still open then is not worked out twice. */
-  private seen = new Set<string>()
+  private keptAt = 0
+  /** Entities a look inside a pass named after its rules had run: the next pass's rules begin with them. */
+  private pending: Moved[] = []
+  /** The sides of the rules, by name, each as the journal had it at the last look. */
+  private readonly sides = new Map<string, RuleSide>()
+  /** The sides read whole since the last look: one may hold what the next look names, so what moved of it cannot be told then. */
+  private readonly readSince = new Set<string>()
+  /** The rules a pass failed on: what moved of them is lost, so each is evaluated whole the next time anything of its sides moves. */
+  private readonly broken = new Set<string>()
+  /** Sources of links that are worked out whole at the next pass, whatever their prints say. */
+  private readonly again = new Set<string>()
+  /** The watches the database is known to hold, as text. */
+  private watching: string | null = null
+  /** What was newly watched while a transaction older than the watch was open: its values may land with nothing said, so these are worked out once more after it. */
+  private unheard: { xid: bigint; sources: string[] } | null = null
   /** How many times the rules were read: the prints hold while it and the blueprints' revision stand. */
   private loads = 0
-  private printed: { at: string; model: string; prints: Map<string, string> } | null = null
-  /** By rule, the rule as it was last evaluated and what its two sides held then. A rule whose sides hold the same is not evaluated again. */
-  private readonly matched = new Map<string, { spec: string; sides: SideSeen[] }>()
-  /** Each side's stamp as a pass last read it: many rules read the same side. */
-  private stamps = new Map<string, Promise<string>>()
-  /** Each side's digest in a pass, with the stamp the side held before and after it was read: it stands while the stamp does. */
-  private digests = new Map<string, { stamp: string; digest: string }>()
+  private printed: Prints | null = null
 
   private readonly db: Db
   private readonly blueprints: Blueprints
@@ -177,19 +227,9 @@ export class Rules {
     this.events = events
     this.ledger = ledger
     this.log = log
-    events.subscribe((event) => {
-      if (event.type === 'entity') this.touch([event.blueprint])
-      // An estate event that names no blueprint says anything may have moved, as a fold or a rename does.
-      else if (event.type === 'estate' && !event.blueprints) this.missed()
-    })
   }
 
-  /** Notes that entities or relations of these blueprints moved, for the next pass. */
-  touch(blueprints: Iterable<string>): void {
-    for (const b of blueprints) this.moved.add(b)
-  }
-
-  /** Says this hub may not have been told everything that moved: the next pass reads what did from the database. */
+  /** Says another hub may have linked since this one last did: the next pass takes up where the last pass on the database stopped. */
   missed(): void {
     this.behind = true
   }
@@ -198,11 +238,6 @@ export class Rules {
     const rows = await this.db.query<{ id: string; blueprint: string; relation: string; target: string; where_expr: string; optional: boolean; origin: DefinitionOrigin }>('SELECT * FROM relation_rules ORDER BY id')
     this.loads++
     this.cache = rows.rows.map((r) => ({ id: r.id, blueprint: r.blueprint, relation: r.relation, match: { target: r.target, where: r.where_expr }, ...(r.optional ? { optional: true } : {}), origin: r.origin }))
-    // A rule that went, or says something else now, is evaluated afresh: its links may have gone with it.
-    for (const [id, kept] of this.matched) {
-      const rule = this.cache.find((r) => r.id === id)
-      if (!rule || kept.spec !== stable([rule.blueprint, rule.relation, rule.match])) this.matched.delete(id)
-    }
     for (const listener of this.listeners) listener()
   }
 
@@ -253,7 +288,8 @@ export class Rules {
       const gone = await client.query<{ blueprint: string; key: string; target_blueprint: string; target_key: string }>('DELETE FROM relations WHERE layer = $1 AND source = $2 RETURNING blueprint, key, target_blueprint, target_key', ['rule', `rule:${id}`])
       await this.queue.enqueue(client, gone.rows.flatMap((r) => [r, { blueprint: r.target_blueprint, key: r.target_key }]))
     })
-    this.touch([existing.blueprint])
+    // One saved again under the same words before the next pass has its links to make anew.
+    this.again.add(ruleSource(existing))
     await this.load()
     await record(this.db, 'rule.changed', { blueprint: existing.blueprint }, 'source' in existing.origin && origin === 'git' ? existing.origin.source : null, null, { rule: id, removed: true })
     this.events.emit({ type: 'estate', blueprints: [existing.blueprint] })
@@ -300,269 +336,224 @@ export class Rules {
     return next
   }
 
-  /**
-   * Every blueprint's entities read once in a pass for the conditions of the
-   * inherited relations, until a rule or an inherited relation changes them.
-   * Null outside a pass, where each read goes to the database. A rule never
-   * reads through it: what a rule is kept as matching on must be what it read.
-   */
-  private read: Map<string, Promise<Entity[]>> | null = null
-
   /** A blueprint's entities, every one hidden or not, with their derived values, read afresh. */
   private entities(blueprint: string): Promise<Entity[]> {
     return this.reader.list({ blueprint, includeHidden: true, limit: Infinity }).then((r) => r.entities)
   }
 
-  /** `entities`, read once in a pass: what a case's condition reads. */
-  private entitiesOf(blueprint: string): Promise<Entity[]> {
-    const fresh = () => this.entities(blueprint)
-    if (!this.read) return fresh()
-    let hit = this.read.get(blueprint)
-    if (!hit) {
-      hit = fresh()
-      this.read.set(blueprint, hit)
-    }
-    return hit
-  }
-
-  /**
-   * What one side of a rule reads, afresh each time: a blueprint's stored
-   * values alone when the side names a stored value, the one worked-out
-   * field it names when it names one of the blueprint's, and its entities
-   * derived fields and all otherwise.
-   */
-  private sideOf(blueprint: string, path: string[]): Promise<Matchable[]> {
-    const side = this.side(blueprint, path)
-    if (side.own) return this.reader.stored(blueprint)
-    const def = side.field === null ? undefined : this.blueprints.get(blueprint)?.fields[side.field]
-    if (side.field !== null && def && def.light === undefined && !blueprint.startsWith(RESERVED_PREFIX)) return this.reader.withField(blueprint, side.field)
-    return this.entities(blueprint)
-  }
-
-  /**
-   * A rule or an inherited relation changed relations: everything after it
-   * in the pass reads the database again, since a changed relation moves the
-   * derived fields of whatever reads through it, and its ends are derived
-   * again before it returns. That moves the stamp of every side that reads a
-   * derived value, so no stamp or digest read before it stands.
-   */
-  private forget(): void {
-    this.read?.clear()
-    this.stamps.clear()
-    this.digests.clear()
-  }
-
-  private side(blueprint: string, path: string[]): RuleSide {
+  private side(blueprint: string, path: string[]): SideOf {
     const [head, next] = path
     const part = head === 'key' || head === 'title' || head === 'state' || head === 'owner' ? head : null
     const field = part ? null : ((head === 'fields' ? next : head) ?? null)
     const def = field === null ? undefined : this.blueprints.get(blueprint)?.fields[field]
-    return { blueprint, part, field, own: !!part || (!!def && !def.mirror && !def.aggregation && !def.calculation && !def.light) }
+    return { blueprint, path, part, field, own: !!part || (!!def && !isWorked(def)), name: JSON.stringify([blueprint, path]) }
   }
 
-  /** A rule's two sides, where what they hold can be told from what is stored. Null for a hub blueprint, whose live facts are laid over as it is read and stored nowhere. */
-  private sidesOf(rule: RelationRule): RuleSide[] | null {
-    if (rule.blueprint.startsWith(RESERVED_PREFIX) || rule.match.target.startsWith(RESERVED_PREFIX)) return null
+  private sidesOf(rule: RelationRule): [SideOf, SideOf] {
     const where = parseWhere(rule.match.where)
     return [this.side(rule.blueprint, where.source), this.side(rule.match.target, where.target)]
   }
 
   /**
-   * A side's stamp, a count and a sum of each row's hash, so it reads in any
-   * order: it moves when an entity of the side comes, goes, or has a
-   * stored value or its state moved, and, for a side that reads derived
-   * values, when a stored derived row moved. It reads no value, so it costs
-   * little, and says nothing of which value moved.
+   * What one side of a rule reads, afresh: stored values alone when the side
+   * names a stored value, the one worked-out field it names otherwise, and
+   * its entities whole for a hub blueprint, whose live facts are laid over
+   * as it is read. With `keys`, only the entities of those keys.
    */
-  private stamp(side: RuleSide, afresh = false): Promise<string> {
-    const name = `${side.blueprint}\u0000${side.own}`
-    let hit = afresh ? undefined : this.stamps.get(name)
-    if (!hit) {
-      hit = this.db
-        .query<{ stamp: string }>(
-          side.own
-            ? `SELECT (count(*) || ':' || coalesce(sum(hashtextextended(concat_ws(chr(31), e.key, e.state, e.title, e.owner, e.updated_at::text), 0)), 0)) AS stamp FROM entities e WHERE e.blueprint = $1 AND e.state IN ('active', 'missing')`
-            : `SELECT (count(*) || ':' || coalesce(sum(hashtextextended(concat_ws(chr(31), e.key, e.state, e.title, e.owner, e.updated_at::text, d.fingerprint), 0)), 0)) AS stamp
-               FROM entities e LEFT JOIN derived d ON d.blueprint = e.blueprint AND d.key = e.key WHERE e.blueprint = $1 AND e.state IN ('active', 'missing')`,
-          [side.blueprint],
-        )
-        .then((r) => r.rows[0]!.stamp)
-      this.stamps.set(name, hit)
+  private read(side: SideOf, keys?: readonly string[]): Promise<Matchable[]> {
+    if (side.blueprint.startsWith(RESERVED_PREFIX)) return this.entities(side.blueprint)
+    if (side.own || side.field === null) return this.reader.stored(side.blueprint, keys)
+    return this.reader.withField(side.blueprint, side.field, keys)
+  }
+
+  private async wholeSide(side: SideOf): Promise<RuleSide> {
+    return new RuleSide(await this.read(side), (e) => valueAt(e, side.path))
+  }
+
+  /** A side as this hub holds it, read whole where it holds none. What a hub blueprint says live is stored nowhere, so it is never held. */
+  private async heldSide(side: SideOf): Promise<RuleSide> {
+    const held = this.sides.get(side.name)
+    if (held) return held
+    const made = await this.wholeSide(side)
+    if (!side.blueprint.startsWith(RESERVED_PREFIX)) {
+      this.sides.set(side.name, made)
+      this.readSince.add(side.name)
     }
-    return hit
+    return made
+  }
+
+  /** Whether a journal row may have moved what a side matches on. */
+  private names(side: SideOf, m: Moved): boolean {
+    if (m.relation !== null || m.blueprint !== side.blueprint) return false
+    if (!m.fields || side.blueprint.startsWith(RESERVED_PREFIX)) return true
+    return m.fields.includes(side.part === 'owner' ? OWNER : (side.field ?? ''))
   }
 
   /**
-   * A digest of what a rule matches on in a side: each entity's key and the
-   * one part or field the rule reads, as each layer holds it or as its
-   * derived row does, over the entities a rule reads. Nothing else of an
-   * entity moves what a rule links, so a title that moves passes the rule
-   * over. Its state is read beside it: of several targets, the one still seen
-   * is the one linked. Null when a derived row is behind its entity: the rule
-   * then reads a value worked out for the read, which is stored nowhere to
-   * compare with.
+   * What moved on every side of these rules, by the side's name. A held side
+   * reads again only the entities the journal names, and says what each held
+   * before; of one that is not held only that something moved is known. The
+   * side then stands as the journal has it.
    */
-  private async digest(side: RuleSide): Promise<string | null> {
-    const sum = (held: string) => `(count(*) || ':' || coalesce(sum(hashtextextended(concat_ws(chr(31), e.key, e.state, ${held}), 0)), 0))`
-    if (side.part) {
-      const res = await this.db.query<{ digest: string }>(`SELECT ${sum(`coalesce(e.${side.part}, '')`)} AS digest FROM entities e WHERE e.blueprint = $1 AND e.state IN ('active', 'missing')`, [side.blueprint])
-      return res.rows[0]!.digest
+  private async sidesMoved(rules: readonly RelationRule[], moves: readonly Moved[]): Promise<Map<string, SideMoved>> {
+    const out = new Map<string, SideMoved>()
+    const all = new Map(rules.flatMap((r) => this.sidesOf(r)).map((side) => [side.name, side]))
+    for (const name of this.sides.keys()) if (!all.has(name)) this.sides.delete(name)
+    const fresh = new Set(this.readSince)
+    this.readSince.clear()
+    for (const side of all.values()) {
+      const keys = [...new Set(moves.filter((m) => this.names(side, m)).map((m) => m.key))]
+      if (!keys.length) continue
+      const held = this.sides.get(side.name)
+      let moved: Map<string, string[]> | null = null
+      if (held)
+        try {
+          moved = held.take(keys, await this.read(side, keys), (e) => valueAt(e, side.path))
+          if (fresh.has(side.name)) moved = null
+        } catch (error) {
+          // What it holds is behind now: the next rule that needs it reads it whole.
+          this.sides.delete(side.name)
+          this.log.warn('a side of the rules could not be read again: it is read whole', { side: side.name, error })
+        }
+      out.set(side.name, { named: keys.length, moved })
     }
-    if (side.own) {
-      const held = `coalesce((e.git -> $2 -> 'value')::text, ''), coalesce((e.override -> $2)::text, ''), coalesce((e.pushed -> $2 -> 'value')::text, ''), coalesce((e.ui -> $2 -> 'value')::text, '')`
-      const res = await this.db.query<{ digest: string }>(`SELECT ${sum(held)} AS digest FROM entities e WHERE e.blueprint = $1 AND e.state IN ('active', 'missing')`, [side.blueprint, side.field ?? ''])
-      return res.rows[0]!.digest
-    }
-    const res = await this.db.query<{ digest: string; behind: boolean | null }>(
-      `SELECT ${sum(`coalesce((d.fields -> $2)::text, '')`)} AS digest, bool_or(d.derived_at IS NULL OR d.derived_at < e.updated_at) AS behind
-       FROM entities e LEFT JOIN derived d ON d.blueprint = e.blueprint AND d.key = e.key WHERE e.blueprint = $1 AND e.state IN ('active', 'missing')`,
-      [side.blueprint, side.field ?? ''],
-    )
-    return res.rows[0]!.behind ? null : res.rows[0]!.digest
+    return out
   }
 
-  /** A side's name in the pass's digests: two rules that read the same part of the same blueprint share it. */
-  private named(side: RuleSide): string {
-    return `${side.blueprint}\u0000${side.own}\u0000${side.part ?? ''}\u0000${side.field ?? ''}`
+  /** The sources a rule must look at again for what moved on its sides: null is every one, and none leaves its links as they are. */
+  private asked(rule: RelationRule, moved: ReadonlyMap<string, SideMoved>): Set<string> | null {
+    const [from, to] = this.sidesOf(rule)
+    const [source, target] = [moved.get(from.name), moved.get(to.name)]
+    if (!source && !target) return new Set()
+    const sources = this.sides.get(from.name)
+    if (!sources || !this.sides.has(to.name) || this.broken.has(rule.id) || source?.moved === null || target?.moved === null) return null
+    const keys = new Set(source?.moved.keys())
+    for (const members of target?.moved.values() ?? []) for (const m of members) for (const key of sources.with(m)) keys.add(key)
+    return keys
   }
 
-  /** Whether both sides of a rule hold what they held when it was last evaluated: nothing it would work out can differ. */
-  private async asItWas(rule: RelationRule, sides: RuleSide[], stamps: string[]): Promise<boolean> {
-    const kept = this.matched.get(rule.id)
-    if (!kept || kept.spec !== stable([rule.blueprint, rule.relation, rule.match])) return false
-    for (const [i, side] of sides.entries()) {
-      if (kept.sides[i]!.stamp === stamps[i]) continue
-      // Something of the side moved: only what the rule matches on decides.
-      const digest = await this.digest(side)
-      // Read after the stamp: judge takes it only while a fresh stamp says nothing moved since.
-      if (digest !== null) this.digests.set(this.named(side), { stamp: stamps[i]!, digest })
-      if (digest !== kept.sides[i]!.digest) return false
-    }
-    for (const [i, seen] of kept.sides.entries()) seen.stamp = stamps[i]!
-    return true
+  private relink(): Promise<void> {
+    const again = [...this.again]
+    return timed('rules.relink', () => this.relinkOnce()).catch((error: unknown) => {
+      for (const source of again) this.again.add(source)
+      // What this pass read of the journal may not have been followed: the next one reads it again from where the last whole pass stopped.
+      this.behind = true
+      throw error
+    })
   }
 
-  /**
-   * Evaluates a rule and keeps what its sides held as it did. The stamps are
-   * read afresh before the digests, the rule then reads its sides afresh,
-   * and the stamps are read again: only when neither moved is the digest of
-   * what the rule read, and kept. A stamp kept from earlier in the pass may
-   * be older than what the rule reads, so none is used here.
-   */
-  private async judge(rule: RelationRule, sides: RuleSide[] | null, asked: string[] | null): Promise<void> {
-    this.matched.delete(rule.id)
-    const stamps = sides && asked ? await Promise.all(sides.map((side) => this.stamp(side, true))).catch(() => null) : null
-    // A digest that cannot be read keeps nothing: the rule is evaluated all the same.
-    const digests =
-      sides && stamps
-        ? await Promise.all(
-            sides.map(async (side, i) => {
-              const kept = this.digests.get(this.named(side))
-              return kept && kept.stamp === stamps[i] ? kept.digest : this.digest(side)
-            }),
-          ).catch(() => null)
-        : null
-    await this.evaluate(rule)
-    if (!sides || !stamps || !digests) return
-    const after = await Promise.all(sides.map((side) => this.stamp(side, true))).catch(() => null)
-    if (!after) return
-    const seen: SideSeen[] = []
-    for (const [i, side] of sides.entries()) {
-      const digest = digests[i]
-      if (digest === null || digest === undefined || after[i] !== stamps[i]) return
-      this.digests.set(this.named(side), { stamp: after[i]!, digest })
-      seen.push({ stamp: after[i]!, digest })
-    }
-    this.matched.set(rule.id, { spec: stable([rule.blueprint, rule.relation, rule.match]), sides: seen })
+  /** Reads the journal on from the last look. */
+  private async look(): Promise<Moved[]> {
+    const { snapshot, moved } = await journalAfter(this.db, [this.seen!], { shown: true, values: true })
+    this.seen = snapshot
+    this.lookedAt = Date.now()
+    return moved
   }
 
-  private async relink(): Promise<void> {
-    this.read = new Map()
-    this.stamps = new Map()
-    this.digests = new Map()
-    try {
-      await timed('rules.relink', () => this.relinkOnce())
-    } finally {
-      this.read = null
-    }
+  /** `look` after the pass's rules have run: what it names, the next pass's rules begin with. */
+  private async lookAgain(): Promise<Moved[]> {
+    const moves = await this.look()
+    this.pending.push(...moves.filter((m) => m.relation === null))
+    return moves
   }
 
   private async relinkOnce(): Promise<void> {
     const began = Date.now()
-    const { model, prints } = this.prints()
-    const moved = this.moved
-    this.moved = new Set()
+    if (this.behind) {
+      await this.takeUp()
+      this.behind = false
+    }
+    const { model, prints, watches, conditions } = this.prints()
     let net = this.netDue
     this.netDue = false
-    if (this.behind) {
-      this.behind = false
-      for (const b of await this.takeUp()) moved.add(b)
-    }
     // With no pass to go by, every rule and inherited relation is worked out in full, which leaves nothing for the net.
     const whole = this.kept === null
-    if (!whole && Date.now() - this.lookedAt > STALE_MS) {
+    if (!whole && this.seen !== null && began - this.lookedAt > STALE_MS) {
       this.log.info('every link is compared: the last look at what moved is older than the journal keeps')
       net = true
-      this.horizon = null
+      this.seen = null
     }
-    if (this.horizon === null) {
-      // Taken before anything is read: what moves from here on is read at the next pass, and what this pass already saw is read again harmlessly.
-      this.horizon = await journalHorizon(this.db)
-      this.seen = new Set()
+    /** What is worked out whole: what says something else than when its links were last worked out, and what was asked for. */
+    const changed = new Set([...prints].filter(([source, print]) => this.kept?.get(source) !== print || this.again.has(source)).map(([source]) => source))
+    this.again.clear()
+    // Watched before anything is read: a value that moves from here on says so.
+    const since = await this.watch(watches)
+    let moves: Moved[] = []
+    if (this.seen === null) {
+      // Taken before anything is read: what moves from here on is read at the next pass.
+      this.seen = await journalSnapshot(this.db)
+      this.lookedAt = Date.now()
+      this.pending = []
+      this.sides.clear()
+    } else moves = await this.look()
+    /** Where a hub that takes up after this pass reads from: a later look in it names what only the next pass's rules follow. */
+    const from = this.seen
+    if (since !== null) {
+      // A database that lost its watches says nothing of what it missed.
+      if (!changed.size) for (const source of prints.keys()) changed.add(source)
+      this.unheard = { xid: since, sources: [...changed] }
     }
-    /** What says something else than when its links were last worked out. */
-    const changed = new Set([...prints].filter(([source, print]) => this.kept?.get(source) !== print).map(([source]) => source))
-    // What a rule or an inherited relation changes earlier in the pass counts for those after it.
-    const due = (reads: Set<string> | null): boolean => {
-      if (!reads) return true
-      for (const b of reads) if (moved.has(b) || this.moved.has(b)) return true
-      return false
+    if (this.unheard && BigInt(horizonOf(from)) > this.unheard.xid) {
+      for (const source of this.unheard.sources) if (prints.has(source)) changed.add(source)
+      this.unheard = null
     }
     if (net || whole || changed.size || this.kept!.size !== prints.size) await this.sweep()
-    let skipped = 0
-    let same = 0
-    if (!moved.size && !changed.size) {
-      skipped = this.cache.length
-      this.log.debug('nothing moved: no rule re-linked')
-    } else {
+    const named = [...this.pending, ...moves]
+    this.pending = []
+    let evaluated = 0
+    let relinked = false
+    // What a side holds was read under what its definition said then.
+    for (const rule of this.cache) if (changed.has(ruleSource(rule))) for (const side of this.sidesOf(rule)) this.sides.delete(side.name)
+    const moved = named.length || changed.size ? await this.sidesMoved(this.cache, named) : new Map<string, SideMoved>()
+    if (moved.size || changed.size) {
       for (const rule of this.cache) {
-        const afresh = changed.has(ruleSource(rule))
-        if (!afresh && !due(this.ruleReads(rule))) {
-          skipped++
-          this.log.debug('rule skipped: nothing it reads moved', { rule: rule.id })
-          continue
-        }
+        const only = changed.has(ruleSource(rule)) ? null : this.asked(rule, moved)
+        if (only && !only.size) continue
+        evaluated++
         try {
           // Each rule yields first, so the requests waiting behind a long pass are answered between rules.
           await new Promise((resolveYield) => setImmediate(resolveYield))
-          let sides = this.sidesOf(rule)
-          let stamps: string[] | null = null
-          try {
-            stamps = sides && (await Promise.all(sides.map((side) => this.stamp(side))))
-            if (!afresh && sides && stamps && (await this.asItWas(rule, sides, stamps))) {
-              same++
-              this.log.debug('rule skipped: what it matches on is as it was', { rule: rule.id })
-              continue
-            }
-          } catch (error) {
-            // What its sides hold could not be read: the rule is evaluated all the same, and nothing is kept of it.
-            this.log.warn('rule evaluated without what its sides held', { rule: rule.id, error })
-            sides = null
-            this.matched.delete(rule.id)
-          }
-          await this.judge(rule, sides, stamps)
+          const [source, target] = this.sidesOf(rule)
+          relinked = (await this.evaluate(rule, { sides: [await this.heldSide(source), await this.heldSide(target)], only })).changed || relinked
+          this.broken.delete(rule.id)
         } catch (error) {
+          this.broken.add(rule.id)
           this.log.error('rule evaluation failed', { rule: rule.id, error })
         }
       }
     }
-    await this.inheritMoved((d) => due(this.inheritReads(d)), changed)
+    // What the rules linked feeds what inherits through it.
+    if (relinked) moves.push(...(await this.lookAgain()))
+    const filled = await this.inheritMoved(moves, conditions, changed)
     // One that failed is not tried again on every pass: it is worked out when what it reads moves, and the net finds what it left.
     this.kept = prints
-    if (net && !whole) await this.castNet()
+    if (net && !whole) await this.castNet(conditions)
     if (net || whole) this.allAt = Date.now()
-    await this.keep(model, began)
-    if (moved.size || changed.size || net) this.log.info('re-link pass', { moved: [...moved], changed: whole ? 'everything' : [...changed], net: net && !whole, rules: this.cache.length - skipped - same, rulesSkipped: skipped, rulesAsTheyWere: same })
+    const busy = evaluated > 0 || filled > 0 || changed.size > 0 || net || whole
+    if (busy || this.keptModel !== model || began - this.keptAt >= KEEP_EVERY_MS) await this.keep(model, from, began)
+    if (busy) this.log.info('re-link pass', { moved: named.length, changed: whole ? 'everything' : [...changed], net: net && !whole, rules: evaluated, rulesAsTheyWere: this.cache.length - evaluated, inherited: filled, ms: Date.now() - began })
+    else this.log.debug('nothing moved that a link reads: none re-linked', { moved: named.length })
+  }
+
+  /**
+   * Keeps what the database journals of values in step with what the model's
+   * links are worked out from. Gives back the transaction that added a watch,
+   * and null where none was added: a write that began before it may land
+   * after it and say nothing.
+   */
+  private async watch(watches: Watch[]): Promise<bigint | null> {
+    const text = JSON.stringify(watches)
+    if (this.watching === text) return null
+    const cols = [watches.map((w) => w.blueprint), watches.map((w) => w.field), watches.map((w) => w.worked)]
+    const added = await this.db.tx(async (client) => {
+      await client.query(`DELETE FROM relink_watch w WHERE NOT EXISTS (SELECT 1 FROM unnest($1::text[], $2::text[], $3::boolean[]) AS v(blueprint, field, worked) WHERE v.blueprint = w.blueprint AND v.field = w.field AND v.worked = w.worked)`, cols)
+      const res = await client.query<{ xid: string }>(`INSERT INTO relink_watch (blueprint, field, worked) SELECT * FROM unnest($1::text[], $2::text[], $3::boolean[]) ON CONFLICT DO NOTHING RETURNING pg_current_xact_id()::text AS xid`, cols)
+      return res.rows
+    })
+    this.watching = text
+    if (!added.length) return null
+    this.log.info('values watched for the links worked out from them', { watched: watches.length, added: added.length })
+    return BigInt(added[0]!.xid)
   }
 
   /**
@@ -570,7 +561,7 @@ export class Rules {
    * inside the database, and works out again only what differs. The passes
    * re-link what moved, so what this finds is a link nothing said was wrong.
    */
-  private castNet(): Promise<void> {
+  private castNet(conditions: ReadonlyMap<string, Reading>): Promise<void> {
     return timed('rules.net', async () => {
       const started = performance.now()
       const defs = new Map(this.inherited().map((d) => [inheritSource(d), d]))
@@ -584,8 +575,11 @@ export class Rules {
       const mended: string[] = []
       for (const rule of this.cache) {
         if (!wrong.rules.has(ruleSource(rule))) continue
+        // What this hub held of it may be what was wrong: it is read again from here on.
+        for (const side of this.sidesOf(rule)) this.sides.delete(side.name)
         try {
-          if ((await this.evaluate(rule)).changed) mended.push(ruleSource(rule))
+          const [source, target] = this.sidesOf(rule)
+          if ((await this.evaluate(rule, { sides: [await this.heldSide(source), await this.heldSide(target)], only: null })).changed) mended.push(ruleSource(rule))
         } catch (error) {
           this.log.error('rule evaluation failed', { rule: rule.id, error })
         }
@@ -600,7 +594,7 @@ export class Rules {
       }
       // What was mended feeds what inherits through it, as any link that moved does.
       if (mended.length) {
-        await this.inheritMoved(null)
+        await this.inheritMoved(await this.lookAgain(), conditions)
         this.log.warn('links were wrong and nothing had said so: the net mended them', { mended })
       }
       this.log.info('every link compared', { rules: rules.length, inherited: inherited.length, workedOutAgain: wrong.rules.size + wrong.inherited.size, mended: mended.length, comparedMs: compared, ms: Math.round(performance.now() - started) })
@@ -613,18 +607,23 @@ export class Rules {
    * links out. Links stand while it does, so a save that moves nothing here,
    * such as a description, re-links nothing.
    */
-  private prints(): { model: string; prints: Map<string, string> } {
+  private prints(): Prints {
     const at = `${this.blueprints.revision()}:${this.loads}`
     if (this.printed?.at !== at) {
       const list = this.blueprints.list()
-      const shapes = new Map(list.map((bp) => [bp.id, shapeOf(bp)]))
-      /** What derivation reads of these blueprints, or of every one. */
-      const shapesOf = (reads: Set<string> | null) => (reads ? [...reads].sort() : [...shapes.keys()].sort()).map((id) => [id, shapes.get(id) ?? null])
-      /** The definition of a stored value, and the model a worked-out one is worked out from. */
+      const watched = new Map<string, Watch>()
+      const watch = (blueprint: string, field: string, worked: boolean) => watched.set(JSON.stringify([blueprint, field, worked]), { blueprint, field, worked })
+      const conditions = new Map<string, Reading>()
+      /** The definition of a stored value. A worked-out one is told by the values that land as it is derived again. */
+      const fieldSays = (blueprint: string, field: string | null) => {
+        const def = field === null ? undefined : this.blueprints.get(blueprint)?.fields[field]
+        return !def ? null : isWorked(def) ? 'worked out' : fieldShape(def)
+      }
       const sideSays = (blueprint: string, path: string[]) => {
         const side = this.side(blueprint, path)
-        const def = side.field === null ? undefined : this.blueprints.get(blueprint)?.fields[side.field]
-        return side.own ? (def ? fieldShape(def) : null) : shapesOf(this.sideReads(blueprint, path))
+        if (side.part === 'owner') watch(blueprint, OWNER, false)
+        else if (side.field !== null && this.blueprints.get(blueprint)?.fields[side.field]) watch(blueprint, side.field, !side.own)
+        return fieldSays(blueprint, side.field)
       }
       const prints = new Map<string, string>()
       const hash = (says: unknown) => createHash('sha256').update(stable(says)).digest('hex').slice(0, 16)
@@ -647,63 +646,94 @@ export class Rules {
           }
           return [c, c.path ? ways : this.fixedTarget(d.def.target, c.target!)]
         })
-        prints.set(inheritSource(d), hash([d.def.target, !!d.def.many, cases, inheritCases(d.def).some((c) => c.when) ? shapesOf(this.reads(d.blueprint)) : null]))
+        const reads = this.reading(d)
+        if (reads) {
+          conditions.set(inheritSource(d), reads)
+          for (const field of reads.stored) watch(d.blueprint, field, false)
+          for (const field of reads.worked) watch(d.blueprint, field, true)
+        }
+        prints.set(inheritSource(d), hash([d.def.target, !!d.def.many, cases, reads && [...reads.stored, ...reads.worked].sort().map((field) => [field, fieldSays(d.blueprint, field)])]))
       }
-      this.printed = { at, model: hash([...prints].sort(([a], [b]) => (a < b ? -1 : 1))), prints }
+      const watches = [...watched].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, w]) => w)
+      this.printed = { at, model: hash([...prints].sort(([a], [b]) => (a < b ? -1 : 1))), prints, watches, conditions }
     }
     return this.printed
   }
 
+  /** What the conditions of an inherited relation read of the entity itself. Null where it has none. */
+  private reading(d: Inherited): Reading | null {
+    const cases = inheritCases(d.def).filter((c) => c.when)
+    if (!cases.length) return null
+    const out: Reading = { stored: new Set(), worked: new Set(), shown: false }
+    const fields = this.blueprints.get(d.blueprint)?.fields ?? {}
+    const anything = () => {
+      out.stored.add(ANYTHING)
+      out.worked.add(ANYTHING)
+      out.shown = true
+    }
+    const value = (named: string) => {
+      const name = named.startsWith('fields.') ? named.slice(7) : named
+      const def = named.startsWith('$') ? undefined : fields[name]
+      // A health check's answer is stored on no layer: it stands in the derived row, as a worked-out value does.
+      if (def) return void (isWorked(def) || def.type === 'healthcheck' ? out.worked : out.stored).add(name)
+      const meta = named.replace(/^\$/, '')
+      if (named.startsWith('fields.') || meta === 'key' || meta === 'blueprint' || meta === 'createdAt') return
+      if (meta === 'owner') out.stored.add(OWNER)
+      else if (meta === 'title' || meta === 'state') out.shown = true
+      else if (META_FIELDS.has(meta)) anything()
+    }
+    const walk = (f: Filter): void => {
+      if ('and' in f) f.and.forEach(walk)
+      else if ('or' in f) f.or.forEach(walk)
+      else if ('not' in f) walk(f.not)
+      else if ('field' in f) value(f.field)
+      else if ('relation' in f) out.worked.add(RELATIONS)
+      else anything()
+    }
+    for (const c of cases) walk(c.when!)
+    return out
+  }
+
   /**
    * Takes up where the last pass on this database stopped, whichever hub ran
-   * it: what each definition said then, where its look at the link journal
-   * ended, and, given back, the blueprints whose entities, values, derived
-   * values, or links moved since. With no pass to go by, or one of a release
-   * that kept no prints, nothing is known and every link is worked out.
+   * it: what each definition said then, and where its look at the link
+   * journal ended, which the pass then reads on from. With no pass to go by,
+   * or one of a release that kept no prints, nothing is known and every link
+   * is worked out.
    */
-  private async takeUp(): Promise<Set<string>> {
+  private async takeUp(): Promise<void> {
     const state = (await this.db.query<{ model: string; horizon: string; looked_at: Date; all_at: Date; prints: Record<string, string> | null }>('SELECT model, horizon, looked_at, all_at, prints FROM relink_state')).rows[0]
-    this.seen = new Set()
-    // Another hub may have linked since on what this one never read: what a rule's sides held here says nothing of its links now.
-    this.matched.clear()
+    // What this hub holds of the rules' sides is as old as its own last look, not as the one it takes up from.
+    this.sides.clear()
+    this.readSince.clear()
+    this.pending = []
+    this.watching = null
     if (!state?.prints || state.prints.model !== state.model) {
       this.kept = null
       this.keptModel = null
-      this.horizon = null
-      return new Set()
+      this.seen = null
+      return
     }
     const { model, ...prints } = state.prints
     this.kept = new Map(Object.entries(prints))
     this.keptModel = model!
-    this.horizon = state.horizon
+    this.seen = snapshotAt(state.horizon)
     this.lookedAt = state.looked_at.getTime()
     this.allAt = state.all_at.getTime()
-    // A value moves no link and is not journalled: what changed is read from when it changed, a margin for clocks before.
-    const since = new Date(state.looked_at.getTime() - CLOCK_MARGIN_MS)
-    const rows = await this.db.query<{ blueprint: string }>(
-      `SELECT blueprint FROM entities WHERE updated_at >= $1 OR deleted_at >= $1 GROUP BY blueprint
-       UNION SELECT blueprint FROM derived WHERE derived_at >= $1 GROUP BY blueprint`,
-      [since],
-    )
-    const moved = new Set(rows.rows.map((r) => r.blueprint))
-    for (const m of (await journalSince(this.db, state.horizon)).moved) {
-      moved.add(m.blueprint)
-      if (m.targetBlueprint) moved.add(m.targetBlueprint)
-    }
-    this.log.info('re-link taken up where the last pass stopped', { lookedAt: state.looked_at, moved: [...moved] })
-    return moved
+    this.log.info('re-link taken up where the last pass stopped', { lookedAt: state.looked_at })
   }
 
-  /** Keeps where this pass stopped reading, so a hub that starts next takes up from there. The prints name the model they are of: a release that knows none of them leaves them behind as it writes another. */
-  private async keep(model: string, began: number): Promise<void> {
-    if (this.horizon === null || !this.kept) return
+  /** Keeps where a pass stopped reading, so a hub that starts next takes up from there. The prints name the model they are of: a release that knows none of them leaves them behind as it writes another. */
+  private async keep(model: string, seen: string, began: number): Promise<void> {
+    if (!this.kept) return
     const prints = this.keptModel === model ? null : JSON.stringify({ ...Object.fromEntries(this.kept), model })
     await this.db.query(
       `INSERT INTO relink_state (id, model, horizon, looked_at, all_at, prints) VALUES (true, $1, $2, $3, $4, $5)
        ON CONFLICT (id) DO UPDATE SET model = EXCLUDED.model, horizon = EXCLUDED.horizon, looked_at = EXCLUDED.looked_at, all_at = EXCLUDED.all_at, prints = coalesce(EXCLUDED.prints, relink_state.prints)`,
-      [model, this.horizon, new Date(Math.min(began, this.lookedAt)), new Date(this.allAt), prints],
+      [model, horizonOf(seen), new Date(began), new Date(this.allAt), prints],
     )
     this.keptModel = model
+    this.keptAt = began
   }
 
   /** Lets go of every link whose rule or inherited relation is gone, or now fills another relation. */
@@ -721,90 +751,8 @@ export class Rules {
       return new Set(rows.rows.flatMap((r) => [r.blueprint, r.target_blueprint]))
     })
     if (!gone.size) return
-    this.touch(gone)
-    this.forget()
     this.events.emit({ type: 'estate', blueprints: [...gone] })
     this.log.info('links of a definition that is gone let go', { blueprints: [...gone] })
-  }
-
-  /**
-   * Every blueprint an entity of `id` reads to work out its derived fields:
-   * itself, what its mirrors and aggregations pass through, and what those
-   * read in turn. Null when that cannot be told, which reads everything.
-   */
-  private reads(id: string, seen = new Set<string>()): Set<string> | null {
-    if (seen.has(id)) return seen
-    seen.add(id)
-    const bp = this.blueprints.get(id)
-    if (!bp) return seen
-    for (const def of Object.values(bp.fields)) {
-      const path = def.mirror ? splitMirror(def.mirror).path : def.aggregation?.relation
-      if (!path) continue
-      // Who points at the ends decides the value, and anything may point at them.
-      if (def.aggregation?.where && usesIncoming(def.aggregation.where)) return null
-      const through = this.along(id, path)
-      if (!through) return null
-      for (const b of through) if (!this.reads(b, seen)) return null
-    }
-    return seen
-  }
-
-  /** The blueprints a relation path passes through from `from`, ends included. Null for a path that does not parse. */
-  private along(from: string, path: string): Set<string> | null {
-    let hops
-    try {
-      hops = parsePath(path)
-    } catch {
-      return null
-    }
-    const through = new Set<string>()
-    let at = new Set([from])
-    for (const hop of hops) {
-      const next = new Set<string>()
-      for (const bp of this.blueprints.list()) {
-        const def = bp.relations[hop.relation]
-        if (!def) continue
-        if (hop.incoming) {
-          if (at.has(def.target) && (!hop.from || hop.from === bp.id)) next.add(bp.id)
-        } else if (at.has(bp.id)) next.add(def.target)
-      }
-      for (const b of next) through.add(b)
-      at = next
-    }
-    return through
-  }
-
-  /** What one side of a rule reads: the blueprint alone for a stored value, and everything its derived fields read otherwise. */
-  private sideReads(blueprint: string, path: string[]): Set<string> | null {
-    const [head, next] = path
-    if (head && OWN.has(head)) return new Set([blueprint])
-    const def = this.blueprints.get(blueprint)?.fields[(head === 'fields' ? next : head) ?? '']
-    if (head === 'title' || (def && !def.mirror && !def.aggregation && !def.calculation && !def.light)) return new Set([blueprint])
-    return this.reads(blueprint)
-  }
-
-  private ruleReads(rule: RelationRule): Set<string> | null {
-    const where = parseWhere(rule.match.where)
-    const source = this.sideReads(rule.blueprint, where.source)
-    const target = this.sideReads(rule.match.target, where.target)
-    return source && target ? new Set([...source, ...target]) : null
-  }
-
-  /** What an inherited relation reads: every case's path, the target blueprint a fixed case names, and what a case's condition reads on the entity. */
-  private inheritReads(d: Inherited): Set<string> | null {
-    const out = new Set([d.blueprint])
-    for (const c of inheritCases(d.def)) {
-      const through = c.path ? this.along(d.blueprint, c.path) : new Set([d.def.target])
-      if (!through) return null
-      for (const b of through) out.add(b)
-      if (c.when) {
-        // A condition on a derived field reads what the field reads.
-        const own = this.reads(d.blueprint)
-        if (!own) return null
-        for (const b of own) out.add(b)
-      }
-    }
-    return out
   }
 
   private inherited(): Inherited[] {
@@ -816,44 +764,32 @@ export class Rules {
   }
 
   /**
-   * Fills the inherited relations something moved under since the last look
-   * at the link journal, each for the entities that moved alone, and those of
-   * `afresh` for every entity. A relation with a case that reads the entity's
-   * values (`when`) is asked only when `due` says a blueprint it reads moved,
-   * since the journal holds no value, or when the journal moved a link or an
-   * entity of one: a look reads each journal row once, so a move it holds
-   * before the event about it arrives counts at that look or never. What one
+   * Fills the inherited relations these moves reach, each for the entities
+   * they reach alone, and those of `afresh` for every entity. What one
    * relation fills is journalled as any link is, so the next round reads it,
-   * until a round changes nothing.
+   * until a round changes nothing. How many fills it made.
    */
-  private async inheritMoved(due: ((d: Inherited) => boolean) | null, afresh: ReadonlySet<string> = new Set(), rounds = ROUNDS): Promise<void> {
+  private async inheritMoved(moves: Moved[], conditions: ReadonlyMap<string, Reading>, afresh: ReadonlySet<string> = new Set()): Promise<number> {
     const defs = this.inherited()
-    for (let round = 0; round < rounds; round++) {
-      const since = this.lookedAt
-      const looked = await journalSince(this.db, this.horizon)
-      const moves = looked.moved.filter((m) => !this.seen.has(m.seq))
-      this.horizon = looked.horizon
-      this.lookedAt = Date.now()
-      this.seen = new Set(looked.moved.map((m) => m.seq))
-      const kinds = new Set(moves.flatMap((m) => (m.targetBlueprint ? [m.blueprint, m.targetBlueprint] : [m.blueprint])))
-      const asked = (d: Inherited) => { const reads = this.inheritReads(d); return !reads || [...reads].some((b) => kinds.has(b)) || !!due?.(d) }
+    let filled = 0
+    for (let round = 0; round < ROUNDS; round++) {
+      if (!moves.length && !(round === 0 && afresh.size)) break
       let changed = false
       for (const d of defs) {
+        const source = inheritSource(d)
         try {
-          const whole = round === 0 && afresh.has(inheritSource(d))
-          if (!whole && inheritCases(d.def).some((c) => c.when) && !asked(d)) {
-            this.log.debug('inherited relation skipped: nothing it reads moved', { blueprint: d.blueprint, relation: d.relation })
-            continue
-          }
-          const only = whole ? null : await this.movedUnder(d, moves, since)
+          const only = round === 0 && afresh.has(source) ? null : await this.movedUnder(d, moves, conditions.get(source) ?? null)
           if (only && !only.length) continue
+          filled++
           changed = (await timed('rules.inherit', () => this.inherit(d.blueprint, d.relation, d.def, only))) || changed
         } catch (error) {
           this.log.error('relation inheritance failed', { blueprint: d.blueprint, relation: d.relation, error })
         }
       }
       if (!changed) break
+      moves = await this.lookAgain()
     }
+    return filled
   }
 
   /** The key a case's fixed target names now: a definition is text, and the entity it names may have been folded or merged since it was written. */
@@ -869,22 +805,18 @@ export class Rules {
    * links as they stand, from where the move is: the entity holding a link
    * that moved still reaches back to whoever read through it. A relation
    * with a case that reads the entity's values (`when`) also names each
-   * entity whose values or derived values moved since `since`. It may name an
-   * entity nothing changed for, never miss one. Null is every entity.
+   * entity one of those values moved on. It may name an entity nothing
+   * changed for, never miss one. Null is every entity.
    */
-  private async movedUnder(d: Inherited, moves: Moved[], since: number): Promise<string[] | null> {
+  private async movedUnder(d: Inherited, looked: Moved[], reads: Reading | null): Promise<string[] | null> {
     const keys = new Set<string>()
-    if (inheritCases(d.def).some((c) => c.when)) {
-      // A value moves no link and is not journalled: what changed is read from when it changed, a margin for clocks before.
-      const valued = await this.db.query<{ key: string }>(
-        `SELECT e.key FROM entities e LEFT JOIN derived dv ON dv.blueprint = e.blueprint AND dv.key = e.key
-         WHERE e.blueprint = $1 AND e.state IN ('active', 'missing') AND (e.updated_at >= $2 OR dv.derived_at >= $2)`,
-        [d.blueprint, new Date(since - CLOCK_MARGIN_MS)],
-      )
-      if (valued.rows.length > WHOLE) return null
-      for (const r of valued.rows) keys.add(r.key)
-    }
-    if (!moves.length) return [...keys]
+    if (reads)
+      for (const m of looked) {
+        if (!m.shown || m.blueprint !== d.blueprint) continue
+        if (m.fields ? m.fields.some((f) => reads.stored.has(f) || reads.worked.has(f)) : reads.shown) keys.add(m.key)
+      }
+    const moves = looked.filter((m) => !m.shown)
+    if (!moves.length) return keys.size > WHOLE ? null : [...keys]
     for (const m of moves) if (m.blueprint === d.blueprint && (m.relation === null || m.relation === d.relation)) keys.add(m.key)
     for (const c of inheritCases(d.def)) {
       if (!c.path) {
@@ -925,9 +857,8 @@ export class Rules {
         if (carried.size > WHOLE) return null
       }
       for (const ref of [...carried.values(), ...at[0]!.values()]) keys.add(ref.key)
-      if (keys.size > WHOLE) return null
     }
-    return [...keys]
+    return keys.size > WHOLE ? null : [...keys]
   }
 
   /** The blueprints an entity at each place on a path from `from` may be of: place 0 is `from` itself. */
@@ -987,7 +918,7 @@ export class Rules {
     )
     const open = keys.filter((key) => !direct.has(key))
     // A case's condition reads the entity's values, derived ones too: they are read only for a relation that has one.
-    const values = cases.some((c) => c.when) ? new Map((only ? (await this.reader.list({ blueprint, includeHidden: true, limit: Infinity, filter: { field: '$key', op: 'in', value: open } })).entities : await this.entitiesOf(blueprint)).map((e) => [e.key, e])) : null
+    const values = cases.some((c) => c.when) ? new Map((await this.valued({ blueprint, relation, def }, only && open)).map((e) => [e.key, e])) : null
     // Each entity takes the first case it matches that reaches a target; one that reaches nothing passes it to the next.
     const wanted = new Set<string>()
     const taken: number[] = []
@@ -1026,81 +957,86 @@ export class Rules {
     if (add.length || drop.length) {
       const links = [...drop, ...add].map((k) => [blueprint, ...k.split('\u0000')] as Link)
       await this.db.tx((client) => relink(client, this.queue, { blueprint, relation, layer: 'inherited', source }, links.slice(0, drop.length), links.slice(drop.length)))
-      await this.queue.inline(endsOf(links))
-      this.touch([blueprint])
       this.events.emit({ type: 'estate', blueprints: [blueprint] })
-      this.forget()
     }
     this.ledger.note('relink', relinkName(blueprint, relation, 'inherit'), { calls: 1, ms: performance.now() - started, rows: keys.length + read, extra: add.length + drop.length })
     this.log.info('relation inherited', { blueprint, relation, asked: only ? only.length : 'every entity', cases: taken, entities: keys.length, setDirectly: keys.length - open.length, unmatched: rest.length, inherited: wanted.size, added: add.length, dropped: drop.length })
     return add.length + drop.length > 0
   }
 
-  evaluate(rule: RelationRule): Promise<{ matched: number; unmatched: number; changed: boolean }> {
-    return timed('rules.evaluate', () => this.evaluateRule(rule))
+  /** The entities a relation's conditions are judged on, every one or those of `keys`: their stored values alone where the conditions read no other. */
+  private valued(d: Inherited, keys: string[] | null): Promise<Entity[]> {
+    if (!keys) return this.entities(d.blueprint)
+    if (d.blueprint.startsWith(RESERVED_PREFIX) || this.reading(d)?.worked.size) return this.reader.hydrated(keys.map((key) => ({ blueprint: d.blueprint, key })))
+    return this.reader.stored(d.blueprint, keys)
   }
 
-  private async evaluateRule(rule: RelationRule): Promise<{ matched: number; unmatched: number; changed: boolean }> {
+  /**
+   * Works a rule's links out. A person's save of one gives no `at`: every
+   * link is worked out over its sides read afresh, and shows as the save
+   * answers. A pass gives the sides it holds and the sources to look at, and
+   * leaves what it linked to the derive queue.
+   */
+  evaluate(rule: RelationRule, at?: At): Promise<{ matched: number; unmatched: number; changed: boolean }> {
+    return timed('rules.evaluate', () => this.evaluateRule(rule, at))
+  }
+
+  private async evaluateRule(rule: RelationRule, at?: At): Promise<{ matched: number; unmatched: number; changed: boolean }> {
     const started = performance.now()
-    const where = parseWhere(rule.match.where)
-    const sources = await this.sideOf(rule.blueprint, where.source)
-    const targets = await this.sideOf(rule.match.target, where.target)
+    const [from, to] = this.sidesOf(rule)
+    const [sources, targets] = at?.sides ?? [await this.wholeSide(from), await this.wholeSide(to)]
+    const only = at?.only ?? null
     const many = !!this.blueprints.get(rule.blueprint)?.relations[rule.relation]?.many
-    // A list on either side matches on any one of its members: a person with several addresses is found by each. The source's
-    // list is also an order of preference, read below.
-    const members = (v: unknown): unknown[] => (v === undefined || v === null ? [] : Array.isArray(v) ? v.filter((x) => x !== undefined && x !== null) : [v])
-    const index = new Map<string, Matchable[]>()
-    for (const t of targets) {
-      for (const v of new Set(members(valueAt(t, where.target)).map(stable))) {
-        const list = index.get(v)
-        if (list) list.push(t)
-        else index.set(v, [t])
-      }
-    }
     const wanted = new Set<string>()
+    let looked = 0
     let matched = 0
     // A relation that holds one target and finds several has no evidence for any of them: it links none, rather than whichever
     // the read happened to list first, and says so.
     const ambiguous: { source: string; targets: string[] }[] = []
-    for (const s of sources) {
-      const seen = new Map<string, Matchable>()
-      // A list on the source side is in order of preference: for a relation that holds one target, the first member that
-      // finds anything decides, so a specific name ahead of a general one wins. A relation that holds several takes every hit.
-      for (const v of members(valueAt(s, where.source))) {
-        for (const t of index.get(stable(v)) ?? []) seen.set(entityId(t), t)
+    for (const key of only ?? sources.keys()) {
+      const s = sources.get(key)
+      if (!s) continue
+      looked++
+      const seen = new Set<string>()
+      // A list on either side matches on any one of its members: a person with several addresses is found by each. On the
+      // source side it is also an order of preference: for a relation that holds one target, the first member that finds
+      // anything decides, so a specific name ahead of a general one wins. A relation that holds several takes every hit.
+      for (const m of s.members) {
+        for (const t of targets.with(m)) seen.add(t)
         if (!many && seen.size) break
       }
-      let hits = [...seen.values()]
+      let hits = [...seen]
       if (!hits.length) continue
       if (!many && hits.length > 1) {
         // A target its source no longer sees is weaker evidence than one it does: one still seen among them is the one.
-        const current = hits.filter((t) => t.state === 'active')
+        const current = hits.filter((t) => targets.get(t)?.active)
         if (current.length !== 1) {
-          ambiguous.push({ source: s.key, targets: hits.map((t) => t.key).sort() })
+          ambiguous.push({ source: key, targets: hits.sort() })
           continue
         }
         hits = current
       }
       matched++
-      for (const t of hits) wanted.add(`${s.blueprint}\u0000${s.key}\u0000${t.blueprint}\u0000${t.key}`)
+      for (const t of hits) wanted.add(`${rule.blueprint}\u0000${key}\u0000${rule.match.target}\u0000${t}`)
     }
     if (ambiguous.length) this.log.warn('rule matched several targets for one relation, linked none', { rule: rule.id, sources: ambiguous.length, first: ambiguous.slice(0, 5) })
     const source = ruleSource(rule)
-    const current = await this.db.query<{ blueprint: string; key: string; target_blueprint: string; target_key: string }>('SELECT blueprint, key, target_blueprint, target_key FROM relations WHERE layer = $1 AND source = $2', ['rule', source])
+    const current = await this.db.query<{ blueprint: string; key: string; target_blueprint: string; target_key: string }>(
+      `SELECT blueprint, key, target_blueprint, target_key FROM relations WHERE layer = 'rule' AND source = $1${only ? ' AND blueprint = $2 AND relation = $3 AND key = ANY($4::text[])' : ''}`,
+      only ? [source, rule.blueprint, rule.relation, [...only]] : [source],
+    )
     const have = new Set(current.rows.map((r) => `${r.blueprint}\u0000${r.key}\u0000${r.target_blueprint}\u0000${r.target_key}`))
     const add = [...wanted].filter((k) => !have.has(k))
     const drop = [...have].filter((k) => !wanted.has(k))
     if (add.length || drop.length) {
       const ends = (list: string[]) => list.map((k) => k.split('\u0000') as Link)
       await this.db.tx((client) => relink(client, this.queue, { blueprint: rule.blueprint, relation: rule.relation, layer: 'rule', source }, ends(drop), ends(add)))
-      await this.queue.inline(endsOf([...ends(drop), ...ends(add)]))
-      this.touch([rule.blueprint])
-      this.forget()
+      if (!at) await this.queue.inline(endsOf([...ends(drop), ...ends(add)]))
       this.events.emit({ type: 'estate', blueprints: [rule.blueprint] })
     }
-    const unmatched = sources.length - matched
-    this.ledger.note('relink', relinkName(rule.blueprint, rule.relation, 'rule'), { calls: 1, ms: performance.now() - started, rows: sources.length + targets.length, extra: add.length + drop.length })
-    this.log.info('rule evaluated', { rule: rule.id, sources: sources.length, matched, unmatched, ambiguous: ambiguous.length, added: add.length, dropped: drop.length })
+    const unmatched = looked - matched
+    this.ledger.note('relink', relinkName(rule.blueprint, rule.relation, 'rule'), { calls: 1, ms: performance.now() - started, rows: only ? looked + current.rows.length : sources.size + targets.size, extra: add.length + drop.length })
+    this.log.info('rule evaluated', { rule: rule.id, asked: only ? only.size : 'every source', sources: looked, matched, unmatched, ambiguous: ambiguous.length, added: add.length, dropped: drop.length })
     return { matched, unmatched, changed: add.length + drop.length > 0 }
   }
 }
@@ -1110,12 +1046,7 @@ type Link = [string, string, string, string]
 
 /** Both ends of each link, each once. */
 function endsOf(links: Link[]): EntityRef[] {
-  const out = new Map<string, EntityRef>()
-  for (const l of links) {
-    out.set(`${l[0]}:${l[1]}`, { blueprint: l[0], key: l[1] })
-    out.set(`${l[2]}:${l[3]}`, { blueprint: l[2], key: l[3] })
-  }
-  return [...out.values()]
+  return [...new Map(links.flatMap(([blueprint, key, targetBlueprint, targetKey]) => [{ blueprint, key }, { blueprint: targetBlueprint, key: targetKey }]).map((r) => [entityId(r), r])).values()]
 }
 
 /**

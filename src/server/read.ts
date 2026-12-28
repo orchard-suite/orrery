@@ -975,14 +975,15 @@ export class Reader {
    * relation rule reads when it matches on a derived value. A row whose
    * derived row is not current is derived whole, as a list would; a
    * blueprint whose standing is laid over as it is read is listed whole.
+   * With `keys`, only the entities of those keys.
    */
-  async withField(blueprint: string, field: string): Promise<Matchable[]> {
-    if (SOURCE_STANDING.includes(blueprint)) return (await this.list({ blueprint, includeHidden: true, limit: Infinity })).entities
-    await this.ensureDerived(blueprint, this.staleBefore(blueprint))
+  async withField(blueprint: string, field: string, keys?: readonly string[]): Promise<Matchable[]> {
+    if (SOURCE_STANDING.includes(blueprint)) return (await this.list({ blueprint, includeHidden: true, limit: Infinity, ...(keys ? { filter: { field: '$key', op: 'in', value: [...keys] } } : {}) })).entities
+    if (!keys) await this.ensureDerived(blueprint, this.staleBefore(blueprint))
     const res = await this.db.query<Pick<HeadedRow, 'blueprint' | 'key' | 'title' | 'state' | 'owner' | 'updated_at'> & { derived_at: Date | null; value: unknown }>(
       `SELECT e.blueprint, e.key, e.title, e.state, e.owner, e.updated_at, d.derived_at, d.fields -> $2 AS value
-       FROM entities e LEFT JOIN derived d ON d.blueprint = e.blueprint AND d.key = e.key WHERE e.blueprint = $1 AND e.state IN ('active', 'missing')`,
-      [blueprint, field],
+       FROM entities e LEFT JOIN derived d ON d.blueprint = e.blueprint AND d.key = e.key WHERE e.blueprint = $1 AND e.state IN ('active', 'missing')${keys ? ' AND e.key = ANY($3::text[])' : ''}`,
+      keys ? [blueprint, field, keys] : [blueprint, field],
     )
     const stale = this.staleness()
     const cold = (r: (typeof res.rows)[number]) => stale({ blueprint: r.blueprint, updated_at: r.updated_at, derived: r.derived_at ? { derived_at: r.derived_at } : null })
@@ -998,10 +999,11 @@ export class Reader {
   /**
    * A blueprint's active and missing entities, hidden ones too, with their
    * stored values alone: no relations, derived fields, or status beyond their
-   * own. What a relation rule reads when it matches on a stored value.
+   * own. What a relation rule reads when it matches on a stored value. With
+   * `keys`, only the entities of those keys.
    */
-  async stored(blueprint: string): Promise<Entity[]> {
-    const res = await this.db.query<EntityRow>(`SELECT * FROM entities WHERE blueprint = $1 AND state IN ('active', 'missing') ORDER BY title, key`, [blueprint])
+  async stored(blueprint: string, keys?: readonly string[]): Promise<Entity[]> {
+    const res = await this.db.query<EntityRow>(`SELECT * FROM entities WHERE blueprint = $1 AND state IN ('active', 'missing')${keys ? ' AND key = ANY($2::text[])' : ''} ORDER BY title, key`, keys ? [blueprint, keys] : [blueprint])
     return res.rows.map((row) => this.shallow(row, [], null))
   }
 

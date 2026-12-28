@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { loadConfig } from './config.ts'
 import { loadFixtureCatalog } from './fixtures/load.ts'
 import { createHub, type Hub } from './hub.ts'
+import { drained } from './test-drain.ts'
 import { AGENT_TOOLS } from './mcp.ts'
 import { ENTITY_LINKS, type EntitiesResponse, type EntityPageResponse, type SummaryResponse } from '../shared/api.ts'
 import { SHOWN_LINKS, type Card, type LinkGroup } from './cards.ts'
@@ -120,6 +121,7 @@ describe('ingest and precedence', () => {
     const created = await session('/v1/entities', { method: 'POST', ...body({ blueprint: 'system', key: 'beacon', title: 'Beacon', fields: { tier: 'critical' } }) })
     expect(created.status).toBe(201)
     await hub.rules.evaluateAll()
+    await drained(hub)
     const ns = await json<{ relations: Record<string, { key: string }[]> }>(await session('/v1/entities/k8s_namespace/home%2Fbeacon'))
     expect(ns.relations.system).toEqual([{ blueprint: 'system', key: 'beacon', title: 'Beacon' }])
     const wl = await json<{ relations: Record<string, { key: string }[]> }>(await session('/v1/entities/k8s_workload/home%2Fbeacon%2Fgateway'))
@@ -852,6 +854,7 @@ describe('doing only the work a push calls for', () => {
 
   it('re-links only the rules that read what a push moved', async () => {
     await hub.rules.evaluateAll()
+    await drained(hub)
     const evaluate = vi.spyOn(hub.rules, 'evaluate')
     const ran = () => evaluate.mock.calls.map(([rule]) => rule.id)
     await snapshot([pod({ phase: 'Running' })], 'quiet-pods')
@@ -894,7 +897,6 @@ describe('doing only the work a push calls for', () => {
       return out
     })
     await ns('second')
-    hub.rules.touch(['system'])
     await pass()
     expect(arrived).toBe(true)
     evaluate.mockRestore()
@@ -932,9 +934,11 @@ describe('doing only the work a push calls for', () => {
 
   it('re-links on the lifecycle tick only what moved, and compares every link once the slow clock comes round', async () => {
     await hub.rules.evaluateAll()
+    await drained(hub)
     // The tick writes the sources as entities; a first one leaves nothing more to move.
     await hub.runs.tick(90, 30, 60)
     await hub.rules.settled()
+    await drained(hub)
     const evaluate = vi.spyOn(hub.rules, 'evaluate')
     const compare = vi.spyOn(hub.rules as unknown as { castNet: () => Promise<void> }, 'castNet')
     await hub.runs.tick(90, 30, 60)
