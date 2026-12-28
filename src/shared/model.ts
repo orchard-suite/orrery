@@ -1900,6 +1900,15 @@ export interface Action {
    * browser is refused it; an agent, a token, a product, a schedule, and a report run it as any other (`byHand`).
    */
   agents?: true
+  /**
+   * The job actions whose runs may ask for a run of this one (ORY-4002): a
+   * job that plans asks for the apply of the plan it made. The run is asked
+   * on the entity the job's own run is on, in the name of whoever asked for
+   * that run, and judged exactly as if they had asked here: this action's
+   * own access, rules, approval, and judge all stand. The consent is this
+   * action's to give, so no other action can make itself one that asks.
+   */
+  askedBy?: string[]
   access?: ActionAccess
   /**
    * Makes the action a tool: a command an agent calls and gets the answer

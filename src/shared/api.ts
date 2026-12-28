@@ -1556,6 +1556,20 @@ export interface ActionReport {
   outputs?: Record<string, OutputValue | null>
   /** A starter's word alone, as it starts a run's job: whether its platform can suspend that job and bring it back. */
   suspends?: boolean
+  /** A job's word alone, carried by a report that says nothing else: ask for a run of an action that names this one in `askedBy`. */
+  ask?: JobAsk
+}
+
+/** What a run's own job asks for: a run of `action`, on the entity its own run is on, in the name of whoever asked for that run. */
+export interface JobAsk {
+  action: string
+  inputs?: Record<string, unknown>
+}
+
+/** The answer to a report that asks: the run asked for, and the id of every run of that action on that entity that has not ended, that one with them. */
+export interface JobAskResponse {
+  asked: ActionRun
+  standing: string[]
 }
 
 /**
