@@ -13,12 +13,14 @@ import { runChanges } from '../../shared/list-change.ts'
 import { entityId, isFinished, owedOf, owedWords, type Action, type ActionView, type ActionInputDef, type ActionRun, type ActionRunState } from '../../shared/model.ts'
 import { happened, iconOf, pickedUp, inputShown, named, outputsOf, ranInputs, targetOf, trackOf, waits, wroteBackOf } from '../actions.ts'
 import { decidable, RUNS_PAGE, runImageUrl, useActionRun, useActionRuns, useActions, useApprovals, useCan, useDecideRun, useScheduleApprovals, useSetApprovals, useViewingAs, useWhoAmI } from '../api.ts'
+import { diffParts } from '../diff.ts'
 import { ago, day, duration, stamp, when } from '../format.ts'
 import { Icon } from '../icons.tsx'
 import { ApproverFields, refusedInput, RUN_STATE, RunDrawer } from './ActionForm.tsx'
 import { approverInputs } from '../../shared/asked.ts'
 import { ListChangeView } from './ListChange.tsx'
 import { Markdown } from './Markdown.tsx'
+import { DiffText } from './Diff.tsx'
 import { AnsiText, RunLog } from './RunLog.tsx'
 import { RunTrack } from './RunTrack.tsx'
 import { JsonView } from './JsonView.tsx'
@@ -71,13 +73,14 @@ function Given({ def, value, titles = {} }: { def: ActionInputDef | undefined; v
 /**
  * A long text a run was given, such as a plan: folded under its title until
  * the reader opens it, then read as it was sent, in the terminal colours it
- * carries. It can be copied or kept as a file, without the colours, without
+ * carries, with the lines of a diff in it drawn as a diff's. It can be copied or kept as a file, without the colours, without
  * opening it.
  */
 function Attached({ run, name, title, text, first = false }: { run: string; name: string; title: string; text: string; first?: boolean }) {
   const [open, setOpen] = useState(first)
   const lines = text.replace(/\n$/, '').split('\n').length
   const body = `attached-${name}`
+  const parts = useMemo(() => (open ? diffParts(text) : null), [open, text])
   return (
     <Panel>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2">
@@ -97,7 +100,7 @@ function Attached({ run, name, title, text, first = false }: { run: string; name
       </div>
       {open && (
         <pre id={body} tabIndex={0} aria-label={title} className="max-h-[70vh] overflow-auto whitespace-pre border-t border-ink-800 px-4 py-3 font-mono text-[12px] text-ink-100">
-          <AnsiText text={text} />
+          {parts ? <DiffText parts={parts} /> : <AnsiText text={text} />}
         </pre>
       )}
     </Panel>

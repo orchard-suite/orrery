@@ -19,6 +19,11 @@ export interface ReleaseNote {
 /** Newest first. */
 export const NOTES: ReleaseNote[] = [
   {
+    after: '3.91.2',
+    title: 'Diffs in a plan read as diffs',
+    text: 'When a run asks you to approve a change to files, the lines that go are now red and the lines that come are green, in each change and in the whole plan.',
+  },
+  {
     after: '3.88.6',
     title: 'See which app you give access to',
     text: 'A run that gives or takes away access now shows the name of the app, person, or group, with its id under it, so you can decide without looking the id up elsewhere. When no name could be read, the page says so.',

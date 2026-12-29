@@ -216,7 +216,8 @@ action is saved, and so is `current` on a list kind without `many: true`.
 An `attachment` is for a long text a backend or a tool sends with the run,
 such as the full plan of an infrastructure apply. The run's page keeps it
 folded under its title until the reader opens it, and offers it to copy or
-download either way. Only the run keeps it: a list of runs, the activity log,
+download either way. A diff in it, in a Markdown `diff` fence or as a plain
+unified diff, is drawn with what goes in red and what comes in green. Only the run keeps it: a list of runs, the activity log,
 and a notice say only how long it is.
 
 ### A plan
