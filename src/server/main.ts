@@ -53,6 +53,8 @@ jobs.add('action strays', 5000, () => hub.actions.strays())
 jobs.add('action retries', 5000, () => hub.actions.retryDue())
 // A run waiting its turn is handed on as the one before it ends; this is the backstop for a turn a stopped hub held.
 jobs.add('action turns', 5000, () => hub.actions.turns())
+// The next run of an ordered change set is handed on as the one before it succeeds; this is the backstop for a hand-on a stopped hub never made (ORY-5029).
+jobs.add('change set lines', 5000, () => hub.actions.lines())
 // A schedule fires within half a minute of its time.
 jobs.add('action schedules', 30_000, () => hub.schedules.due())
 // The hub's own approvals reach the estate's approvals blueprint as each changes; this is the backstop for a change a stopped hub never wrote.

@@ -146,10 +146,22 @@ func (a ContainerApps) Seen(ctx context.Context) ([]Seen, error) {
 	// Two templates may start the same job: it is read once, by its id as the config wrote it.
 	read := map[string]bool{}
 	var out []Seen
-	for _, t := range a.Config.Templates {
+	unread := Unread{}
+	// Every template that starts a job is unread with it.
+	starting := func(id string) []string {
+		var names []string
+		for name, t := range a.Config.Templates {
+			if job, err := containerapps.ParseJob(t.Job); err == nil && strings.EqualFold(job.ID, id) {
+				names = append(names, name)
+			}
+		}
+		return names
+	}
+	for name, t := range a.Config.Templates {
 		job, err := containerapps.ParseJob(t.Job)
 		if err != nil {
-			return nil, err
+			unread.miss([]string{name}, err)
+			continue
 		}
 		if read[strings.ToLower(job.ID)] {
 			continue
@@ -158,11 +170,13 @@ func (a ContainerApps) Seen(ctx context.Context) ([]Seen, error) {
 		template := t.Name
 		_, token, err := a.Client.SignIn(ctx, job)
 		if err != nil {
-			return nil, err
+			unread.miss(starting(job.ID), err)
+			continue
 		}
 		executions, err := a.Client.Executions(ctx, job, token)
 		if err != nil {
-			return nil, fmt.Errorf("executions of %s: %w", job.Name, err)
+			unread.miss(starting(job.ID), fmt.Errorf("executions of %s: %w", job.Name, err))
+			continue
 		}
 		for _, e := range executions {
 			run, try, mine := a.runOf(e)
@@ -185,7 +199,7 @@ func (a ContainerApps) Seen(ctx context.Context) ([]Seen, error) {
 			out = append(out, s)
 		}
 	}
-	return out, nil
+	return out, unread.or()
 }
 
 // Stop stops one execution.

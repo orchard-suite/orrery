@@ -3,12 +3,14 @@
 // is: the title and why it was asked, then every run grouped by action and by
 // the inputs the runs share, each with what it runs on, then how each stands
 // once it runs. One approval approves every run; a reject declines them all.
+// An ordered set lists its runs in the order they run instead, each that never
+// started naming the run before it that stopped the set (ORY-5029).
 // The runs list shows a set as one line, and the start page's band offers its
 // one decision.
 
-import { Check, Layers, RotateCcw, Undo2, X } from 'lucide-react'
+import { Check, Layers, ListOrdered, RotateCcw, Undo2, X } from 'lucide-react'
 import { useId, useState } from 'react'
-import type { ChangeSetResponse, ChangeSetSummary } from '../../shared/api.ts'
+import type { ChangeSetItem, ChangeSetResponse, ChangeSetSummary } from '../../shared/api.ts'
 import type { ActionInputDef } from '../../shared/model.ts'
 import { DECISION_WORD, groupItems, setSaid, setState, type InputGroup } from '../change-sets.ts'
 import { inputShown } from '../actions.ts'
@@ -50,6 +52,13 @@ export function ChangeSetPage({ id }: { id: string }) {
               <span className="text-ink-100">{s.decision === 'approved' ? (s.done ? 'ended' : 'running') : DECISION_WORD[s.decision]}</span>
             </span>
             <span>{setSaid(s)}</span>
+            {s.ordered && (
+              <span className="flex items-center gap-1.5">
+                <ListOrdered aria-hidden className="size-3.5" />
+                In order, each once the one before it succeeded
+              </span>
+            )}
+            {s.open && <span className="text-ink-100">Still being filled by the job that opened it</span>}
             <span>
               Asked by <span className="text-ink-100">{s.by}</span>
               {s.through && <> through <span className="text-ink-100">{s.through}</span></>}{' '}
@@ -80,26 +89,64 @@ export function ChangeSetPage({ id }: { id: string }) {
           {s.canRetry && <Retry set={s} />}
         </div>
       )}
-      <div className="space-y-5">
-        {groups.map((g) => (
-          <section key={g.action} aria-labelledby={`set-${g.action}`}>
-            <h2 id={`set-${g.action}`} className="flex items-baseline gap-2 text-base font-semibold text-ink-50">
-              <Link to={{ page: 'actions', id: g.action }} className="hover:underline">
-                {g.actionTitle}
-              </Link>
-              <span className="text-[13px] font-normal text-ink-400">
-                {g.runs.toLocaleString('en-US')} {g.runs === 1 ? 'change' : 'changes'}
-              </span>
-            </h2>
-            <div className="mt-2 space-y-3">
-              {g.groups.map((ig) => (
-                <Group key={ig.key} group={ig} defs={defsOf(g.action)} />
-              ))}
-            </div>
-          </section>
-        ))}
-      </div>
+      {s.ordered ? (
+        <InOrder items={s.items} />
+      ) : (
+        <div className="space-y-5">
+          {groups.map((g) => (
+            <section key={g.action} aria-labelledby={`set-${g.action}`}>
+              <h2 id={`set-${g.action}`} className="flex items-baseline gap-2 text-base font-semibold text-ink-50">
+                <Link to={{ page: 'actions', id: g.action }} className="hover:underline">
+                  {g.actionTitle}
+                </Link>
+                <span className="text-[13px] font-normal text-ink-400">
+                  {g.runs.toLocaleString('en-US')} {g.runs === 1 ? 'change' : 'changes'}
+                </span>
+              </h2>
+              <div className="mt-2 space-y-3">
+                {g.groups.map((ig) => (
+                  <Group key={ig.key} group={ig} defs={defsOf(g.action)} />
+                ))}
+              </div>
+            </section>
+          ))}
+        </div>
+      )}
     </div>
+  )
+}
+
+/** Every run of an ordered set in the order it runs: what it runs, on what, and how it stands. */
+function InOrder({ items }: { items: ChangeSetItem[] }) {
+  const placeOf = new Map(items.map((i) => [i.run, i.index + 1]))
+  return (
+    <Panel>
+      <ol className="divide-y divide-ink-800/70">
+        {items.map((i) => (
+          <li key={i.run} className="flex items-center gap-2.5 px-4 py-2 text-[13px]">
+            <span className="w-6 shrink-0 text-right font-mono text-[12px] text-ink-400">{i.index + 1}</span>
+            <RunMark state={i.state} />
+            <Link to={{ page: 'actions', id: i.action }} className="shrink-0 text-ink-100 hover:underline">
+              {i.actionTitle}
+            </Link>
+            {i.entity ? (
+              <Link to={{ page: 'entity', ...i.entity }} className="min-w-0 truncate text-ink-50 hover:underline">
+                {i.entityTitle ?? i.entity.key}
+              </Link>
+            ) : (
+              <span className="text-ink-200">Runs on nothing</span>
+            )}
+            <span className="min-w-0 flex-1 truncate text-[12px] text-ink-400" title={i.summary ?? undefined}>
+              {i.stoppedBy ? `Never started: change ${placeOf.get(i.stoppedBy) ?? '?'} did not succeed` : i.state === 'failed' || i.state === 'succeeded' ? (i.summary ?? STATE_WORD[i.state]) : STATE_WORD[i.state]}
+              {i.attempt > 1 ? ` · try ${i.attempt}` : ''}
+            </span>
+            <Link to={{ page: 'action-run', id: i.run }} className="shrink-0 text-[12px] text-ink-200 underline hover:text-ink-50">
+              Open the run
+            </Link>
+          </li>
+        ))}
+      </ol>
+    </Panel>
   )
 }
 

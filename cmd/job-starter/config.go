@@ -73,6 +73,10 @@ type Template struct {
 	// Credential is what a run's sandbox is handed: run, the credential made
 	// for its run (the default), or none.
 	Credential string `yaml:"credential"`
+	// Env is set in every job of the template, over what its action renders:
+	// what the estate says of the jobs a template starts, which no project or
+	// action can change (ORY-5029).
+	Env map[string]string `yaml:"env"`
 }
 
 // Holds says whether the template hands its runs their credential.
@@ -80,6 +84,7 @@ func (t Template) Holds() bool { return t.Credential != CredentialNone }
 
 var (
 	templateName  = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+	envName       = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	namespaceName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
 )
 
@@ -128,6 +133,11 @@ func ParseConfig(raw []byte, dir string) (Config, error) {
 		for _, image := range t.Images {
 			if strings.TrimSpace(image) != image || image == "" || strings.ContainsAny(image, " \t\n*") {
 				return c, fmt.Errorf("template %q: image %q is a whole image, or the start of one ending in /, :, or @", name, image)
+			}
+		}
+		for key := range t.Env {
+			if !envName.MatchString(key) || strings.HasPrefix(key, "ORRERY_") {
+				return c, fmt.Errorf("template %q: env %q is a variable's name, letters, digits, and _, and never one of the starter's own ORRERY_ names", name, key)
 			}
 		}
 		sandboxed := t.WarmPool != "" || t.SandboxTemplate != "" || t.RuntimeClass != "" || t.SnapshotPolicy != "" || t.Port != 0

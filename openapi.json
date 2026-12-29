@@ -5706,7 +5706,7 @@
     },
     "/v1/change-sets": {
       "get": {
-        "summary": "The newest change sets the caller may see: {sets}, each {id, title, note, by, through, retries, createdAt, decision: pending | approved | rejected | withdrawn, decidedBy, decidedAt, decisionNote, size, actions: [{id, title, runs}], counts, done, endedAt, url}. by names who asked; waiting=true keeps the sets that wait for the caller's own decision",
+        "summary": "The newest change sets the caller may see: {sets}, each {id, title, note, by, through, retries, createdAt, decision: pending | approved | rejected | withdrawn, ordered, open, decidedBy, decidedAt, decisionNote, size, actions: [{id, title, runs}], counts, done, endedAt, url}. by names who asked; ordered says its runs start one at a time, in its order, each once every run before it succeeded; a set a job is still filling (open) is never listed; waiting=true keeps the sets that wait for the caller's own decision",
         "security": [
           {
             "bearerAuth": []
@@ -5744,7 +5744,7 @@
         }
       },
       "post": {
-        "summary": "Asks for many runs as one change set, for one decision: body {title, note?, items: [{action, entity?: {blueprint, key}, inputs}], for?}. Each item is judged as a run of it alone would be; when any is refused nothing is asked, and the answer is 400 {error, items: [{index, action, entity, error, input?}]}. Every run waits for the set's decision. Answers the set, 201",
+        "summary": "Asks for many runs as one change set, for one decision: body {title, note?, items: [{action, entity?: {blueprint, key}, inputs}], ordered?, for?}. ordered: its runs start one at a time, in its order, each only once every run before it succeeded; once one ends any other way, none after it starts. Each item is judged as a run of it alone would be; when any is refused nothing is asked, and the answer is 400 {error, items: [{index, action, entity, error, input?}]}. Every run waits for the set's decision. Answers the set, 201",
         "security": [
           {
             "bearerAuth": []
@@ -5760,7 +5760,7 @@
     },
     "/v1/change-sets/{id}": {
       "get": {
-        "summary": "One change set with every run in its place: items [{index, run, action, actionTitle, entity, entityTitle, inputs, inputTitles?, state, summary, approvalsNeeded, approvedBy, attempt, startedAt, finishedAt}], and canDecide, canWithdraw, canRetry for the caller",
+        "summary": "One change set with every run in its place: items [{index, run, action, actionTitle, entity, entityTitle, inputs, inputTitles?, state, summary, approvalsNeeded, approvedBy, attempt, startedAt, finishedAt, stoppedBy?}], and canDecide; stoppedBy, on a run of an ordered set that never started, names the run before it that did not succeed, canWithdraw, canRetry for the caller",
         "security": [
           {
             "bearerAuth": []
@@ -5971,7 +5971,7 @@
     },
     "/v1/action-runs/{id}": {
       "get": {
-        "summary": "One run with its state, its log (each line {at, message, step?}), the steps its backend named ({name, at, icon?}), the outputs it ended with, its link, heardAt (when the hub last heard from it while it ran), canDecide and askerDecides (on a run awaiting approval, whether the caller, and whether the person who asked, may decide it), canStop (on a job's run under way, whether the caller may stop it), suspends (on a job's run, whether its starter can suspend its job) and suspend (whether whoever asked wants it suspended), wroteBack: [{field, was, now}], what it wrote back on its entity once it succeeded, only fields the caller may see, statementDigest, the digest of the change statement a run of an action with a change input carries, routed, its route as its change.routed event says it ({judge?, route: {to, grants?, quorum?, by?, start?}, reasons?: [{effect?, part?, fence?, rule?, proof?}], drafts?: [{pack, route, reasons?}]}: the judge is absent when it gave no answer, a draft is what a pack not counting yet would have answered and never changes who is asked), and routeAsks, what the route asks beside the action's own approval ({grants, need}), or null. approvedBy lists each yes with the digest it was given for and what it counts for (action, route). A run is read at any time, by whoever may see it: nothing has to stay connected for it to go on. A job's own container reads its run here with the credential made for that run (orr_run_), which opens no other read. ?for=<address>, from a machine access token that holds actions.list, reads it as that person instead, judged by the rules alone: a product that waits on the run reads how it ended",
+        "summary": "One run with its state, its log (each line {at, message, step?}), the steps its backend named ({name, at, icon?}), the outputs it ended with, its link, askedByRun (the run whose job asked for it, or null), heardAt (when the hub last heard from it while it ran), canDecide and askerDecides (on a run awaiting approval, whether the caller, and whether the person who asked, may decide it), canStop (on a job's run under way, whether the caller may stop it), suspends (on a job's run, whether its starter can suspend its job) and suspend (whether whoever asked wants it suspended), wroteBack: [{field, was, now}], what it wrote back on its entity once it succeeded, only fields the caller may see, statementDigest, the digest of the change statement a run of an action with a change input carries, routed, its route as its change.routed event says it ({judge?, route: {to, grants?, quorum?, by?, start?}, reasons?: [{effect?, part?, fence?, rule?, proof?}], drafts?: [{pack, route, reasons?}]}: the judge is absent when it gave no answer, a draft is what a pack not counting yet would have answered and never changes who is asked), and routeAsks, what the route asks beside the action's own approval ({grants, need}), or null. approvedBy lists each yes with the digest it was given for and what it counts for (action, route). A run is read at any time, by whoever may see it: nothing has to stay connected for it to go on. A job's own container reads its run here with the credential made for that run (orr_run_), which opens no other read. ?for=<address>, from a machine access token that holds actions.list, reads it as that person instead, judged by the rules alone: a product that waits on the run reads how it ended",
         "security": [
           {
             "bearerAuth": []
@@ -6267,13 +6267,77 @@
     },
     "/v1/action-runs/{id}/report": {
       "post": {
-        "summary": "What a backend says about a run: body {state?: running|succeeded|failed, label?, link?, summary?, log?: [lines], lines?: [{text, stream?: stdout|stderr}], step?, outputs?: {name: text|number|boolean|null}, suspends?, ask?: {action, inputs?}} (needs actions.report, or, from a job's own container, the credential made for its run, orr_run_, which reports on that run alone and never carries a state). Every report says the run is alive, an empty body too: a run under way that is not heard from for the hub's time (ACTION_TIMEOUT_MINUTES) ends unknown. running starts a queued run; on a serial action it answers 409 while another run of its line is running. step starts a named step, as does a line \"::step:: <name>\" (\"::step icon=<icon>:: <name>\" names the icon it is drawn with) or a JSON line with a step (and an icon); outputs sets named values (null takes one away), as does a line \"::output:: <name>=<value>\"; a run holds at most 50, and whoever may see the run sees them, so never a secret. A line \"::refresh:: <field>=<json>\" hands back a value of the run's entity, held until the run ends and written on it as its owning source once it succeeds, only for a field the action refreshes; anything else is dropped with a log line. A report carries log or lines, never both: lines says each line's stream, log's lines are stdout. A tool's answer, and a report narrative's prose, is what its run wrote to stdout; a stderr line stays in the run's log, marked, and is never part of it. ask, from a job's own container alone and in a report that carries nothing else, asks for a run of an action that names this run's action in its askedBy, on this run's entity, in the name of the person who asked for this run and judged by their own access: it answers 201 with {asked, standing: [ids of that action's runs on that entity that have not ended]}",
+        "summary": "What a backend says about a run: body {state?: running|succeeded|failed, label?, link?, summary?, log?: [lines], lines?: [{text, stream?: stdout|stderr}], step?, outputs?: {name: text|number|boolean|null}, suspends?, ask?: {action?, entity?: {blueprint, key}, inputs?, set?}} (needs actions.report, or, from a job's own container, the credential made for its run, orr_run_, which reports on that run alone and never carries a state). Every report says the run is alive, an empty body too: a run under way that is not heard from for the hub's time (ACTION_TIMEOUT_MINUTES) ends unknown. running starts a queued run; on a serial action it answers 409 while another run of its line is running. step starts a named step, as does a line \"::step:: <name>\" (\"::step icon=<icon>:: <name>\" names the icon it is drawn with) or a JSON line with a step (and an icon); outputs sets named values (null takes one away), as does a line \"::output:: <name>=<value>\"; a run holds at most 50, and whoever may see the run sees them, so never a secret. A line \"::refresh:: <field>=<json>\" hands back a value of the run's entity, held until the run ends and written on it as its owning source once it succeeds, only for a field the action refreshes; anything else is dropped with a log line. A report carries log or lines, never both: lines says each line's stream, log's lines are stdout. A tool's answer, and a report narrative's prose, is what its run wrote to stdout; a stderr line stays in the run's log, marked, and is never part of it. ask, from a job's own container alone and in a report that carries nothing else, asks for a run of an action that names this run's action in its askedBy, on this run's entity, in the name of the person who asked for this run and judged by their own access: it answers 201 with {asked, standing: [ids of that action's runs on that entity that have not ended]}. entity asks on another entity; with no action, the one action on that entity that names this run's action in askedBy, refused when none or several do. set asks it into a change set this run's job opened, or that the run which asked for this one opened, in its next place, while the set is open",
         "security": [
           {
             "bearerAuth": []
           }
         ],
         "operationId": "postActionRunsReportById",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/action-runs/{id}/sets": {
+      "post": {
+        "summary": "Opens a change set for this run's job to fill (the credential made for its run alone): body {title, note?, ordered?}. It is asked as the person who asked for the run, and nobody decides it, or is told of it, until the job seals it. The job asks runs into it with a report's ask and set; so may the jobs of runs it asked for. A set still open when the run ends is withdrawn. Answers the set, 201",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "operationId": "postActionRunsSetsById",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/action-runs/{id}/sets/{set}/seal": {
+      "post": {
+        "summary": "Seals a change set this run's job opened (its own credential): it is asked for as one, as a set asked whole is. Refused with 409 when it holds nothing; withdrawn, with 409, when nobody may decide every run of it. Answers the set",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "operationId": "postActionRunsSetsSealByIdSet",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/action-runs/{id}/sets/{set}/withdraw": {
+      "post": {
+        "summary": "Withdraws a change set this run's job opened, open or waiting for its decision (its own credential): every run of it is cancelled. Body {reason?}. Answers the set",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "operationId": "postActionRunsSetsWithdrawByIdSet",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/action-runs/{id}/asked/{child}": {
+      "get": {
+        "summary": "A run this run's job asked for, as it stands, with its outputs (the credential made for its run alone); 404 for any run it did not ask for",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "operationId": "getActionRunsAskedByIdChild",
         "responses": {
           "default": {
             "$ref": "#/components/responses/Error"
@@ -6375,7 +6439,7 @@
     },
     "/v1/ingest/starter/runs": {
       "post": {
-        "summary": "How the runs this starter claimed stand (runner token): body {seen?: [run ids]}, the runs whose jobs it still finds on its platform, 1,000 at most. Answers {starter, runs: [{run, try, state, startedAt, ceilingMs, summary, suspend, outputs}]}: every run it holds that is still running, and each seen run it once claimed. A starter keeps no state: it says a running run is alive while its job is, reports how the job ended, and stops the job of a run that is cancelled or ended by whoever asked. suspend says whoever asked wants the run's job suspended; outputs are what the run holds, so the starter reports only what changed",
+        "summary": "How the runs this starter claimed stand (runner token): body {seen?: [run ids]}, the runs whose jobs it still finds on its platform, 1,000 at most. Answers {starter, runs: [{run, try, state, startedAt, ceilingMs, summary, suspend, outputs, template}]}: every run it holds that is still running, and each seen run it once claimed. A starter keeps no state: it says a running run is alive while its job is, reports how the job ended, and stops the job of a run that is cancelled or ended by whoever asked. suspend says whoever asked wants the run's job suspended; outputs are what the run holds, so the starter reports only what changed; template is the template its job was started from, so a starter that cannot read one template's jobs leaves that template's runs alone",
         "security": [
           {
             "bearerAuth": []

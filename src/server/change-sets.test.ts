@@ -295,3 +295,23 @@ describe('the approvals inbox', () => {
     expect((await record(`orrery/set/${set.id}`))?.fields).toMatchObject({ decision: 'approved', decided_by: 'lead@example.org' })
   })
 })
+
+describe('an ordered change set (ORY-5029)', () => {
+  it('runs one change at a time, in order, and none after one that failed', async () => {
+    const res = await ada('/v1/change-sets', { method: 'POST', ...body({ title: 'In order', ordered: true, items: [
+      { action: 'set_function', entity: on('w/one'), inputs: { function: 'QA' } },
+      { action: 'flaky', entity: on('w/two'), inputs: {} },
+      { action: 'set_function', entity: on('w/three'), inputs: { function: 'Dev' } },
+    ] }) })
+    expect(res.status).toBe(201)
+    const set = await json<ChangeSetSummary>(res)
+    expect(set).toMatchObject({ ordered: true, open: false })
+    const before = calls.length
+    expect((await lead(`/v1/change-sets/${set.id}/approve`, { method: 'POST', ...body({}) })).status).toBe(200)
+    expect((await ended(set.id, 10_000)).map((r) => [r.action, r.state])).toEqual([['set_function', 'succeeded'], ['flaky', 'failed'], ['set_function', 'cancelled']])
+    // The third was never called: the one before it failed.
+    expect(calls.slice(before).map((c) => [c.path, c.body.key])).toEqual([['set_function', 'w/one'], ['flaky', 'w/two']])
+    const page = await json<ChangeSetResponse>(await admin(`/v1/change-sets/${set.id}`))
+    expect(page.items.map((i) => i.stoppedBy ?? null)).toEqual([null, null, page.items[1]!.run])
+  })
+})

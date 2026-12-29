@@ -2149,6 +2149,8 @@ export interface ActionRun {
   routeAsks?: RouteAsks | null
   /** The batch it was asked in, when it was one of many asked at once. */
   batch?: string | null
+  /** The run whose job asked for this one (ORY-4002, ORY-5029): that job may read it. Null for a run a person, a schedule, or a trigger asked for. */
+  askedByRun?: string | null
   /** The change set it was asked in, which is decided as one; a hub one release back sends none. */
   changeSet?: string | null
   /** The try under way, or the last one, counting from 1. A run is only tried again when its action has a `retry`. */

@@ -5,7 +5,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { StarterJob, StarterRunsResponse } from '../shared/api.ts'
+import type { ChangeSetResponse, ChangeSetSummary, ChangeSetsResponse, StarterJob, StarterRunsResponse } from '../shared/api.ts'
 import type { ActionRun } from '../shared/model.ts'
 import { loadConfig } from './config.ts'
 import { createHub, type Hub } from './hub.ts'
@@ -191,7 +191,7 @@ describe('a job run', () => {
     expect((await hub.app.request(`/v1/action-runs/${asked.id}`, { headers: { authorization: `Bearer ${job!.token}` } }, { surface: 'session' })).status).toBe(401)
 
     // The starter is told what it holds, says the run is alive, and reports how the container ended.
-    expect(await held()).toEqual([{ run: asked.id, try: 1, state: 'running', startedAt: going.startedAt, ceilingMs: 12 * 3_600_000, summary: '3 changes applied', suspend: false, outputs: { changes: '3' } }])
+    expect(await held()).toEqual([{ run: asked.id, try: 1, state: 'running', startedAt: going.startedAt, ceilingMs: 12 * 3_600_000, summary: '3 changes applied', suspend: false, outputs: { changes: '3' }, template: 'infra-apply' }])
     expect((await says(asked.id, {})).status).toBe(200)
     expect((await says(asked.id, { state: 'succeeded' }, other)).status).toBe(403)
     expect((await says(asked.id, { state: 'succeeded', log: ['the job ended: exit 0'] })).status).toBe(200)
@@ -659,5 +659,115 @@ describe('a job run a product asked for (ORY-4005)', () => {
     await hub.actions.retryDue()
     await claim()
     await says(asked.id, { state: 'succeeded' })
+  })
+})
+
+describe('a job that fills an ordered change set (ORY-5029)', () => {
+  const root = (key: string) => ({ blueprint: 'service_root', key })
+  const job = (extra: Record<string, unknown>) => apply({ blueprint: 'service_root', access: { grants: [{ values: ['ada@example.org'] }] }, inputs: { workspace: { type: 'string' }, plan: { type: 'string' } }, ...extra })
+  /** Claims the job of one run, out of whatever the starter is handed. */
+  const jobOf = async (id: string) => {
+    const job = (await claim()).find((j) => j.run === id)
+    expect(job, `run ${id} claimed`).toBeTruthy()
+    return job!
+  }
+  const reports = (job: StarterJob, body: Record<string, unknown>) => machine(`/v1/action-runs/${job.run}/report`, post(body), job.token)
+  const opens = (job: StarterJob, body: Record<string, unknown> = { title: 'Three roots, in order', ordered: true }) => machine(`/v1/action-runs/${job.run}/sets`, post(body), job.token)
+  const stateOf = async (id: string) => (await run(id)).state
+
+  beforeAll(async () => {
+    expect((await session('/v1/blueprints/service_root', put({ title: 'Service root', fields: {}, relations: {} }))).status).toBe(200)
+    const owner = (await hub.sources.issueToken('source', 'k8s', { source: 'k8s' })).token
+    for (const key of ['repo/a', 'repo/b', 'repo/c']) expect((await machine(`/v1/ingest/entities/service_root/${encodeURIComponent(key)}`, put({ title: key, fields: {} }), owner)).status).toBe(201)
+    await define('root_coordinate', job({ approval: false }))
+    await define('root_plan', job({ approval: false, askedBy: ['root_coordinate'] }))
+    await define('root_apply', job({ approval: true, askedBy: ['root_plan'] }))
+  })
+
+  it('is opened, filled by the runs its run asked for, sealed, approved once, and run in order until one fails', async () => {
+    const coordinate = json<ActionRun>(await ada('/v1/actions/root_coordinate/run', post({ entity: root('repo/a'), inputs: {} })))
+    const c = await jobOf((await coordinate).id)
+    const opened = await opens(c)
+    expect(opened.status).toBe(201)
+    const set = await json<ChangeSetSummary>(opened)
+    expect(set).toMatchObject({ by: 'ada@example.org', ordered: true, open: true, decision: 'pending', size: 0 })
+
+    // Each root's plan is asked on its root by the one action there that names the coordinator in askedBy, and read back by the job that asked.
+    const applies: string[] = []
+    for (const key of ['repo/a', 'repo/b', 'repo/c']) {
+      const asked = await reports(c, { ask: { entity: root(key), inputs: { workspace: key } } })
+      expect(asked.status).toBe(201)
+      const plan = (await json<{ asked: ActionRun }>(asked)).asked
+      expect(plan).toMatchObject({ action: 'root_plan', entity: root(key), askedByRun: c.run })
+      expect((await machine(`/v1/action-runs/${c.run}/asked/${plan.id}`, undefined, c.token)).status).toBe(200)
+      const p = await jobOf(plan.id)
+      // A plan's job asks its apply into the set the run that asked for it opened, in the next place.
+      const into = await reports(p, { ask: { entity: root(key), inputs: { workspace: key, plan: `plan of ${key}` }, set: set.id } })
+      expect(into.status).toBe(201)
+      const apply = (await json<{ asked: ActionRun }>(into)).asked
+      expect(apply).toMatchObject({ action: 'root_apply', state: 'awaiting', changeSet: set.id })
+      applies.push(apply.id)
+      // A job reads only the runs its own run asked for.
+      expect((await machine(`/v1/action-runs/${p.run}/asked/${plan.id}`, undefined, p.token)).status).toBe(404)
+      expect((await machine(`/v1/action-runs/${c.run}/asked/${apply.id}`, undefined, c.token)).status).toBe(404)
+      await says(p.run, { state: 'succeeded' })
+    }
+
+    // Open, nobody decides it, and nobody is shown it waiting.
+    expect((await json<ChangeSetsResponse>(await session('/v1/change-sets?waiting=true'))).sets.map((s) => s.id)).not.toContain(set.id)
+    expect((await session(`/v1/change-sets/${set.id}/approve`, post({}))).status).toBe(409)
+    // A job that neither opened it nor was asked for by the one that did asks nothing into it.
+    const stranger = await jobOf((await json<ActionRun>(await ada('/v1/actions/root_plan/run', post({ entity: root('repo/a'), inputs: {} })))).id)
+    expect((await reports(stranger, { ask: { action: 'root_apply', entity: root('repo/a'), inputs: {}, set: set.id } })).status).toBe(404)
+    await says(stranger.run, { state: 'failed' })
+    // Only the job that opened it seals it.
+    expect((await machine(`/v1/action-runs/${stranger.run}/sets/${set.id}/seal`, post({}), stranger.token)).status).toBe(401)
+
+    const sealed = await machine(`/v1/action-runs/${c.run}/sets/${set.id}/seal`, post({}), c.token)
+    expect(sealed.status).toBe(200)
+    expect(await json<ChangeSetSummary>(sealed)).toMatchObject({ open: false, ordered: true, size: 3, decision: 'pending' })
+    expect((await reports(c, { ask: { entity: root('repo/a'), inputs: {} } })).status).toBe(201)
+    await says(c.run, { state: 'succeeded' })
+    expect((await json<ChangeSetsResponse>(await session('/v1/change-sets?waiting=true'))).sets.map((s) => s.id)).toContain(set.id)
+    expect((await session(`/v1/change-sets/${set.id}/approve`, post({}))).status).toBe(200)
+
+    // One at a time, in order: the second waits for the first to succeed.
+    const first = (await claim()).map((j) => j.run)
+    expect(first).toContain(applies[0])
+    expect(first).not.toContain(applies[1])
+    expect(first).not.toContain(applies[2])
+    await says(applies[0]!, { state: 'succeeded' })
+    const second = (await claim()).map((j) => j.run)
+    expect(second).toContain(applies[1])
+    expect(second).not.toContain(applies[2])
+    // The second fails: the third never starts, and its set says which run stopped it.
+    await says(applies[1]!, { state: 'failed' })
+    expect(await stateOf(applies[2]!)).toBe('cancelled')
+    expect((await claim()).map((j) => j.run)).not.toContain(applies[2])
+    const page = await json<ChangeSetResponse>(await session(`/v1/change-sets/${set.id}`))
+    expect(page.items.map((i) => [i.state, i.stoppedBy ?? null])).toEqual([['succeeded', null], ['failed', null], ['cancelled', applies[1]]])
+  })
+
+  it('is withdrawn whole once the run that opened it ends without sealing it', async () => {
+    const c = await jobOf((await json<ActionRun>(await ada('/v1/actions/root_coordinate/run', post({ entity: root('repo/a'), inputs: {} })))).id)
+    const set = await json<ChangeSetSummary>(await opens(c, { title: 'Left open' }))
+    const plan = (await json<{ asked: ActionRun }>(await reports(c, { ask: { entity: root('repo/b'), inputs: {} } }))).asked
+    const p = await jobOf(plan.id)
+    const apply = (await json<{ asked: ActionRun }>(await reports(p, { ask: { entity: root('repo/b'), inputs: {}, set: set.id } }))).asked
+    await says(p.run, { state: 'succeeded' })
+    await says(c.run, { state: 'failed' })
+    expect(await hub.changeSets.abandoned()).toEqual([set.id])
+    expect(await stateOf(apply.id)).toBe('cancelled')
+    expect((await json<ChangeSetResponse>(await ada(`/v1/change-sets/${set.id}`))).decision).toBe('withdrawn')
+  })
+
+  it('is withdrawn by the job that opened it, and an empty one is never sealed', async () => {
+    const c = await jobOf((await json<ActionRun>(await ada('/v1/actions/root_coordinate/run', post({ entity: root('repo/c'), inputs: {} })))).id)
+    const set = await json<ChangeSetSummary>(await opens(c))
+    expect((await machine(`/v1/action-runs/${c.run}/sets/${set.id}/seal`, post({}), c.token)).status).toBe(409)
+    const withdrawn = await machine(`/v1/action-runs/${c.run}/sets/${set.id}/withdraw`, post({ reason: 'a plan read what a later root makes' }), c.token)
+    expect(withdrawn.status).toBe(200)
+    expect((await json<ChangeSetSummary>(withdrawn)).decision).toBe('withdrawn')
+    await says(c.run, { state: 'succeeded' })
   })
 })

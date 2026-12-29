@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,8 +12,11 @@ import (
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 // The estate's manifest: its own service account, resources, and one variable the run overrides.
@@ -232,5 +236,31 @@ func TestSeenReadsEachJobItStartedAndHowItsPodStands(t *testing.T) {
 	}
 	if _, err := k.Client.BatchV1().Jobs(tpl.Namespace).Get(ctx, "orrery-run1-1", metav1.GetOptions{}); err == nil {
 		t.Fatal("the job is still there")
+	}
+}
+
+func TestSeenReadsEveryNamespaceItMayWhenOneIsRefused(t *testing.T) {
+	k, tpl := kube(t)
+	ctx := context.Background()
+	other := tpl
+	other.Name, other.Namespace = "elsewhere", "locked"
+	k.Config.Templates["elsewhere"] = other
+	if _, err := k.Start(ctx, tpl, asked()); err != nil {
+		t.Fatal(err)
+	}
+	client := k.Client.(*fake.Clientset)
+	client.PrependReactor("list", "jobs", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		if a.GetNamespace() == "locked" {
+			return true, nil, apierrors.NewForbidden(batchv1.Resource("jobs"), "", errors.New("no right here"))
+		}
+		return false, nil, nil
+	})
+	seen, err := k.Seen(ctx)
+	var unread Unread
+	if !errors.As(err, &unread) || len(unread) != 1 || unread["elsewhere"] == nil {
+		t.Fatalf("err %v", err)
+	}
+	if len(seen) != 1 || seen[0].Template != "infra-apply" {
+		t.Fatalf("seen %+v", seen)
 	}
 }

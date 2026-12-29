@@ -15,16 +15,24 @@
 // run of a set is never decided or withdrawn alone. Rejecting the set declines
 // every run; the person who asked withdraws it while it waits.
 //
+// A set is ordered when it says so: its runs start one at a time, in its
+// order, each only once every run before it succeeded, and once one ends any
+// other way none after it starts (`start` and `stopLine` in actions.ts). A job
+// of a run under way may open a set and fill it (ORY-5029): it asks each run
+// into it as it would ask one alone, the runs it asked for may add theirs, and
+// it seals the set when it is whole. Only then is the set asked for: nobody is
+// told of it, and nobody decides it, while it is open.
+//
 // The approver sees one thing: the approvals inbox holds one record for the
 // set (`approvals.ts`), and the notification desk hears of it once when it is
 // asked, decided, and ended (`notices.ts`), never of its runs.
 
 import { randomBytes } from 'node:crypto'
-import type { BatchCounts, ChangeSetApproval, ChangeSetDecision, ChangeSetItem, ChangeSetRefusal, ChangeSetRequest, ChangeSetResponse, ChangeSetSummary } from '../shared/api.ts'
+import type { BatchCounts, ChangeSetApproval, ChangeSetDecision, ChangeSetItem, ChangeSetRefusal, ChangeSetRequest, ChangeSetResponse, ChangeSetSummary, JobAsk, JobAskResponse, JobSetRequest } from '../shared/api.ts'
 import { CHANGE_SET_MAX, entityId, type ActionRun, type ActionRunState, type Identity } from '../shared/model.ts'
 import { withoutAttached } from '../shared/input-kinds.ts'
 import { record } from './activity.ts'
-import { ActionError, madeAsPerson, type Actions, type JudgedRun } from './actions.ts'
+import { ActionError, NEVER_STARTED, madeAsPerson, type Actions, type JudgedRun } from './actions.ts'
 import { askingFor, needsOwnSignIn } from './behalf.ts'
 import type { Db } from './db.ts'
 import type { Events } from './events.ts'
@@ -66,7 +74,13 @@ interface SetRow {
   decision_note: string | null
   reminded_at: Date | null
   ended_at: Date | null
+  ordered: boolean
+  opened_by_run: string | null
+  sealed_at: Date | null
 }
+
+/** Who a job asks as: the person behind its run, judged as they stand now. */
+type AsPerson = (person: string) => Promise<{ person: Identity; view: View } | null>
 
 /** What a list of change sets is narrowed to. */
 export interface ChangeSetListQuery {
@@ -130,11 +144,11 @@ export class ChangeSets {
     if ('refused' in hold) throw new ChangeSetRefused(`Nobody could approve ${hold.refused.length} of its ${req.items.length} changes, so none is asked: ${hold.refused[0]!.why}`, hold.refused.map((r) => ({ index: r.index, action: req.items[r.index]!.action, entity: req.items[r.index]!.entity ?? null, error: r.why })))
     if ('none' in hold) throw new ActionError(hold.none, 409)
     await this.deps.db.tx(async (client) => {
-      await client.query('INSERT INTO change_sets (id, title, note, actor, through, retries) VALUES ($1,$2,$3,$4,$5,$6)', [id, title.slice(0, 200), req.note?.trim() || null, identity.name, how.through ?? null, how.retries ?? null])
+      await client.query('INSERT INTO change_sets (id, title, note, actor, through, retries, ordered, sealed_at) VALUES ($1,$2,$3,$4,$5,$6,$7,now())', [id, title.slice(0, 200), req.note?.trim() || null, identity.name, how.through ?? null, how.retries ?? null, !!req.ordered])
       await this.deps.actions.putSet(client, id, judged, hold.held, identity, how.through)
       await record(client, 'action.set_requested', null, null, identity.name, { set: id, title, runs: judged.length, actions: [...new Set(judged.map((j) => j.action.id))], held: hold.held, ...(how.through ? { via: how.through } : {}), ...(how.retries ? { retries: how.retries } : {}) })
     })
-    this.deps.log.info('change set asked', { set: id, by: identity.name, through: how.through ?? null, runs: judged.length, actions: new Set(judged.map((j) => j.action.id)).size, held: hold.held, retries: how.retries ?? null })
+    this.deps.log.info('change set asked', { set: id, by: identity.name, through: how.through ?? null, ordered: !!req.ordered, runs: judged.length, actions: new Set(judged.map((j) => j.action.id)).size, held: hold.held, retries: how.retries ?? null })
     this.emit(id)
     return this.summary((await this.row(id))!, await this.runsOf(id))
   }
@@ -161,10 +175,11 @@ export class ChangeSets {
       attempt: r.attempt,
       startedAt: r.startedAt,
       finishedAt: r.finishedAt,
+      ...(r.state === 'cancelled' ? stoppedBy(r) : {}),
     }))
     const summary = this.summary(row, runs)
     const mine = row.actor === identity.name || !!identity.admin
-    const canDecide = summary.decision === 'pending' && !identity.viewAs && (await this.whyNot(identity, view, id, runs)) === null
+    const canDecide = summary.decision === 'pending' && !summary.open && !identity.viewAs && (await this.whyNot(identity, view, id, runs)) === null
     return { ...summary, items, canDecide, canWithdraw: mine && summary.decision === 'pending', canRetry: mine && summary.done && (summary.counts.failed ?? 0) > 0 }
   }
 
@@ -229,6 +244,126 @@ export class ChangeSets {
     return this.create({ title: `Retry: ${row.title}`.slice(0, 200), ...(row.note ? { note: row.note } : {}), items: failed.map((r) => ({ action: r.action, ...(r.entity ? { entity: r.entity } : {}), inputs: r.inputs })) }, identity, view, { ...how, retries: id })
   }
 
+  /**
+   * Opens a set for a job of a run under way to fill (ORY-5029), asked as the
+   * person behind its run. Nothing of it is asked for until the job seals it.
+   */
+  async openFromJob(run: string, req: JobSetRequest, as: AsPerson): Promise<ChangeSetSummary> {
+    const opener = await this.deps.actions.requireRun(run)
+    if (opener.state !== 'running') throw new ActionError(`Run "${run}" is ${opener.state}: only a run under way opens a change set`, 409)
+    const them = opener.requestedFor ? null : await as(opener.by)
+    if (!them) throw new ActionError(`Run "${run}" was not asked for by a person the hub knows, so its job has nobody to ask as`, 403)
+    const title = req.title.trim()
+    if (!title) throw new ActionError('A change set needs a title, to say what it changes', 400)
+    const id = randomBytes(6).toString('hex')
+    await this.deps.db.query('INSERT INTO change_sets (id, title, note, actor, through, ordered, opened_by_run) VALUES ($1,$2,$3,$4,$5,$6,$7)', [id, title.slice(0, 200), req.note?.trim() || null, them.person.name, `run ${run} of ${opener.action}`, !!req.ordered, run])
+    this.deps.log.info('change set opened by a job', { set: id, run, action: opener.action, by: them.person.name, ordered: !!req.ordered })
+    return this.summary((await this.row(id))!, [])
+  }
+
+  /**
+   * Asks for a run into a set a job opened, in its next place: judged as a
+   * run of it alone would be, asked as the person behind the job's run. The
+   * job that opened the set asks, or a job of a run it asked for, for the
+   * same person, while the set is open.
+   */
+  async addFromJob(run: string, ask: JobAsk & { set: string }, as: AsPerson): Promise<JobAskResponse> {
+    const { run: asking, action, entity, asker, view, through } = await this.deps.actions.jobAsker(run, ask, as)
+    const row = await this.row(ask.set)
+    const opener = row?.opened_by_run
+    if (!row || !opener || (opener !== run && opener !== asking.askedByRun)) throw new ActionError(`Unknown change set "${ask.set}": a job asks into a set its own run opened, or the run that asked for it opened`, 404)
+    if (row.sealed_at || row.decision) throw new ActionError(`Change set "${row.id}" is sealed: nothing more is asked into it`, 409)
+    if (row.actor !== asker.name) throw new ActionError(`Change set "${row.id}" is asked for by ${row.actor}, and this run by ${asker.name}: a set is one person's`, 403)
+    const judged = await this.deps.actions.judgeItem(action.id, { ...(entity ? { entity } : {}), inputs: ask.inputs ?? {} }, asker, view, { via: 'tool', through })
+    const hold = await this.deps.actions.holdSet(row.id, [judged], asker)
+    if ('refused' in hold) throw new ActionError(`Nobody could approve it: ${hold.refused[0]!.why}`, 409)
+    if ('none' in hold) throw new ActionError(hold.none, 409)
+    const index = await this.deps.db.tx(async (client) => {
+      const held = (await client.query<SetRow>('SELECT * FROM change_sets WHERE id = $1 FOR UPDATE', [row.id])).rows[0]
+      if (!held || held.sealed_at || held.decision) throw new ActionError(`Change set "${row.id}" was sealed or withdrawn as it was asked into`, 409)
+      const from = (await client.query<{ n: number }>('SELECT count(*)::int AS n FROM action_runs WHERE change_set = $1', [row.id])).rows[0]?.n ?? 0
+      await this.deps.actions.putSet(client, row.id, [judged], hold.held, asker, through, from, run)
+      return from
+    })
+    const asked = await this.deps.actions.requireRun(judged.runId)
+    this.deps.log.info('a job asked for a run into its change set', { set: row.id, run, asks: action.id, entity: entity ? entityId(entity) : null, asked: asked.id, index })
+    this.emit(row.id)
+    return { asked: { ...asked, inputs: withoutAttached(action.inputs, asked.inputs) }, standing: await this.deps.actions.standing(action.id, entity) }
+  }
+
+  /**
+   * Seals a set a job filled: it is asked for, as one, as a set asked whole
+   * is. Someone must be able to decide every run of it, or it is withdrawn.
+   * Only the job that opened it seals it.
+   */
+  async sealFromJob(run: string, id: string, as: AsPerson): Promise<ChangeSetSummary> {
+    const row = await this.opened(run, id)
+    const runs = await this.runsOf(id)
+    if (!runs.length) throw new ActionError(`Change set "${id}" holds nothing to ask for: withdraw it`, 409)
+    const them = await as(row.actor)
+    if (!them) throw new ActionError(`${row.actor} is not someone the hub knows, so nobody asks for the set`, 403)
+    const held = runs.every((r) => r.heldFor === 'self') ? 'self' : 'others'
+    const hold = await this.deps.actions.holdRuns(id, runs.map((r) => ({ ...r, heldFor: held })), held, them.person)
+    if (!('decider' in hold)) {
+      const why = 'refused' in hold ? `nobody could approve change ${hold.refused[0]!.index + 1}: ${hold.refused[0]!.why}` : hold.none
+      await this.withdrawRuns(row, them.person, why)
+      throw new ActionError(`Change set "${id}" was withdrawn: ${why}`, 409)
+    }
+    const sealed = await this.deps.db.tx(async (client) => {
+      const done = await client.query('UPDATE change_sets SET sealed_at = now() WHERE id = $1 AND sealed_at IS NULL AND decision IS NULL', [id])
+      if (!done.rowCount) return false
+      await client.query('UPDATE action_runs SET held_for = $2 WHERE change_set = $1', [id, held])
+      await record(client, 'action.set_requested', null, null, row.actor, { set: id, title: row.title, runs: runs.length, actions: [...new Set(runs.map((r) => r.action))], held, ordered: row.ordered, via: row.through })
+      return true
+    })
+    if (!sealed) throw new ActionError(`Change set "${id}" was sealed or withdrawn already`, 409)
+    this.deps.log.info('change set sealed by its job and asked', { set: id, run, by: row.actor, runs: runs.length, held, ordered: row.ordered })
+    this.emit(id)
+    return this.summary((await this.row(id))!, await this.runsOf(id))
+  }
+
+  /** Withdraws a set its job opened, while it is open or waits for its decision: every run of it is cancelled. Only the job that opened it. */
+  async withdrawFromJob(run: string, id: string, as: AsPerson, reason?: string): Promise<ChangeSetSummary> {
+    const row = await this.opened(run, id, true)
+    const them = await as(row.actor)
+    if (!them) throw new ActionError(`${row.actor} is not someone the hub knows`, 403)
+    await this.withdrawRuns(row, them.person, reason?.trim() || `withdrawn by run ${run}`)
+    return this.summary((await this.row(id))!, await this.runsOf(id))
+  }
+
+  /**
+   * Withdraws every set still open whose opening job's run has ended: it was
+   * never sealed, so nothing of it is ever asked for. Run by the leader.
+   */
+  async abandoned(): Promise<string[]> {
+    const rows = await this.deps.db.query<SetRow>(
+      `SELECT s.* FROM change_sets s JOIN action_runs r ON r.id = s.opened_by_run
+       WHERE s.sealed_at IS NULL AND s.decision IS NULL AND r.state NOT IN ('awaiting', 'queued', 'running')`,
+    )
+    for (const row of rows.rows) {
+      const person = this.deps.people().find((p) => p.name === row.actor) ?? { kind: 'user' as const, name: row.actor, admin: false, roles: [], permissions: [] }
+      await this.withdrawRuns(row, person, `run ${row.opened_by_run} that opened it ended before it sealed it`)
+    }
+    return rows.rows.map((r) => r.id)
+  }
+
+  /** A set the job of this run opened, as it may seal or withdraw it. */
+  private async opened(run: string, id: string, sealedToo = false): Promise<SetRow> {
+    const row = await this.row(id)
+    if (!row || row.opened_by_run !== run) throw new ActionError(`Unknown change set "${id}": a job seals or withdraws only a set its own run opened`, 404)
+    if (row.decision || (row.sealed_at && !sealedToo)) throw new ActionError(`Change set "${id}" is ${row.decision ?? 'sealed'}`, 409)
+    return row
+  }
+
+  /** Cancels every run of a set that has not started, and keeps that it was withdrawn. */
+  private async withdrawRuns(row: SetRow, identity: Identity, reason: string): Promise<void> {
+    const waiting = (await this.runsOf(row.id)).filter((r) => r.state === 'awaiting' || r.state === 'queued')
+    for (const run of waiting) await this.deps.actions.withdraw(run.id, identity, reason, row.id)
+    await this.decided(row, 'withdrawn', identity, reason)
+    this.deps.log.info('change set withdrawn', { set: row.id, by: identity.name, cancelled: waiting.length, open: !row.sealed_at, reason })
+    this.emit(row.id)
+  }
+
   /** Decides a set as a `decide` action asks, for the approvals inbox: approve or reject. */
   async decide(id: string, approve: boolean, who: Identity, view: View, note?: string): Promise<void> {
     if (approve) await this.approve(id, who, view, note)
@@ -242,7 +377,7 @@ export class ChangeSets {
     // A page of sets at a time, with their runs, until the list is full: a reader is shown only the sets they may see.
     for (let read = 0; read < LIST_READ && out.length < most; read += LIST_MAX) {
       const rows = await this.deps.db.query<SetRow>(
-        `SELECT * FROM change_sets WHERE ($1::text IS NULL OR actor = $1) AND ($2::timestamptz IS NULL OR created_at >= $2) AND (NOT $3::boolean OR decision IS NULL) ORDER BY created_at DESC, id LIMIT $4 OFFSET $5`,
+        `SELECT * FROM change_sets WHERE sealed_at IS NOT NULL AND ($1::text IS NULL OR actor = $1) AND ($2::timestamptz IS NULL OR created_at >= $2) AND (NOT $3::boolean OR decision IS NULL) ORDER BY created_at DESC, id LIMIT $4 OFFSET $5`,
         [q.by ?? null, q.since ?? null, !!q.waiting, LIST_MAX, read],
       )
       const runs = await this.runsOfMany(rows.rows.map((r) => r.id))
@@ -265,7 +400,8 @@ export class ChangeSets {
    */
   async told(id: string, tell = false): Promise<{ summary: ChangeSetSummary; runs: ActionRun[]; deciders: string[]; named: string[] } | null> {
     const row = await this.row(id)
-    if (!row) return null
+    // A set still open is asked for by nobody yet: nobody is told of it.
+    if (!row?.sealed_at) return null
     const runs = await this.runsOf(id)
     const summary = this.summary(row, runs)
     const pending = summary.decision === 'pending'
@@ -311,7 +447,7 @@ export class ChangeSets {
 
   /** The sets that have waited for their decision longer than `hours`, whose deciders were never told again. */
   async overdue(hours: number): Promise<string[]> {
-    const rows = await this.deps.db.query<{ id: string }>(`SELECT id FROM change_sets WHERE decision IS NULL AND reminded_at IS NULL AND ended_at IS NULL AND created_at < now() - make_interval(hours => $1) ORDER BY created_at LIMIT 100`, [hours])
+    const rows = await this.deps.db.query<{ id: string }>(`SELECT id FROM change_sets WHERE decision IS NULL AND reminded_at IS NULL AND ended_at IS NULL AND sealed_at IS NOT NULL AND created_at < now() - make_interval(hours => $1) ORDER BY created_at LIMIT 100`, [hours])
     return rows.rows.map((r) => r.id)
   }
 
@@ -327,6 +463,7 @@ export class ChangeSets {
     if (!row || !(await this.sees(row, runs, identity, view))) throw new ActionError(`Unknown change set "${id}"`, 404)
     const waiting = runs.filter((r) => r.state === 'awaiting')
     if (row.decision || !waiting.length) throw new ActionError(`Change set "${id}" is ${row.decision ?? 'approved'}, not waiting for its decision`, 409)
+    if (!row.sealed_at) throw new ActionError(`Change set "${id}" is still being filled by the job that opened it: it is decided once that job seals it`, 409)
     const why = await this.whyNot(identity, view, id, waiting)
     if (why) {
       this.deps.log.warn('change set decision refused', { set: id, by: identity.name, reason: why })
@@ -403,7 +540,9 @@ export class ChangeSets {
       through: row.through,
       retries: row.retries,
       createdAt: row.created_at.toISOString(),
-      decision: row.decision ?? (counts.awaiting ? 'pending' : 'approved'),
+      decision: row.decision ?? (counts.awaiting || !row.sealed_at ? 'pending' : 'approved'),
+      ordered: row.ordered,
+      open: !row.sealed_at,
       decidedBy: row.decided_by,
       decidedAt: row.decided_at?.toISOString() ?? null,
       decisionNote: row.decision_note,
@@ -419,4 +558,11 @@ export class ChangeSets {
   private emit(id: string): void {
     this.deps.events.emit({ type: 'action_run', id })
   }
+}
+
+/** The run before it that stopped an ordered set, read back from the line its cancel wrote. */
+function stoppedBy(run: ActionRun): { stoppedBy?: string } {
+  const line = run.log.find((l) => l.message.startsWith(NEVER_STARTED))
+  const named = line?.message.match(/run "([^"]+)"/)?.[1]
+  return named ? { stoppedBy: named } : {}
 }
