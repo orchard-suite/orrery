@@ -1425,8 +1425,10 @@ backend:
   names its `step`.
 - **Its columns are declared**, each a `string`, `number`, `boolean`, or
   `datetime`, so a column sorts, filters, and adds up as its type before any
-  row is read. A column the tool does not answer is empty; one the dataset
-  does not name is dropped.
+  row is read. A number that is money says so with a field's `format`
+  (`{ kind: currency, currency: USD }`), and reads as money everywhere a
+  field of that format does. A column the tool does not answer is empty; one
+  the dataset does not name is dropped.
 - **Who may read it** is the action's `access`, set by an admin as on any
   action, or the `read` tier on the entity it names. A dataset is the one
   tool with access of its own. A shared query that reads a dataset leaves

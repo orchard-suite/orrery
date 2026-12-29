@@ -1686,6 +1686,8 @@ export interface DatasetColumn {
   id: string
   title?: string
   type?: (typeof DATASET_TYPES)[number]
+  /** Shows a `number` as money, as a field's format does. */
+  format?: FieldFormat
 }
 
 /** What makes a read tool a dataset: the columns it answers with, the entity it is called on, and how long an answer is kept. */
@@ -1727,7 +1729,7 @@ export function datasetOf(source: string): string | null {
  * a field is, by the same code.
  */
 export function datasetBlueprint(d: { id: string; title: string; description?: string | null; icon?: string | null; columns: readonly DatasetColumn[] }): Blueprint {
-  return { id: `${DATASET_PREFIX}${d.id}`, title: d.title, ...(d.description ? { description: d.description } : {}), icon: d.icon ?? 'database', fields: Object.fromEntries(d.columns.map((c) => [c.id, { type: c.type ?? 'string', title: c.title ?? c.id }])), relations: {} } as Blueprint
+  return { id: `${DATASET_PREFIX}${d.id}`, title: d.title, ...(d.description ? { description: d.description } : {}), icon: d.icon ?? 'database', fields: Object.fromEntries(d.columns.map((c) => [c.id, { type: c.type ?? 'string', title: c.title ?? c.id, ...(c.format ? { format: c.format } : {}) }])), relations: {} } as Blueprint
 }
 
 /** The blueprints an action runs on: none for one that runs anywhere. */

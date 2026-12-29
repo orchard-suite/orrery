@@ -131,6 +131,9 @@ export const triggerSchema = z.object({
 /** Tool tiers, each named once. */
 export const tiersSchema = z.array(z.enum(TOOL_TIERS)).refine((l) => new Set(l).size === l.length, 'name each tier once')
 
+/** How a number is shown: as money, in a currency. */
+export const formatSchema = z.object({ kind: z.literal('currency'), currency: z.string().regex(/^[A-Z]{3}$/, 'a currency is its three-letter ISO 4217 code, such as USD'), minor: z.boolean().optional() })
+
 /** The most columns one dataset answers with. */
 export const DATASET_COLUMNS_MAX = 60
 
@@ -191,7 +194,7 @@ export const actionSchema = z.object({
   dataset: z
     .object({
       entity: z.string().refine((id) => !!parseEntityId(id), 'a dataset is called on an entity id, as blueprint:key').optional(),
-      columns: z.array(z.object({ id: z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/, 'a column id is letters, digits, and _'), title: z.string().min(1).optional(), type: z.enum(DATASET_TYPES).optional() })).min(1).max(DATASET_COLUMNS_MAX),
+      columns: z.array(z.object({ id: z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/, 'a column id is letters, digits, and _'), title: z.string().min(1).optional(), type: z.enum(DATASET_TYPES).optional(), format: formatSchema.optional() }).refine((c) => !c.format || c.type === 'number', 'only a number column takes a format')).min(1).max(DATASET_COLUMNS_MAX),
       fresh: z.string().min(1).optional(),
       range: z.object({ last: z.string().min(1).optional(), step: z.string().min(1).optional(), each: z.literal('step').optional() }).optional(),
     })
