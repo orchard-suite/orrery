@@ -1445,6 +1445,8 @@ export interface ActionInputDef extends InputRules {
   values?: string[] | string
   /** For an `enum`: how the values are offered. `list` is a menu, or checkboxes for several; `buttons` lays every value out as a button. Left out, `list`. */
   display?: 'list' | 'buttons'
+  /** For an `attachment`: what its text is written as, so the run's page draws it so. `markdown` is drawn as a document, its `diff` fences as diffs. Left out, `text`: as it was sent. */
+  format?: 'text' | 'markdown'
   /** For an `entity`: the blueprint to pick from, or several. A `person` names none: it picks from the blueprint the person setting names. */
   blueprint?: string | string[]
   /**

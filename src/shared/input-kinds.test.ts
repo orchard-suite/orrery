@@ -280,6 +280,11 @@ describe('a definition', () => {
     expect(issues('entity', { max: 3 })).toEqual(['max: an entity input takes no max'])
   })
 
+  it('takes a format on an attachment alone', () => {
+    expect(issues('attachment', { format: 'markdown' })).toEqual([])
+    expect(issues('markdown', { format: 'markdown' })).toEqual(['format: a markdown input has no format'])
+  })
+
   it('refuses an option on a kind it does not fit', () => {
     expect(issues('string', { display: 'buttons' })).toEqual(['display: a string input has no display'])
     expect(issues('text', { narrows: 'notes' })).toEqual(['narrows: a text input cannot narrow what the action runs on'])
