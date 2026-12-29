@@ -28,7 +28,8 @@ export default defineConfig({
   test: {
     root: '.',
     include: ['src/**/*.test.ts'],
-    // Files run side by side; each worker has a database of its own.
+    // Files run side by side; each run has databases of its own, one for each worker.
+    globalSetup: ['src/server/test-run.ts'],
     setupFiles: ['src/web/test-storage.ts', 'src/server/test-database.ts'],
     env: { LOG_LEVEL: 'error' },
     // Each worker's hubs hold connections; this keeps them under Postgres's
