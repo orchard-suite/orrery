@@ -153,6 +153,8 @@ export interface NoticeEvent {
   text?: string
   /** The event drawn whole as an HTML page, for the desk's mail alone. */
   page?: string
+  /** The pictures the page names by content id (`cid:`), carried in its mail: each its bytes in base64. */
+  pictures?: { id: string; type: string; data: string }[]
   severity?: 'critical' | 'warning' | 'info'
   entity?: { blueprint: string; key: string; title: string }
   facts: { name: string; value: string }[]
@@ -178,7 +180,7 @@ export interface NoticesDeps {
   reader: Reader
   blueprints: Blueprints
   /** An edition of a report drawn as a mail, or null when it is gone. Without it a published edition is told as a notice alone. */
-  mailOf?: (report: string, edition: number) => Promise<string | null>
+  mailOf?: (report: string, edition: number) => Promise<{ html: string; pictures: { id: string; type: string; data: Buffer }[] } | null>
   log: Logger
 }
 
@@ -276,7 +278,7 @@ export class NoticeForwarder {
     if (res.status === 400 && event.page !== undefined) {
       // A desk that takes no page still tells the notice: the edition's links are in it.
       this.deps.log.warn('dispatch refused an event with its page; sending the notice alone', { key: event.key, kind: event.kind, answer: (await res.text()).slice(0, 200) })
-      const { page: _page, ...plain } = event
+      const { page: _page, pictures: _pictures, ...plain } = event
       return this.send(plain)
     }
     if (res.status === 400) {
@@ -304,10 +306,13 @@ export class NoticeForwarder {
     }
     const title = typeof d.title === 'string' ? d.title : d.report
     const facts = (Array.isArray(d.facts) ? d.facts : []).filter((f): f is { name: string; value: string } => !!f && typeof f === 'object' && typeof (f as { name?: unknown }).name === 'string' && typeof (f as { value?: unknown }).value === 'string')
-    const drawn = typeof d.edition === 'number' ? ((await this.deps.mailOf?.(d.report, d.edition)) ?? null) : null
+    const mail = typeof d.edition === 'number' ? ((await this.deps.mailOf?.(d.report, d.edition)) ?? null) : null
+    const drawn = mail?.html ?? null
     const page = drawn !== null && Buffer.byteLength(drawn) <= PAGE_MAX ? drawn : null
+    // The pictures ride with the page that names them, and with nothing else.
+    const pictures = page !== null && mail?.pictures.length ? mail.pictures.map((p) => ({ id: p.id, type: p.type, data: p.data.toString('base64') })) : []
     if (drawn !== null && page === null) this.deps.log.warn('published edition told without its page: it is larger than the desk takes', { change: row.id, report: d.report, bytes: Buffer.byteLength(drawn) })
-    else this.deps.log.debug(page === null ? 'published edition told without its page: none was drawn' : 'published edition told with its page', { change: row.id, report: d.report })
+    else this.deps.log.debug(page === null ? 'published edition told without its page: none was drawn' : 'published edition told with its page', { change: row.id, report: d.report, pictures: pictures.length })
     const links = [typeof d.url === 'string' ? { title: 'Read the edition', url: d.url } : null, typeof d.body === 'string' ? { title: 'Open it as a page to forward', url: d.body } : null].filter((l): l is { title: string; url: string } => !!l)
     return {
       kind: 'report.published',
@@ -315,7 +320,7 @@ export class NoticeForwarder {
       // An edition that covers a period is named by it, and by its revision once it was published again.
       title: typeof d.periodWords === 'string' && d.periodWords ? `${title}: ${d.periodWords}${typeof d.revision === 'number' && d.revision > 1 ? `, revision ${d.revision}` : ''}` : `${title}: edition ${String(d.edition ?? '')}`,
       ...(typeof d.summary === 'string' && d.summary ? { text: d.summary.slice(0, 4000) } : {}),
-      ...(page !== null ? { page } : {}),
+      ...(page !== null ? { page, ...(pictures.length ? { pictures } : {}) } : {}),
       entity: { blueprint: REPORT_BLUEPRINT, key: d.report, title },
       facts: facts.slice(0, 20),
       links,

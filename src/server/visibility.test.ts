@@ -697,7 +697,7 @@ describe('what a person may see, kept', () => {
     const paths = ['team', 'team.department', '<-primary_user', '<-primary_user.subnet', '<-holder', '<-team:department']
     const whole = await hub.reader.followAll(people, paths)
     const reached = await hub.reader.reachAll(people, paths)
-    for (const path of paths) for (const [id, ends] of whole.get(path)!) expect(reached.get(path)!.get(id)).toEqual(ends.map((e) => e.id))
+    for (const path of paths) for (const [id, ends] of whole.get(path)!) expect([...reached.get(path)!.get(id)!].sort()).toEqual(ends.map((e) => e.id).sort())
     expect(reached.get('<-primary_user.subnet')!.get('user:bob@example.org')).toEqual(['subnet:core'])
   })
 

@@ -595,6 +595,21 @@ label:has(> input[type='checkbox'], > input[type='radio']) {
 /* A row's own name, as a scorecard's label, reads as a cell, in bold. */
 .rp-grid tbody th { border-bottom: 1px solid var(--color-ink-700); padding: 6px 8px; vertical-align: top; color: var(--color-ink-50); font-weight: 600; white-space: normal; cursor: pointer; }
 /* A header wraps at its spaces, up to three lines, so its column is as wide as what it holds. */
+/* A group's heading row stands across the table: its words, and its bar with its number. */
+.rp-grid tbody tr.rp-section > th { cursor: default; padding: 14px 8px 6px; border-bottom: 1px solid var(--color-ink-600, var(--color-ink-700)); background: var(--color-ink-900); }
+.rp-section-head { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+.rp-section-title { font-size: 14px; font-weight: 600; color: var(--color-ink-50); }
+.rp-section-bar.rp-meter { margin-right: 0; }
+.rp-section-value { font-weight: 400; font-size: 13px; color: var(--color-ink-300); font-variant-numeric: tabular-nums; }
+/* A cell's second line, small and muted, under its words. */
+.rp-cell-note { display: block; overflow: hidden; text-overflow: ellipsis; font-size: 12px; font-weight: 400; color: var(--color-ink-400); }
+.rp-grid td[aria-expanded='true'] .rp-cell-note, .rp-grid .rp-wrap .rp-cell-note { white-space: normal; }
+/* A change cell: what it was muted, what it is bold. */
+.rp-was { color: var(--color-ink-400); font-variant-numeric: tabular-nums; }
+.rp-arrow { color: var(--color-ink-400); }
+.rp-now { font-weight: 700; color: var(--color-ink-50); font-variant-numeric: tabular-nums; }
+.rp-now.rp-ink-good { color: var(--color-green); }
+.rp-now.rp-ink-bad { color: var(--color-red); }
 .rp-grid thead th .rp-cut { white-space: normal; overflow-wrap: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-height: 1.3; }
 /* A drawn cell's picture gives back width down to its least, its words beside it never cut. */
 .rp-grid td.rp-drawn > .rp-cut:has(> .rp-meter, > .rp-split) { display: flex; align-items: center; }

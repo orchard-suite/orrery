@@ -57,8 +57,15 @@ function rove(cell: HTMLTableCellElement): void {
   cell.tabIndex = 0
 }
 
-function focusCell(table: HTMLTableElement, to: At): void {
-  const cell = table.tBodies[0]?.rows[to.row]?.cells[to.col]
+function focusCell(table: HTMLTableElement, to: At, from = to.row): void {
+  const rows = table.tBodies[0]?.rows
+  // A group's heading row is no row of cells: a step onto one goes on past it, the way it was going.
+  const step = to.row < from ? -1 : 1
+  let row = to.row
+  while (rows?.[row]?.classList.contains('rp-section')) row += step
+  if (!rows?.[row]) row = to.row - step
+  while (rows?.[row]?.classList.contains('rp-section')) row -= step
+  const cell = rows?.[row]?.cells[to.col]
   if (!cell) return
   rove(cell)
   cell.focus()
@@ -99,7 +106,7 @@ function wire(root: HTMLElement): () => void {
     const to = moveFrom(e.key, { row: row.sectionRowIndex, col: td.cellIndex }, table.tBodies[0]?.rows.length ?? 0, row.cells.length)
     if (!to) return
     e.preventDefault()
-    focusCell(table, to)
+    focusCell(table, to, row.sectionRowIndex)
   }
   const down = (e: PointerEvent) => {
     const handle = (e.target as HTMLElement).closest<HTMLElement>('.rp-grid .rp-resize')

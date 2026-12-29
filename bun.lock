@@ -17,6 +17,7 @@
         "@opentelemetry/sdk-logs": "3.0.0",
         "@opentelemetry/sdk-metrics": "3.0.0",
         "@opentelemetry/sdk-trace": "3.0.0",
+        "@resvg/resvg-wasm": "2.6.2",
         "@tanstack/react-virtual": "3.14.23",
         "elkjs": "0.12.0",
         "hono": "4.13.19",
@@ -180,6 +181,8 @@
     "@orchard-suite/ui": ["@orchard-suite/ui@github:orchard-suite/ui#8cdda16", { "dependencies": { "@tanstack/react-virtual": "^3.14.23" }, "peerDependencies": { "react": "^19.0.0", "react-dom": "^19.0.0" } }, "orchard-suite-ui-8cdda16", "sha512-4iiAZF2ji2WkLQTot5pzmjy/5+I0IBJBliqXXmBg5NiLrR+FWlZceaSv2thC/tuMkNuM5aZWkOHcSKigJPu6PA=="],
 
     "@oxc-project/types": ["@oxc-project/types@0.156.0", "", {}, "sha512-1Duyg48TdJNdyhEB8Xn1L36bT9Pv6GUtlKjHxOys8xkaF/rQq3XJE+bAurSK/AgIz5mGFsb77cn9Pb20+WCScw=="],
+
+    "@resvg/resvg-wasm": ["@resvg/resvg-wasm@2.6.2", "", {}, "sha512-FqALmHI8D4o6lk/LRWDnhw95z5eO+eAa6ORjVg09YRR7BkcM6oPHU9uyC0gtQG5vpFLvgpeU4+zEAz2H8APHNw=="],
 
     "@rolldown/binding-android-arm-eabi": ["@rolldown/binding-android-arm-eabi@1.2.19", "", { "os": "android", "cpu": "arm" }, "sha512-e+Ebe0WT+9tbXmNKPIiC8YrWAHYwug3m6i4p3rZGGulfZri1jtI4HslT+OZnFf/OIHowWF71DTlHwXBP2SiA7A=="],
 

@@ -1164,7 +1164,17 @@ never restate it.
     and reads the PDF back: what lands on which page, and its text. What it does in the browser (fit
     its box as it opens, widen a column, open a cell, walk by key) is
     `src/web/report-grid.ts`, wired once on the element the markup is drawn
-    into. The mail draws every value whole and never cuts one. A number is judged by two marks,
+    into. The mail draws every value whole and never cuts one. A mail's
+    pictures are the page's, one drawing painted two ways (`Paint`:
+    `WEB_PAINT` the theme's classes, `MAIL_PAINT` fixed colours on white),
+    handed to a sink (`MailPictures`) that names the image each reads:
+    `src/server/mail-pictures.ts` makes each a PNG at twice its size with
+    resvg, in the Geist face the hub ships (`src/server/fonts`, OFL); the
+    forwarder sends them to the desk as the event's `pictures`, by content
+    id, and the body route writes them into the page. A picture past what one
+    mail carries is drawn as table cells. A block's `where` and `group` shape
+    its rows once (`keptRows`), before anything reads them, so its count,
+    totals, estimates, and download agree. A number is judged by two marks,
     `good` and `bad` (`toneOf`, ORY-5006): a layout never names a colour or
     writes a condition, and a tone is drawn as a shape with a name, never
     colour alone. How far a number moved since the edition before, and

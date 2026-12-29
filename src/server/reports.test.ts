@@ -195,6 +195,15 @@ describe('a table\'s totals in its download', () => {
   })
 })
 
+describe('a grouped table\'s download', () => {
+  it('holds the rows the table shows, in its order, its heading first, and says how many it left out', () => {
+    const set = capped([{ id: 'part', title: 'Part' }, { id: 'pillar', title: 'Pillar' }], [['a', 'x'], ['b', 'y'], ['c', 'x']])
+    const bytes = keptWorkbook({ title: 'T', number: 1, publishedAt: '2026-11-18T12:00:00Z', blocks: [] }, set, 'parts', ['part'], 'Parts', false, undefined, { rows: [2, 0], group: { title: 'Pillar', names: ['Ex', 'Ex'] } })
+    expect(sheetOf(bytes, 1)).toEqual([['Pillar', 'Part'], ['Ex', 'c'], ['Ex', 'a']])
+    expect(sheetOf(bytes, 2)).toEqual(expect.arrayContaining([['Rows', '2'], ['Left out', '1 rows the table does not show']]))
+  })
+})
+
 describe('a data set\'s moments', () => {
   const at = { title: 'Joined', number: 2, publishedAt: '2026-12-01T12:00:00Z', zone: 'America/Chicago', blocks: [] }
   const set = capped([{ id: 'title', title: 'Title' }, { id: 'joined', title: 'Joined', time: true }], [['A', '2026-11-30T15:09:57.0000000Z'], ['B', null]])
@@ -384,7 +393,7 @@ describe('a report', () => {
     expect(published!.page).toContain('<!doctype html>')
     expect(published!.page).toContain('The crew grew.')
     expect(published!.page).toContain('>Builders</p>')
-    expect(plain).toEqual({ ...published, page: undefined })
+    expect(plain).toEqual({ ...published, page: undefined, pictures: undefined })
     expect(published!.facts).toEqual([{ name: 'Members', value: '3' }, { name: 'Things', value: '8' }])
   })
 
