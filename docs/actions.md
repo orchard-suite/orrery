@@ -70,7 +70,7 @@ page shows and what an agent reads to decide when to run the action.
 | `string` | a text box | the text | `many`, `narrows`, `unique`, `current` | `pattern`, `minLength`, `maxLength` |
 | `text` | a text area for several lines of plain text | the text, with its line breaks | | `pattern`, `minLength`, `maxLength` |
 | `markdown` | a text area; the run's page shows it formatted, above everything else | the text | `narrows` | `minLength`, `maxLength` |
-| `attachment` | a text area in a fixed-width font; the run's page shows it folded under its title, to open, copy, or download | the text exactly as sent, at most 1,000,000 characters | | `maxLength` |
+| `attachment` | a text area in a fixed-width font; the run's page shows it folded under its title, to open, copy, or download | the text exactly as sent, at most 1,000,000 characters | `format` | `maxLength` |
 | `change` | a text area for a change statement as JSON; the run's page shows the change it states, above the decision | the statement, checked against the change statement contract | | |
 | `planned` | a text area for a plan as JSON; the run's page says it as the heading, draws a sentence a change in groups above the decision, and folds it to who approved it and its counts once decided | the plan, each thing checked: at most 2,000 things | | |
 | `number` | a number box | the number | `many`, `narrows`, `unique`, `current` | `min`, `max` |
@@ -216,9 +216,20 @@ action is saved, and so is `current` on a list kind without `many: true`.
 An `attachment` is for a long text a backend or a tool sends with the run,
 such as the full plan of an infrastructure apply. The run's page keeps it
 folded under its title until the reader opens it, and offers it to copy or
-download either way. A diff in it, in a Markdown `diff` fence or as a plain
-unified diff, is drawn with what goes in red and what comes in green. Only the run keeps it: a list of runs, the activity log,
+download either way. Only the run keeps it: a list of runs, the activity log,
 and a notice say only how long it is.
+
+Say what the text is with `format`. `format: markdown` draws it as a document,
+with its headings, its lists, and each `diff` fence as a diff: the lines
+numbered, what goes in red, what comes in green, and the words that moved
+marked. Left out, or `format: text`, the page shows the text as it was sent,
+in the terminal colours it carries, which suits a Terraform plan; one that is
+a plain unified diff is drawn as a diff.
+
+```yaml
+inputs:
+  plan: { type: attachment, title: The whole plan, format: markdown }
+```
 
 ### A plan
 

@@ -40,6 +40,7 @@ const inputSchema = z.object({
   many: z.boolean().optional(),
   values: z.union([z.array(z.string()), z.string()]).optional(),
   display: z.enum(['list', 'buttons']).optional(),
+  format: z.enum(['text', 'markdown']).optional(),
   blueprint: blueprintsSchema.optional(),
   narrows: z.string().min(1).optional(),
   where: filterSchema.optional(),

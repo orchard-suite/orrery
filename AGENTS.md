@@ -1861,8 +1861,12 @@ never restate it.
   change, add, or take in, thing by thing) is drawn by
   `components/Planned.tsx`: the sentence, the bar, and a card a thing while
   it waits, its counts on the bar once decided. An input that holds JSON is a tree
-  (`json.ts`, `components/JsonView.tsx`), and an attachment draws the
-  terminal colours it carries. `runlog.ts`
+  (`json.ts`, `components/JsonView.tsx`), and an attachment is
+  drawn as its `format` says: `markdown` as a document (`Markdown` with
+  `document`), and anything else as it was sent, in the terminal colours it
+  carries. A diff is drawn by `components/Diff.tsx` alone, over the rows
+  `diff.ts` reads, wherever one stands: a fence in Markdown, a planned
+  change's own text, or a plain attachment. `runlog.ts`
   is everything that log is worked out from: a line's reading, a terminal's
   colours as spans, the groups by step, and the text that is copied and
   downloaded. A colour in a log is one of the `ansi` tokens, never the

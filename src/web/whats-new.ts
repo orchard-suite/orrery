@@ -19,6 +19,11 @@ export interface ReleaseNote {
 /** Newest first. */
 export const NOTES: ReleaseNote[] = [
   {
+    after: '3.92.0',
+    title: 'A whole plan reads as a document',
+    text: 'A plan written as Markdown now opens as a page with headings and lists, and each diff in it has line numbers, with the exact words that changed marked. Long lines wrap, so nothing you approve is cut off.',
+  },
+  {
     after: '3.91.2',
     title: 'Diffs in a plan read as diffs',
     text: 'When a run asks you to approve a change to files, the lines that go are now red and the lines that come are green, in each change and in the whole plan.',

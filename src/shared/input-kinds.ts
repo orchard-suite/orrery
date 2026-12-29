@@ -9,7 +9,7 @@ import { readStatement, type ChangeStatement } from './change.ts'
 import { readPlanned, plannedText, type Planned } from './planned.ts'
 
 /** An option of an input's definition that only some kinds take. */
-export type InputOption = 'many' | 'values' | 'display' | 'blueprint' | 'where' | 'sort' | 'current' | 'narrows' | 'unique' | 'show'
+export type InputOption = 'many' | 'values' | 'display' | 'blueprint' | 'where' | 'sort' | 'current' | 'narrows' | 'unique' | 'show' | 'format'
 
 /** A rule a value must keep, beyond being of its kind. */
 export type InputRule = 'pattern' | 'min' | 'max' | 'minLength' | 'maxLength'
@@ -291,8 +291,8 @@ const KINDS = {
   }),
   attachment: kind({
     title: 'Attachment',
-    description: 'A long text kept exactly as it was sent, such as a plan or a report: folded on the run until a reader opens it.',
-    options: [],
+    description: 'A long text kept exactly as it was sent, such as a plan or a report: folded on the run until a reader opens it, then drawn as the format it says it is.',
+    options: ['format'],
     rules: ['maxLength'],
     defaultAs: 'none',
     shows: 'attachment',
@@ -566,7 +566,7 @@ export function inputText(def: Pick<InputShape, 'type' | 'many'>, value: unknown
 
 /** One thing wrong with a definition, at the option or rule it is about. */
 export interface DefIssue {
-  at: InputRule | 'hint' | 'many' | 'display' | 'narrows' | 'unique' | 'show' | 'current'
+  at: InputRule | 'hint' | 'many' | 'display' | 'narrows' | 'unique' | 'show' | 'current' | 'format'
   message: string
 }
 
@@ -584,11 +584,12 @@ export const aKind = (type: string): string => `${/^[aeiou]/.test(type) ? 'an' :
  * or could take forever, a bound that is not one, and a floor past its
  * ceiling. It needs nothing but the definition.
  */
-export function defIssues(type: InputKindName, def: InputRules & { many?: boolean; display?: string; narrows?: string; unique?: unknown; show?: unknown; current?: unknown }): DefIssue[] {
+export function defIssues(type: InputKindName, def: InputRules & { many?: boolean; display?: string; narrows?: string; unique?: unknown; show?: unknown; current?: unknown; format?: string }): DefIssue[] {
   const kind = INPUT_KINDS[type]
   const issues: DefIssue[] = []
   if (def.many && !kind.options.includes('many')) issues.push({ at: 'many', message: `${aKind(type)} is one value` })
   if (def.display !== undefined && !kind.options.includes('display')) issues.push({ at: 'display', message: `${aKind(type)} has no display` })
+  if (def.format !== undefined && !kind.options.includes('format')) issues.push({ at: 'format', message: `${aKind(type)} has no format` })
   if (def.narrows !== undefined && !kind.options.includes('narrows')) issues.push({ at: 'narrows', message: `${aKind(type)} cannot narrow what the action runs on` })
   if (def.unique !== undefined && !kind.options.includes('unique')) issues.push({ at: 'unique', message: `${aKind(type)} has no value to hold unique` })
   else if (def.unique !== undefined && def.many) issues.push({ at: 'unique', message: 'unique holds one value, and the input takes a list' })

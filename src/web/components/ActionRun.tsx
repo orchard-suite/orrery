@@ -13,14 +13,14 @@ import { runChanges } from '../../shared/list-change.ts'
 import { entityId, isFinished, owedOf, owedWords, type Action, type ActionView, type ActionInputDef, type ActionRun, type ActionRunState } from '../../shared/model.ts'
 import { happened, iconOf, pickedUp, inputShown, named, outputsOf, ranInputs, targetOf, trackOf, waits, wroteBackOf } from '../actions.ts'
 import { decidable, RUNS_PAGE, runImageUrl, useActionRun, useActionRuns, useActions, useApprovals, useCan, useDecideRun, useScheduleApprovals, useSetApprovals, useViewingAs, useWhoAmI } from '../api.ts'
-import { diffParts } from '../diff.ts'
+import { holdsDiff } from '../diff.ts'
 import { ago, day, duration, stamp, when } from '../format.ts'
 import { Icon } from '../icons.tsx'
 import { ApproverFields, refusedInput, RUN_STATE, RunDrawer } from './ActionForm.tsx'
 import { approverInputs } from '../../shared/asked.ts'
 import { ListChangeView } from './ListChange.tsx'
 import { Markdown } from './Markdown.tsx'
-import { DiffText } from './Diff.tsx'
+import { DiffView } from './Diff.tsx'
 import { AnsiText, RunLog } from './RunLog.tsx'
 import { RunTrack } from './RunTrack.tsx'
 import { JsonView } from './JsonView.tsx'
@@ -72,15 +72,18 @@ function Given({ def, value, titles = {} }: { def: ActionInputDef | undefined; v
 
 /**
  * A long text a run was given, such as a plan: folded under its title until
- * the reader opens it, then read as it was sent, in the terminal colours it
- * carries, with the lines of a diff in it drawn as a diff's. It can be copied or kept as a file, without the colours, without
- * opening it.
+ * the reader opens it, then read as what its input says it is: Markdown as a
+ * document, a plain diff as a diff, and anything else as it was sent, in the
+ * terminal colours it carries. It can be copied or kept as a file, without the
+ * colours, without opening it.
  */
-function Attached({ run, name, title, text, first = false }: { run: string; name: string; title: string; text: string; first?: boolean }) {
+function Attached({ run, name, title, text, markdown, first = false }: { run: string; name: string; title: string; text: string; markdown: boolean; first?: boolean }) {
   const [open, setOpen] = useState(first)
   const lines = text.replace(/\n$/, '').split('\n').length
   const body = `attached-${name}`
-  const parts = useMemo(() => (open ? diffParts(text) : null), [open, text])
+  const words = useMemo(() => plainText(text), [text])
+  const diff = useMemo(() => !markdown && holdsDiff(text), [markdown, text])
+  const box = { id: body, tabIndex: 0, role: 'region', 'aria-label': title }
   return (
     <Panel>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2">
@@ -94,15 +97,20 @@ function Attached({ run, name, title, text, first = false }: { run: string; name
           </button>
         </h2>
         <div className="ml-auto flex items-center gap-1">
-          <CopyButton text={() => plainText(text)} what={title} />
-          <DownloadButton text={() => plainText(text)} file={`${run}-${name}.txt`} what={title} />
+          <CopyButton text={words} what={title} />
+          <DownloadButton text={words} file={`${run}-${name}.${markdown ? 'md' : 'txt'}`} what={title} />
         </div>
       </div>
-      {open && (
-        <pre id={body} tabIndex={0} aria-label={title} className="max-h-[70vh] overflow-auto whitespace-pre border-t border-ink-800 px-4 py-3 font-mono text-[12px] text-ink-100">
-          {parts ? <DiffText parts={parts} /> : <AnsiText text={text} />}
-        </pre>
-      )}
+      {open &&
+        (markdown || diff ? (
+          <div {...box} className="max-h-[70vh] overflow-auto border-t border-ink-800 px-4 py-4">
+            {markdown ? <Markdown document text={words} /> : <DiffView text={text} />}
+          </div>
+        ) : (
+          <pre {...box} className="max-h-[70vh] overflow-auto whitespace-pre border-t border-ink-800 px-4 py-3 font-mono text-[12px] text-ink-100">
+            <AnsiText text={text} />
+          </pre>
+        ))}
     </Panel>
   )
 }
@@ -178,7 +186,7 @@ export function ActionRunPage({ id }: { id: string }) {
       ))}
     </>
   )
-  const plans = (first: boolean) => attached.map(([k, v]) => <Attached key={k} run={r.id} name={k} title={action?.inputs[k]?.title ?? k} text={v} first={first} />)
+  const plans = (first: boolean) => attached.map(([k, v]) => <Attached key={k} run={r.id} name={k} title={action?.inputs[k]?.title ?? k} text={v} markdown={action?.inputs[k]?.format === 'markdown'} first={first} />)
   // What the changes hold, named on the fold where no plan counts them, so the reader knows what opening it shows.
   const holds = [...changed.map(([k]) => action?.inputs[k]?.title ?? k), ...(statement ? ['The change it states'] : []), ...prose.map(([k]) => action?.inputs[k]?.title ?? k)]
   const inputs = (plain.length > 0 || statement) && <Record plain={plain} action={action} titles={r.inputTitles} statement={statement} />

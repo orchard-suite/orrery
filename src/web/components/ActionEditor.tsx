@@ -225,7 +225,7 @@ function SpecForm({ raw, fixedId, blueprints, groups, admin, people, set, change
       const kind = INPUT_KINDS[type]
       const at = (key: string) => ['inputs', name, key]
       doc.setIn(at('type'), type)
-      for (const option of ['many', 'display', 'narrows', 'unique', 'show'] as const) if (!kind.options.includes(option)) doc.deleteIn(at(option))
+      for (const option of ['many', 'display', 'narrows', 'unique', 'show', 'format'] as const) if (!kind.options.includes(option)) doc.deleteIn(at(option))
       for (const rule of INPUT_RULES) if (!kind.rules.includes(rule)) doc.deleteIn(at(rule))
       // What is picked is never worked out.
       if (kind.picks) doc.deleteIn(at('value'))
@@ -376,6 +376,19 @@ function SpecForm({ raw, fixedId, blueprints, groups, admin, people, set, change
                     { value: 'buttons', label: 'Buttons' },
                   ]}
                   error={issueAt(at('display'))}
+                />
+              )}
+              {takes('format') && (
+                <Pick
+                  label="Written as"
+                  hint="Markdown is drawn on the run as a document, with each diff in it as a diff."
+                  value={str(def.format) || 'text'}
+                  onChange={(v) => set(at('format'), v === 'text' ? undefined : v)}
+                  options={[
+                    { value: 'text', label: 'Plain text' },
+                    { value: 'markdown', label: 'Markdown' },
+                  ]}
+                  error={issueAt(at('format'))}
                 />
               )}
               {kind.person && <p className="text-[13px] text-ink-300">{people ? `Picks from the people of the estate: ${blueprintName(people)}.` : 'Picks from the people of the estate.'}</p>}
@@ -956,7 +969,7 @@ export function Reference() {
               )
             })}
           </ul>
-          <code>many: true</code> takes a list. <code>min</code> and <code>max</code> hold a number, a day, or <code>today</code>, <code>today+30d</code>, <code>today-1y</code>; <code>minLength</code> and <code>maxLength</code> count characters, or the picks of a list. <code>hint</code> is what the person is told when a rule is broken. <code>display: buttons</code> draws a choice as buttons.
+          <code>many: true</code> takes a list. <code>min</code> and <code>max</code> hold a number, a day, or <code>today</code>, <code>today+30d</code>, <code>today-1y</code>; <code>minLength</code> and <code>maxLength</code> count characters, or the picks of a list. <code>hint</code> is what the person is told when a rule is broken. <code>display: buttons</code> draws a choice as buttons. <code>format: markdown</code> draws an attachment as a document.
         </li>
         <li>
           <b className="text-ink-100">What the form asks by</b>: <code>when</code> on an input is a filter over the inputs above it, and the input is asked only while it holds; one not asked is sent as nothing. <code>value</code> is an expression over the inputs above it, such as <code>lower(name) + '-' + env</code>: the input is worked out, never asked. <code>unique: {'{ blueprint, field }'}</code> refuses a value an entity of that blueprint already holds in <code>key</code>, <code>title</code>, or a field. <code>show: [field, …]</code> puts up to {SHOW_MAX} fields under each option of an entity or a person.
