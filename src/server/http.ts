@@ -28,6 +28,7 @@ import { ScheduleError, type Schedules } from './schedules.ts'
 import { ReportError, type Reports } from './reports.ts'
 import { DatasetError, type Datasets } from './datasets.ts'
 import { drawEdition } from '../shared/report-draw.ts'
+import { mailPictures } from './mail-pictures.ts'
 import { LAYOUT_MAX } from '../shared/report.ts'
 import { actionInsights } from './insights.ts'
 import type { Approvals } from './approvals.ts'
@@ -2129,8 +2130,9 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const number = editionNumber(c)
     const { content } = await reports.edition(key, number, c.get('identity'))
     const profile = c.req.query('profile') === 'web' ? 'web' : 'email'
-    // A body is the hub's own markup: every value in it is escaped, and it runs nothing.
-    return c.body(drawEdition(content, profile, reports.pageUrl(key, number), reports.exportsOf(key, number)), 200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:", 'cache-control': 'private, max-age=86400, immutable' })
+    // A body is the hub's own markup: every value in it is escaped, and it runs nothing. Its pictures are written into it, as the mail's are carried with it.
+    const { add } = await mailPictures('data')
+    return c.body(drawEdition(content, profile, reports.pageUrl(key, number), reports.exportsOf(key, number), false, undefined, add), 200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:", 'cache-control': 'private, max-age=86400, immutable' })
   })
   app.get('/v1/reports/:key/editions/:number/data', async (c) => {
     const key = c.req.param('key')

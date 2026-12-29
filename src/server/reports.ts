@@ -30,7 +30,7 @@
 // a preview, its schedules, or its home, and nothing an edition links to
 // opens for them: those keep the reader's own view.
 
-import { type ReportVerb, buildContent, capped, columnIndex, DATA_ROWS_MAX, amountOf, gap, headlineOf, iconsOf, momentOf, parseLayout, sectionNames, sectionOf, tableOf, withTableSources, writerData, type Before, type DataSet, type EditionContent, type EditionIcon, type LayoutIssue, type Prose, type ReportLayout } from '../shared/report.ts'
+import { type ReportVerb, pastOf, SPARK_EDITIONS, type Past, buildContent, capped, columnIndex, DATA_ROWS_MAX, amountOf, gap, headlineOf, iconsOf, momentOf, parseLayout, sectionNames, sectionOf, tableOf, withTableSources, writerData, type Before, type DataSet, type EditionContent, type TableSheet, type EditionIcon, type LayoutIssue, type Prose, type ReportLayout } from '../shared/report.ts'
 import { sheetMoney } from '../shared/currency.ts'
 import { drawEdition, drawMarkdown, type ExportOf } from '../shared/report-draw.ts'
 import { inOrder, placeOf, standing, standingOfPeriods } from '../shared/editions.ts'
@@ -56,6 +56,7 @@ import type { Schedules } from './schedules.ts'
 import type { Sources } from './sources.ts'
 import type { View } from './visibility.ts'
 import { cellValue, SHEET_TIME, sheetNumber, sheetSerial, workbook } from './xlsx.ts'
+import { mailPictures, type MailPicture } from './mail-pictures.ts'
 
 /** The most people one report is sent to: what one event to the notification desk addresses. A wider audience subscribes to the report on the desk. */
 export const RECIPIENTS_MAX = 20
@@ -68,6 +69,8 @@ const REPORTS_MAX = 200
 /** The most headline numbers a report shows in a list. */
 /** How many editions a list's trend of each headline number reaches back. */
 const TREND_EDITIONS = 12
+/** The most earlier editions a stat's line across editions reads: enough for its last `SPARK_MAX` days where a report publishes several a day. */
+const PAST_EDITIONS = 200
 /** How long a publish waits for one tool, data set or writer, to answer. */
 const TOOL_WAIT_MS = 10 * 60_000
 
@@ -681,7 +684,7 @@ export class Reports {
       await pen.line('text' in got ? `narrative on line ${b.line}: ${got.text.length.toLocaleString('en-US')} characters` : `narrative on line ${b.line}: ${got.gap}`)
     }
     await pen.step('Draw')
-    const content = await this.withIcons(buildContent(layout, data, prose, before, head))
+    const content = await this.withIcons(buildContent(layout, data, prose, before, head, await this.pastFor(key, layout, head)))
     const outputs: Record<string, OutputValue> = Object.fromEntries(Object.entries(headline).flatMap(([name, value]) => (value === null ? [] : [[name, value]])))
     const summary = summaryOf(content)
     if (preview) {
@@ -939,6 +942,23 @@ export class Reports {
    * by report key and then by number: the newest revision of a period stands
    * for it, and an edition that held no value for a number adds no point.
    */
+  /**
+   * The numbers a layout's `spark: editions` draws before the edition being
+   * drawn: each stat's value in the report's earlier editions, the last of each
+   * day (or the newest revision of each period). Nothing is read where no
+   * stat asks for them.
+   */
+  private async pastFor(key: string, layout: ReportLayout, head: { publishedAt: string; period?: string; zone?: string }): Promise<Past> {
+    if (!layout.blocks.some((b) => b.kind === 'stats' && b.items.some((i) => i.spark === SPARK_EDITIONS))) return {}
+    const rows = await this.deps.db.query<{ published_at: Date; period: string | null; items: { name: string; value: number | null }[] }>(
+      `SELECT published_at, period, jsonb_path_query_array(content, '$.blocks[*] ? (@.kind == "stats").items[*]') AS items
+       FROM report_editions WHERE report = $1 ORDER BY number DESC LIMIT $2`,
+      [key, PAST_EDITIONS],
+    )
+    const editions = rows.rows.map((r) => ({ publishedAt: r.published_at.toISOString(), period: r.period, headline: Object.fromEntries(r.items.map((i) => [i.name, typeof i.value === 'number' ? i.value : null])) }))
+    return pastOf(editions, head, head.zone)
+  }
+
   private async trendsOf(keys: readonly string[]): Promise<Map<string, Record<string, number[]>>> {
     const rows = await this.deps.db.query<{ report: string; number: number; period: string | null; published_at: Date; items: { name: string; value: number | null }[] }>(
       `SELECT report, number, period, published_at, items FROM (
@@ -1050,17 +1070,19 @@ export class Reports {
     let title = set
     let ids = kept.columns.map((c) => c.id)
     let totals: { cells: string[]; values: (number | null)[] } | undefined
+    let sheet: TableSheet | undefined
     if (table !== undefined) {
       const b = read.content.blocks[table]
       if (b?.kind !== 'table' || b.data !== set) throw new ReportError(`${which} has no table ${table} over data set "${set}"`, 404)
       title = b.title ?? set
       if (b.ids) ids = b.ids
       totals = b.totals
+      sheet = b.sheet
     }
     const preview = 'preview' in of
     const c = read.content
     const when = preview ? 'preview' : c.period ? `${periodWords(c.period)}${(c.revision ?? 1) > 1 ? ` revision ${c.revision}` : ''}` : `edition ${c.number}`
-    return { bytes: keptWorkbook(c, kept, set, ids, title, preview, totals), name: `${c.title} - ${when} - ${title}` }
+    return { bytes: keptWorkbook(c, kept, set, ids, title, preview, totals, sheet), name: `${c.title} - ${when} - ${title}` }
   }
 
   /** The newest revision of one period's edition, as one person reads it: whoever sees the report, and its readers. */
@@ -1089,10 +1111,12 @@ export class Reports {
     return period
   }
 
-  /** An edition drawn as a mail, for the desk to send to the recipients the publish named; null when it is gone. */
-  async mailOf(key: string, number: number): Promise<string | null> {
+  /** An edition drawn as a mail, for the desk to send to the recipients the publish named, with the pictures it carries; null when it is gone. */
+  async mailOf(key: string, number: number): Promise<{ html: string; pictures: MailPicture[] } | null> {
     const row = (await this.deps.db.query<{ content: EditionContent; data: Record<string, DataSet> }>('SELECT content, data FROM report_editions WHERE report = $1 AND number = $2', [key, number])).rows[0]
-    return row ? drawEdition(await this.sourced(key, number, row.content, row.data), 'email', this.pageUrl(key, number), this.exportsOf(key, number)) : null
+    if (!row) return null
+    const { add, pictures } = await mailPictures('cid')
+    return { html: drawEdition(await this.sourced(key, number, row.content, row.data), 'email', this.pageUrl(key, number), this.exportsOf(key, number), false, undefined, add), pictures }
   }
 
   /** Where each table of an edition downloads from, on the hub's own address: it opens signed in, for whoever may read the edition. None where the hub knows no address of its own. */
@@ -1137,7 +1161,9 @@ export class Reports {
  * and a sheet that says what it is, and that it is cut where the edition kept
  * only the first rows.
  */
-export function keptWorkbook(content: EditionContent, set: DataSet, name: string, ids: readonly string[], title: string, preview: boolean, totals?: { cells: string[]; values: (number | null)[] }): Buffer {
+export function keptWorkbook(content: EditionContent, read: DataSet, name: string, ids: readonly string[], title: string, preview: boolean, totals?: { cells: string[]; values: (number | null)[] }, sheet?: TableSheet): Buffer {
+  // A table that keeps some rows or heads them by a column downloads what it shows, in its order, its heading first.
+  const set = sheet ? { ...read, rows: sheet.rows.flatMap((i) => (read.rows[i] ? [read.rows[i]!] : [])) } : read
   const idx = ids.map((id) => columnIndex(set, id)).filter((i) => i >= 0)
   const columns = idx.map((i) => set.columns[i]!)
   const money = columns.map((col) => (col.format?.kind === 'currency' ? sheetMoney(col.format) : undefined))
@@ -1153,6 +1179,8 @@ export function keptWorkbook(content: EditionContent, set: DataSet, name: string
   }))
   // A table's totals row is its last, as the edition worked it out over every row it kept: its title first, then each total as a number.
   if (totals && totals.values.length === idx.length) rows.push(totals.values.map((v, k) => (k === 0 ? totals.cells[0] : v === null ? null : money[k] ? money[k].amount(v) : v)))
+  const group = sheet?.group && sheet.group.names.length === set.rows.length ? sheet.group : null
+  if (group) rows.forEach((r, n) => r.unshift(group.names[n] ?? null))
   const kept = set.rows.length
   const about: unknown[][] = [
     ['Report', content.title],
@@ -1161,6 +1189,7 @@ export function keptWorkbook(content: EditionContent, set: DataSet, name: string
     [preview ? 'Drawn (UTC)' : 'Published (UTC)', content.publishedAt],
     ['Data set', name],
     ['Rows', kept],
+    ...(sheet && set.rows.length !== read.rows.length ? [['Left out', `${(read.rows.length - set.rows.length).toLocaleString('en-US')} rows the table does not show`]] : []),
     ...(columns.some((col) => col.time) ? [['Times', `on the clock of ${zone}, as the ${preview ? 'preview' : 'edition'} says them`]] : []),
     ...(set.truncated ? [['Truncated', `The ${preview ? 'preview' : 'edition'} kept the first ${kept.toLocaleString('en-US')} of ${set.total.toLocaleString('en-US')} rows. The rest were not kept, so this sheet cannot hold them.`]] : []),
     ...(set.error ? [['Not read', set.error]] : []),
@@ -1168,7 +1197,7 @@ export function keptWorkbook(content: EditionContent, set: DataSet, name: string
     ['Read from', `the rows the ${preview ? 'preview' : 'edition'} kept when it was drawn, never read again`],
   ]
   return workbook([
-    { name: title, columns: columns.map((col) => col.title), formats, rows },
+    { name: title, columns: [...(group ? [group.title] : []), ...columns.map((col) => col.title)], formats: [...(group ? [undefined] : []), ...formats], rows },
     { name: 'About', columns: ['About this download', ''], rows: about },
   ])
 }

@@ -298,9 +298,9 @@ describe('health', () => {
     const tiles = mail.slice(mail.indexOf('table-layout:fixed;width:100%'), mail.indexOf('</table>', mail.indexOf('table-layout:fixed;width:100%')))
     expect(tiles.split('<tr>').length - 1).toBe(2)
     expect(tiles).toContain('<td></td>')
-    // 84 to 100 is drawn from a little under 84, and says so.
-    expect(mail).toContain('Columns start at 78.67.')
-    expect(mail).toContain('height="72"')
+    // The trend is the page's picture, carried with the mail, and said in words to a reader who sees none.
+    expect(mail).toMatch(/<img src="data:image\/svg\+xml;charset=utf-8,[^"]+" width="600" height="250" alt="[^"]+"/)
+    expect(mail).not.toContain('Columns start at')
     // The lost bars: api lost none, and draws none.
     expect(mail).toContain('<td width="100%" style="padding:2px 0"></td>')
   })
@@ -1253,15 +1253,15 @@ describe('the chart parts a layout draws', () => {
       '15: chart block: direction is rows or columns, on a bars chart: columns stand each row\'s bar upright over a bottom axis, as one a week',
       '17: chart block: lines: line 1: y is a number on the chart\'s axis, such as 0.75 for a target of 75%, or { column, of }, a value of the chart\'s data set',
       '18: chart block: lines: line 2: a line at a point along the bottom says why with a label',
-      '19: chart block: lines: line 3 names one place: y, a value its axis reads, or x, the point along the bottom whose x says it',
+      '19: chart block: lines: line 3 names one place: y, a value its axis reads; x, the point along the bottom whose x says it; or changes, a column whose every change of value it marks',
       '25: table block: cells: "used" is not among the columns the block shows: team',
-      '26: table block: cells: "team": as is bar, split, spark, code; or leave as out for plain words and name dot (a coloured square before them), tag (a chip after them), tone (a column of good, watch, or bad they are written in), or strong (a column whose true value writes them bold)',
-      '32: scorecard block: cells: "team" is the scorecard\'s label, which names each row; it takes only { tag: <column> }, a chip after its words',
+      '26: table block: cells: "team": as is bar, split, spark, code, change; or leave as out for plain words and name dot (a coloured square before them), tag (a chip after them), tone (a column of good, watch, or bad they are written in), strong (a column whose true value writes them bold), or note (a column whose words stand under them, after before)',
+      '32: scorecard block: cells: "team" is the scorecard\'s label, which names each row; it takes only tag, a chip after its words, and note with before, a second line under them',
       '33: scorecard block: cells: "used": from is a list of at least two number columns of the same row, the parts of its bar',
       '34: scorecard block: cells: "run": max is the number a full bar stands for, above zero; left out, the column\'s largest shown',
-      '38: stats item 1: spark names a number column of its data set, drawn as a small line under the number, oldest row first',
+      '38: stats item 1: spark is editions, the number\'s own values across the report\'s editions, or a number column of its data set drawn oldest row first, bare or as { column }',
     ]))
-    expect(parseLayout(declared + '```chart\ntype: trend\ndata: w\nlines: [{ y: 1, colour: red }]\n```').issues.map((i) => i.message)).toEqual(['chart block: lines: line 1: unknown "colour"; it takes x, y, label'])
+    expect(parseLayout(declared + '```chart\ntype: trend\ndata: w\nlines: [{ y: 1, colour: red }]\n```').issues.map((i) => i.message)).toEqual(['chart block: lines: line 1: unknown "colour"; it takes x, y, changes, label'])
   })
 
   const content = () => buildContent(parseLayout(all).layout!, { weeks, teams }, new Map(), null, head)
@@ -1286,7 +1286,7 @@ describe('the chart parts a layout draws', () => {
     expect(page).toContain('class="rp-stat-spark"')
     expect(page).toMatch(/<line [^>]*class="rp-ref"\/><rect [^>]*class="rp-ref-ground"\/><text [^>]*class="rp-ref-label">Target<\/text>/)
     expect(page).toContain('>Launch</text>')
-    expect(page).toMatch(/aria-label="Rate by Week\. Target at 0\.75\. 2026-03-09: Launch"/)
+    expect(page).toMatch(/aria-label="Rate: 0\.6 on 2026-03-02 to 0\.8 on 2026-03-16, by Week\. Target at 0\.75\. 2026-03-09: Launch"/)
     expect(page).toContain('>Ceiling</text>')
     expect(page.match(/<g><title>/g)?.length).toBe(3)
     expect(page).toContain('<code class="rp-code">ATL-1</code>')
@@ -1296,11 +1296,16 @@ describe('the chart parts a layout draws', () => {
     expect(page).toMatch(/<svg class="rp-spark-line" width="64"/)
   })
 
-  it('draws every part in a mail as table cells, its lines in words, and in Markdown as plain values', () => {
-    const mail = drawEdition(content(), 'email')
+  it('draws a trend in a mail as the page\'s picture with its lines in it, the rest as table cells, and in Markdown as plain values', () => {
+    const pictures: string[] = []
+    const mail = drawEdition(content(), 'email', undefined, undefined, false, undefined, (svg) => { pictures.push(svg); return `cid:p${pictures.length}` })
     expect(mail).not.toContain('<svg')
-    expect(mail).toContain('┄ Target: 0.75')
-    expect(mail).toContain('┄ 2026-03-09: Launch')
+    const trend = pictures.find((p) => p.includes('>Launch</text>'))!
+    expect(trend).toContain('>Target</text>')
+    expect(trend).toMatch(/^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="480" height="200"[^>]*><rect width="480" height="200" fill="#ffffff"\/>/)
+    expect(trend).not.toContain('class=')
+    expect(mail).toMatch(/<img src="cid:p\d" width="600" height="250" alt="Rate: 0\.6 on 2026-03-02 to 0\.8 on 2026-03-16, by Week\. Target at 0\.75\. 2026-03-09: Launch" style="display:block;border:0;outline:none;width:100%;max-width:600px;height:auto">/)
+    expect(mail).not.toContain('┄ Target: 0.75')
     expect(mail).toContain('┄ Ceiling: 15')
     expect(mail).toMatch(/<code style="font-family:Menlo[^"]*">ATL-1<\/code>/)
     const md = drawMarkdown(content().blocks)
@@ -1505,7 +1510,7 @@ describe('the chart parts of a third round', () => {
     const b = built(fence('scorecard', 'data: teams', 'label: team', 'columns: [about]', 'cells:', '  team: { tag: stage }'))
     expect(b).toMatchObject({ rows: [{ label: 'Atlas', tag: 'Pilot' }, { label: 'Borealis' }] })
     expect(drawEdition({ ...head, blocks: [b] }, 'web')).toContain('Atlas <span class="rp-tag">Pilot</span></div></th>')
-    expect(problems(fence('scorecard', 'data: teams', 'label: team', 'columns: [about]', 'cells:', '  team: { dot: tint }'))).toEqual([expect.stringContaining('takes only { tag: <column> }')])
+    expect(problems(fence('scorecard', 'data: teams', 'label: team', 'columns: [about]', 'cells:', '  team: { dot: tint }'))).toEqual([expect.stringContaining('takes only tag, a chip after its words, and note')])
   })
 
   it('writes each part\'s total after its name in a stacked chart\'s key, when the layout asks', () => {
