@@ -161,3 +161,27 @@ func TestContainerAppsSeesTheExecutionsItStartedByTheRunTheyCarry(t *testing.T) 
 		t.Fatalf("stopped %+v", a.stopped)
 	}
 }
+
+// A Container Apps job's own environment stands under each run: every name
+// the run does not set keeps the job's value, a secret's reference too, so
+// an estate may set what every run of the job must carry on the job itself.
+// A name the run sets is the run's.
+func TestContainerAppsKeepsTheJobsOwnEnvironmentUnderTheRuns(t *testing.T) {
+	own := containerapps.Template{Containers: []containerapps.Container{{Name: "main", Image: "registry.example.com/infra/runner:0", Env: []containerapps.EnvVar{
+		{Name: "INFRA_ROOTS", Value: "- root: github/example/infra/directory\n  central: true\n"},
+		{Name: "INFRA_ROOT", Value: "github/example/infra/directory"},
+		{Name: "STATE_KEY", SecretRef: "state-key"},
+		{Name: "WORKSPACE", Value: "unset"},
+	}}}}
+	with, err := (ContainerApps{Starter: "jobs", HubURL: "https://orrery-ingest.example.com"}).Build(Template{Name: "infra-apply", Container: "main"}, own, asked())
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := envOf(with.Containers[0])
+	if env["INFRA_ROOT"].Value != "github/example/infra/directory" || !strings.Contains(env["INFRA_ROOTS"].Value, "central: true") || env["STATE_KEY"].SecretRef != "state-key" {
+		t.Fatalf("the job's own environment did not stand: %+v", env)
+	}
+	if env["WORKSPACE"].Value != "network" || env[EnvRun].Value != "9F2c41aa07b3" {
+		t.Fatalf("the run's environment is set over the job's: %+v", env)
+	}
+}

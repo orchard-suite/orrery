@@ -4070,7 +4070,13 @@ jobs may run as.
 starter reads the job, and starts one execution of it with the job's own
 containers, the run's image, command, arguments, and environment set on the
 one the template names. The job's other containers, its resources, and its
-secret references stand. It signs in as its own workload identity
+secret references stand. So does the job's own environment, under the run's:
+each variable the job sets keeps its value unless the run sets the same
+name. A run's environment, in order, is the job's own, then what its action
+renders, then the template's `env`, then the starter's `ORRERY_` variables,
+each set over the one before. A value the estate sets on the job itself
+holds only while no action renders that name: to hold it against any
+action, set it in the template's `env` too. It signs in as its own workload identity
 (`AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_FEDERATED_TOKEN_FILE`), never
 with a secret, to the tenant the job's subscription belongs to. The
 execution runs as the job's own managed identity. The starter's identity
