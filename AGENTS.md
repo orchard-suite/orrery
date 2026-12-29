@@ -1019,7 +1019,10 @@ never restate it.
     decide, never the hub's. A tool's run is told to nobody. A run waiting for approval
     names the hub's approve and decline calls as the event's `actions`;
     whoever a channel lets click one calls the hub as themselves, and
-    `mayDecide` decides as on the page.
+    `mayDecide` decides as on the page. What an event says in parts is its
+    `brief` (`notice-brief.ts`), from the same words the page uses
+    (`plannedGroups`, `plannedAlike`, `whyAsked`); how it looks is the
+    desk's, so no color, size, or HTML is ever sent in one.
   - `queries.ts` reads the catalog whole for the query page: each source
     through the reader's `View`, every row it matches. A column names what
     fills it in each blueprint (`from`); a plain id is that id in every

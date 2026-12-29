@@ -6,7 +6,7 @@
 // do what, and its own text of the change. The run's page counts and draws it;
 // the hub reads nothing else into it.
 
-import { CUSTOM_ICON_NAME } from './icons.ts'
+import { BRAND_ICONS, CUSTOM_ICON_NAME } from './icons.ts'
 
 /** What happens to one thing, riskiest first: the order every count and list is in. */
 export const PLANNED_ACTS = ['remove', 'replace', 'change', 'add', 'import'] as const
@@ -211,6 +211,14 @@ export function counted(n: number, noun: string): string {
   return `${num(n)} ${plural}`
 }
 
+const NAMES: ReadonlySet<string> = new Set(BRAND_ICONS)
+
+/** A kind's title as it reads inside a sentence: "App registration" is "app registration"; a name such as "Azure" or "VM" keeps its capitals. */
+export function inSentence(title: string): string {
+  const first = title.split(' ')[0]!
+  return /^[A-Z][a-z]*$/.test(first) && !NAMES.has(first.toLowerCase()) ? `${title.charAt(0).toLowerCase()}${title.slice(1)}` : title
+}
+
 /** The one value every item shares, or nothing. */
 const shared = <T>(values: T[]): T | undefined => (values.length && values.every((v) => v === values[0]) ? values[0] : undefined)
 
@@ -268,6 +276,9 @@ export function plannedText(p: Planned): string {
 export const PLANNED_GROUPS = ['removed', 'replaced', 'lost', 'given', 'changed', 'made', 'taken'] as const
 export type PlannedGroup = (typeof PLANNED_GROUPS)[number]
 
+/** Each group's heading. */
+export const PLANNED_HEADING: Record<PlannedGroup, string> = { removed: 'Removed', replaced: 'Destroyed and made again', lost: 'Access taken away', given: 'Access given', changed: 'Changed in place', made: 'New things', taken: 'Taken in' }
+
 /** Which group a thing is read in: a grant given or taken away is apart from a thing made or removed. */
 export function plannedGroup(i: PlannedItem): PlannedGroup {
   if (i.act === 'replace') return 'replaced'
@@ -280,4 +291,23 @@ export function plannedGroup(i: PlannedItem): PlannedGroup {
 /** The plan in its groups, riskiest first, each in the order the backend named its things, leaving out what is empty. */
 export function plannedGroups(p: Planned): [PlannedGroup, PlannedItem[]][] {
   return PLANNED_GROUPS.map((g) => [g, p.items.filter((i) => plannedGroup(i) === g)] as [PlannedGroup, PlannedItem[]]).filter(([, l]) => l.length > 0)
+}
+
+/** A part in plain words: its title, or its name with the backend's wrapping taken off (`body["audiences"]` is "audiences"). */
+export const partWords = (p: PlannedPart): string => p.title ?? /^\w+\["([^"]+)"\]$/.exec(p.name)?.[1] ?? p.name
+
+/**
+ * Things changed alike as one: the same act, on the same kind of thing, with
+ * the same parts moving, each group where its first thing stands. A grant, and
+ * a thing whose kind or parts the backend did not say, stands alone.
+ */
+export function plannedAlike(items: PlannedItem[]): PlannedItem[][] {
+  const alike = new Map<string, PlannedItem[]>()
+  for (const [n, i] of items.entries()) {
+    const key = i.access || !i.about || !i.parts?.length ? String(n) : JSON.stringify([i.act, i.about, i.parts])
+    const kept = alike.get(key)
+    if (kept) kept.push(i)
+    else alike.set(key, [i])
+  }
+  return [...alike.values()]
 }

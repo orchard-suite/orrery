@@ -20,6 +20,9 @@
 // A run that states a change is asked with its statement in words: each
 // effect, each part nobody could name, and where it runs.
 //
+// What a run says is laid out in parts (`notice-brief.ts`) the desk draws for
+// every medium: the hub says what, and never how it looks.
+//
 // It reads the activity log the way the Annals forwarder does: a pass sends
 // every action row after a mark and moves the mark only past rows logged a
 // minute ago, so a row whose transaction commits late is still sent. A row
@@ -35,11 +38,14 @@ import type { Identity } from '../shared/model.ts'
 import type { Reader } from './read.ts'
 import type { Blueprints } from './blueprints.ts'
 import { fetchTimed } from './metrics.ts'
-import { attachedInputs, changeInput } from '../shared/input-kinds.ts'
+import { attachedInputs, changeInput, kindOf, plannedInput } from '../shared/input-kinds.ts'
 import { applierText, CHANGE_SENDER, routingLines, statementLines, type ChangeStatement } from '../shared/change.ts'
+import { cutBytes, endedBrief, markdownLines, runBrief, type NoticeBrief } from './notice-brief.ts'
+import type { IconImage } from './icons.ts'
 import { markOf, moveMark, settledCeiling } from './log-mark.ts'
 import { outputText } from '../shared/run-marks.ts'
 import { parseEntityId, REPORT_BLUEPRINT, type ActionRun } from '../shared/model.ts'
+import { inSentence } from '../shared/planned.ts'
 import { worthTelling } from '../shared/schedule.ts'
 
 export interface NoticesConfig {
@@ -123,23 +129,10 @@ const PAGE_MAX = 256 * 1024
 const FACT_NAME_MAX = 80
 const FACT_VALUE_MAX = 500
 
-/** What ends a cut text. */
-const ELLIPSIS = '…'
-
-/** `text` in at most `max` UTF-8 bytes: whole as it is, or cut between two letters and ended with an ellipsis that counts too. */
-function cutBytes(text: string, max: number): string {
-  if (Buffer.byteLength(text) <= max) return text
-  const room = max - Buffer.byteLength(ELLIPSIS)
-  let kept = ''
-  let size = 0
-  for (const letter of text) {
-    const bytes = Buffer.byteLength(letter)
-    if (size + bytes > room) break
-    kept += letter
-    size += bytes
-  }
-  return kept + ELLIPSIS
-}
+/** The most bytes of an event's text. */
+const TEXT_MAX = 4000
+/** A value that is a digest and nothing else. */
+const DIGEST = /^(sha256:)?[0-9a-f]{64}$/
 
 /** Facts as the desk takes them: each name and value cut to its limit, so one long input never has the desk refuse the whole event. */
 export function fitFacts(facts: NoticeEvent['facts']): NoticeEvent['facts'] {
@@ -151,6 +144,8 @@ export interface NoticeEvent {
   key: string
   title: string
   text?: string
+  /** What it says in parts the desk draws for every medium; a desk that does not know it draws the title, text, and facts. */
+  brief?: NoticeBrief
   /** The event drawn whole as an HTML page, for the desk's mail alone. */
   page?: string
   /** The pictures the page names by content id (`cid:`), carried in its mail: each its bytes in base64. */
@@ -181,6 +176,8 @@ export interface NoticesDeps {
   blueprints: Blueprints
   /** An edition of a report drawn as a mail, or null when it is gone. Without it a published edition is told as a notice alone. */
   mailOf?: (report: string, edition: number) => Promise<{ html: string; pictures: { id: string; type: string; data: Buffer }[] } | null>
+  /** The picture an icon name is drawn as, or null for a name with none. */
+  icon?: (name: string, theme: 'dark' | 'light') => Promise<IconImage | null>
   log: Logger
 }
 
@@ -268,11 +265,12 @@ export class NoticeForwarder {
   }
 
   /** Posts one event. A refusal of the event itself is logged and passed over; anything else throws, so the mark stays. */
-  private async send(event: NoticeEvent): Promise<number> {
+  private async send(event: NoticeEvent, bare = false): Promise<number> {
+    const brief = bare ? undefined : (event.brief ?? endedBrief(event.kind))
     const res = await this.post(`${this.config.url.replace(/\/+$/, '')}/v1/events`, {
       method: 'POST',
       headers: { authorization: `Bearer ${this.config.token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ ...event, facts: fitFacts(event.facts) }),
+      body: JSON.stringify({ ...event, facts: fitFacts(event.facts), ...(brief ? { brief } : {}) }),
       signal: AbortSignal.timeout(15_000),
     })
     if (res.status === 400 && event.page !== undefined) {
@@ -280,6 +278,11 @@ export class NoticeForwarder {
       this.deps.log.warn('dispatch refused an event with its page; sending the notice alone', { key: event.key, kind: event.kind, answer: (await res.text()).slice(0, 200) })
       const { page: _page, pictures: _pictures, ...plain } = event
       return this.send(plain)
+    }
+    if (res.status === 400 && brief) {
+      this.deps.log.warn('dispatch refused an event with its brief; sending its text and facts', { key: event.key, kind: event.kind, answer: (await res.text()).slice(0, 200) })
+      const { brief: _brief, ...plain } = event
+      return this.send(plain, true)
     }
     if (res.status === 400) {
       this.deps.log.warn('dispatch refused a run event', { key: event.key, kind: event.kind, answer: (await res.text()).slice(0, 200) })
@@ -369,10 +372,13 @@ export class NoticeForwarder {
     const attached = new Set(attachedInputs(action?.inputs))
     const stating = changeInput(action?.inputs)
     const statement = stating ? (run.inputs[stating] as ChangeStatement | null) : null
+    const planning = plannedInput(action?.inputs)
     if (statement) facts.push({ name: 'Change', value: statement.key }, { name: 'Runs on', value: applierText(statement.applier) })
     for (const [name, value] of Object.entries(run.inputs)) {
       if (attached.has(name) || name === stating) continue
-      const shown = await this.shown(value)
+      // A plan is said in its sentence and Markdown in its words; anything else as it reads.
+      const shows = kindOf(action?.inputs[name]?.type ?? '').shows
+      const shown = shows === 'planned' && value ? kindOf('planned').text(value) : shows === 'prose' && typeof value === 'string' ? markdownLines(value).join('\n') || null : await this.shown(value)
       if (shown === null) continue
       facts.push({ name: action?.inputs[name]?.title ?? name, value: shown })
       if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') labels[name] = String(value)
@@ -400,6 +406,12 @@ export class NoticeForwarder {
     // Whoever is asked to approve a change reads what it states, not its JSON.
     // A run the judge routed says why it is asked as well; the hub's own route says nothing the run's deciders do not.
     if (kind === 'action.awaiting_approval' && statement) event.text = [...statementLines(statement), ...(run.routed && run.routed.judge?.name !== CHANGE_SENDER ? routingLines(run.routed, statement) : [])].join('\n').slice(0, 4000)
+    if (kind === 'action.awaiting_approval') {
+      const brief = await runBrief({ doing, on: target?.title ?? null, by: run.requestedFor ? `${run.by}, for ${run.requestedFor}` : run.by, planned: planning ? run.inputs[planning] : null, statement, routed: run.routed ?? null, markdown: Object.entries(run.inputs).flatMap(([name, value]) => (!attached.has(name) && typeof value === 'string' && kindOf(action?.inputs[name]?.type ?? '').shows === 'prose' ? [value] : [])), noun: (id) => inSentence(this.deps.blueprints.get(id)?.title ?? id), icon: this.deps.icon })
+      if (brief) event.brief = brief.brief
+      // What a phone's line, a chat with no cards, and a webhook read: the plan in a sentence, and why it is asked.
+      if (brief?.text) event.text = cutBytes(brief.text, TEXT_MAX)
+    }
     if (finished === 'failed' || finished === 'unknown') event.severity = 'warning'
     if (finished && run.summary) event.text = run.summary.slice(0, 4000)
     if (kind === 'action.declined' && typeof row.detail.reason === 'string' && row.detail.reason) event.text = `Why: ${row.detail.reason}`
@@ -608,12 +620,14 @@ export class NoticeForwarder {
       return parts.length ? parts.join(', ') : null
     }
     if (typeof value === 'string') {
+      // A digest names bytes to a machine. Nobody reads one, so a notice leaves it out.
+      if (DIGEST.test(value)) return null
       const ref = parseEntityId(value)
       if (ref) {
         const e = await this.deps.reader.get(ref)
         if (e) return e.title
       }
-      return value.slice(0, 500)
+      return value.replace(/@sha256:[0-9a-f]{64}$/, '').slice(0, 500)
     }
     if (typeof value === 'object') return JSON.stringify(value).slice(0, 500)
     return String(value)

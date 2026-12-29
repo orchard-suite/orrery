@@ -19,6 +19,11 @@ export interface ReleaseNote {
 /** Newest first. */
 export const NOTES: ReleaseNote[] = [
   {
+    after: '3.94.1',
+    title: 'An approval email shows what will change',
+    text: 'When a run asks for your approval, the email and the Teams card now list what it removes, gives, and changes, riskiest first, with why you are asked and when to decide by. The reasons on the run\'s page are in the same plain words.',
+  },
+  {
     after: '3.92.0',
     title: 'A whole plan reads as a document',
     text: 'A plan written as Markdown now opens as a page with headings and lists, and each diff in it has line numbers, with the exact words that changed marked. Long lines wrap, so nothing you approve is cut off.',

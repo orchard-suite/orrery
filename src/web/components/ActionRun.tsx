@@ -5,14 +5,14 @@
 import { Check, ChevronRight, Flag, Hand, KeyRound, CircleDot, Circle, CircleHelp, Hourglass, Minus, RotateCcw, Square, Undo2, X } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { changeInput, kindOf, plannedInput } from '../../shared/input-kinds.ts'
-import type { Planned } from '../../shared/planned.ts'
+import { inSentence, type Planned } from '../../shared/planned.ts'
 import { PlannedBar, PlannedChips, PlannedGroups, PlannedHeadline, WhereChip } from './Planned.tsx'
-import { reasonGroups, type ChangeReason, type ChangeStatement } from '../../shared/change.ts'
+import { whyAsked, type ChangeReason, type ChangeStatement } from '../../shared/change.ts'
 import { ChangeStatementView, RouteView } from './ChangeStatement.tsx'
 import { runChanges } from '../../shared/list-change.ts'
 import { entityId, isFinished, owedOf, owedWords, type Action, type ActionView, type ActionInputDef, type ActionRun, type ActionRunState } from '../../shared/model.ts'
 import { happened, iconOf, pickedUp, inputShown, named, outputsOf, ranInputs, targetOf, trackOf, waits, wroteBackOf } from '../actions.ts'
-import { decidable, RUNS_PAGE, runImageUrl, useActionRun, useActionRuns, useActions, useApprovals, useCan, useDecideRun, useScheduleApprovals, useSetApprovals, useViewingAs, useWhoAmI } from '../api.ts'
+import { decidable, RUNS_PAGE, runImageUrl, useActionRun, useActionRuns, useActions, useApprovals, useBlueprints, useCan, useDecideRun, useScheduleApprovals, useSetApprovals, useViewingAs, useWhoAmI } from '../api.ts'
 import { holdsDiff } from '../diff.ts'
 import { ago, day, duration, stamp, when } from '../format.ts'
 import { Icon } from '../icons.tsx'
@@ -408,9 +408,11 @@ function Approved({ approved, planned, holds, changes, plans, open: first }: { a
   )
 }
 
-/** Why a run that states a change came to the reader, one line a reason, as the judge said it. Reasons said in the same words are one line, with how many, that opens to what each is about. */
+/** Why a run that states a change came to the reader, one plain sentence a reason. Reasons that say one thing are one sentence, with how many, that opens to what each is about. */
 function Why({ reasons, statement }: { reasons: ChangeReason[]; statement: ChangeStatement | null }) {
-  const groups = statement ? reasonGroups(reasons, statement) : reasons.map((r) => ({ first: r, says: r.says ?? r.rule ?? '', about: [] }))
+  const blueprints = useBlueprints().data?.blueprints
+  const groups = whyAsked(reasons, statement ?? {}, (id) => inSentence(blueprints?.find((b) => b.id === id)?.title ?? id))
+  if (!groups.length) return null
   return (
     <ul aria-label="Why it came to you" className="grid gap-1.5 border-l-[3px] border-amber py-1 pl-3.5">
       {groups.map((g, i) => {

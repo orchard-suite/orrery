@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { INPUT_KINDS, withoutAttached } from './input-kinds.ts'
-import { plannedCounts, plannedGroups, plannedOrder, plannedText, plannedWho, readPlanned, underTitle, type Planned, type PlannedThing } from './planned.ts'
+import { inSentence, partWords, plannedAlike, plannedCounts, plannedGroups, plannedOrder, plannedText, plannedWho, readPlanned, underTitle, type Planned, type PlannedThing } from './planned.ts'
 
 const plan: Planned = {
   items: [
@@ -95,5 +95,18 @@ describe('a plan said in plain words', () => {
   it('groups a plan riskiest first, grants apart from things', () => {
     const p: Planned = { items: [{ act: 'add', name: 'id' }, grant('read', 'a'), { act: 'remove', name: 'old' }, { ...grant('read', 'b'), act: 'remove' }, { act: 'replace', name: 'r' }, { act: 'change', name: 'c' }] }
     expect(plannedGroups(p).map(([g, l]) => [g, l.length])).toEqual([['removed', 1], ['replaced', 1], ['lost', 1], ['given', 1], ['changed', 1], ['made', 1]])
+  })
+})
+
+describe('things changed alike', () => {
+  const app = (title: string, part = 'owners') => ({ act: 'change' as const, name: `app.${title}`, title, about: 'app registration', parts: [{ name: part }] })
+  it('are one, where the first of them stands, and a thing the backend says less of stands alone', () => {
+    const items = [app('Beacon'), { act: 'change' as const, name: 'bare', parts: [{ name: 'owners' }] }, app('Comet'), app('Delta', 'secrets'), { act: 'change' as const, name: 'bare', parts: [{ name: 'owners' }] }]
+    expect(plannedAlike(items).map((group) => group.map((item) => item.name))).toEqual([['app.Beacon', 'app.Comet'], ['bare'], ['app.Delta'], ['bare']])
+  })
+
+  it('say a part and a kind in plain words', () => {
+    expect([partWords({ name: 'body["audiences"]' }), partWords({ name: 'owners' }), partWords({ name: 'x', title: 'location' })]).toEqual(['audiences', 'owners', 'location'])
+    expect(['App registration', 'Azure resource', 'VM', 'GitLab project'].map(inSentence)).toEqual(['app registration', 'Azure resource', 'VM', 'GitLab project'])
   })
 })
