@@ -10,11 +10,16 @@
 //	vantage-read runs-weekly [--weeks 12]
 //	vantage-read shipped-weekly [--weeks 12]
 //	vantage-read waits-weekly [--weeks 12]
+//	vantage-read spend-weekly [--weeks 12]
+//	vantage-read spend-daily [--weeks 12]
+//	vantage-read spend-totals [--weeks 12]
 //
 // runs-weekly is agent runs by week, agent, and person, with the items they
 // worked, shipped, and saw come back. shipped-weekly is items shipped by
 // week and scope, with claim to shipped in hours. waits-weekly is asks and
-// approvals by week and scope, with how long they waited. Each counts only
+// approvals by week and scope, with how long they waited. spend-weekly is
+// what AI cost by week, space, and person, building or talking; spend-daily
+// and spend-totals are the same money by day and by week. Each counts only
 // the workspaces the token may open. --weeks is how many weeks, the current
 // one counted, from 1 to 52; empty is the same as leaving it out, which is
 // Vantage's own default.
@@ -59,13 +64,19 @@ const (
 const usage = `Usage:
   vantage-read runs-weekly [--weeks 12]
   vantage-read shipped-weekly [--weeks 12]
-  vantage-read waits-weekly [--weeks 12]`
+  vantage-read waits-weekly [--weeks 12]
+  vantage-read spend-weekly [--weeks 12]
+  vantage-read spend-daily [--weeks 12]
+  vantage-read spend-totals [--weeks 12]`
 
 // tables is each command and the one path it reads.
 var tables = map[string]string{
 	"runs-weekly":    "/api/v1/analytics/tables/vantage_runs_weekly",
 	"shipped-weekly": "/api/v1/analytics/tables/vantage_shipped_weekly",
 	"waits-weekly":   "/api/v1/analytics/tables/vantage_waits_weekly",
+	"spend-weekly":   "/api/v1/analytics/tables/vantage_spend_weekly",
+	"spend-daily":    "/api/v1/analytics/tables/vantage_spend_daily",
+	"spend-totals":   "/api/v1/analytics/tables/vantage_spend_totals",
 }
 
 type settings struct{ URL, Token string }
