@@ -407,7 +407,8 @@ export function briefOf(stats: readonly EditionStat[], since: string): BriefPart
   const share = (x: EditionStat) => Math.abs((x.value! - x.was!) / (x.was || 1))
   const worse = read.filter((r) => r.change.tone === 'bad').map((r) => r.s).sort((a, b) => share(b) - share(a))
   const better = read.filter((r) => r.change.tone === 'good').map((r) => r.s)
-  const moved = read.filter((r) => r.change.tone === 'flat' && r.change.text !== 'no change').map((r) => r.s)
+  // A number whose move rounds to nothing at the places it is shown did not move, whatever words its change carries.
+  const moved = read.filter((r) => r.change.tone === 'flat' && movedOf(r.s)!.by !== 0).map((r) => r.s)
   const parts: BriefPart[][] = []
   if (worse.length === 1) parts.push([...name(worse[0]!), ` ${by(worse[0]!)} to ${amountOf(worse[0]!.value, worse[0]!)}, the wrong way.`])
   else if (worse.length) {

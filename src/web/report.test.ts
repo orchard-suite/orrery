@@ -204,6 +204,14 @@ describe('briefOf', () => {
     expect(text(briefOf([busy, idle, hours, stat('jobs', 42, 45)], 'October'))).toBe('Since October, [Idle] rose 1.4 pt and [Busy] fell 0.2 pt, the wrong way. [Hours] rose 13 h and [Jobs] fell 3.')
   })
 
+  it('never says a number rose or fell by nothing, its change read from a column with words or a move too small to show', () => {
+    const evidence = { name: 'evidence', title: 'Evidence', value: 61.2, was: 61.2, unit: '%', decimals: 1, change: { by: -0.001, words: 'since yesterday' } }
+    const unread = { name: 'unread', title: 'Not read yet', value: 4, was: 4, change: { by: 0, words: 'since yesterday' } }
+    const tiny = { name: 'tiny', title: 'Tiny', value: 10.004, was: 10.001 }
+    expect(text(briefOf([evidence, unread, tiny], 'yesterday'))).toBe('Since yesterday, no number moved.')
+    expect(text(briefOf([evidence, unread, stat('jobs', 42, 45)], 'yesterday'))).toBe('Since yesterday, [Jobs] fell 3.')
+  })
+
   it('says the wrong way first, then the right way, then what only moved', () => {
     expect(text(briefOf([stat('calls', 1307, 1245), stat('answered', 1210, 1167, 'up'), stat('missed', 97, 78, 'down'), stat('wait', 57, 68, 'down')], 'Week 49'))).toBe(
       'Since Week 49, [Missed] rose 19 to 97, the wrong way. [Answered] and [Wait] moved the right way. [Calls] rose 62.',
