@@ -5,6 +5,7 @@ import { type CatalogLayout, type CatalogLayoutPatch } from '../shared/api.ts'
 import { arrange } from '../shared/catalog-layout.ts'
 import { isShare } from '../shared/budget.ts'
 import { type AccessRule, type EntityRef, AGGREGATION_FNS, LIGHTS, FIELD_TYPES, PIVOT_LIMIT, TREND_POINTS, VALUE_COLORS, ICON_FIELD, RESERVED_PREFIX, TITLE_FIELD, inheritCases, inheritPaths, isDerived, isLocked, isTrendHistory, parseDuration, parseEntityId, type Blueprint, type BlueprintInput, type BlueprintOrigin, type FieldDef, type Filter, type InheritCase, type StatusRollup } from '../shared/model.ts'
+import { formatSchema } from '../shared/action-spec.ts'
 import { record } from './activity.ts'
 import type { Db } from './db.ts'
 import type { Logger } from './log.ts'
@@ -89,7 +90,7 @@ const fieldSchema = z.object({
   summary: z.boolean().optional(),
   budget: z.object({ max: budgetAmount.optional(), min: budgetAmount.optional(), look: budgetAmount.optional(), forecast: z.string().min(1).optional() }).strict().optional(),
   light: z.string().min(1).optional(),
-  format: z.object({ kind: z.literal('currency'), currency: z.string().regex(/^[A-Z]{3}$/, 'a currency is its three-letter ISO 4217 code, such as USD'), minor: z.boolean().optional() }).optional(),
+  format: formatSchema.optional(),
   icon: z.union([z.string().min(1), z.literal(false)]).optional(),
   colors: z.record(z.string(), z.enum(VALUE_COLORS)).optional(),
   aggregation: z
