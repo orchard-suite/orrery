@@ -4690,7 +4690,8 @@ entity, so an admin and the people the dataset's `access` names read them:
 `vantage_waits_weekly` (`waits-weekly`: `week`, `scope`, `asks`,
 `approvals`, `median_hours`, `waited_hours`) are defined the same way. So
 are the spend tables: `vantage_spend_weekly` (`week`, `kind`, `space`,
-`person`, `usd`, `usd_by_token`, `runs`), `vantage_spend_daily` (`day`,
+`person`, `usd`, `usd_by_token`, `runs`, `name`, `building`, `talking`),
+`vantage_spend_daily` (`day`,
 `building`, `talking`, `usd`), and `vantage_spend_totals` (`week`,
 `building`, `talking`, `usd`, `talking_part`).
 
