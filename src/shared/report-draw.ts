@@ -9,6 +9,7 @@
 // edition may also be drawn as Markdown (`drawMarkdown`), for another product's
 // page, which draws and escapes Markdown itself.
 
+import { bandBaseline, LABEL_ROW, labelBox, placeLabels, type Box, type LabelAsk, type Marks } from './chart-labels.ts'
 import { formatCurrency } from './currency.ts'
 import type { FieldFormat } from './model.ts'
 import { dayOf } from './day.ts'
@@ -1267,7 +1268,15 @@ function trendPicture({ series, x, format, max, min, axes, ends: asked, lines: m
   const lastOf = (s: ChartSeries) => s.points.findLastIndex((p) => p.value !== null)
   const endWords = asked ? series.map((s) => { const at = lastOf(s); return at < 0 ? s.name : `${s.name} ${amount(s.points[at]!.value)}` }) : []
   const { lo, hi, ticks } = trendAxis([...values, ...acrossAt(marked)], { max, min, axes })
-  const pad = { l: axisGutter(ticks.map(amount)), r: ends ? Math.max(12, Math.ceil(Math.max(...endWords.map((w) => w.length)) * END_CHAR) + 14) : 12, t: 12, b: 28 }
+  // Drawn again with a band of rows above the plot while a dashed line's words find no free place in it.
+  let rows = 0
+  for (;;) {
+    const drawn = trendAt(rows)
+    if (drawn.rows <= rows) return drawn
+    rows = drawn.rows
+  }
+  function trendAt(band: number): { body: string; key: string[] | null; label: string; rows: number } {
+  const pad = { l: axisGutter(ticks.map(amount)), r: ends ? Math.max(12, Math.ceil(Math.max(...endWords.map((w) => w.length)) * END_CHAR) + 14) : 12, t: 12 + band * LABEL_ROW, b: 28 }
   const n = Math.max(...series.map((s) => s.points.length))
   const px = (i: number) => pad.l + (n <= 1 ? (W - pad.l - pad.r) / 2 : (i / (n - 1)) * (W - pad.l - pad.r))
   // A value past a fixed end of the axis stands at that end.
@@ -1286,9 +1295,21 @@ function trendPicture({ series, x, format, max, min, axes, ends: asked, lines: m
   const along = axes ? labelledPoints(n, Math.min(7, fits)).filter((i) => first[i]) : [0, n - 1].filter((i, k, all) => all.indexOf(i) === k && first[i])
   const labels = along.map((i) => `<text x="${px(i).toFixed(1)}" y="${H - 8}" text-anchor="${i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'}" ${paint.axis}>${escapeHtml(first[i]!.label)}</text>`)
   const grid = ticks.map((v) => `<text x="${pad.l - 6}" y="${(py(v) + 4).toFixed(1)}" text-anchor="end" ${paint.axis}>${escapeHtml(amount(v))}</text><line x1="${pad.l}" x2="${W - pad.r}" y1="${py(v).toFixed(1)}" y2="${py(v).toFixed(1)}" ${paint.grid}/>`)
+  // What a dashed line's words may not cover: every series' line, its points, and the names at its end.
+  const marks: { segments: [number, number, number, number][]; boxes: Box[] } = { segments: [], boxes: [] }
+  series.forEach((s) => {
+    for (const run of runsOf(s.points.map((p) => p.value))) {
+      run.forEach((i, k) => {
+        const [x, y] = [px(i), py(s.points[i]!.value!)]
+        marks.boxes.push({ x0: x - paint.dot - 1, y0: y - paint.dot - 1, x1: x + paint.dot + 1, y1: y + paint.dot + 1 })
+        if (k) marks.segments.push([px(run[k - 1]!), py(s.points[run[k - 1]!]!.value!), x, y])
+      })
+    }
+  })
   const named = ends ? (() => {
     const at = series.map(lastOf)
     const ys = endLabelsAt(series.map((s, si) => (at[si]! < 0 ? pad.t : py(s.points[at[si]!]!.value!) + 4)), pad.t + 8, H - pad.b)
+    series.forEach((_s, si) => { if (at[si]! >= 0) marks.boxes.push({ x0: px(at[si]!) + 6, y0: ys[si]! - 10, x1: px(at[si]!) + 6 + endWords[si]!.length * END_CHAR, y1: ys[si]! + 3 }) })
     return series.map((s, si) => (at[si]! < 0 ? '' : `<text x="${(px(at[si]!) + 6).toFixed(1)}" y="${ys[si]!.toFixed(1)}" ${paint.end} fill="${SERIES[si % SERIES.length]}">${escapeHtml(endWords[si]!)}</text>`)).join('')
   })() : ''
   const key = ((series.length > 1 || dashed?.length) && !ends) || keyed ? series.map((s, si) => (keyed ? endWords[si]! : s.name)) : null
@@ -1301,8 +1322,9 @@ function trendPicture({ series, x, format, max, min, axes, ends: asked, lines: m
     return got.length === 1 ? `${name}: ${amount(a.value)} on ${a.label}` : `${name}: ${amount(a.value)} on ${a.label} to ${amount(z.value)} on ${z.label}`
   })
   const label = `${runs.join('; ')}, by ${x}${linesSaid(marked, series[0]!.points, amount)}`
-  const across = webLines(marked, { px, py, left: pad.l, right: W - pad.r, top: pad.t, bottom: H - pad.b }, amount, paint)
-  return { body: `${grid.join('')}${lines.join('')}${across}${labels.join('')}${named}`, key, label }
+  const across = webLines(marked, { px, py, left: pad.l, right: W - pad.r, top: pad.t, bottom: H - pad.b, width: W }, amount, marks, paint)
+  return { body: `${grid.join('')}${lines.join('')}${across.svg}${labels.join('')}${named}`, key, label, rows: across.rows }
+  }
 }
 
 /** The values a chart's lines across stand at, which its axis reaches to. */
@@ -1317,35 +1339,44 @@ function linesSaid(lines: readonly EditionLine[] | undefined, points: readonly C
 }
 
 /**
- * A chart's dashed lines on its picture: across at a value, its words at the
- * right just above it, moved apart where two would meet, and upright at a point, its words at the top beside
- * it, turned to its left where it stands near the right edge. Every word
- * stands on a ground of the page (`refLabel`), so a line or a mark under it never hides it.
+ * A chart's dashed lines on its picture, across at a value or upright at a
+ * point, each with its words where they cover no series, no point, and no
+ * other words (`placeLabels`): along the line on either side, else in the
+ * band of `rows` above the plot, where a line across says its value first.
+ * Every word stands on a ground of the page (`refLabel`), so the dashed
+ * lines under it never hide it.
  */
-function webLines(lines: readonly EditionLine[] | undefined, at: { px: (i: number) => number; py: (v: number) => number; left: number; right: number; top: number; bottom: number }, amount: (v: number | null) => string, paint: Paint = WEB_PAINT): string {
-  const across = (lines ?? []).flatMap((l) => ('y' in l ? [l] : []))
-  // Two lines across that stand close keep their words apart, as a trend's end labels do.
-  const words = endLabelsAt(across.map((l) => at.py(l.y) - 4), at.top + 8, at.bottom)
-  // Upright lines whose words would meet stand their words a line lower, so none lies over another.
-  const placed: { from: number; to: number; row: number }[] = []
-  return (lines ?? []).map((l) => {
+function webLines(lines: readonly EditionLine[] | undefined, at: { px: (i: number) => number; py: (v: number) => number; left: number; right: number; top: number; bottom: number; width: number }, amount: (v: number | null) => string, marks: Marks, paint: Paint = WEB_PAINT): { svg: string; rows: number } {
+  const all = lines ?? []
+  const wordsOf = (l: EditionLine) => ('y' in l ? l.label ?? amount(l.y) : l.label)
+  const outsideOf = (l: EditionLine) => ('y' in l && l.label ? `${amount(l.y)} ${l.label}` : wordsOf(l))
+  const asks = all.map((l): LabelAsk => {
+    if ('y' in l) return { across: at.py(l.y), width: refWidth(wordsOf(l)), outside: refWidth(outsideOf(l)) }
+    const x = at.px(l.at)
+    return { upright: x, width: refWidth(l.label), late: x > at.right - (at.right - at.left) * 0.3 }
+  })
+  const { places, rows } = placeLabels(asks, at, marks)
+  const svg = all.map((l, i) => {
+    const p = places[i]!
+    const words = p.inside ? wordsOf(l) : outsideOf(l)
+    const label = refLabel(words, p.x, p.inside ? p.y : bandBaseline(p.row), p.anchor, paint)
     if ('y' in l) {
       const y = at.py(l.y).toFixed(1)
-      return `<line x1="${at.left}" x2="${at.right}" y1="${y}" y2="${y}" ${paint.ref}/>${refLabel(l.label ?? amount(l.y), at.right - 2, words[across.indexOf(l)]!, 'end', paint)}`
+      return `<line x1="${at.left}" x2="${at.right}" y1="${y}" y2="${y}" ${paint.ref}/>${label}`
     }
-    const x = at.px(l.at)
-    const late = x > at.right - (at.right - at.left) * 0.3
-    const w = Math.round(l.label.length * REF_LETTER) + 4
-    const [from, to] = late ? [x - 4 - w, x - 4] : [x + 4, x + 4 + w]
-    let row = 0
-    while (placed.some((p) => p.row === row && p.from < to + 4 && from < p.to + 4)) row++
-    placed.push({ from, to, row })
-    return `<line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${at.top}" y2="${at.bottom}" ${paint.ref}/>${refLabel(l.label, late ? x - 4 : x + 4, at.top + 10 + row * 14, late ? 'end' : 'start', paint)}`
+    const x = at.px(l.at).toFixed(1)
+    return `<line x1="${x}" x2="${x}" y1="${at.top}" y2="${at.bottom}" ${paint.ref}/>${label}`
   }).join('')
+  return { svg, rows }
 }
 
 /** About how wide a dashed line's words stand, per letter, in their 11px face: a little over, so the ground under them covers them whole. */
 const REF_LETTER = 6.4
+
+/** How wide a dashed line's words stand on their ground. */
+function refWidth(words: string): number {
+  return Math.round(words.length * REF_LETTER) + 4
+}
 
 /**
  * A dashed line's words on a ground of the page, so a line or a mark under
@@ -1355,9 +1386,8 @@ const REF_LETTER = 6.4
  * twice.
  */
 function refLabel(words: string, x: number, y: number, anchor: 'start' | 'end', paint: Paint = WEB_PAINT): string {
-  const w = Math.round(words.length * REF_LETTER) + 4
-  const left = anchor === 'end' ? x - w + 2 : x - 2
-  return `<rect x="${left.toFixed(1)}" y="${(y - 10).toFixed(1)}" width="${w}" height="13" rx="2" ${paint.refGround}/><text x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="${anchor}" ${paint.refLabel}>${escapeHtml(words)}</text>`
+  const b = labelBox(x, y, refWidth(words), anchor)
+  return `<rect x="${b.x0.toFixed(1)}" y="${b.y0.toFixed(1)}" width="${b.x1 - b.x0}" height="${b.y1 - b.y0}" rx="2" ${paint.refGround}/><text x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="${anchor}" ${paint.refLabel}>${escapeHtml(words)}</text>`
 }
 
 /** A part's fill in a picture: a tone's or plain's colour, else its place in the palette. */
@@ -1390,20 +1420,35 @@ function webColumns(b: Chart, W = CHART_W): string {
   const several = b.series.length > 1
   const tallest = rows.map((r) => (b.grouped ? Math.max(0, ...r.values) : r.values.reduce((a, v) => a + v, 0)))
   const { lo, hi, ticks } = trendAxis([0, ...tallest, ...acrossAt(b.lines)], { ...(b.max !== undefined ? { max: b.max } : {}), min: 0, axes: 'full' })
-  const pad = { l: axisGutter(ticks.map(amount)), r: 12, t: 12, b: 28 }
+  // Drawn again with a band of rows above the plot while a dashed line's words find no free place in it.
+  let above = 0
+  for (;;) {
+    const drawn = columnsAt(above)
+    if (drawn.rows <= above) return drawn.svg
+    above = drawn.rows
+  }
+  function columnsAt(over: number): { svg: string; rows: number } {
+  const pad = { l: axisGutter(ticks.map(amount)), r: 12, t: 12 + over * LABEL_ROW, b: 28 }
   const band = (W - pad.l - pad.r) / n
   const cx = (i: number) => pad.l + band * (i + 0.5)
   const py = (v: number) => pad.t + (1 - (Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo)) * (H - pad.t - pad.b)
   const foot = py(0)
   const shown = several ? keyed(rows, b.series.length) : [0]
   const fill = (k: number) => (several ? svgPartFill(b.colors?.[k], k) : SERIES[0]!)
+  // What a dashed line's words may not cover: every column's part.
+  const boxes: Box[] = []
+  const part = (x: number, top: number, w: number, bottom: number) => boxes.push({ x0: x, y0: top, x1: x + w, y1: bottom })
   const columns = rows.map((r, i) => {
     const said = several ? `${r.label}: ${shown.map((k) => `${b.series[k]!.name} ${amount(b.series[k]!.points[i]?.value ?? null)}`).join(', ')}` : `${r.label}: ${amount(b.series[0]!.points[i]?.value ?? null)}`
     let drawn = ''
     if (b.grouped) {
       const group = Math.min(band * 0.8, shown.length * 16)
       const w = group / shown.length
-      drawn = shown.map((k, m) => (r.values[k]! ? `<path d="${columnPath(cx(i) - group / 2 + m * w, py(r.values[k]!), Math.max(1, w - 1), foot, true)}" fill="${fill(k)}"/>` : '')).join('')
+      drawn = shown.map((k, m) => {
+        if (!r.values[k]) return ''
+        part(cx(i) - group / 2 + m * w, py(r.values[k]!), Math.max(1, w - 1), foot)
+        return `<path d="${columnPath(cx(i) - group / 2 + m * w, py(r.values[k]!), Math.max(1, w - 1), foot, true)}" fill="${fill(k)}"/>`
+      }).join('')
     } else {
       const w = Math.min(COLUMN_MOST, band * 0.7)
       const top = r.values.findLastIndex((v) => v > 0)
@@ -1411,6 +1456,7 @@ function webColumns(b: Chart, W = CHART_W): string {
       drawn = r.values.map((v, k) => {
         if (!v) return ''
         const path = columnPath(cx(i) - w / 2, py(base + v), w, py(base), k === top)
+        part(cx(i) - w / 2, py(base + v), w, py(base))
         base += v
         return `<path d="${path}" fill="${fill(k)}"/>`
       }).join('')
@@ -1423,9 +1469,10 @@ function webColumns(b: Chart, W = CHART_W): string {
   const along = rows.map((_r, i) => i).filter((i) => i % every === 0)
   const labels = along.map((i) => `<text x="${cx(i).toFixed(1)}" y="${H - 8}" text-anchor="middle" class="rp-axis">${escapeHtml(rows[i]!.label)}</text>`)
   const grid = ticks.map((v) => `<text x="${pad.l - 6}" y="${(py(v) + 4).toFixed(1)}" text-anchor="end" class="rp-axis">${escapeHtml(amount(v))}</text><line x1="${pad.l}" x2="${W - pad.r}" y1="${py(v).toFixed(1)}" y2="${py(v).toFixed(1)}" class="rp-grid"/>`)
-  const dashed = webLines(b.lines, { px: cx, py, left: pad.l, right: W - pad.r, top: pad.t, bottom: foot }, amount)
+  const dashed = webLines(b.lines, { px: cx, py, left: pad.l, right: W - pad.r, top: pad.t, bottom: foot, width: W }, amount, { segments: [], boxes })
   const label = `${b.series.map((s) => s.name).join(', ')} by ${b.x}${linesSaid(b.lines, b.series[0]!.points, amount)}`
-  return `<svg class="rp-chart" viewBox="0 0 ${W} ${H}"${W === CHART_W ? '' : ` width="${W}" height="${H}"`} role="img" aria-label="${escapeHtml(label)}">${grid.join('')}${columns.join('')}${dashed}${labels.join('')}</svg>${several && shown.length ? webKey(b, shown) : ''}`
+  return { svg: `<svg class="rp-chart" viewBox="0 0 ${W} ${H}"${W === CHART_W ? '' : ` width="${W}" height="${H}"`} role="img" aria-label="${escapeHtml(label)}">${grid.join('')}${columns.join('')}${dashed.svg}${labels.join('')}</svg>${several && shown.length ? webKey(b, shown) : ''}`, rows: dashed.rows }
+  }
 }
 
 // Email -----------------------------------------------------------------------
