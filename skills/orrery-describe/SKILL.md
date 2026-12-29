@@ -19,6 +19,7 @@ service. Read the Landscape section of `modelling_guide` first.
 
 ```yaml
 service: github/acme/tally/cmd/tally   # its key: the repository path
+program: tally                          # the program it is part of, by its key: its domains are the program's, and a guide counts them there
 icon:                                   # optional: its logo, both keys or neither
   name: tally
   file: logo.svg
@@ -40,14 +41,14 @@ deploys:                                # optional: how it deploys, where the fo
   environment: production               # where those runs deploy; production when left out
   argocd:                               # the sources its Argo CD apps read their manifests from
     - https://gitlab.example.com/ops/gitops/-/tree/main/apps/tally
-areas:                                  # product areas: each becomes an area <service>/<id>
+domains:                                # each becomes a domain <program>/<id>, or <service>/<id> with no program
   - id: costs
     title: Costs
     doc: platform/tally#costs           # optional: its documentation section
-features:                               # each becomes a feature <service>/<id> in its area
+features:                               # each becomes a feature <service>/<id> in its domain
   - id: cost-by-namespace
     title: Cost by namespace
-    area: costs
+    domain: costs
     status: released                    # preview, released, or retiring
     since: 1.4.0                        # optional: the release it arrived in
     doc: platform/tally#cost-by-namespace
@@ -93,7 +94,7 @@ places a deployment by its environment or job naming a component the
 estate's reader is set to read from `fields` (for example
 `deploy_component`), else by the folders the deployed changes touched.
 
-`areas` and `features` say what the service lets people and agents do
+`domains` and `features` say what the service lets people and agents do
 (Orchard decision 1011). A feature is a named group of **surfaces**: the
 places a person or an agent can choose to do something, registered by name
 in the code. They are API operations (`METHOD /path`, from the API
@@ -102,15 +103,15 @@ commands, named jobs (by task name), and usage events (by name). Functions
 and files never count. A page, a route, and a tool are doors to one
 feature, so a feature lists every door to it. A feature is something a
 person would name as one capability and could fix, remove, or tell people
-about as a unit, with one section of documentation. Every feature sits in
-one area; the levels are fixed. An id never changes, so a retiring feature
+about as a unit, with one page in its program's guide. Every feature sits in
+one domain; the levels are fixed. An id never changes, so a retiring feature
 keeps its id until it is gone.
 
 **Keep it true in the same commit.** When a change adds, removes, or
 renames a surface, change `features` in that commit: place a new surface in
 an existing feature or a new one, and take a removed one out. The
 repository's check fails on a surface in no feature or in two, a feature in
-no area, or a surface that no longer exists, so no conversation needs to
+no domain, or a surface that no longer exists, so no conversation needs to
 recheck the file. Each repository's `vantage.yaml` lists `orrery.yaml` in
 its `watch`, so its documents follow.
 
