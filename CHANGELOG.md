@@ -202,6 +202,16 @@ All notable changes to this project will be documented in this file. See [standa
 * hide a column on a grid with no saved layout ([bf0b005](https://github.com/orchard-suite/orrery/commit/bf0b005b3df3da0a23aeab19002eefe03cf68a9c))
 * keep blueprint fields in the order written ([4606692](https://github.com/orchard-suite/orrery/commit/460669295d0c49554ce15b4d3a42a6f1b8c648f0))
 
+## [3.94.0](https://github.com/orchard-suite/orrery/compare/v3.93.0...v3.94.0) (2026-12-29)
+
+### Features
+
+* **orrery:** draw mail pictures and grouped rows ([4427fad](https://github.com/orchard-suite/orrery/commit/4427fad0edd9b07cb1cd320b4d4706e4c8d92016))
+
+### Bug Fixes
+
+* **orrery:** compare reached entities as sets ([b5b35cd](https://github.com/orchard-suite/orrery/commit/b5b35cd06414cfb402915a51c9f6c47a6b859ea3))
+
 ## [3.93.0](https://github.com/orchard-suite/orrery/compare/v3.92.0...v3.93.0) (2026-12-29)
 
 ### Features
