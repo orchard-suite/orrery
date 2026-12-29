@@ -5,7 +5,7 @@
 // and a word, never its colour alone.
 
 import { useState } from 'react'
-import { plannedCounts, plannedGroups, plannedText, plannedWho, underTitle, type PartHow, type Planned, type PlannedAct, type PlannedGroup, type PlannedItem, type PlannedThing } from '../../shared/planned.ts'
+import { PLANNED_HEADING, plannedCounts, plannedGroups, plannedText, plannedWho, underTitle, type PartHow, type Planned, type PlannedAct, type PlannedGroup, type PlannedItem, type PlannedThing } from '../../shared/planned.ts'
 import { holdsDiff } from '../diff.ts'
 import { Icon } from '../icons.tsx'
 import { DiffView } from './Diff.tsx'
@@ -18,9 +18,6 @@ export const ACT: Record<PlannedAct, { sign: string; word: string; text: string;
   add: { sign: '+', word: 'add', text: 'text-green', fill: 'bg-green', ground: 'bg-green/12 border-green/35', edge: 'border-green' },
   import: { sign: '⇣', word: 'take in', text: 'text-ink-200', fill: 'bg-ink-400', ground: 'bg-ink-800 border-ink-600', edge: 'border-ink-400' },
 }
-
-/** Each group's heading. */
-const GROUP: Record<PlannedGroup, string> = { removed: 'Removed', replaced: 'Destroyed and made again', lost: 'Access taken away', given: 'Access given', changed: 'Changed in place', made: 'New things', taken: 'Taken in' }
 
 const HOW: Record<PartHow, string> = { added: 'added', removed: 'removed', changed: 'changed', later: 'known after it runs', replaces: 'forces replacement' }
 
@@ -108,7 +105,7 @@ function Group({ group, items }: { group: PlannedGroup; items: PlannedItem[] }) 
   return (
     <section aria-labelledby={id}>
       <h2 id={id} className="mb-2 flex items-center gap-2 text-[13px] font-medium text-ink-300">
-        {GROUP[group]} <span className="text-ink-400">{items.length.toLocaleString('en-US')}</span>
+        {PLANNED_HEADING[group]} <span className="text-ink-400">{items.length.toLocaleString('en-US')}</span>
       </h2>
       <ul className="divide-y divide-ink-800 overflow-hidden rounded-xl border border-ink-800 bg-ink-900">
         {shown.map((item, i) => (

@@ -76,7 +76,7 @@ const annals = config.ANNALS_URL && config.ANNALS_TOKEN ? new AnnalsForwarder(hu
 if (annals) jobs.add('annals', config.ANNALS_EVERY_SECONDS * 1000, () => timed('annals.forward', () => annals.pass()).catch((error) => log.warn('annals forward failed', { error })))
 else log.info('annals forwarding off', { reason: 'ANNALS_URL or ANNALS_TOKEN unset' })
 const notices = config.DISPATCH_URL && config.DISPATCH_TOKEN
-  ? new NoticeForwarder({ db: hub.db, actions: hub.actions, batches: hub.batches, sets: hub.changeSets, schedules: hub.schedules, people: () => hub.people(), reader: hub.reader, blueprints: hub.blueprints, mailOf: (report, edition) => hub.reports.mailOf(report, edition), log: createLogger('notices') }, { url: config.DISPATCH_URL, token: config.DISPATCH_TOKEN, publicUrl: config.PUBLIC_URL, approvers: config.DISPATCH_APPROVERS_GROUP, remindHours: config.DISPATCH_REMIND_HOURS })
+  ? new NoticeForwarder({ db: hub.db, actions: hub.actions, batches: hub.batches, sets: hub.changeSets, schedules: hub.schedules, people: () => hub.people(), reader: hub.reader, blueprints: hub.blueprints, mailOf: (report, edition) => hub.reports.mailOf(report, edition), icon: (name, theme) => hub.icons.image(name, theme), log: createLogger('notices') }, { url: config.DISPATCH_URL, token: config.DISPATCH_TOKEN, publicUrl: config.PUBLIC_URL, approvers: config.DISPATCH_APPROVERS_GROUP, remindHours: config.DISPATCH_REMIND_HOURS })
   : null
 if (notices) jobs.add('notices', config.DISPATCH_EVERY_SECONDS * 1000, () => timed('notices.forward', () => notices.pass()).catch((error) => log.warn('run notices failed', { error })))
 else log.info('run notices off', { reason: 'DISPATCH_URL or DISPATCH_TOKEN unset' })

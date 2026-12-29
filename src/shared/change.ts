@@ -7,6 +7,7 @@
 // schema, reads its canonical form for the digest, and says it in words. It
 // runs in the browser and in the hub alike; the hub alone hashes.
 
+import { counted } from './planned.ts'
 import STATEMENT_SCHEMA from './change/statement.json' with { type: 'json' }
 import EVENT_SCHEMA from './change/event.json' with { type: 'json' }
 import BASE_KINDS from './change/base-kinds.json' with { type: 'json' }
@@ -629,7 +630,7 @@ export function reasonText(r: ChangeReason, s: ChangeStatement): string {
 }
 
 /** What one reason is about, in words: the effect or the part, or null for a reason about the whole change. */
-export function reasonAbout(r: ChangeReason, s: ChangeStatement): string | null {
+export function reasonAbout(r: ChangeReason, s: Stated): string | null {
   const effect = r.effect !== undefined ? s.effects?.[r.effect] : undefined
   if (effect) return `${effect.kind} ${refText(effect.subject)}, ${effect.path}`
   const part = r.part !== undefined ? s.unknown?.[r.part] : undefined
@@ -660,6 +661,58 @@ export function reasonGroups(reasons: ChangeReason[], s: ChangeStatement): Reaso
     } else groups.set(key, { first: r, says: r.says ?? reasonText(r, s), about: about ? [about] : [] })
   }
   return [...groups.values()]
+}
+
+/** The parts of a statement a reason points into. */
+type Stated = Pick<ChangeStatement, 'effects' | 'unknown'>
+
+/** What an effect may do to its thing, for a reader who has not met the kit's names. A kind the estate adds is said in the judge's words. */
+const MAY: Record<string, string> = { cuts: 'lose access', stops: 'stop or restart' }
+/** A fence with no words of the judge's, as a sentence. */
+const FENCE_SAYS: Record<ChangeFence, string> = { unknown: 'Nobody has proof of what it does, so people look.', asker: 'It is applied on the machine that asked, so no one may pass it alone.', judge_down: 'The judge did not answer, so people look.' }
+
+const asSentence = (s: string): string => `${s.charAt(0).toUpperCase()}${s.slice(1)}${/[.!?]$/.test(s) ? '' : '.'}`
+
+/**
+ * Why a run came to people, as they read it: reasons that say one thing are
+ * one sentence, with how many it speaks of. A reason that says only what
+ * another already said, or nothing at all, is left out; every reason, whole,
+ * is `reasonGroups`. `noun` is what the estate calls a kind of thing.
+ */
+export function whyAsked(reasons: ChangeReason[], s: Stated, noun: (blueprint: string) => string): ReasonGroup[] {
+  const groups = new Map<string, { group: ReasonGroup; say: (n: number) => string; things: Set<string> }>()
+  const unnamed = reasons.some((r) => r.fence === 'unknown' && r.part !== undefined)
+  for (const r of reasons) {
+    const effect = r.effect !== undefined ? s.effects?.[r.effect] : undefined
+    let key: string
+    let thing: string | null = null
+    let say: (n: number) => string
+    if (r.fence === 'unknown' && r.part !== undefined) {
+      key = 'unnamed'
+      thing = String(r.part)
+      say = (n) => `The writer could not name what ${counted(n, 'part')} ${n === 1 ? 'does' : 'do'}, so people look.`
+    } else if (r.rule === 'effect.disruption-unproven' && r.proof === 'claimed' && effect && MAY[effect.kind]) {
+      key = `claimed\n${effect.kind}\n${effect.subject.blueprint}`
+      thing = effect.subject.key
+      say = (n) => `${counted(n, noun(effect.subject.blueprint))} may ${MAY[effect.kind]}. The plan claims this, and nothing has proven it yet.`
+    } else if (r.rule === 'change.passes-alone' && unnamed) continue
+    else if (r.says) {
+      const words = asSentence(r.says)
+      key = `says\n${words}`
+      say = () => words
+    } else if (r.fence) {
+      const words = FENCE_SAYS[r.fence]
+      key = `fence\n${r.fence}`
+      say = () => words
+    } else continue
+    const about = reasonAbout(r, s)
+    const known = groups.get(key)
+    const g = known ?? { group: { first: r, says: '', about: [] }, say, things: new Set<string>() }
+    if (!known) groups.set(key, g)
+    if (thing !== null) g.things.add(thing)
+    if (about) g.group.about.push(about)
+  }
+  return [...groups.values()].map(({ group, say, things }) => ({ ...group, says: say(things.size) }))
 }
 
 /** How many of a group's things a line names before it says how many more. */

@@ -611,7 +611,8 @@ run's own, whatever the action says later:
 **The ask.** The run's page shows, under the statement, who judged it, the
 route, when it is due and when it may start, each reason (which effect, on
 which thing, at what proof, and which fence), and each draft. A notice of
-a run that waits says the same in words.
+a run that waits says why it is asked in plain words, reasons that say one
+thing as one sentence, as the top of the run's page does.
 
 **An approval binds to the statement.** Each yes keeps the digest of the
 statement it was given for (`digest` on each of `approvedBy`). An approve
@@ -3111,14 +3112,27 @@ Each event carries:
   matches `schedule` to an empty value takes only what people ran by hand;
 - a link to the run, where whoever may approve it approves it. Anyone else
   who follows it sees the run, or nothing, as the run's own access says.
+- a `brief`: what it says in parts the desk draws for each medium, so a
+  mail and a Teams card show it laid out. The hub fills the parts and never
+  says how they look. A run that waits with a plan (a `planned` input) says
+  what is done and to what, the plan in one sentence, where it lands and
+  whether people use it there, who asked and by when to decide, why it is
+  asked, each change in the groups its page shows, riskiest first, and the
+  titled parts of its Markdown. Things changed alike are one line. What
+  ended says how it went. Anything else is drawn from the title, text, and
+  facts, which every event still carries for a phone, a webhook, and a desk
+  that takes no brief;
 - on a run that waits, `actions`: the hub's own approve and decline calls.
   A channel that can act, such as the desk's Teams bot, shows them as
   buttons. Whoever clicks one signs in as themselves and calls the hub with
   their own token (`AUTH_API_SCOPE` in the README), so the hub decides
   exactly as on the run's page: someone who may not decide it is refused.
 
-A run that states a change (A change statement, above) is asked with the
-statement in words: the event's text says each effect and each part nobody
+A value that is only a digest is left out of the facts, a plan is said in its
+sentence, and Markdown in its words.
+
+A run that states a change (A change statement, above) and carries no plan is
+asked with the statement in words: the event's text says each effect and each part nobody
 could name, and its facts say the change's key and where it runs. The change
 itself reaches the desk as its change events (A change statement, above),
 never as a notice.

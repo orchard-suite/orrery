@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { checkAction } from './action-spec.ts'
-import { canonical, kindFamily, readJudged, readObserved, readStatement, reasonGroups, reasonText, routingLines, verdictText, statementIssue, statementLines, type ChangeObserved, type ChangeStatement } from './change.ts'
+import { canonical, kindFamily, readJudged, readObserved, readStatement, reasonGroups, reasonText, whyAsked, routingLines, verdictText, statementIssue, statementLines, type ChangeObserved, type ChangeStatement } from './change.ts'
 import { changeInput, INPUT_KINDS, inputText } from './input-kinds.ts'
 
 const EXAMPLES = join(import.meta.dirname, 'change', 'examples')
@@ -246,6 +246,24 @@ describe("the judge's answer, held to the platform kit's route rules", () => {
       '- Five parts the writer could not name (rule r)',
     ])
     expect(reasonText(reasons[0]!, many)).toBe(`${says} (a, which the writer could not name; fence unknown)`)
+  })
+
+  it('says why people are asked as they read it: one sentence for each thing, with how many, and nothing said twice', () => {
+    const cut = (key: string) => ({ ...stated.effects![0]!, kind: 'cuts' as const, subject: { blueprint: 'app_registration', key } })
+    const s = { effects: [cut('beacon'), cut('comet'), cut('comet')], unknown: [{ part: 'a', why: 'unread' as const }, { part: 'b', why: 'unread' as const }] }
+    const claimed = (effect: number) => ({ effect, rule: 'effect.disruption-unproven', proof: 'claimed' as const, says: 'the watch has proven cuts on app_registration by in-place no further than claimed' })
+    const unknown = (part: number) => ({ part, fence: 'unknown' as const, says: 'The writer could not name what this part does, so people look' })
+    const noun = (id: string) => id.replace('_', ' ')
+    const says = (reasons: Parameters<typeof whyAsked>[0]) => whyAsked(reasons, s, noun).map((g) => g.says)
+    expect(says([unknown(0), unknown(1), claimed(0), claimed(1), claimed(2), { rule: 'change.passes-alone', says: '2 parts the writer could not name' }, { rule: 'action-approval' }])).toEqual([
+      'The writer could not name what 2 parts do, so people look.',
+      '2 app registrations may lose access. The plan claims this, and nothing has proven it yet.',
+    ])
+    expect(says([unknown(0)])).toEqual(['The writer could not name what 1 part does, so people look.'])
+    // Another rule keeps the judge's words, and a fence with none is said.
+    expect(says([{ rule: 'x', says: 'a delete always waits for an owner' }, { fence: 'asker' }])).toEqual(['A delete always waits for an owner.', 'It is applied on the machine that asked, so no one may pass it alone.'])
+    expect(says([{ rule: 'action-approval' }])).toEqual([])
+    expect(whyAsked([unknown(0), unknown(1)], s, noun)[0]!.about).toEqual(['a', 'b'])
   })
 
   it('says each reason, and each draft as one, in words', () => {

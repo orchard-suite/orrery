@@ -44,6 +44,7 @@ beforeAll(async () => {
   const put = (id: string, spec: Record<string, unknown>) => session(`/v1/actions/${id}`, { method: 'PUT', ...body({ title: id, backend: { type: 'caller' }, ...spec }) })
   expect((await put('apply_change', { inputs: { plan: { type: 'change', title: 'The change', required: true } }, approval: true, selfApproval: false })).status).toBe(200)
   expect((await put('apply_now', { inputs: { plan: { type: 'change', required: true } } })).status).toBe(200)
+  expect((await put('apply_planned', { inputs: { plan: { type: 'change', required: true }, planned: { type: 'planned', title: 'What it does' }, summary: { type: 'markdown', title: 'Summary' }, plan_digest: { type: 'string' } }, approval: true, selfApproval: false })).status).toBe(200)
   expect((await put('plain', { inputs: { environment: { type: 'string' } } })).status).toBe(200)
 })
 
@@ -167,6 +168,29 @@ describe('the change events, carried on', () => {
     expect(waiting.text).toContain('Parts with no effect named:')
     expect(waiting.facts).toContainEqual({ name: 'Runs on', value: 'a job the hub starts' })
     expect(JSON.stringify(waiting.facts)).not.toContain('"digest"')
+  })
+
+  it('ask a planned run with its plan laid out, and never with its JSON or a digest, and a desk that takes no brief with its words', async () => {
+    const r = await ask('apply_planned', { plan: statement, planned: { where: { name: 'east' }, items: [{ act: 'remove', name: 'beacon', about: 'workload' }] }, summary: '**One** thing goes.', plan_digest: 'a'.repeat(64) })
+    const sent: NoticeEvent[] = []
+    const desk = (takes: boolean) => new NoticeForwarder({ db: hub.db, actions: hub.actions, batches: hub.batches, sets: hub.changeSets, schedules: hub.schedules, people: () => hub.people(), reader: hub.reader, blueprints: hub.blueprints, log: createLogger('notices-test') }, { url: 'http://dispatch.test', token: 'tok', publicUrl: 'https://hub.example.com', remindHours: 0 }, async (url, init) => {
+      const event = JSON.parse(String(init?.body)) as NoticeEvent
+      if (!String(url).endsWith('/v1/events')) return new Response('{}', { status: 202 })
+      if (!takes && event.brief) return new Response('unknown field brief', { status: 400 })
+      sent.push(event)
+      return new Response('{}', { status: 202 })
+    })
+    const mine = () => sent.find((e) => e.kind === 'action.awaiting_approval' && e.links[0]?.url.endsWith(r.id))!
+    await desk(true).pass()
+    expect(mine().brief).toMatchObject({ headline: 'Removes 1.', place: { name: 'east' }, blocks: [{ kind: 'changes', title: 'Removed', count: 1 }, { kind: 'prose', lines: ['One thing goes.'] }] })
+    expect(mine().text).toBe('Removes 1.')
+    expect(mine().facts).toContainEqual({ name: 'What it does', value: 'Removes 1.' })
+    expect(mine().facts).toContainEqual({ name: 'Summary', value: 'One thing goes.' })
+    expect(JSON.stringify(mine().facts)).not.toMatch(/a{64}|"act/)
+    sent.length = 0
+    await desk(false).pass()
+    expect(mine()).not.toHaveProperty('brief')
+    expect(mine().text).toBe('Removes 1.')
   })
 
   it('leave a change that ran to its change events: the notices make no change on the desk', async () => {
