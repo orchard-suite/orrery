@@ -6,7 +6,9 @@
 
 import { useState } from 'react'
 import { plannedCounts, plannedGroups, plannedText, plannedWho, underTitle, type PartHow, type Planned, type PlannedAct, type PlannedGroup, type PlannedItem, type PlannedThing } from '../../shared/planned.ts'
+import { diffParts } from '../diff.ts'
 import { Icon } from '../icons.tsx'
+import { DiffText } from './Diff.tsx'
 
 /** Each act as a sign, a word, and its token colours: the text, the fill, a tinted ground, and a border. Whole class names, so the stylesheet keeps each one. */
 export const ACT: Record<PlannedAct, { sign: string; word: string; text: string; fill: string; ground: string; edge: string }> = {
@@ -246,8 +248,10 @@ function Sentence({ item }: { item: PlannedItem }) {
   )
 }
 
-/** A plan's own text, each line coloured by the sign it starts with. */
+/** A plan's own text: a diff as a diff, and any other with each line coloured by the sign it starts with. */
 function Code({ text }: { text: string }) {
+  const parts = diffParts(text)
+  if (parts) return <DiffText parts={parts} />
   return (
     <>
       {text.split('\n').map((line, i) => {
