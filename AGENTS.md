@@ -2225,7 +2225,9 @@ never restate it.
   a runner's tool, and only reads; `cmd/annals-read` reads a table Annals
   publishes (the change gate's weekly numbers) for a runner's tool, one
   fixed path a command, and only reads; `cmd/vantage-read` does the same for
-  the tables Vantage publishes of its counted facts; `cmd/job-starter` starts one container
+  the tables Vantage publishes of its counted facts; `cmd/report-say`
+  writes a report's narrative from a template and the edition's numbers,
+  with no model; `cmd/job-starter` starts one container
   for each run of a `job` action and keeps the hub told of it: `Starter` in
   `starter.go` is the whole of what it decides, over a `Platform` (start,
   seen, stop) that `kubernetes.go`, `azure.go`, and `sandbox.go` each are,

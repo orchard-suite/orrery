@@ -1069,6 +1069,26 @@ backend:
 tool: { tier: read }
 ```
 
+**A sentence with no model.** Where a narrative only says its numbers, use
+`/report-say`, which the `orrery-telemetry-runner` image carries, as the
+writer's command, with the same two inputs and the same `env`. The
+instruction is then a template (Go's `text/template` between `[[` and
+`]]`), so every number it says is one the edition holds, and one the
+edition lacks is a gap, never a guess:
+
+```narrative
+data: [weeks]
+instruction: >-
+  It cost [[ usd (headline "spent") ]]
+  [[- with change (last "weeks" "usd") (before "weeks" "usd") "from last week" ]], [[ . ]][[ end ]].
+```
+
+`headline NAME` is a headline number; `last`, `before`, and `first`, each
+with a data set and a column, are that column in the set's last row, the
+one before it, and its first; `rows SET` counts a set; `usd NUMBER`,
+`percent PART WHOLE`, and `change NOW BEFORE WORDS` say a number;
+`[[ .period.name ]]` names the period.
+
 Every data set and the writer are read **as the report's owner**: a saved
 query through their view, a tool with the tiers they hold. So a report
 never shows what its owner cannot see, and the owner needs the writer's tier

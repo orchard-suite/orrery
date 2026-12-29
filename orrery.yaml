@@ -391,6 +391,7 @@ features:
     pages: [Reports, Report]
     tools: [get_report, check_report_layout]
     events: [Report Created, Report Changed, Report Removed, Report Published]
+    commands: [report-say]
 - id: datasets
   title: Datasets
   domain: insight

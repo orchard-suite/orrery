@@ -1,8 +1,8 @@
 # The Go binaries: the k8s pusher, the Entra pusher, the generic CLI, the
 # runner, the access runner (the runner carrying entra-grant), the Azure
 # runner (the runner carrying azure-restart and azure-job-start), the
-# telemetry runner (the runner carrying telemetry-query, annals-read, and vantage-read), the
-# job starter, and kube-action, a job's change to a Kubernetes cluster.
+# telemetry runner (the runner carrying telemetry-query, annals-read, vantage-read, and
+# report-say), the job starter, and kube-action, a job's change to a Kubernetes cluster.
 # Build with
 #   docker build -f go.Dockerfile --target pusher-k8s .
 #   docker build -f go.Dockerfile --target pusher-entra .
@@ -37,6 +37,7 @@ RUN CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=${VERSION}" -o /out/p
  && CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=${VERSION}" -o /out/telemetry-query ./cmd/telemetry-query \
  && CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=${VERSION}" -o /out/annals-read ./cmd/annals-read \
  && CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=${VERSION}" -o /out/vantage-read ./cmd/vantage-read \
+ && CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=${VERSION}" -o /out/report-say ./cmd/report-say \
  && CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=${VERSION}" -o /out/job-starter ./cmd/job-starter \
  && CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=${VERSION}" -o /out/kube-action ./cmd/kube-action \
  && CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=${VERSION}" -o /out/log-reader ./cmd/log-reader
@@ -85,13 +86,15 @@ ENTRYPOINT ["/runner"]
 
 # A runner whose tools read logs, metrics, and the tables Annals and Vantage
 # publish: the runner, and telemetry-query, annals-read, and vantage-read for
-# its commands to call. It reads Loki, Prometheus, Annals, and Vantage and
+# its commands to call, and report-say, which writes a report's sentence from
+# the numbers they read. It reads Loki, Prometheus, Annals, and Vantage and
 # changes nothing.
 FROM base AS telemetry-runner
 COPY --from=binaries /out/runner /runner
 COPY --from=binaries /out/telemetry-query /telemetry-query
 COPY --from=binaries /out/annals-read /annals-read
 COPY --from=binaries /out/vantage-read /vantage-read
+COPY --from=binaries /out/report-say /report-say
 ENTRYPOINT ["/runner"]
 
 # The job starter: it starts one container for each run of a `job` action, on

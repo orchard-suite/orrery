@@ -1385,8 +1385,13 @@ reads, and the telemetry runner carries it too. `docs/actions.md`
 `cmd/vantage-read` reads a summarised table Vantage publishes of its
 counted facts (runs, items shipped, waits) and prints it for a dataset or
 a report. It only reads, and the telemetry runner carries it too.
-`docs/actions.md` (Reading Vantage's tables) has its commands and three
+`docs/actions.md` (Reading Vantage's tables) has its commands and its
 datasets.
+
+`cmd/report-say` writes a report's narrative with no model: the block's
+instruction is a template, filled in from the numbers the edition holds.
+The telemetry runner carries it. `docs/modelling.md` (Data sets and the
+writer) says how.
 
 `cmd/orrery` is the command line. Its machine commands are for shell jobs
 and hooks, with a source token (a person's commands are under Command line,
@@ -2550,6 +2555,7 @@ cmd/azure-job-start starts an Azure Container Apps job, for a runner job
 cmd/telemetry-query reads logs from Loki and metrics from Prometheus, for a runner's tool
 cmd/annals-read  reads a table Annals publishes, for a runner's tool
 cmd/vantage-read reads a table Vantage publishes, for a runner's tool
+cmd/report-say   writes a report's narrative from its numbers alone, for a runner's tool
 cmd/job-starter starts one container for each run of a job action, on Kubernetes, Azure Container Apps, or as an agent sandbox
 cmd/kube-action makes one change to a Kubernetes cluster, for a job action's container
 cmd/log-reader reads one activity log (Azure, Cloudflare, or a cluster's audit log) and posts its writes
