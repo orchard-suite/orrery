@@ -4638,13 +4638,18 @@ fixed path. The `orrery-telemetry-runner` image carries it, at
 vantage-read runs-weekly [--weeks 12]
 vantage-read shipped-weekly [--weeks 12]
 vantage-read waits-weekly [--weeks 12]
+vantage-read spend-weekly [--weeks 12]
+vantage-read spend-daily [--weeks 12]
+vantage-read spend-totals [--weeks 12]
 ```
 
 `runs-weekly` is agent runs a week, by agent and the person it acts for,
 with the items they worked, shipped, and saw come back. `shipped-weekly` is
 items shipped a week by scope, with claim to shipped in hours at the median
 and the 85th percentile. `waits-weekly` is asks answered and approvals
-decided a week by scope, with how long they waited. What each column
+decided a week by scope, with how long they waited. `spend-weekly` is what
+AI cost a week, by space and person, as building or talking; `spend-daily`
+and `spend-totals` are the same money by day and by week. What each column
 counts is Vantage's own to say, in its guide. `--weeks` is how many weeks,
 the current one counted, from 1 to 52; empty or left out is Vantage's
 default, 12.
@@ -4658,7 +4663,7 @@ It exits 0 when Vantage answered a table; 1 when Vantage did not answer,
 refused, answered something that is not a table, or answered more than a
 tool call carries (ask fewer weeks); and 2 when it was asked wrongly.
 
-The three tables as datasets. Like the Annals datasets they name no
+The tables as datasets. Like the Annals datasets they name no
 entity, so an admin and the people the dataset's `access` names read them:
 
 ```yaml
@@ -4683,7 +4688,11 @@ entity, so an admin and the people the dataset's `access` names read them:
 `vantage_shipped_weekly` (`shipped-weekly`: `week`, `scope`, `shipped`,
 `median_hours`, `p85_hours`, `releases`, `came_back`) and
 `vantage_waits_weekly` (`waits-weekly`: `week`, `scope`, `asks`,
-`approvals`, `median_hours`, `waited_hours`) are defined the same way.
+`approvals`, `median_hours`, `waited_hours`) are defined the same way. So
+are the spend tables: `vantage_spend_weekly` (`week`, `kind`, `space`,
+`person`, `usd`, `usd_by_token`, `runs`), `vantage_spend_daily` (`day`,
+`building`, `talking`, `usd`), and `vantage_spend_totals` (`week`,
+`building`, `talking`, `usd`, `talking_part`).
 
 ## Granting access in Entra
 
