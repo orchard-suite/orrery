@@ -100,6 +100,13 @@ The catalog is fixed at its source, never worked around:
   runs as whoever approves it") runs as the approver, once they approve it
   signed in on that page. A batch that waits is approved at once on its own
   page, `/actions/batches/<id>`: give that link, not each run's.
+- Every run that waits is one the person may approve. When a new run takes
+  the place of one that still waits, name the old one as `revises`, or take
+  it back with `withdraw_run`, before you give the person a link. Take back
+  a run nobody wants any more the same way, one a pipeline asked for too
+  when your person is an admin. Two waiting runs that would undo each other
+  become one: ask the joined one, and withdraw both. Never tell a person to
+  decline a run, leave one alone, or approve one before another.
 - An action `list_actions` marks `agents: true` is yours to run: no
   person runs it by hand, and its page only says their agent runs it. When
   the person's ask needs it, read it in full with `list_actions` and

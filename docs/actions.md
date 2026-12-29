@@ -2155,7 +2155,8 @@ and stopping it, below).
 The person who asked withdraws a run not started yet, waiting for approval
 or approved, with `POST /v1/action-runs/{id}/withdraw` (body `{reason?}`), or
 with Withdraw it on the run's page; so does an admin. It ends `cancelled` and
-never runs.
+never runs. Their agent withdraws one with `withdraw_run`, and the run's log
+names the agent beside them.
 
 ### Asking in a person's name
 
@@ -4880,7 +4881,10 @@ answers the same. `list_actions`
 with `entity` lists only the actions the agent may run on that entity, with
 whether a run there waits for approval. A run that waits answers `approve`,
 the link to its page, and `next`, what to tell the person: the agent hands
-the link on and never decides the run. `next` also says, for every run not
+the link on and never decides the run. Every run that waits is one the
+person may approve, so an agent that asks again names the older run as
+`revises`, which withdraws it, and takes back one that is no longer wanted
+with `withdraw_run`. `next` also says, for every run not
 yet ended, whether anything of the agent's must stay for it. For every
 backend but `caller` nothing must: the hub holds the run, so the agent asks,
 tells the person, and stops, and `get_action_run` reads the run's state,

@@ -328,6 +328,19 @@ describe('a run made as a person that waits for approval', () => {
     expect(calls).toHaveLength(0)
   })
 
+  it('is taken back by the agent that asked when a newer one takes its place, and by no agent of someone else', async () => {
+    const first = await asked()
+    const second = await tool(agentKey, 'run_action', { action: 'gated', entity: 'account:ada', revises: first })
+    expect(second.state).toBe('awaiting')
+    expect((await tool(agentKey, 'get_action_run', { id: first })).state).toBe('cancelled')
+    const id = second.run as string
+    expect(await tool(await access('lead@example.org'), 'withdraw_run', { id })).toHaveProperty('error')
+    expect((await tool(agentKey, 'get_action_run', { id })).state).toBe('awaiting')
+    expect(await tool(agentKey, 'withdraw_run', { id, reason: 'no longer wanted' })).toMatchObject({ state: 'cancelled', log: 'withdrawn by agent, the agent of dev@example.org: no longer wanted' })
+    expect((await approve('lead@example.org', id)).status).toBe(409)
+    expect(calls).toHaveLength(0)
+  })
+
   it('runs as the approver, from their own signed-in approval', async () => {
     const id = await asked()
     const res = await approve('lead@example.org', id)
