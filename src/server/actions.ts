@@ -1783,7 +1783,8 @@ export class Actions {
     }
     if (run.changeSet && run.changeSet !== set) throw new ActionError(`Run "${id}" is one of a change set, which is withdrawn whole: ${this.setUrl(run.changeSet)}`, 409)
     if (run.state !== 'awaiting' && run.state !== 'queued') throw new ActionError(`Run "${id}" is ${run.state}: only a run not started yet is withdrawn, or a job's run under way, whose job is then stopped`, 409)
-    if (!(await this.cancel(run, `withdrawn by ${identity.name}${reason ? `: ${reason}` : ''}`, identity.name))) throw new ActionError(`Run "${id}" started or ended while it was withdrawn`, 409)
+    const who = identity.agent ? `${identity.agent}, the agent of ${identity.name}` : identity.name
+    if (!(await this.cancel(run, `withdrawn by ${who}${reason ? `: ${reason}` : ''}`, identity.name))) throw new ActionError(`Run "${id}" started or ended while it was withdrawn`, 409)
     return this.requireRun(id)
   }
 

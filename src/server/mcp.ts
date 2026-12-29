@@ -156,7 +156,7 @@ function goesOn(action: Pick<Action, 'backend'>, awaiting: boolean): string {
   return `You do not need to wait or stay connected: ${awaiting ? 'once approved it starts by itself' : 'it goes on by itself'}${action.backend.type === 'job' ? ', as a job of its own' : ''}. Read its state, steps, log, outputs, and link at any time with get_action_run.`
 }
 
-export const AGENT_TOOLS = ['who_am_i', 'modelling_guide', 'describe_model', 'estate_summary', 'search_entities', 'run_query', 'get_entity', 'traverse', 'get_status', 'get_changes', 'get_scorecard', 'list_findings', 'list_actions', 'run_action', 'propose_changes', 'get_action_run', 'list_tools', 'call_tool', 'get_load', 'get_budgets', 'set_budgets', 'get_ground', 'get_map', 'get_model_definition', 'edit_model', 'delete_from_model', 'rename_blueprint', 'fold_blueprint', 'merge_entities', 'get_report', 'check_report_layout', 'list_datasets', 'open_link'] as const
+export const AGENT_TOOLS = ['who_am_i', 'modelling_guide', 'describe_model', 'estate_summary', 'search_entities', 'run_query', 'get_entity', 'traverse', 'get_status', 'get_changes', 'get_scorecard', 'list_findings', 'list_actions', 'run_action', 'propose_changes', 'withdraw_run', 'get_action_run', 'list_tools', 'call_tool', 'get_load', 'get_budgets', 'set_budgets', 'get_ground', 'get_map', 'get_model_definition', 'edit_model', 'delete_from_model', 'rename_blueprint', 'fold_blueprint', 'merge_entities', 'get_report', 'check_report_layout', 'list_datasets', 'open_link'] as const
 type AgentTool = (typeof AGENT_TOOLS)[number]
 
 export function createMcpHandler(deps: McpDeps): (c: Context<AppEnv>) => Promise<Response> {
@@ -649,16 +649,16 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
   server.registerTool(
     'run_action',
     {
-      description: 'Run a self-service action you are named on. Give the entity it runs on when the action has a blueprint, and every required input that is asked. What is sent for an input that is not asked, or for one the hub works out, is dropped. Answers the run with its id and state; for an action whose answer is revealed, answer: what its backend answered, given on this call alone and kept nowhere, so act on it or give it to the person now. For an input that changes a list the entity holds, changes: what the run adds and removes against that list as it is now, and how many it keeps, to tell the person. From then on the hub holds the run: next says whether anything of yours must stay for it, and for all but a caller backend nothing must, so ask, tell the person, and stop. get_action_run reads its state, steps, log, outputs, and link at any time. A run that waits for approval answers approve, the link a person opens to review and approve it: give it to them. A refusal that is about one input names it as input.',
-      inputSchema: { action: z.string(), entity: z.string().optional().describe('blueprint:key'), inputs: z.record(z.string(), z.unknown()).default({}) },
+      description: 'Run a self-service action you are named on. Give the entity it runs on when the action has a blueprint, and every required input that is asked. What is sent for an input that is not asked, or for one the hub works out, is dropped. Answers the run with its id and state; for an action whose answer is revealed, answer: what its backend answered, given on this call alone and kept nowhere, so act on it or give it to the person now. For an input that changes a list the entity holds, changes: what the run adds and removes against that list as it is now, and how many it keeps, to tell the person. From then on the hub holds the run: next says whether anything of yours must stay for it, and for all but a caller backend nothing must, so ask, tell the person, and stop. get_action_run reads its state, steps, log, outputs, and link at any time. A run that waits for approval answers approve, the link a person opens to review and approve it: give it to them. When it asks again for what a run of yours still waits for, name that run as revises: the older one is withdrawn, so only the newest waits. A refusal that is about one input names it as input.',
+      inputSchema: { action: z.string(), entity: z.string().optional().describe('blueprint:key'), inputs: z.record(z.string(), z.unknown()).default({}), revises: z.string().min(1).optional().describe('The id of your own run of this action here that this one takes the place of: one sent back, or one still waiting') },
     },
-    async ({ action, entity, inputs }) => {
+    async ({ action, entity, inputs, revises }) => {
       const ref = entity ? (blueprints.parse(entity) ?? undefined) : undefined
       if (entity && !ref) return text({ error: 'entity must be blueprint:key' })
       const a = actions.get(action)
       if (!a || !view.seesAction(a) || (ref && (!view.seesBlueprint(ref.blueprint) || !view.seesEntity(ref)))) return text({ error: `no action ${action}` })
       try {
-        const run = await actions.request(action, { entity: ref ?? undefined, inputs }, identity, view)
+        const run = await actions.request(action, { entity: ref ?? undefined, inputs, ...(revises ? { revises } : {}) }, identity, view)
         // A run that waits is decided by a person on its page: the agent hands them the link, and never decides it itself.
         const waits = run.state === 'awaiting' ? { approve: actions.runUrl(run.id), next: `It waits for approval. ${(await actions.askerDecides(run)) ? 'The person you act for may approve it themselves' : 'Someone other than the person you act for approves it'}. Give the person this link to review it: ${actions.runUrl(run.id)}${madeAsPerson(a) ? '. It runs as whoever approves it, signed in on that page, and only someone who may run it here themselves can approve it' : ''}. ${goesOn(a, true)}` } : isFinished(run.state) ? {} : { next: goesOn(a, false) }
         // What the run does to each list it edits, against the list kept as it was asked for: tell the person this.
@@ -708,11 +708,36 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
     },
   )
 
-  const getActionRun = async ({ id, action, limit, attachment }: { id?: string; action?: string; limit: number; attachment?: string }) => {
-    const visible = (r: { action: string }) => { const a = actions.get(r.action); return !a || view.seesAction(a) }
-    if (!id) return text(view.runs((await actions.listRuns({ action, limit })).runs).filter(visible).map((r) => ({ id: r.id, action: r.action, entity: r.entity ? `${r.entity.blueprint}:${r.entity.key}` : undefined, state: r.state, by: r.by, createdAt: r.createdAt, finishedAt: r.finishedAt, summary: r.summary })))
+  const visibleAction = (r: { action: string }) => { const a = actions.get(r.action); return !a || view.seesAction(a) }
+  const visibleRun = async (id: string) => {
     const found = await actions.getRun(id)
-    const run = found && view.runs([found]).length && visible(found) ? found : null
+    return found && view.runs([found]).length && visibleAction(found) ? found : null
+  }
+
+  server.registerTool(
+    'withdraw_run',
+    {
+      description:
+        'Take back a run that waits and has not started: one another run took the place of, or one nobody wants any more. It ends cancelled and never runs. The person you act for asked for it, or is an admin. Do this yourself, before you give the person a link: every run that waits is one they may approve, so never tell them to decline one or to leave one alone. Say why in reason, naming the run that took its place; it is kept on the run. A run under way is not withdrawn here.',
+      inputSchema: { id: z.string().min(1).describe('The run'), reason: z.string().max(500).optional() },
+    },
+    async ({ id, reason }) => {
+      const run = await visibleRun(id)
+      if (!run) return text({ error: `no run ${id}` })
+      if (run.state === 'running') return text({ error: `Run "${id}" is under way: only a run not started yet is withdrawn` })
+      try {
+        const gone = await actions.withdraw(id, identity, reason?.trim() || undefined)
+        return text({ run: gone.id, state: gone.state, url: gone.link, log: gone.log.at(-1)?.message })
+      } catch (error) {
+        if (error instanceof ActionError) return text({ error: error.message })
+        throw error
+      }
+    },
+  )
+
+  const getActionRun = async ({ id, action, limit, attachment }: { id?: string; action?: string; limit: number; attachment?: string }) => {
+    if (!id) return text(view.runs((await actions.listRuns({ action, limit })).runs).filter(visibleAction).map((r) => ({ id: r.id, action: r.action, entity: r.entity ? `${r.entity.blueprint}:${r.entity.key}` : undefined, state: r.state, by: r.by, createdAt: r.createdAt, finishedAt: r.finishedAt, summary: r.summary })))
+    const run = await visibleRun(id)
     if (!run) return text({ error: `no run ${id}` })
     const defs = actions.get(run.action)?.inputs
     if (attachment !== undefined) {
