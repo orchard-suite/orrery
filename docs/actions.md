@@ -2810,6 +2810,53 @@ The metrics `orrery.action.runs`, `orrery.action.run.duration`,
 (README, Metrics) carry the same to a dashboard, to size and scale what
 runs the runners.
 
+### What a run is for
+
+A change can look right and still belong to work that should not go on. So
+an ask says what it is for (ORC-1032), beside what it changes:
+
+```json
+{
+  "entity": { "blueprint": "k8s_workload", "key": "shop/orders" },
+  "inputs": {},
+  "work": ["SHOP-12"],
+  "why": "The orders queue must exist before the page can read from it."
+}
+```
+
+- `work` names the work, each by its short name, its key, its id, or its
+  address. `why` is one sentence for whoever approves. Both are the asker's
+  words: they are no part of the change statement, and they never decide who
+  approves a run or whether it waits.
+- `POST /v1/actions/{id}/run`, `POST /v1/change-sets`, and a job's `ask`
+  take both. The `run_action` tool takes both, and `propose_changes` takes
+  `work` beside its note.
+- A run a job asks for carries the work and the why of the job's own run,
+  and a run that `revises` another carries that one's, unless the ask says
+  its own. So what a plan was asked for, its apply is asked for too.
+- A run is never refused for them. Each run keeps at most 20 names, and a
+  `why` of 500 characters; what is longer is cut.
+
+An admin says which blueprint holds the estate's work, and where each thing
+shown of it is kept:
+
+```bash
+curl -fsS -X PUT "$ORRERY_URL/v1/access/work" -H "Authorization: Bearer $TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"blueprint":"work_item","key":"default/{name}","state":"state","url":"url","partOf":["epic","parent"],"decidedIn":["decisions"]}'
+```
+
+`key` says how a short name becomes a key. `state` and `url` name fields.
+The first relation of `partOf` that holds something says what the work is
+part of, and each of `decidedIn` what decided it. The run page and the page
+of a change set then open with a card: why it was asked, the work and how it
+stands, what it is part of, and what decided it, each name a link. The hub
+looks the names up as the page is read, as its reader, so the card is never
+out of date and never shows work the reader may not see. A run that states
+a change, or that an agent asked for, says `No work named` when it names
+none, and one whose names the reader finds nothing for, `Work not found`. `GET /v1/action-runs/{id}` gives the same as `workFound`. With no work
+blueprint, the card holds only the words that were sent.
+
 ### Approvals as records
 
 An estate that keeps one inbox of every approval its systems hold names the
@@ -3952,6 +3999,8 @@ curl -fsS "$ORRERY_URL/v1/action-runs/$ORRERY_RUN/report" \
   now: the action's own `access`, rules, `approval`, and `judge` decide it
   just as if they had asked, and never with an admin's override. They never
   approve it where they could not approve their own.
+- It carries the `work` and the `why` of the job's own run, unless the ask
+  says its own (What a run is for, above).
 - An agent that asked for the job's run is the agent this one is asked by,
   so an action kept for people (`people: true`) refuses it.
 - Its log says which run asked: `requested by ada@example.org through run

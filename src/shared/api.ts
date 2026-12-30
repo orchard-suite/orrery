@@ -1,3 +1,4 @@
+import type { RunAbout, RunWork, WorkSetting } from './run-work.ts'
 import type { LayoutColumn } from './columns.ts'
 import type { AccessGrant, DatasetColumn, FILTER_OPS, ScorecardOrigin, FieldFormat, FieldType, FoldMark, ActionInputDef, ActionRun, ActionRunState, ActionTrigger, ActionView, Blueprint, Change, Entity, EntityDetail, EntityRef, EntityState, Filter, Finding, Home, Identity, PersonSetting, PersonShown, Pin, RelationRule, RoleDef, Run, RunError, Source, StatusLevel, ToolTier, User } from './model.ts'
 import type { CustomIconType } from './icons.ts'
@@ -231,6 +232,11 @@ export interface BlueprintsResponse {
   layout: CatalogLayout
   /** Blueprints only an admin changes: marked so, or read to decide who sees what. */
   adminOnly: string[]
+}
+
+/** The blueprint that holds the estate's work, or null while an admin has named none. */
+export interface WorkSettingResponse {
+  work: WorkSetting | null
 }
 
 /** How a signed-in person is found in the estate, and which blueprints that makes an admin's alone. */
@@ -1349,7 +1355,7 @@ export interface ChangeSetItemRequest {
  * whoever decides it. A product with `actions.ask` names `for` to ask as a
  * person, as it does for one run.
  */
-export interface ChangeSetRequest {
+export interface ChangeSetRequest extends RunAbout {
   title: string
   note?: string
   items: ChangeSetItemRequest[]
@@ -1429,7 +1435,10 @@ export interface ChangeSetItem {
   finishedAt: string | null
 }
 
-export interface ChangeSetResponse extends ChangeSetSummary {
+/** `work` and `why` are what its runs are for, as one. */
+export interface ChangeSetResponse extends ChangeSetSummary, RunAbout {
+  /** The work its runs name, as the catalog holds it now and the reader may see it. Absent on a hub whose admin has named no work blueprint. */
+  workFound?: RunWork
   items: ChangeSetItem[]
   /** Whether the reader decides it now: one approval of theirs approves every run that waits. */
   canDecide: boolean
@@ -1462,7 +1471,7 @@ export interface ActionTargetsResponse {
 }
 
 /** What a person sends to run an action: the entity it runs on, when it has a blueprint, and the inputs. An entity input carries the id `blueprint:key`. */
-export interface RunActionRequest {
+export interface RunActionRequest extends RunAbout {
   entity?: EntityRef
   inputs: Record<string, unknown>
   /** Tool tiers the run asks for beyond what the action carries. The run then waits for someone who holds them. */
@@ -1574,8 +1583,11 @@ export interface ActionReport {
   ask?: JobAsk
 }
 
-/** What a run's own job asks for: a run of `action`, on the entity its own run is on, in the name of whoever asked for that run. */
-export interface JobAsk {
+/**
+ * What a run's own job asks for: a run of `action`, on the entity its own run is on, in the name of whoever asked for
+ * that run. The run asked for carries the work and the why of the job's own run, unless the ask says its own.
+ */
+export interface JobAsk extends RunAbout {
   /**
    * The action asked for. Left out, the hub asks the one action on the entity
    * that names the job's own action in `askedBy`, and refuses when none or

@@ -2,6 +2,7 @@
 // Stateless: each request gets a fresh server and transport, answers in plain
 // JSON once its result is ready, and offers no standalone stream.
 
+import type { Works } from './work.ts'
 import { standing } from '../shared/editions.ts'
 import { QUERY_SOURCES_MAX, QueryError, type Queries } from './queries.ts'
 import type { Datasets } from './datasets.ts'
@@ -70,6 +71,7 @@ interface McpDeps {
   scorecards: Scorecards
   actions: Actions
   changeSets: ChangeSets
+  works: Works
   visibility: Visibility
   version: string
   summary: (view: View) => Promise<SummaryResponse>
@@ -158,6 +160,9 @@ function goesOn(action: Pick<Action, 'backend'>, awaiting: boolean): string {
 
 export const AGENT_TOOLS = ['who_am_i', 'modelling_guide', 'describe_model', 'estate_summary', 'search_entities', 'run_query', 'get_entity', 'traverse', 'get_status', 'get_changes', 'get_scorecard', 'list_findings', 'list_actions', 'run_action', 'propose_changes', 'withdraw_run', 'get_action_run', 'list_tools', 'call_tool', 'get_load', 'get_budgets', 'set_budgets', 'get_ground', 'get_map', 'get_model_definition', 'edit_model', 'delete_from_model', 'rename_blueprint', 'fold_blueprint', 'merge_entities', 'get_report', 'check_report_layout', 'list_datasets', 'open_link'] as const
 type AgentTool = (typeof AGENT_TOOLS)[number]
+
+/** How a tool that asks for a run is told what the run is for (ORC-1032). */
+const ABOUT_WORK = z.array(z.string()).optional().describe('The work this is for: the key of each tracked item you are building, such as SHOP-12, or its address. The approval page shows each with a link, so whoever approves can judge the work behind the change. Leave it out only when no item covers this')
 
 export function createMcpHandler(deps: McpDeps): (c: Context<AppEnv>) => Promise<Response> {
   return async (c) => {
@@ -650,15 +655,15 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
     'run_action',
     {
       description: 'Run a self-service action you are named on. Give the entity it runs on when the action has a blueprint, and every required input that is asked. What is sent for an input that is not asked, or for one the hub works out, is dropped. Answers the run with its id and state; for an action whose answer is revealed, answer: what its backend answered, given on this call alone and kept nowhere, so act on it or give it to the person now. For an input that changes a list the entity holds, changes: what the run adds and removes against that list as it is now, and how many it keeps, to tell the person. From then on the hub holds the run: next says whether anything of yours must stay for it, and for all but a caller backend nothing must, so ask, tell the person, and stop. get_action_run reads its state, steps, log, outputs, and link at any time. A run that waits for approval answers approve, the link a person opens to review and approve it: give it to them. When it asks again for what a run of yours still waits for, name that run as revises: the older one is withdrawn, so only the newest waits. A refusal that is about one input names it as input.',
-      inputSchema: { action: z.string(), entity: z.string().optional().describe('blueprint:key'), inputs: z.record(z.string(), z.unknown()).default({}), revises: z.string().min(1).optional().describe('The id of your own run of this action here that this one takes the place of: one sent back, or one still waiting') },
+      inputSchema: { action: z.string(), entity: z.string().optional().describe('blueprint:key'), inputs: z.record(z.string(), z.unknown()).default({}), revises: z.string().min(1).optional().describe('The id of your own run of this action here that this one takes the place of: one sent back, or one still waiting'), work: ABOUT_WORK, why: z.string().optional().describe('One plain sentence that says why the run is asked for, such as "The event hub must exist before orders can be streamed": whoever approves it reads this first') },
     },
-    async ({ action, entity, inputs, revises }) => {
+    async ({ action, entity, inputs, revises, work, why }) => {
       const ref = entity ? (blueprints.parse(entity) ?? undefined) : undefined
       if (entity && !ref) return text({ error: 'entity must be blueprint:key' })
       const a = actions.get(action)
       if (!a || !view.seesAction(a) || (ref && (!view.seesBlueprint(ref.blueprint) || !view.seesEntity(ref)))) return text({ error: `no action ${action}` })
       try {
-        const run = await actions.request(action, { entity: ref ?? undefined, inputs, ...(revises ? { revises } : {}) }, identity, view)
+        const run = await actions.request(action, { entity: ref ?? undefined, inputs, ...(revises ? { revises } : {}), ...(work ? { work } : {}), ...(why ? { why } : {}) }, identity, view)
         // A run that waits is decided by a person on its page: the agent hands them the link, and never decides it itself.
         const waits = run.state === 'awaiting' ? { approve: actions.runUrl(run.id), next: `It waits for approval. ${(await actions.askerDecides(run)) ? 'The person you act for may approve it themselves' : 'Someone other than the person you act for approves it'}. Give the person this link to review it: ${actions.runUrl(run.id)}${madeAsPerson(a) ? '. It runs as whoever approves it, signed in on that page, and only someone who may run it here themselves can approve it' : ''}. ${goesOn(a, true)}` } : isFinished(run.state) ? {} : { next: goesOn(a, false) }
         // What the run does to each list it edits, against the list kept as it was asked for: tell the person this.
@@ -681,15 +686,16 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
         title: z.string().optional(),
         note: z.string().optional(),
         items: z.array(z.object({ action: z.string(), entity: z.string().optional().describe('blueprint:key'), inputs: z.record(z.string(), z.unknown()).default({}) })).default([]),
+        work: ABOUT_WORK,
       },
     },
-    async ({ title, note, items }) => {
+    async ({ title, note, items, work }) => {
       if (!title?.trim()) return text({ error: 'title is a short name for the whole change, such as "Program members for the fall term": the approver reads it first' })
       if (!items.length) return text({ error: 'items is the list of changes: each {action, entity: "blueprint:key", inputs}. Find each action with list_actions and each entity with search_entities.' })
       const bad = items.flatMap((i, index) => (i.entity && !parseEntityId(i.entity) ? [{ index, action: i.action, error: 'entity must be blueprint:key' }] : []))
       if (bad.length) return text({ error: 'Some entities are not blueprint:key', items: bad.slice(0, SET_REFUSALS_SHOWN) })
       try {
-        const set = await deps.changeSets.create({ title, ...(note?.trim() ? { note } : {}), items: items.map((i) => ({ action: i.action, ...(i.entity ? { entity: blueprints.parse(i.entity)! } : {}), inputs: i.inputs })) }, identity, view, { via: 'form' })
+        const set = await deps.changeSets.create({ title, ...(note?.trim() ? { note } : {}), ...(work ? { work } : {}), items: items.map((i) => ({ action: i.action, ...(i.entity ? { entity: blueprints.parse(i.entity)! } : {}), inputs: i.inputs })) }, identity, view, { via: 'form' })
         const asPerson = set.actions.some((a) => { const def = actions.get(a.id); return !!def && !!madeAsPerson(def) })
         return text({
           set: set.id,

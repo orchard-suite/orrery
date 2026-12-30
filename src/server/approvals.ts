@@ -36,10 +36,12 @@ import { approverInputs } from '../shared/asked.ts'
 import { inputEmpty, kindOf } from '../shared/input-kinds.ts'
 import { changeLines, runChanges } from '../shared/list-change.ts'
 import { actionTargets, entityId, parseEntityId, type Action, type ActionInputDef, type ActionRun, type ActionRunState, type Blueprint, type Entity, type EntityRef, type Identity } from '../shared/model.ts'
+import { aboutOfSet, workTitle, type RunAbout } from '../shared/run-work.ts'
 import { madeAsPerson, type Actions } from './actions.ts'
 import { askingFor } from './behalf.ts'
 import type { Blueprints } from './blueprints.ts'
 import type { ChangeSets } from './change-sets.ts'
+import type { Works } from './work.ts'
 import { isDuplicate, type Db } from './db.ts'
 import type { Entities } from './entities.ts'
 import type { Holds } from './holds.ts'
@@ -100,6 +102,7 @@ export interface ApprovalsDeps {
   actions: Actions
   schedules: Schedules
   sets: ChangeSets
+  works: Works
   holds: Holds
   /** How a blueprint is held, or null when it is not. */
   held: (blueprint: string) => HeldBlueprint | null
@@ -397,7 +400,7 @@ export class Approvals {
     return {
       key: approvalKey('run', rounds.first),
       title: `${doing}${on ? ` on ${on}` : ''}${round > 1 ? ` (round ${round})` : ''}`,
-      reason: reasonOf(action?.inputs, run),
+      reason: [...(await this.aboutParts(run, run.state === 'awaiting' ? approvers : run.decidedBy ? [run.decidedBy] : [])), ...reasonOf(action?.inputs, run)],
       requester: run.requestedFor ?? run.by,
       approvers,
       on: run.entity ?? null,
@@ -419,6 +422,21 @@ export class Approvals {
   }
 
   /**
+   * What a run is for, as the first lines of its reason: why it was asked
+   * for, then the work it names (ORC-1032). Work goes by its title where each
+   * person who decides the run sees it in the catalog, and by the name its
+   * asker sent where one does not.
+   */
+  private async aboutParts(run: RunAbout, deciders: string[]): Promise<ReasonPart[]> {
+    const parts: ReasonPart[] = run.why ? [{ title: 'Why', value: run.why }] : []
+    if (!run.work?.length) return parts
+    const views = await Promise.all(this.deps.people().filter((p) => deciders.includes(p.name)).map((p) => this.deps.viewOf(p)))
+    const found = views.length ? await this.deps.works.found(run.work, views[0]!) : null
+    const all = !!found?.items.length && found.items.every((i) => views.every((v) => v.seesEntity(i)))
+    return [...parts, { title: 'Work', value: all ? found.items.map((i) => workTitle(i.title)).join(', ') : run.work.join(', ') }]
+  }
+
+  /**
    * The record of a change set: one for the whole set, whoever decides it.
    * Its reason says why it was asked, then what it changes, an action a line
    * with how many runs of it. One withdrawn by whoever asked expires.
@@ -434,7 +452,7 @@ export class Approvals {
     return {
       key: approvalKey('set', id),
       title: `Change set: ${set.title}`,
-      reason: [set.note, ...changes].filter((p): p is string => !!p),
+      reason: [...(await this.aboutParts(aboutOfSet(runs), set.decision === 'pending' ? deciders : set.decidedBy ? [set.decidedBy] : [])), ...[set.note, ...changes].filter((p): p is string => !!p)],
       requester: set.by,
       approvers: deciders,
       on: one,

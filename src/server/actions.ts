@@ -33,6 +33,7 @@ import { ALL } from './query.ts'
 import type { Reader } from './read.ts'
 import type { ActionGate, Owned, View } from './visibility.ts'
 import type { ReportDone, RunPen } from './reports.ts'
+import { aboutFrom, aboutOf, type RunAbout } from '../shared/run-work.ts'
 import type { ReportVerb } from '../shared/report.ts'
 import type { Sources } from './sources.ts'
 import { stable } from './values.ts'
@@ -261,6 +262,9 @@ interface RunRow {
   change_set: string | null
   set_index: number | null
   asked_by_run: string | null
+  /** The names of the work it is for, and why, as whoever asked said them. */
+  work: string[] | null
+  why: string | null
   job_template: string | null
   attempt: number
   final: boolean
@@ -1203,10 +1207,19 @@ export class Actions {
   private async ask(action: Action, body: RunActionRequest, identity: Identity, view: View | undefined, how: { through?: string; tool?: boolean; address?: string; askedBy?: string }): Promise<ActionRun> {
     const { entity, inputs, kept, listed, differs, tiers, requestedFor, requesterDecides, approvers, revisedRun, runId, requestedAt, scope, waits, selfHeld, needed: asks, judged } = await this.judge(action, body, identity, view, how)
     const revises = revisedRun?.id ?? null
+    const about = aboutOf(aboutFrom(body, revisedRun))
     // A run of the line not started yet that asked for exactly this, by the same person, is the answer: asking again does not ask twice.
     const unstarted = action.serial ? await this.inLine(action, entity, inputs, ['awaiting', 'queued']) : []
     const same = unstarted.find((r) => r.by === identity.name && (r.agent ?? null) === (identity.agent ?? null) && (r.requestedFor ?? null) === requestedFor && !!r.requesterDecides === requesterDecides && stable(r.inputs) === stable(inputs) && stable(r.tiers) === stable(tiers))
     if (same) {
+      // Asked again with its work or its reason said, or said another way, the run that stands is told them.
+      const said = aboutOf(aboutFrom(body, same))
+      if (stable(said) !== stable(aboutOf(same))) {
+        await this.deps.db.query('UPDATE action_runs SET work = $2, why = $3 WHERE id = $1', [same.id, said.work ? JSON.stringify(said.work) : null, said.why])
+        this.deps.events.emit({ type: 'action_run', id: same.id })
+        this.deps.log.info('action asked again: the run not started yet stands, for the work now named', { action: action.id, run: same.id, by: identity.name, work: said.work?.length ?? 0 })
+        return this.requireRun(same.id)
+      }
       this.deps.log.info('action asked again: the run not started yet stands', { action: action.id, run: same.id, by: identity.name, state: same.state })
       return same
     }
@@ -1237,7 +1250,7 @@ export class Actions {
     if (judged && stated) noted.push({ at: requestedAt.toISOString(), message: verdictText(judged.answer, judged.fences, judged.own, stated.statement) })
     // The run, the row that says it was asked, and its change events are written together: what was stated is never lost to a run that failed to be written, nor the run to its events.
     await this.deps.db.tx(async (client) => {
-      await client.query('INSERT INTO action_runs (id, action, blueprint, key, inputs, actor, state, log, created_at, tiers, revises, approvals_needed, held_for, approvers, requested_for, by_address, current, statement_digest, routed, route_asks, agent, requester_decides, change_later, asked_by_run) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)', [
+      await client.query('INSERT INTO action_runs (id, action, blueprint, key, inputs, actor, state, log, created_at, tiers, revises, approvals_needed, held_for, approvers, requested_for, by_address, current, statement_digest, routed, route_asks, agent, requester_decides, change_later, asked_by_run, work, why) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)', [
         runId,
         action.id,
         entity?.blueprint ?? null,
@@ -1262,6 +1275,8 @@ export class Actions {
         requesterDecides,
         later,
         how.askedBy ?? null,
+        about.work ? JSON.stringify(about.work) : null,
+        about.why,
       ])
       // The row says who really called, the tier a tool reached with, and what the run asked to be granted, each only when there is one.
       const told = { ...(how.through ? { via: how.through } : {}), ...(requestedFor ? { requestedFor } : {}), ...(requesterDecides ? { requesterDecides } : {}), ...(action.tool ? { tool: action.tool.tier } : {}), ...(tiers.length ? { tiers } : {}), ...(revises ? { revises } : {}), ...(differs.length ? { differs: differs.map((d) => d.input) } : {}), ...(listed.length ? { current: kept } : {}) }
@@ -1687,8 +1702,10 @@ export class Actions {
    * Writes the runs of a change set, each waiting for the set's decision, in
    * the set's own transaction: each is its own row naming the set and its
    * place in it, with the one activity row a run alone that waits writes.
+   * `said` is what the set is for, kept on each of its runs.
    */
-  async putSet(client: Queryable, set: string, items: JudgedRun[], held: HeldFor, identity: Identity, through?: string, from = 0, askedBy?: string): Promise<void> {
+  async putSet(client: Queryable, set: string, items: JudgedRun[], held: HeldFor, identity: Identity, through?: string, from = 0, askedBy?: string, said: RunAbout = {}): Promise<void> {
+    const about = aboutOf(said)
     const who = through ? `${identity.name} through ${through}` : identity.name
     // Each run of a set waits for the set's one decision, so each that states a change is routed to the people who decide it in the set.
     const stated: (Stated | null)[] = []
@@ -1699,7 +1716,7 @@ export class Actions {
       const noted = i.differs.map((d) => ({ at, message: `input "${d.input}" differs from what the hub filled in for whoever asked: ${asText(d.filled)} filled in, ${asText(d.sent)} sent` }))
       const ofRun = stated[index]
       if (i.judged && ofRun) noted.push({ at, message: verdictText(i.judged.answer, i.judged.fences, i.judged.own, ofRun.statement) })
-      await client.query('INSERT INTO action_runs (id, action, blueprint, key, inputs, actor, state, log, created_at, tiers, approvals_needed, held_for, current, change_set, set_index, statement_digest, routed, route_asks, agent, asked_by_run) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)', [
+      await client.query('INSERT INTO action_runs (id, action, blueprint, key, inputs, actor, state, log, created_at, tiers, approvals_needed, held_for, current, change_set, set_index, statement_digest, routed, route_asks, agent, asked_by_run, work, why) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)', [
         i.runId,
         i.action.id,
         i.entity?.blueprint ?? null,
@@ -1720,6 +1737,8 @@ export class Actions {
         stated[index] && i.judged?.asks ? JSON.stringify(i.judged.asks) : null,
         identity.agent ?? null,
         askedBy ?? null,
+        about.work ? JSON.stringify(about.work) : null,
+        about.why,
       ])
       const told = { ...(through ? { via: through } : {}), ...(i.differs.length ? { differs: i.differs.map((d) => d.input) } : {}), ...(i.listed.length ? { current: i.kept } : {}) }
       await record(client, 'action.requested', i.entity, null, identity.name, { action: i.action.id, run: i.runId, inputs: withoutAttached(i.action.inputs, i.inputs), state: 'awaiting', set, ...told })
@@ -2782,7 +2801,7 @@ export class Actions {
    */
   async askFromJob(id: string, ask: JobAsk, as: (person: string) => Promise<{ person: Identity; view: View } | null>): Promise<JobAskResponse> {
     const { run, action, entity, asker, view, through } = await this.jobAsker(id, ask, as)
-    const asked = await this.request(action.id, { ...(entity ? { entity } : {}), inputs: ask.inputs ?? {} }, asker, view, { via: 'tool', through, askedBy: id })
+    const asked = await this.request(action.id, { ...(entity ? { entity } : {}), inputs: ask.inputs ?? {}, ...aboutFrom(ask, run) }, asker, view, { via: 'tool', through, askedBy: id })
     this.deps.log.info('a job asked for a run', { run: id, action: run.action, asks: action.id, entity: entity ? entityId(entity) : null, asked: asked.id, by: run.by, agent: run.agent ?? null, state: asked.state })
     return { asked: { ...asked, inputs: withoutAttached(action.inputs, asked.inputs) }, standing: await this.standing(action.id, entity) }
   }
@@ -4412,6 +4431,8 @@ function runOf(r: RunRow): ActionRun {
     batch: r.batch ?? null,
     changeSet: r.change_set ?? null,
     askedByRun: r.asked_by_run ?? null,
+    ...(r.work?.length ? { work: r.work } : {}),
+    ...(r.why ? { why: r.why } : {}),
     attempt: r.attempt ?? 1,
     retryAt: r.retry_at?.toISOString() ?? null,
     schedule: r.schedule ?? null,

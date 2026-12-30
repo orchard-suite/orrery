@@ -30,6 +30,7 @@
 import { randomBytes } from 'node:crypto'
 import type { BatchCounts, ChangeSetApproval, ChangeSetDecision, ChangeSetItem, ChangeSetRefusal, ChangeSetRequest, ChangeSetResponse, ChangeSetSummary, JobAsk, JobAskResponse, JobSetRequest } from '../shared/api.ts'
 import { CHANGE_SET_MAX, entityId, type ActionRun, type ActionRunState, type Identity } from '../shared/model.ts'
+import { aboutFrom, aboutOfSet } from '../shared/run-work.ts'
 import { withoutAttached } from '../shared/input-kinds.ts'
 import { record } from './activity.ts'
 import { ActionError, NEVER_STARTED, madeAsPerson, type Actions, type JudgedRun } from './actions.ts'
@@ -145,7 +146,7 @@ export class ChangeSets {
     if ('none' in hold) throw new ActionError(hold.none, 409)
     await this.deps.db.tx(async (client) => {
       await client.query('INSERT INTO change_sets (id, title, note, actor, through, retries, ordered, sealed_at) VALUES ($1,$2,$3,$4,$5,$6,$7,now())', [id, title.slice(0, 200), req.note?.trim() || null, identity.name, how.through ?? null, how.retries ?? null, !!req.ordered])
-      await this.deps.actions.putSet(client, id, judged, hold.held, identity, how.through)
+      await this.deps.actions.putSet(client, id, judged, hold.held, identity, how.through, 0, undefined, req)
       await record(client, 'action.set_requested', null, null, identity.name, { set: id, title, runs: judged.length, actions: [...new Set(judged.map((j) => j.action.id))], held: hold.held, ...(how.through ? { via: how.through } : {}), ...(how.retries ? { retries: how.retries } : {}) })
     })
     this.deps.log.info('change set asked', { set: id, by: identity.name, through: how.through ?? null, ordered: !!req.ordered, runs: judged.length, actions: new Set(judged.map((j) => j.action.id)).size, held: hold.held, retries: how.retries ?? null })
@@ -180,7 +181,7 @@ export class ChangeSets {
     const summary = this.summary(row, runs)
     const mine = row.actor === identity.name || !!identity.admin
     const canDecide = summary.decision === 'pending' && !summary.open && !identity.viewAs && (await this.whyNot(identity, view, id, runs)) === null
-    return { ...summary, items, canDecide, canWithdraw: mine && summary.decision === 'pending', canRetry: mine && summary.done && (summary.counts.failed ?? 0) > 0 }
+    return { ...summary, ...aboutOfSet(runs), items, canDecide, canWithdraw: mine && summary.decision === 'pending', canRetry: mine && summary.done && (summary.counts.failed ?? 0) > 0 }
   }
 
   /**
@@ -241,7 +242,7 @@ export class ChangeSets {
     const failed = (await this.runsOf(id)).filter((r) => r.state === 'failed')
     if (!failed.length) throw new ActionError(`Change set "${id}" has no change that failed`, 409)
     this.deps.log.info('change set asked again for its failed changes', { set: id, by: identity.name, failed: failed.length })
-    return this.create({ title: `Retry: ${row.title}`.slice(0, 200), ...(row.note ? { note: row.note } : {}), items: failed.map((r) => ({ action: r.action, ...(r.entity ? { entity: r.entity } : {}), inputs: r.inputs })) }, identity, view, { ...how, retries: id })
+    return this.create({ title: `Retry: ${row.title}`.slice(0, 200), ...(row.note ? { note: row.note } : {}), ...aboutOfSet(failed), items: failed.map((r) => ({ action: r.action, ...(r.entity ? { entity: r.entity } : {}), inputs: r.inputs })) }, identity, view, { ...how, retries: id })
   }
 
   /**
@@ -282,7 +283,7 @@ export class ChangeSets {
       const held = (await client.query<SetRow>('SELECT * FROM change_sets WHERE id = $1 FOR UPDATE', [row.id])).rows[0]
       if (!held || held.sealed_at || held.decision) throw new ActionError(`Change set "${row.id}" was sealed or withdrawn as it was asked into`, 409)
       const from = (await client.query<{ n: number }>('SELECT count(*)::int AS n FROM action_runs WHERE change_set = $1', [row.id])).rows[0]?.n ?? 0
-      await this.deps.actions.putSet(client, row.id, [judged], hold.held, asker, through, from, run)
+      await this.deps.actions.putSet(client, row.id, [judged], hold.held, asker, through, from, run, aboutFrom(ask, asking))
       return from
     })
     const asked = await this.deps.actions.requireRun(judged.runId)

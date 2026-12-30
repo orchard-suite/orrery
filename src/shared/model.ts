@@ -2,6 +2,7 @@
 // knows blueprints, entities, relations, sources, and the layers a value can
 // come from. Both the server and the web app import this file.
 
+import type { RunWork } from './run-work.ts'
 import { lightCalculation, type FieldBudget as Budget } from './budget.ts'
 import { INPUT_KINDS, kindOf, type InputKindName, type InputRules } from './input-kinds.ts'
 import type { ChangeRouting } from './change.ts'
@@ -2157,6 +2158,12 @@ export interface ActionRun {
   batch?: string | null
   /** The run whose job asked for this one (ORY-4002, ORY-5029): that job may read it. Null for a run a person, a schedule, or a trigger asked for. */
   askedByRun?: string | null
+  /** The names of the work it is for, as whoever asked sent them (ORC-1032). Absent when they named none; a hub one release back sends none. */
+  work?: string[]
+  /** Why it was asked for, in its asker's words. Absent when they said nothing. */
+  why?: string
+  /** On a run read alone: the work it names, as the catalog holds it now and the reader may see it. Absent on a hub whose admin has named no work blueprint. */
+  workFound?: RunWork
   /** The change set it was asked in, which is decided as one; a hub one release back sends none. */
   changeSet?: string | null
   /** The try under way, or the last one, counting from 1. A run is only tried again when its action has a `retry`. */
