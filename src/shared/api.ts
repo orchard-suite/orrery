@@ -1541,6 +1541,11 @@ export interface RunActionRequest extends RunAbout {
    * (or, with none named, the action's rules) let them in. Never their agent. Unset, they never decide it.
    */
   requesterDecides?: boolean
+  /**
+   * The event of the product's own the run is asked for, by an id it makes. Named only with `for`. The product asking
+   * for the same action and event again is answered the run it started, and starts nothing.
+   */
+  event?: string
 }
 
 /** What sends a run back to its asker: why, and what to change. */

@@ -237,6 +237,7 @@ const runActionSchema = z.object({
   approvers: z.array(grantSchema).min(1).max(20).optional(),
   requestedFor: z.string().trim().min(1).max(320).optional(),
   requesterDecides: z.boolean().optional(),
+  event: z.string().trim().min(1).max(256).optional(),
   ...aboutShape,
 }) satisfies z.ZodType<RunActionRequest, Omit<RunActionRequest, 'inputs'> & { inputs?: Record<string, unknown> }>
 const relationNames = z.array(z.string().min(1).max(200)).max(10)
@@ -1959,7 +1960,8 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   // No permission gates a run: the action itself names who may run it, and the check inside records a refusal.
   app.post('/v1/actions/:id/run', allow(null, 'action.requested', { deep: true }), async (c) => {
     const action = await seenAction(c, c.req.param('id'))
-    const { for: person, ...body } = runActionSchema.parse(await c.req.json())
+    const { for: person, event, ...body } = runActionSchema.parse(await c.req.json())
+    if (event && !person) return c.json({ error: 'event is named only with for, by a product that asks in a person\'s name' }, 400)
     if (person && body.requestedFor) return c.json({ error: 'name for, to ask as the person, or requestedFor, to ask as yourself for them: not both' }, 400)
     // Who decides a run is named only by a product that asks for someone else; a person never picks who approves their own.
     if (body.requesterDecides !== undefined && !body.requestedFor) return c.json({ error: 'requesterDecides is named only with requestedFor, by a product that asks as itself for a person' }, 400)
@@ -1978,7 +1980,13 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
       await machineHolds(c, 'actions.ask')
       const them = await standIn(person, true, c.get('identity'))
       if (!them.view.seesAction(action)) throw new Hidden(`Unknown action "${action.id}"`)
-      return c.json(asked(await spokenFor(them.person, () => actions.request(action.id, body, them.person, them.view, { via: 'tool', through: actor(c) }))), 201)
+      const ask = () => spokenFor(them.person, () => actions.request(action.id, body, them.person, them.view, { via: 'tool', through: actor(c) }))
+      if (!event) return c.json(asked(await ask()), 201)
+      // Asked again for the event it asked for before, it answers the run that stands. The id is the product's own, so it is kept apart from an event the hub is sent and from another product's.
+      const { run, repeat } = await deps.triggers.once(action.id, `${actor(c)}:${event}`, 'asked', ask)
+      const stands = await actions.getRun(run)
+      if (!stands) throw new Hidden(`Unknown run "${run}"`)
+      return c.json(asked(stands), repeat ? 200 : 201)
     }
     // A browser is a form; a token on the machine port is a tool. Where the caller is goes with a run only a person asks for themselves.
     const address = ownAddress(c)

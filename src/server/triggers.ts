@@ -4,11 +4,13 @@
 // whose entries it meets, judged as that person asking it themselves, on the
 // same path and under the same approvals as any run they ask for. Each run an
 // event started is kept by its action and the event's id, so an event
-// delivered again answers the run it started and starts nothing.
+// delivered again answers the run it started and starts nothing. A product
+// that asks a run in a person's name for an event of its own names the event
+// too, and is kept to one run the same way.
 
 import { z } from 'zod'
 import type { EventRefusal, EventRun, EventsTakenResponse } from '../shared/api.ts'
-import type { Action, ActionTrigger, Identity } from '../shared/model.ts'
+import type { Action, ActionRun, ActionTrigger, Identity } from '../shared/model.ts'
 import { ActionError, type Actions } from './actions.ts'
 import { actingAs } from './activity.ts'
 import type { Db } from './db.ts'
@@ -127,30 +129,40 @@ export class Triggers {
   }
 
   /**
-   * One run of `action` for `event`, or the run it started before. The row is
-   * claimed before the run is asked, in a transaction that holds it: the same
-   * event delivered at the same time waits on it, and finds the run once it
-   * commits. A run that is refused takes its claim back with it.
+   * The run `ask` starts for one action and one event's id, or the run started
+   * for them before. The row is claimed before the run is asked, in a
+   * transaction that holds it: the same event at the same time waits on it,
+   * and finds the run once it commits. A run that is refused takes its claim
+   * back with it.
    */
+  async once(action: string, event: string, type: string, ask: () => Promise<ActionRun>): Promise<{ run: string; repeat: boolean }> {
+    return this.deps.db.tx(async (client) => {
+      const claimed = await client.query(`INSERT INTO action_event_runs (action, event, run, type) VALUES ($1, $2, '', $3) ON CONFLICT (action, event) DO NOTHING`, [action, event, type])
+      if (!claimed.rowCount) {
+        const run = (await client.query<{ run: string }>('SELECT run FROM action_event_runs WHERE action = $1 AND event = $2', [action, event])).rows[0]!.run
+        this.deps.log.info('event delivered again: the run it started stands', { action, event, type, run })
+        return { run, repeat: true }
+      }
+      const run = await ask()
+      await client.query('UPDATE action_event_runs SET run = $3 WHERE action = $1 AND event = $2', [action, event, run.id])
+      return { run: run.id, repeat: false }
+    })
+  }
+
+  /** One run of `action` for `event`, or the run it started before. */
   private async start(action: Action, trigger: ActionTrigger, event: CloudEvent, sender: string): Promise<EventRun | EventRefusal> {
     try {
-      return await this.deps.db.tx(async (client) => {
-        const claimed = await client.query(`INSERT INTO action_event_runs (action, event, run, type) VALUES ($1, $2, '', $3) ON CONFLICT (action, event) DO NOTHING`, [action.id, event.id, event.type])
-        if (!claimed.rowCount) {
-          const run = (await client.query<{ run: string }>('SELECT run FROM action_event_runs WHERE action = $1 AND event = $2', [action.id, event.id])).rows[0]!.run
-          this.deps.log.info('event delivered again: the run it started stands', { action: action.id, event: event.id, type: event.type, run })
-          return { event: event.id, action: action.id, run, repeat: true as const }
-        }
+      const started = await this.once(action.id, event.id, event.type, async () => {
         const person = this.deps.identityFor(trigger.as)
         if (!person) throw new NotStarted(`${trigger.as}, whom the action's on names, no longer signs in to the hub`)
         const view = await this.deps.viewOf(person)
         const inputs = inputsFrom(action, event)
         // The person asks it, so every row it writes is theirs; the row names the sender that carried the event.
         const run = await actingAs({ kind: 'user', name: person.name }, () => this.deps.actions.request(action.id, { inputs }, person, view, { via: 'tool', through: sender }))
-        await client.query('UPDATE action_event_runs SET run = $3 WHERE action = $1 AND event = $2', [action.id, event.id, run.id])
         this.deps.log.info('event started a run', { action: action.id, event: event.id, type: event.type, run: run.id, as: person.name, state: run.state, inputs: Object.keys(inputs) })
-        return { event: event.id, action: action.id, run: run.id }
+        return run
       })
+      return { event: event.id, action: action.id, run: started.run, ...(started.repeat ? { repeat: true as const } : {}) }
     } catch (error) {
       if (!(error instanceof NotStarted || error instanceof ActionError || error instanceof Hidden)) throw error
       this.deps.log.warn('event started no run of an action it names', { action: action.id, event: event.id, type: event.type, as: trigger.as, reason: error.message })

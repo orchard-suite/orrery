@@ -171,6 +171,30 @@ describe('the door for events', () => {
   })
 })
 
+describe('a run a product asks for an event of its own', () => {
+  const ask = (event: string | undefined, more: Record<string, unknown> = {}) => machine(product)('/v1/actions/triage/run', { method: 'POST', ...body({ inputs: { item: 'BEACON-30' }, for: 'bob@example.com', event, ...more }) })
+
+  it('starts one run however often it is asked, even at once, and a new one for a new event', async () => {
+    const before = await runsOf('triage')
+    const both = await Promise.all([ask('accept:1'), ask('accept:1')])
+    expect(both.map((r) => r.status).sort()).toEqual([200, 201])
+    const runs = await Promise.all(both.map((r) => json<ActionRun>(r)))
+    expect(runs[0]!.id).toBe(runs[1]!.id)
+    expect(runs[0]).toMatchObject({ action: 'triage', by: 'bob@example.com' })
+    expect((await json<ActionRun>(await ask('accept:2'))).id).not.toBe(runs[0]!.id)
+    expect(await runsOf('triage')).toBe(before + 2)
+  })
+
+  it('keeps nothing for an ask it refused, so the same event asked right starts its run', async () => {
+    expect((await ask('accept:3', { inputs: {} })).status).toBe(400)
+    expect((await ask('accept:3')).status).toBe(201)
+  })
+
+  it('is refused on a run nobody is named for', async () => {
+    expect((await ask('accept:4', { for: undefined })).status).toBe(400)
+  })
+})
+
 describe('the actions an event starts', () => {
   it('lists each with only the entries of that type, and where it is defined', async () => {
     await hub.actions.save({ id: 'retro', title: 'Retro', inputs: {}, backend: { type: 'caller' }, on: [{ event: 'com.example.item.closed', as: 'ada@example.com' }, { event: 'com.example.item.moved', where: { to: 'done' }, as: 'ada@example.com' }] }, { kind: 'git', source: 'catalog', file: 'actions/retro.yaml' })
