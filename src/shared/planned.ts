@@ -3,8 +3,10 @@
 // names each thing it will remove, replace, change, add, or take in, and the
 // parts of it that move. It may also say each thing in plain words: a picture
 // from the icon set, a title, what kind of thing it is, who it lets in and to
-// do what, and its own text of the change. The run's page counts and draws it;
-// the hub reads nothing else into it.
+// do what, and its own text of the change; and, for the plan as a whole, why it
+// was asked for and the edits that bring it about, which are its cause and are
+// never counted as changes. The run's page counts and draws it; the hub reads
+// nothing else into it.
 
 import { BRAND_ICONS, CUSTOM_ICON_NAME } from './icons.ts'
 
@@ -30,6 +32,7 @@ export interface PlannedPart {
 export interface PlannedThing {
   title: string
   icon?: string
+  /** What kind of thing it is, as a noun a count can stand before: "managed identity". */
   about?: string
   /** Its id where it lives, shown under its title. */
   id?: string
@@ -48,6 +51,8 @@ export interface PlannedAccess {
   /** What they may do, worded to read after "can" and before what it is on: "read the secret in", "sign in as". */
   can: string
   on: PlannedThing
+  /** Where they may do it, where that is not the thing itself: "Chat", read as "in Chat". */
+  in?: string
   /** The backend's own name for the grant, such as a role. */
   role?: string
   /** How far it reaches, where that is wider than one thing: "whole directory". */
@@ -65,6 +70,8 @@ export interface PlannedItem {
   title?: string
   icon?: string
   about?: string
+  /** What else a reader should know of this change, in a sentence or two, under its line: what the access reaches, or where it comes from. */
+  detail?: string
   /** Set where the thing is a grant: who it lets in. */
   access?: PlannedAccess
   /** The backend's own text of this change, folded under its line. */
@@ -77,9 +84,24 @@ export interface PlannedWhere {
   live?: boolean
 }
 
+/** An edit that brings the plan about: its cause, shown under what it does and never counted as a change. */
+export interface PlannedEdit {
+  /** What was edited, such as a file. */
+  title: string
+  /** What the edit does there, in a few words. */
+  says?: string
+  /** The edit as a diff, folded under it: a line starts with `+`, `-`, or a space. */
+  code?: string
+}
+
 export interface Planned {
   items: PlannedItem[]
   where?: PlannedWhere
+  /** Why the change was made, in its maker's words. */
+  why?: string
+  /** Why the backend leaves a change like this to a person, in a sentence. Shown only where the judge asks people over what the backend left unnamed. */
+  asks?: string
+  edits?: PlannedEdit[]
 }
 
 /** Whether a value is a plan, as the hub keeps one. */
@@ -88,6 +110,8 @@ export const isPlanned = (v: unknown): v is Planned => !!v && typeof v === 'obje
 /** The most things one plan names, and the most parts one thing names. */
 export const PLANNED_MOST = 2000
 export const PARTS_MOST = 200
+/** The most edits one plan names. */
+export const EDITS_MOST = 200
 const NAME_MOST = 500
 /** The most one thing's own text holds. */
 export const CODE_MOST = 4000
@@ -153,12 +177,16 @@ export function readPlanned(value: unknown): { ok: true; planned: Planned } | { 
       if (!on.ok) return on
       if (!word(a.can, NAME_MOST)) return { ok: false, error: `${at}: access needs what they can do, in at most ${NAME_MOST} characters` }
       const access: PlannedAccess = { who: who.thing, can: a.can, on: on.thing }
-      for (const k of ['role', 'wide'] as const) {
+      for (const k of ['in', 'role', 'wide'] as const) {
         if (a[k] === undefined) continue
         if (!word(a[k], NAME_MOST)) return { ok: false, error: `${at}: access ${k} is at most ${NAME_MOST} characters` }
         access[k] = a[k]
       }
       item.access = access
+    }
+    if (it.detail !== undefined) {
+      if (!word(it.detail, NAME_MOST)) return { ok: false, error: `${at}: detail is at most ${NAME_MOST} characters` }
+      item.detail = it.detail
     }
     if (it.code !== undefined) {
       if (!word(it.code, CODE_MOST)) return { ok: false, error: `${at}: code is at most ${CODE_MOST} characters` }
@@ -191,6 +219,32 @@ export function readPlanned(value: unknown): { ok: true; planned: Planned } | { 
     if (!word(w.name, NAME_MOST)) return { ok: false, error: `where: expected a name of at most ${NAME_MOST} characters` }
     if (w.live !== undefined && typeof w.live !== 'boolean') return { ok: false, error: 'where: live is true or false' }
     planned.where = w.live === undefined ? { name: w.name } : { name: w.name, live: w.live }
+  }
+  for (const k of ['why', 'asks'] as const) {
+    const said = (v as Record<string, unknown>)[k]
+    if (said === undefined) continue
+    if (!word(said, NAME_MOST)) return { ok: false, error: `${k}: expected words of at most ${NAME_MOST} characters` }
+    planned[k] = said
+  }
+  const edits = (v as { edits?: unknown }).edits
+  if (edits !== undefined) {
+    if (!Array.isArray(edits) || edits.length > EDITS_MOST) return { ok: false, error: `edits: expected at most ${EDITS_MOST}` }
+    const kept: PlannedEdit[] = []
+    for (const [i, raw] of (edits as unknown[]).entries()) {
+      const e = (raw ?? {}) as Record<string, unknown>
+      if (!word(e.title, NAME_MOST)) return { ok: false, error: `edit ${i + 1}: expected a title of at most ${NAME_MOST} characters` }
+      const edit: PlannedEdit = { title: e.title }
+      if (e.says !== undefined) {
+        if (!word(e.says, NAME_MOST)) return { ok: false, error: `edit ${i + 1}: says is at most ${NAME_MOST} characters` }
+        edit.says = e.says
+      }
+      if (e.code !== undefined) {
+        if (!word(e.code, CODE_MOST)) return { ok: false, error: `edit ${i + 1}: code is at most ${CODE_MOST} characters` }
+        edit.code = e.code
+      }
+      kept.push(edit)
+    }
+    if (kept.length) planned.edits = kept
   }
   return { ok: true, planned }
 }
@@ -263,7 +317,18 @@ export function plannedWho(p: Planned): PlannedThing | undefined {
   return shared(access.map((a) => `${a.who.title}\n${a.who.id ?? ''}`)) === undefined ? undefined : access[0]!.who
 }
 
-/** The plan in one sentence. A plan said in plain words is said by what it does: "k8s-graft loses access to 2 secrets.", "Makes 1 managed identity, gives 2 accesses, and takes 1 away."; any other by its counts: "Removes 1, replaces 1, and adds 3." */
+/** The most words a kind of thing is named in. */
+const NOUN_WORDS = 3
+/** Whether words name a kind of thing, so a number can stand before them: "managed identity" does; "1 person gains it" and a raw type such as `role_assignment` do not. */
+const isNoun = (s: string | undefined): s is string => !!s && !/[\d_.]/.test(s) && s.trim().split(/\s+/).length <= NOUN_WORDS
+
+/** What a count of these things calls them: the kind they share, in a person's words or else the backend's, or "thing". */
+export function nounOf(items: PlannedItem[]): string {
+  const said = shared(items.map((i) => (isNoun(i.about) ? i.about : isNoun(i.kind) ? i.kind : undefined)?.toLowerCase()))
+  return said ?? 'thing'
+}
+
+/** The plan in one sentence. A plan of one access says it whole: "Lets reader-app read the secret in app-token." A plan said in plain words is said by what it does: "k8s-graft loses access to 2 secrets.", "Makes 1 managed identity, gives 2 accesses, and takes 1 away."; any other by its counts: "Removes 1, replaces 1, and adds 3." */
 export function plannedText(p: Planned): string {
   if (!p.items.length) return 'Changes nothing.'
   if (!plain(p)) return sentence(listed(plannedCounts(p).map(([act, n]) => `${PLANNED_VERB[act]} ${num(n)}`)))
@@ -271,6 +336,12 @@ export function plannedText(p: Planned): string {
   // One person or thing gaining, or losing, access is the whole plan: say it as that.
   const who = plannedWho(p)?.title
   if (who) {
+    const only = access.length === 1 ? access[0]! : undefined
+    if (only) {
+      const { can, on, in: at } = only.access!
+      const does = `${can} ${on.title}${at ? ` in ${at}` : ''}.`
+      return only.act === 'add' ? `Lets ${who} ${does}` : `${who} can no longer ${does}`
+    }
     const on = shared(access.map((i) => i.access!.on.title))
     const about = shared(access.map((i) => i.access!.on.about?.toLowerCase()))
     const n = access.length
@@ -280,7 +351,6 @@ export function plannedText(p: Planned): string {
   const things = p.items.filter((i) => !i.access)
   const of = (act: PlannedAct) => things.filter((i) => i.act === act)
   const made = of('add')
-  const madeAs = shared(made.map((i) => i.about?.toLowerCase()))
   const gives = access.filter((i) => i.act === 'add').length
   const takes = access.filter((i) => i.act === 'remove').length
   const changes = p.items.filter((i) => i.act === 'change').length
@@ -288,7 +358,7 @@ export function plannedText(p: Planned): string {
   const parts = [
     replaces && `replaces ${num(replaces)}`,
     of('remove').length && `removes ${num(of('remove').length)}`,
-    made.length && `makes ${counted(made.length, madeAs ?? 'thing')}`,
+    made.length && `makes ${counted(made.length, nounOf(made))}`,
     gives && `gives ${counted(gives, 'access')}`,
     takes && `takes ${num(takes)} away`,
     changes && `changes ${num(changes)}`,
@@ -303,6 +373,9 @@ export type PlannedGroup = (typeof PLANNED_GROUPS)[number]
 
 /** Each group's heading. */
 export const PLANNED_HEADING: Record<PlannedGroup, string> = { removed: 'Removed', replaced: 'Destroyed and made again', lost: 'Access taken away', given: 'Access given', changed: 'Changed in place', made: 'New things', taken: 'Taken in' }
+
+/** The heading over the edits that bring a plan about. */
+export const behind = (n: number): string => (n === 1 ? 'The edit behind it' : 'The edits behind it')
 
 /** Which group a thing is read in: a grant given or taken away is apart from a thing made or removed. */
 export function plannedGroup(i: PlannedItem): PlannedGroup {

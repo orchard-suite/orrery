@@ -251,13 +251,16 @@ one (`name`), and the parts of it that move (`parts`, each a `name` and how:
 A backend may also say each thing in plain words, and the page then reads
 as sentences rather than names. On an item: `title` (the thing as people
 call it), `icon` (a name from the icon set, such as `azure_key_vaults`),
-`about` (what kind of thing it is, in a person's words), and `code` (the
+`about` (what kind of thing it is, in a person's words, as a noun a number can
+stand before: `managed identity`, never a sentence), `detail` (what else a
+reader should know of it, in a sentence or two, under its line), and `code` (the
 backend's own text of this change, at most 4,000 characters, folded under its
 line). A grant says who it lets in as `access`: `who` and `on`, each a thing
 (`title`, and `icon`, `about`, and `id` if it has them), `can` (what they may do,
 worded to read after "can" and before what it is on: `read the secret in`,
-`sign in as`), and `role` and `wide` if it has them (the backend's name for
-the grant, and how far it reaches where that is wider than one thing). A
+`sign in as`), and `in`, `role`, and `wide` if it has them (where they may do
+it, read after "in"; the backend's name for the grant; and how far it reaches
+where that is wider than one thing). A
 thing's `id` is its id where it lives, shown under its title, and under the
 heading where the whole plan is about one `who`. Where the backend could read
 no name, the title is the id and `unnamed` says why in a few words, such as
@@ -270,6 +273,18 @@ the backend sent is kept as it came. An id that finds things of different
 titles stays an id. A part may carry `title`, `was`,
 and `now`. The plan may say where it lands as `where`: a `name`, and `live`
 when people use what it changes.
+
+Items are what changes for people, never the edit that causes it. A backend
+that edits a file to bring its changes about names the file under `edits`,
+each a `title`, `says` (what the edit does there, in a few words), and `code`
+(the edit as a diff). The page shows them under the changes as "The edit
+behind it", folded, and counts none of them. An edit that brings nothing else
+about is itself the change: send it as an item. `why` says why the change was
+made, in its maker's words, and stands under the heading. `asks` says why the
+backend leaves a change like this to a person. It is shown in "Why it came to
+you" in place of "The writer could not name what 1 part does", and only
+where the change statement marks a part `unnamed` and the judge asks people
+over it.
 
 ```json
 { "where": { "name": "prod", "live": true }, "items": [
@@ -284,9 +299,10 @@ when people use what it changes.
 
 The run's page says the plan in one sentence as its heading: by its counts
 ("Replaces 1 and adds 1."), or, where it is said in plain words, by what it
-does ("reader-app gets 2 permissions on Directory.", "Makes 1 managed
-identity, gives 2 accesses, and takes 1 away."). Under it are a bar of how it
-splits, why it came to the reader, and its changes in groups, riskiest first
+does ("Lets reader-app read the secret in app-token.", "reader-app gets 2
+permissions on Directory.", "Makes 1 managed
+identity, gives 2 accesses, and takes 1 away."). Under it are why it was asked for, a bar of how it
+splits where it holds more than one change, why it came to the reader, and its changes in groups, riskiest first
 (removed, destroyed and made again, access taken away, access given, changed
 in place, new things, taken in), one sentence a change. The statement, its
 route, the whole plan, and the inputs fold into one record under them. Once

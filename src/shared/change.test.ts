@@ -267,6 +267,16 @@ describe("the judge's answer, held to the platform kit's route rules", () => {
     expect(whyAsked([unknown(0), unknown(1)], s, noun)[0]!.about).toEqual(['a', 'b'])
   })
 
+  it('gives the writer\'s own reason for a part left unnamed on purpose, and only for that', () => {
+    const s = { unknown: [{ part: 'a', why: 'unnamed' as const }, { part: 'b', why: 'unnamed' as const }, { part: 'c', why: 'unread' as const }] }
+    const unknown = (part: number) => ({ part, fence: 'unknown' as const, says: 'x' })
+    const says = (reasons: Parameters<typeof whyAsked>[0]) => whyAsked(reasons, s, (id) => id, 'who holds a tool is always a person\'s call').map((g) => g.says)
+    expect(says([unknown(0), unknown(1), { rule: 'change.passes-alone', says: '2 parts' }])).toEqual(['Who holds a tool is always a person\'s call.'])
+    expect(says([unknown(0), unknown(2)])).toEqual(['Who holds a tool is always a person\'s call.', 'The writer could not name what 1 part does, so people look.'])
+    // Nobody was asked over a part, so the writer's reason is no reason here.
+    expect(says([{ rule: 'x', says: 'a delete always waits' }])).toEqual(['A delete always waits.'])
+  })
+
   it('says each reason, and each draft as one, in words', () => {
     expect(reasonText({ part: 0, fence: 'unknown', says: 'The writer could not name what this part does, so people look' }, stated)).toBe('The writer could not name what this part does, so people look (workload acme-api-prod: site_config.cors, which the writer could not name; fence unknown)')
     expect(routingLines({ judge, route: { to: 'no_one' }, reasons: [{ rule: 'r', says: 'Only tags move' }] }, stated)).toEqual(['Judged by trellis 7.0.0, pack gate.', 'Why it passes:', '- Only tags move (rule r)'])

@@ -5,7 +5,7 @@
 // a phone is the desk's.
 
 import { CHANGE_SENDER, whyAsked, type ChangeRouting, type ChangeStatement } from '../shared/change.ts'
-import { partWords, plannedAlike, PLANNED_HEADING, plannedGroups, plannedText, counted, readPlanned, type PlannedAct, type PlannedItem, type PlannedThing } from '../shared/planned.ts'
+import { behind, nounOf, partWords, plannedAlike, PLANNED_HEADING, plannedGroups, plannedText, counted, readPlanned, type PlannedAct, type PlannedItem, type PlannedThing } from '../shared/planned.ts'
 import type { IconImage } from './icons.ts'
 import { mailPictures, type MailPicture } from './mail-pictures.ts'
 
@@ -179,14 +179,15 @@ async function rowOf(alike: PlannedItem[], thing: (t: PlannedThing) => Promise<N
   const i = alike[0]!
   const title = i.title ?? i.name
   const parts = moved(i)
+  const under = i.detail ? { under: cutBytes(i.detail, WORDS_MAX) } : {}
   if (i.access) {
     const a = i.access
     const gone = i.act === 'remove'
-    return { act: i.act, line: [await thing(a.who), span(`${gone ? 'can no longer' : 'can'} ${a.can}`, gone ? 'bad' : undefined), await thing(a.on), ...(a.wide ? [span(`⚠ ${a.wide}`, 'warn')] : [])] }
+    return { act: i.act, line: [await thing(a.who), span(`${gone ? 'can no longer' : 'can'} ${a.can}`, gone ? 'bad' : undefined), await thing(a.on), ...(a.in ? [span(`in ${a.in}`)] : []), ...(a.wide ? [span(`⚠ ${a.wide}`, 'warn')] : [])], ...under }
   }
-  if (alike.length > 1) return { act: i.act, line: [span(counted(alike.length, i.about!), 'strong'), span(DOES[i.act].replace(/^is/, 'are')), ...(parts ? [span(parts, 'quiet')] : [])], under: cutBytes(`${title}, and ${(alike.length - 1).toLocaleString('en-US')} more like it`, WORDS_MAX), count: alike.length }
+  if (alike.length > 1) return { act: i.act, line: [span(counted(alike.length, nounOf(alike)), 'strong'), span(DOES[i.act].replace(/^is/, 'are')), ...(parts ? [span(parts, 'quiet')] : [])], under: cutBytes(`${title}, and ${(alike.length - 1).toLocaleString('en-US')} more like it`, WORDS_MAX), count: alike.length }
   const quiet = i.act === 'change' ? parts : i.act === 'replace' ? parts && `because of ${parts}` : i.about
-  return { act: i.act, line: [await thing({ title, icon: i.icon }), span(DOES[i.act]), ...(quiet ? [span(quiet, 'quiet')] : [])] }
+  return { act: i.act, line: [await thing({ title, icon: i.icon }), span(DOES[i.act]), ...(quiet ? [span(quiet, 'quiet')] : [])], ...under }
 }
 
 /** The plan's changes in its page's groups, riskiest first, things changed alike as one row. Past what one brief holds, a group says how many it leaves out. */
@@ -233,11 +234,12 @@ export async function runBrief(r: RunAsked): Promise<{ brief: NoticeBrief; text?
   if (!read?.ok) return due ? { brief: { due } } : null
   const planned = read.planned
   // The hub's own route says nothing the run's deciders do not.
-  const why = r.routed?.reasons && r.routed.judge?.name !== CHANGE_SENDER ? whyAsked(r.routed.reasons, r.statement ?? {}, r.noun).map((g) => g.says) : []
+  const why = r.routed?.reasons && r.routed.judge?.name !== CHANGE_SENDER ? whyAsked(r.routed.reasons, r.statement ?? {}, r.noun, planned.asks).map((g) => g.says) : []
   const { thing, pictures } = await chips(r.icon)
   const changes = await changesOf(plannedGroups(planned), thing)
   const headline = plannedText(planned)
-  const blocks: NoticeBlock[] = [...(why.length ? [{ kind: 'callout' as const, title: 'Why you are asked', lines: why.slice(0, LINES_MAX).map((l) => cutBytes(l, LINE_MAX)) }] : []), ...changes, ...r.markdown.flatMap(proseOf)]
+  const edits = (planned.edits ?? []).map((e) => (e.says ? `${e.title}: ${e.says}` : e.title))
+  const blocks: NoticeBlock[] = [...(planned.why ? [{ kind: 'prose' as const, title: 'Why', lines: [cutBytes(planned.why, LINE_MAX)] }] : []), ...(why.length ? [{ kind: 'callout' as const, title: 'Why you are asked', lines: why.slice(0, LINES_MAX).map((l) => cutBytes(l, LINE_MAX)) }] : []), ...changes, ...(edits.length ? [{ kind: 'prose' as const, title: behind(edits.length), lines: edits.slice(0, LINES_MAX).map((l) => cutBytes(l, LINE_MAX)) }] : []), ...r.markdown.flatMap(proseOf)]
   return {
     brief: {
       over: r.on ? [span(`${r.doing} on`), span(r.on, 'strong')] : [span(r.doing)],
@@ -248,7 +250,7 @@ export async function runBrief(r: RunAsked): Promise<{ brief: NoticeBrief; text?
       ...(blocks.length ? { blocks: blocks.slice(0, BLOCKS_MAX) } : {}),
       ...(pictures.length ? { pictures: pictures.map((p) => ({ id: p.id, type: p.type, data: p.data.toString('base64') })) } : {}),
     },
-    text: [headline, ...why].join('\n'),
+    text: [headline, ...(planned.why ? [`Why: ${planned.why}`] : []), ...why].join('\n'),
   }
 }
 

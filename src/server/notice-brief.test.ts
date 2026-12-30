@@ -38,6 +38,24 @@ describe('the brief of a run that waits', () => {
     expect(text).toBe(`${brief.headline}\nThe writer could not name what 1 part does, so people look.`)
   })
 
+  it('says why, what one access reaches, and the edit behind it', async () => {
+    const planned = {
+      items: [{ act: 'add', name: 'g', detail: 'Reads every group.', access: { who: thing('worker'), can: 'use', on: { title: 'Ledger' }, in: 'Chat' } }],
+      why: 'give the worker the ledger',
+      asks: 'Who holds a tool is always a person\'s call.',
+      edits: [{ title: 'tools.yaml', says: '1 tool added', code: '+ x' }],
+    }
+    const { brief, text } = (await runBrief(asked({ planned, statement: { unknown: [{ part: 'x', why: 'unnamed' }] } as unknown as ChangeStatement })))!
+    expect(brief.headline).toBe('Lets worker use Ledger in Chat.')
+    expect(brief.blocks).toMatchObject([
+      { kind: 'prose', title: 'Why', lines: ['give the worker the ledger'] },
+      { kind: 'callout', lines: ['Who holds a tool is always a person\'s call.'] },
+      { kind: 'changes', title: 'Access given', count: 1, rows: [{ under: 'Reads every group.' }] },
+      { kind: 'prose', title: 'The edit behind it', lines: ['tools.yaml: 1 tool added'] },
+    ])
+    expect(text).toBe('Lets worker use Ledger in Chat.\nWhy: give the worker the ledger\nWho holds a tool is always a person\'s call.')
+  })
+
   it('carries each picture once, and names only the ones it carries', async () => {
     const { brief } = (await runBrief(asked()))!
     const carried = new Set(brief.pictures!.map((p) => p.id))

@@ -621,7 +621,7 @@ describe('an approval record of a run made as a person', () => {
     const named = await tool(agentKey, 'run_action', { action: 'planned_unlock', entity: 'account:ada', inputs: { planned: grant, environment: 'prod' } })
     await hub.approvals.pass()
     const title = (await hub.reader.get({ blueprint: 'account', key: 'ada' }))!.title
-    expect((await recordOf(named.run as string)).fields.reason).toBe(`Environment: prod\n\nPlanned: ${title} gets 1 permission on reports.`)
+    expect((await recordOf(named.run as string)).fields.reason).toBe(`Environment: prod\n\nPlanned: Lets ${title} read reports.`)
   })
 
   it('is approved from its row as the person who pressed Approve, signed in, and runs as them', async () => {

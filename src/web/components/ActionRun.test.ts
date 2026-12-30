@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -376,6 +377,33 @@ describe("a run's page", () => {
   })
 })
 
+describe('a plan of one access and the edit behind it', () => {
+  it('says who gets what, why it was asked for and why of a person, and keeps the edit out of the count', () => {
+    const planned = {
+      where: { name: 'Chat', live: true },
+      why: 'give the readers the ledger',
+      asks: 'Who holds a tool is always a person’s call.',
+      items: [{ act: 'add', name: 'ledger', detail: 'Reads every account. Comes with the readers pack.', access: { who: { title: 'reader-app', icon: 'fingerprint' }, can: 'use', on: { title: 'Ledger', icon: 'terraform' }, in: 'Chat' } }],
+      edits: [{ title: 'tools.yaml', says: '1 tool added to the readers shelf', code: '     - tool: map\n       level: use\n+    - tool: ledger\n+      level: use' }],
+    }
+    const statement = { key: 'k', writer: { name: 'gate', version: '1.0.0' }, actor: { kind: 'pipeline', id: 'tools' }, artifact: { kind: 'commit', digest: 'sha256:0' }, applier: 'hub', unknown: [{ part: 'who holds ledger', why: 'unnamed' }] }
+    const routed = { judge: { name: 'trellis', version: '7.0.0', pack: 'gate' }, route: { to: 'people', grants: [], quorum: 1 }, reasons: [{ part: 0, fence: 'unknown', says: 'The writer could not name what this part does, so people look' }] }
+    const run = { ...awaiting('r1', 'apply'), inputs: { planned, change: statement }, routed } as unknown as ActionRun
+    const client = new QueryClient()
+    client.setQueryData(keys.whoami, { identity: { kind: 'user', name: ME, admin: false, roles: [], permissions: [] }, version: '0.0.0', telemetry: false } satisfies WhoAmIResponse)
+    client.setQueryData(keys.actions, { actions: [view('apply', { inputs: { planned: { type: 'planned' }, change: { type: 'change' } } })] } satisfies ActionsResponse)
+    client.setQueryData(keys.actionRun('r1'), run)
+    const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(ActionRunPage, { id: 'r1' })))
+    if (process.env.DUMP) writeFileSync(process.env.DUMP, html)
+    expect(html).toMatch(/<h1[^>]*>Lets reader-app use Ledger in Chat\.<\/h1><p[^>]*>Why: give the readers the ledger</)
+    expect(html).toMatch(/aria-label="Why it came to you".*Who holds a tool is always a person’s call\./s)
+    expect(html).not.toContain('could not name what 1 part does')
+    expect(html).toMatch(/Access given <span[^>]*>1<.*Reads every account\. Comes with the readers pack\..*The edit behind it.*tools\.yaml<\/span>: 1 tool added to the readers shelf/s)
+    // One change splits into nothing, so no bar counts it.
+    expect(html).not.toMatch(/<\/span> 1 add</)
+  })
+})
+
 describe('a plan that gave only an id for a thing', () => {
   const id = '11111111-1111-1111-1111-111111111111'
   const planned = { items: [{ act: 'add', name: 'grant', access: { who: { title: id, id, unnamed: 'Name not found' }, can: 'read', on: { title: 'reports' } } }] }
@@ -390,7 +418,7 @@ describe('a plan that gave only an id for a thing', () => {
 
   it("shows the catalog's name, which opens the thing's page, with the id under it", () => {
     const html = page({ plannedNames: { [id]: { title: 'job-starter', entity: `identity:${id}` } } })
-    expect(html).toContain('job-starter gets 1 permission on reports.')
+    expect(html).toContain('Lets job-starter read reports.')
     expect(html).toMatch(new RegExp(`<a href="/entities/identity/${id}"[^>]*>job-starter</a>`))
     expect(html).toContain(`>${id}</span>`)
     expect(html).not.toContain('Name not found')
