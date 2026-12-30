@@ -257,9 +257,10 @@ describe("the judge's answer, held to the platform kit's route rules", () => {
     const says = (reasons: Parameters<typeof whyAsked>[0]) => whyAsked(reasons, s, noun).map((g) => g.says)
     expect(says([unknown(0), unknown(1), claimed(0), claimed(1), claimed(2), { rule: 'change.passes-alone', says: '2 parts the writer could not name' }, { rule: 'action-approval' }])).toEqual([
       'The writer could not name what 2 parts do, so people look.',
-      '2 app registrations may lose access. The plan claims this, and nothing has proven it yet.',
+      'Things that use 2 app registrations may stop working. The plan claims this, and nothing has proven it yet.',
     ])
     expect(says([unknown(0)])).toEqual(['The writer could not name what 1 part does, so people look.'])
+    expect(says([{ rule: 'change.passes-alone', says: '1 effect its place does not let pass alone' }])).toEqual(['This place does not let a change like this pass alone.'])
     // Another rule keeps the judge's words, and a fence with none is said.
     expect(says([{ rule: 'x', says: 'a delete always waits for an owner' }, { fence: 'asker' }])).toEqual(['A delete always waits for an owner.', 'It is applied on the machine that asked, so no one may pass it alone.'])
     expect(says([{ rule: 'action-approval' }])).toEqual([])
