@@ -546,7 +546,9 @@ never restate it.
     person, as a schedule's firing is its owner's. `action_event_runs` keeps
     each by its action and the event's id, claimed in a transaction held
     while the run is asked, so a delivery again, even at the same moment,
-    answers that run and starts nothing. Who an entry names is the namer's
+    answers that run and starts nothing. A product that asks a run with
+    `for` names its own `event` id and is held to one run by the same
+    claim (`Triggers.once`). Who an entry names is the namer's
     word for them: a caller names only themselves, unless an admin or a
     holder of `actions.ask`, on a whole save and on `POST` and `DELETE
     /v1/actions/:id/on`, which move one entry and nothing else.

@@ -2248,6 +2248,15 @@ reports a problem to, asks for the run as that person: `POST
 /v1/actions/{id}/run` with `for: <their sign-in address>`, on the machine
 port, with a machine access token whose role holds `actions.ask`.
 
+A product whose own event asks the run, such as a request someone accepted,
+sends that event's id with it: `event: <id>`, up to 256 characters of the
+product's choosing. The hub keeps the run by the action, the product, and
+the id. Asked again, even at the same moment, it answers the run it started
+and starts nothing, so a product that lost the answer asks once more. The
+first answer is `201`, and an answer again is `200`. A run that was refused
+is not kept, so the same id asks again. The hub forgets an id when it
+forgets old runs.
+
 ```
 POST /v1/actions/change_stakeholder/run
 { "entity": { "blueprint": "repository", "key": "shop-api" }, "inputs": { "request": "req-41" }, "for": "ada@example.org" }
