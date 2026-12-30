@@ -1955,7 +1955,10 @@ Self-service is at `/actions`, second in the side bar after Reports, which is
 the hub's home at `/`. First comes what waits on the reader: the runs,
 change sets, and schedules that need their approval, each with Approve and
 Decline where it stands, the new entries they vet, and their own things that
-are failing or firing. Under it are the runs under way, then what finished,
+are failing or firing. Under it are the runs under way, each with where it
+lands, what it changes, who asked, the step it is on, and how long it has run
+against how long its action usually takes. That bar is time, not work done, and
+it turns amber once a run is well past its usual. Then comes what finished,
 on a timeline by day and hour: everyone's, the reader's own, or what failed
 or ended unknown. A batch, a change set, and a schedule's day are one line
 each there. What finished is read a page at a time

@@ -19,6 +19,11 @@ export interface ReleaseNote {
 /** Newest first. */
 export const NOTES: ReleaseNote[] = [
   {
+    after: '3.99.0',
+    title: 'A run under way says how far it is',
+    text: 'On Self-service, a run you approve keeps its look while it runs: its icon, where it lands, what it changes, and who asked. Where the buttons were is the step it is on and how long it has run against how long it usually takes. A run well past its usual time turns amber. Many runs asked at once count how many are done.',
+  },
+  {
     after: '3.98.3',
     title: 'What waits for you says more at a glance',
     text: 'On Self-service, each run that waits for you now shows its action’s icon, where it lands, how many things it destroys, replaces, changes, or creates, and the face of who asked. A place people use is amber. Point at the face for the name and address. The number beside **Waiting on you** counts only what you decide there.',

@@ -2935,9 +2935,9 @@ export class Actions {
       await this.write(client, id, patch, { log, steps: [...steps, ...read.steps], outputs: { ...outputs, ...read.outputs }, dropped: dropped.filter((name) => !(name in read.outputs)) })
       if (again) await this.requeue(client, id, again.at)
       else if (read.final) await client.query('UPDATE action_runs SET final = true WHERE id = $1', [id])
-      return { run, again, listed: !!(again || (report.state && report.state !== run.state) || (report.label !== undefined && report.label !== run.label) || (report.link !== undefined && report.link !== run.link) || (report.summary !== undefined && report.summary !== run.summary)) }
+      return { run, again, listed: !!(again || steps.length || read.steps.length || (report.state && report.state !== run.state) || (report.label !== undefined && report.label !== run.label) || (report.link !== undefined && report.link !== run.link) || (report.summary !== undefined && report.summary !== run.summary)) }
     })
-    // A report that only adds lines, steps, or outputs moves the run's own page and nothing a list of runs shows.
+    // A report that only adds lines or outputs moves the run's own page and nothing a list of runs shows. A step does: a list says which one a run is on.
     this.deps.events.emit(listed ? { type: 'action_run', id } : { type: 'action_run', id, log: true })
     if (again) {
       await this.retried(run, again, report.summary ?? null, by.kind === 'runner' ? by.source : null)
@@ -3686,7 +3686,7 @@ export class Actions {
         if (!(await this.stillOpen(run))) throw new Error('this try was settled by another hub')
         under = name
         await this.write(this.deps.db, run.id, {}, { log: [], steps: [{ name, at: new Date().toISOString() }] })
-        this.deps.events.emit({ type: 'action_run', id: run.id, log: true })
+        this.deps.events.emit({ type: 'action_run', id: run.id })
       },
       line: async (message) => {
         await this.write(this.deps.db, run.id, {}, { log: [{ at: new Date().toISOString(), message, ...(under ? { step: under } : {}) }] })
