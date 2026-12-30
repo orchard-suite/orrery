@@ -10,7 +10,7 @@ import { z } from 'zod'
 import type { JobSetRequest, ChangeSetApproval, ChangeSetRequest, ChangeSetResponse, ChangeSetSummary, ChangeSetsResponse, ActionInsights, DatasetsResponse, ReportsResponse, ActionSchedule, MyApprovals, ScheduleHistory, ScheduleRequest, SchedulesResponse, QueryAnswer, QueryRange, QueryResult, QuerySpec, SaveQueryRequest, SavedQueriesResponse, QueryAudiencesResponse, SavedQuery, AccessSettingsResponse, ActionBatchResponse, ActionBatchSummary, ActionBatchesResponse, BatchAgainRequest, BatchApproval, BatchPreview, BulkEditResponse, StreamHello, IconsResponse, MyPerson, PicturesResponse, ActionReport, EndRunRequest, JobAskResponse, ActionSummariesResponse, ActionSummary, ActionTriggered, ActionsTriggeredResponse, EventsTakenResponse, ActionRunsResponse, ActionTargetsResponse, ActionsLayout, ActionsResponse, ActionView, AssignedCheckView, BlueprintsResponse, ModelLayout, ModelPlacement, ChangesResponse, EntitiesResponse, FindResponse, LoadResponse, Budgets as BudgetSet, EntityPageResponse, FindingsResponse, GridLayout, GridLayoutPatch, MineResponse, NotGreenCounts, PinsResponse, StarResponse, StarsResponse, RolesResponse, RunActionRequest, ScorecardResults, SummaryResponse, UsersResponse, WallResponse, ProtectedResourceInfo, SignInInfo, WhoAmIResponse, MapIndexResponse, MapResponse, WalkResponse, GroundIndexResponse, GroundItemResponse, GroundResponse, PreviewsResponse, ReturnRunRequest, ToolCallRequest, ToolCallResponse, ToolCaller, ToolsResponse, StarterRunsRequest, StarterRunsResponse, BackfillResponse, ReportEditionRead, ReportSectionRead } from '../shared/api.ts'
 import { MONTH_DAY_MAX, WEEKDAYS } from '../shared/cadence.ts'
 import { SCHEDULE_TELLS } from '../shared/schedule.ts'
-import { CHART_TOTALS, clauseRelation, ENTITY_LINKS, QUERY_GROUPS_MAX, RELATION_MATCHES, type GridClause, QUERY_TOTALS, TARGET_PAGE_MAX, type QueryView } from '../shared/api.ts'
+import { type BatchCounts, CHART_TOTALS, clauseRelation, ENTITY_LINKS, QUERY_GROUPS_MAX, RELATION_MATCHES, type GridClause, QUERY_TOTALS, TARGET_PAGE_MAX, type QueryView } from '../shared/api.ts'
 import { MAX_ICON_BYTES } from '../shared/icons.ts'
 import { OUTPUT_IMAGE_MAX, OUTPUT_NAME, OUTPUT_VALUE_MAX, STEP_NAME_MAX, isImageOutput, outputFits } from '../shared/run-marks.ts'
 import { modellingGuide } from './guide.ts'
@@ -2281,9 +2281,13 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const schedule = group && q.schedule ? { schedule: q.schedule, from: instant(q.from), to: instant(q.to) } : undefined
     const { runs, more } = await actions.listRuns(await viewOf(c), { action: q.action, state: q.state, by: q.by, entity, limit: Number(q.limit) || undefined, tools: q.tools === 'true', byHand: q.scheduled === 'false', ...(group ? { alone: schedule ? 'batch' : group } : {}), ...(q.sets === 'apart' ? { sets: 'apart' as const } : {}), ...schedule })
     const shown = await actions.runsFor(c.get('identity'), view, runs)
+    // Who asked for what has not ended, under their title and picture: a list draws their face there, and nobody's beside what is over.
+    const askers = async (open: ActionRun[], others: string[] = []) => {
+      const people = await visibility.peopleShown(view, [...open.filter((r) => !isFinished(r.state)).map((r) => r.by), ...others])
+      return Object.keys(people).length ? { people } : {}
+    }
     if (!group) {
-      const people = await visibility.peopleShown(view, shown.filter((r) => r.state === 'awaiting').map((r) => r.by))
-      return c.json({ runs: shown, more, ...(Object.keys(people).length ? { people } : {}) } satisfies ActionRunsResponse)
+      return c.json({ runs: shown, more, ...(await askers(shown)) } satisfies ActionRunsResponse)
     }
     // The span ends where the page of runs does, so the next page of runs brings the batches beside it.
     const since = more && runs.length ? new Date(runs.at(-1)!.createdAt) : undefined
@@ -2298,7 +2302,9 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const sets = (await changeSets.list(c.get('identity'), view, { ...(q.by ? { by: q.by } : {}), ...(since ? { since } : {}) })).filter((s) => (!q.action || s.actions.some((a) => a.id === q.action)) && (!states || states.some((st) => (s.counts[st] ?? 0) > 0)))
     if (group === 'batch') return c.json({ runs: shown, more, batches: listed, sets } satisfies ActionRunsResponse)
     const days = await schedules.days(c.get('identity'), view, { ...narrowed, tz: q.tz ?? 'UTC', ...(since ? { since } : {}) })
-    return c.json({ runs: shown, more, batches: listed, sets, schedules: days } satisfies ActionRunsResponse)
+    const going = (counts: BatchCounts) => ACTION_RUN_STATES.some((s) => !isFinished(s) && counts[s])
+    const others = [...[...listed, ...sets].filter((l) => !l.done).map((l) => l.by), ...days.filter((d) => going(d.counts)).map((d) => d.owner)]
+    return c.json({ runs: shown, more, batches: listed, sets, schedules: days, ...(await askers(shown, others)) } satisfies ActionRunsResponse)
   })
   app.get('/v1/action-runs/:id', async (c) => {
     const person = c.req.query('for')?.trim()

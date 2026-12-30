@@ -797,7 +797,7 @@ export type ServerEvent = { at?: number } & (
   // `offered`: the blueprints a source's offer created or extended, when that is all that changed. An offer carries no access
   // rule and changes nothing that exists, so what anyone was shown stands.
   | { type: 'blueprints'; offered?: string[] } | { type: 'icons' } | { type: 'sources' } | { type: 'access' } | { type: 'actions' } | { type: 'schedules' }
-  /** A run moved. `log` says only what its own page shows moved (its log, steps, or outputs), never its state or what a list of runs shows. */
+  /** A run moved. `log` says only what its own page shows moved (its log or outputs), never its state, its step, or what else a list of runs shows. */
   | { type: 'action_run'; id: string; log?: true }
   /** A hub started listening: what it missed before then is older than this, so no tag named before it holds. */
   | { type: 'started' }
@@ -1177,7 +1177,7 @@ export interface ActionRunsResponse {
    * runs asked alone.
    */
   batches?: ActionBatchSummary[]
-  /** Who asked for each run that awaits approval, under their title and picture, by lowercase address: only those the reader may see. A hub one release back sends none. */
+  /** Who asked for each run that awaits approval or is under way, and for each batch, change set, and schedule's day beside them that has not ended, under their title and picture, by lowercase address: only those the reader may see. A hub one release back sends none. */
   people?: Record<string, PersonShown>
   /**
    * With `group=batch` or `group=origin`: the change sets asked over the same

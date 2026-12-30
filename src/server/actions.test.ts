@@ -239,7 +239,8 @@ describe('running an action', () => {
     } finally {
       stop()
     }
-    expect(heard).toEqual([{ id: r.id }, { id: r.id, log: true }, { id: r.id, log: true }, { id: r.id, log: true }, { id: r.id }, { id: r.id }])
+    // A new step moves the lists too: a run under way says there which step it is on.
+    expect(heard).toEqual([{ id: r.id }, { id: r.id, log: true }, { id: r.id }, { id: r.id, log: true }, { id: r.id }, { id: r.id }])
   })
   it('keeps the steps a backend names and the outputs it ends with', async () => {
     const start = (tag: string) => session('/v1/actions/upgrade_app/run', { method: 'POST', ...body({ entity: { blueprint: 'argocd_app', key: 'home/argocd/orrery' }, inputs: { workload: 'k8s_workload:home/orrery/orrery', image: 'registry.example.org/orrery:0.9.12', tag } }) })

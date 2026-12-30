@@ -7,9 +7,9 @@ import { Hourglass } from 'lucide-react'
 import { useId, useState, type ReactNode } from 'react'
 import type { ActionSchedule } from '../../shared/api.ts'
 import { plannedInput } from '../../shared/input-kinds.ts'
-import { ACTION_ICON, addressKey, type ActionRun, type ActionView } from '../../shared/model.ts'
+import { ACTION_ICON, type ActionRun, type ActionView } from '../../shared/model.ts'
 import { iconOf, listedActions, named, targetOf, waitingWords } from '../actions.ts'
-import { useActionRuns, useActions, useAlerts, useApprovals, useBlueprintName, useBlueprints, useCan, useHeld, useMine, useScheduleApprovals, useScheduleControl, useSetApprovals, useWhoAmI, RUNS_PAGE } from '../api.ts'
+import { useActionRuns, useActions, useAlerts, useApprovals, useBlueprintName, useCan, useHeld, useMine, useScheduleApprovals, useScheduleControl, useSetApprovals, useWhoAmI, RUNS_PAGE } from '../api.ts'
 import { setSaid } from '../change-sets.ts'
 import { finishedQuery, timeline, type FinishedFilter } from '../desk.ts'
 import { age, ago, when } from '../format.ts'
@@ -27,7 +27,8 @@ import { Face } from './Face.tsx'
 import { HeldRow } from './Held.tsx'
 import { NeedRow } from './Now.tsx'
 import { PlanCounts, WhereChip } from './Planned.tsx'
-import { ErrorNote, Link, TabPanel, Tabs } from './ui.tsx'
+import { ErrorNote, Link, TabPanel, Tabs, useNow } from './ui.tsx'
+import { UnderWayRow, useAsker } from './UnderWay.tsx'
 
 /** How many of the reader's own things that need them the desk lists before it sends them to Now. */
 const OWN_FIRST = 3
@@ -122,7 +123,7 @@ function WaitingOnYou() {
   const alerts = useAlerts()
   const actions = useActions().data?.actions ?? []
   const name = useBlueprintName()
-  const kinds = useBlueprints().data?.blueprints ?? []
+  const askerOf = useAsker(people)
   const zen = useZen()
   const titleOf = (action: string) => actions.find((a) => a.id === action)?.title ?? action
   const vetting = held.data?.waiting ?? []
@@ -161,10 +162,8 @@ function WaitingOnYou() {
                 </li>
               ))}
               {runs.map((r) => {
-                const person = people[addressKey(r.by)]
-                // The icon every person has says nothing of this one: their initial does.
-                const face = person && person.icon !== kinds.find((b) => b.id === person.blueprint)?.icon ? person.icon : null
-                return <WaitingRun key={r.id} run={r} action={actions.find((a) => a.id === r.action)} asker={person?.title ?? r.by} face={face} />
+                const asker = askerOf(r.by)
+                return <WaitingRun key={r.id} run={r} action={actions.find((a) => a.id === r.action)} asker={asker.name} face={asker.face} />
               })}
               {schedules.map((s) => (
                 <li key={s.id} className={row}>
@@ -308,12 +307,13 @@ function UnderWay() {
   const actions = useActions().data?.actions ?? []
   const runs = useActionRuns(new URLSearchParams({ state: 'queued,running', limit: String(RUNS_PAGE), group: 'origin', tz: zone() }), !!me)
   const lines = linesOf(runs.data?.runs ?? [], runs.data).sort((a, b) => b.at.localeCompare(a.at))
+  const now = useNow(lines.length > 0)
   return (
     <Part title="Under way" count={lines.length} quiet={lines.length ? null : runs.isLoading ? 'Loading…' : 'Nothing is running.'}>
       <ErrorNote error={runs.error} />
-      <ul className="divide-y divide-ink-800/70 border-b border-ink-800/70">
+      <ul className="@container divide-y divide-ink-800/70 border-b border-ink-800/70">
         {lines.map((l) => (
-          <LineRow key={lineKey(l)} line={l} actions={actions} me={me} who />
+          <UnderWayRow key={lineKey(l)} line={l} actions={actions} people={runs.data?.people ?? {}} now={now} />
         ))}
       </ul>
     </Part>

@@ -1884,7 +1884,11 @@ never restate it.
   it waits, its counts on the bar once decided. A list of runs carries it as
   its sentence, with its counts and its place beside (`plannedShort`, `plan`
   on the run), and whoever asked as `people`: the desk's waiting row draws
-  from those alone (`WaitingRun` in `components/Desk.tsx`). An input that holds JSON is a tree
+  from those alone (`WaitingRun` in `components/Desk.tsx`), and so does the
+  row of a run under way (`components/UnderWay.tsx`), with its newest step and
+  its time against the action's usual (`progressOf` in `desk.ts`: time, never
+  work done), or what ended of a batch, a set, and a schedule's day
+  (`tallyOf`). An input that holds JSON is a tree
   (`json.ts`, `components/JsonView.tsx`), and an attachment is
   drawn as its `format` says: `markdown` as a document (`Markdown` with
   `document`), and anything else as it was sent, in the terminal colours it
@@ -1908,7 +1912,7 @@ never restate it.
   faster than answers, and nothing would ever land). A run that moves marks
   its own page at once and the lists of runs and the actions at most once
   each `RUN_LISTS_MS` (`runMoves`); an `action_run` event with `log` (a
-  report that only added lines, steps, or outputs) moves its own page alone,
+  report that only added lines or outputs) moves its own page alone,
   so a hub that emits one says so. A built file that fails to load reloads the page once
   (`index.html`). The API stays backward compatible for one release, for the
   pages still open on the one before. On a phone, below the `md`

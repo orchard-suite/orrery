@@ -131,6 +131,10 @@ describe('pictures', () => {
     const waiting = await json<ActionRunsResponse>(await admin('/v1/action-runs?state=awaiting'))
     expect(waiting.people?.['ada@example.org']).toMatchObject({ title: 'Ada Lovelace', icon: `photo:${sha}` })
     expect((await json<ActionRunsResponse>(await admin('/v1/action-runs?state=succeeded'))).people).toBeUndefined()
+    // Once approved it is under way, and the list the desk reads of those still names them.
+    expect((await admin(`/v1/action-runs/${waiting.runs[0]!.id}/approve`, post({}))).status).toBe(200)
+    const going = await json<ActionRunsResponse>(await admin('/v1/action-runs?state=queued,running&group=origin&tz=UTC'))
+    expect(going.people?.['ada@example.org']).toMatchObject({ title: 'Ada Lovelace', icon: `photo:${sha}` })
   })
 
   it('tells a person who they are, with their photo', async () => {
