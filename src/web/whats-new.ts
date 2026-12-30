@@ -19,6 +19,11 @@ export interface ReleaseNote {
 /** Newest first. */
 export const NOTES: ReleaseNote[] = [
   {
+    after: '3.98.3',
+    title: 'What waits for you says more at a glance',
+    text: 'On Self-service, each run that waits for you now shows its action’s icon, where it lands, how many things it destroys, replaces, changes, or creates, and the face of who asked. A place people use is amber. Point at the face for the name and address. The number beside **Waiting on you** counts only what you decide there.',
+  },
+  {
     after: '3.98.2',
     title: 'An approval names what the plan could not',
     text: 'A plan sometimes knows a person, a group, or an app only by a long id. Where the catalog holds that id, the approval now shows its name, and the name opens its page. The email and the Teams card say the name too.',

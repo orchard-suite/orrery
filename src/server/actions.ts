@@ -37,7 +37,7 @@ import { aboutFrom, aboutOf, type RunAbout } from '../shared/run-work.ts'
 import type { ReportVerb } from '../shared/report.ts'
 import type { Sources } from './sources.ts'
 import { stable } from './values.ts'
-import { unnamedIds, type PlannedName } from '../shared/planned.ts'
+import { plannedShort, unnamedIds, type PlannedName } from '../shared/planned.ts'
 import type { PlanNames } from './plan-names.ts'
 import { heldBack, writeBack } from './write-back.ts'
 import { FilterError, forAsker, matches, namesAsker, usesIncoming, type Asker } from '../shared/filter.ts'
@@ -1011,11 +1011,12 @@ export class Actions {
     return this.brief(rows.rows.map((r) => this.toRun(r)), view)
   }
 
-  /** Each run without what a list never carries: an attachment is its length, and a plan is its sentence, naming what `view` may see. */
+  /** Each run without what a list never carries: an attachment is its length, and a plan is its sentence, naming what `view` may see, with its counts and its place beside it (ORY-5020). */
   private async brief(runs: ActionRun[], view: View): Promise<ActionRun[]> {
     return (await this.namingPlans(runs, view)).map(({ plannedNames, ...r }) => {
       const defs = this.get(r.action)?.inputs
-      return { ...r, inputs: withoutAttached(defs, namedPlans(defs, r.inputs, plannedNames)) }
+      const [plan] = plansIn(defs, r.inputs)
+      return { ...r, inputs: withoutAttached(defs, namedPlans(defs, r.inputs, plannedNames)), ...(plan ? { plan: plannedShort(plan) } : {}) }
     })
   }
 

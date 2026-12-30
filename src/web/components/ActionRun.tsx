@@ -260,7 +260,7 @@ export function ActionRunPage({ id }: { id: string }) {
         <header className="flex flex-wrap items-start gap-x-4 gap-y-3">
           <div className="min-w-0 flex-1 basis-72 space-y-3">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px] text-ink-300">
-              <WhereChip planned={planned} />
+              <WhereChip where={planned.where} />
               <span>
                 {title}
                 {r.entity && (
@@ -896,7 +896,7 @@ function Stop({ run }: { run: ActionRun }) {
 }
 
 /** Approve or decline one run from the list of those waiting, without opening it. A reason for declining is given on its page, and so is the note that sends it back. */
-export function RowDecide({ run, what }: { run: ActionRun; what: string }) {
+export function RowDecide({ run, what, fill }: { run: ActionRun; what: string; fill?: boolean }) {
   const decide = useDecideRun(run.id, run.statementDigest)
   const action = useActions().data?.actions.find((a) => a.id === run.action)
   // A run that asks its approver for values is decided on its page, where they are given with the yes.
@@ -906,18 +906,19 @@ export function RowDecide({ run, what }: { run: ActionRun; what: string }) {
         Give what it asks, and decide, on its page
       </Link>
     )
-  return <DecideButtons what={what} busy={decide.approve.isPending || decide.decline.isPending} error={decide.approve.error ?? decide.decline.error} onApprove={() => decide.approve.mutate()} onDecline={() => decide.decline.mutate('')} />
+  return <DecideButtons what={what} fill={fill} busy={decide.approve.isPending || decide.decline.isPending} error={decide.approve.error ?? decide.decline.error} onApprove={() => decide.approve.mutate()} onDecline={() => decide.decline.mutate('')} />
 }
 
 /** Approve and Decline side by side, for anything that waits for the reader's word, and what went wrong under them. `what` names it to a screen reader. */
-export function DecideButtons({ what, busy, error, onApprove, onDecline }: { what: string; busy: boolean; error: unknown; onApprove: () => void; onDecline: () => void }) {
+export function DecideButtons({ what, fill, busy, error, onApprove, onDecline }: { what: string; /** Share the whole width where the list that holds them is a phone's. */ fill?: boolean; busy: boolean; error: unknown; onApprove: () => void; onDecline: () => void }) {
+  const share = fill ? '@max-[561px]:flex-1 @max-[561px]:py-2' : ''
   return (
     <div className="flex flex-col items-start gap-1">
-      <div className="flex gap-1.5">
-        <Button kind="solid" onClick={onApprove} disabled={busy}>
+      <div className={`flex gap-1.5 ${fill ? '@max-[561px]:w-full' : ''}`}>
+        <Button kind="solid" onClick={onApprove} disabled={busy} className={share}>
           Approve<span className="sr-only"> {what}</span>
         </Button>
-        <Button kind="danger" onClick={onDecline} disabled={busy}>
+        <Button kind="danger" onClick={onDecline} disabled={busy} className={share}>
           Decline<span className="sr-only"> {what}</span>
         </Button>
       </div>

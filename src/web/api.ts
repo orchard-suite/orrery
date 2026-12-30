@@ -5,7 +5,7 @@ import type { ChangeSetApproval, ChangeSetResponse, ChangeSetSummary, ChangeSets
 import { TARGET_PAGE_MAX } from '../shared/api.ts'
 import { arrange } from '../shared/catalog-layout.ts'
 import type { LayoutIssue } from '../shared/report.ts'
-import { blueprintNamer, can, datasetBlueprint, entityId, parseEntityId, type AccessRule, type Action, type BlueprintNamer, type ActionRun, type Blueprint, type Entity, type EntityRef, type Filter, type Permission, type PersonSetting, type Pin, type RoleDef, type Run, type User, SOURCE_STANDING, REPORT_BLUEPRINT } from '../shared/model.ts'
+import { blueprintNamer, can, datasetBlueprint, entityId, parseEntityId, type AccessRule, type Action, type BlueprintNamer, type ActionRun, type PersonShown, type Blueprint, type Entity, type EntityRef, type Filter, type Permission, type PersonSetting, type Pin, type RoleDef, type Run, type User, SOURCE_STANDING, REPORT_BLUEPRINT } from '../shared/model.ts'
 import { actionsMoved, reordered } from './actions.ts'
 import type { MineFillResponse, ReportEditionRead, ReportPage, ReportPreviewRead } from '../shared/api.ts'
 import type { EditsResponse, PolicyPreview, PostureChange, PosturePreview, PostureReach, PostureResponse, PostureWho } from '../shared/posture.ts'
@@ -1204,16 +1204,17 @@ export const RUNS_PAGE = 50
 export const useActionRuns = (params: URLSearchParams, enabled = true) => useQuery({ queryKey: keys.actionRuns(params.toString()), queryFn: () => call<ActionRunsResponse>(`/v1/action-runs?${params.toString()}`), enabled, staleTime: 5_000, placeholderData: (prev) => prev })
 /**
  * The runs waiting for this person's approval: those awaiting it that the hub
- * says they may decide. None while viewing as someone. `settled` is false
+ * says they may decide, and who asked for them, by address. None while viewing
+ * as someone. `settled` is false
  * until the hub has answered, so an empty list is not read as "nothing waits".
  */
-export function useApprovals(): { runs: ActionRun[]; settled: boolean } {
+export function useApprovals(): { runs: ActionRun[]; people: Record<string, PersonShown>; settled: boolean } {
   const viewing = useViewingAs()
   const me = useWhoAmI().data?.identity.name
   // A run of a change set is decided with its set: it is never one of these.
   const runs = useActionRuns(new URLSearchParams({ state: 'awaiting', limit: '100', sets: 'apart' }), !!me && !viewing)
-  if (viewing) return { runs: [], settled: true }
-  return { runs: (runs.data?.runs ?? []).filter(decidable), settled: !runs.isPending }
+  if (viewing) return { runs: [], people: {}, settled: true }
+  return { runs: (runs.data?.runs ?? []).filter(decidable), people: runs.data?.people ?? {}, settled: !runs.isPending }
 }
 /** The change sets that wait for this person's decision, each one approval. None while viewing as someone. */
 export function useSetApprovals(): ChangeSetSummary[] {

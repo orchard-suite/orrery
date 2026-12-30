@@ -5,7 +5,7 @@
 // and a word, never its colour alone.
 
 import { useState } from 'react'
-import { PLANNED_HEADING, plannedCounts, plannedGroups, plannedText, plannedWho, underTitle, type PartHow, type Planned, type PlannedAct, type PlannedGroup, type PlannedItem, type PlannedThing } from '../../shared/planned.ts'
+import { PLANNED_HEADING, plannedCounts, plannedGroups, plannedText, plannedWho, underTitle, type PartHow, type Planned, type PlannedAct, type PlannedGroup, type PlannedItem, type PlannedShort, type PlannedThing, type PlannedWhere } from '../../shared/planned.ts'
 import { parseEntityId } from '../../shared/model.ts'
 import { holdsDiff } from '../diff.ts'
 import { Icon } from '../icons.tsx'
@@ -39,13 +39,46 @@ export function PlannedChips({ planned }: { planned: Planned }) {
   )
 }
 
+/** Each group as a row's chip says it: the act that lends its sign and colours, and its word. */
+const GROUP_CHIP: Record<PlannedGroup, { act: PlannedAct; word: string }> = {
+  removed: { act: 'remove', word: 'destroyed' },
+  replaced: { act: 'replace', word: 'replaced' },
+  lost: { act: 'remove', word: 'access' },
+  given: { act: 'add', word: 'access' },
+  changed: { act: 'change', word: 'changed' },
+  made: { act: 'add', word: 'created' },
+  taken: { act: 'import', word: 'taken in' },
+}
+
+/** What a run in a list will do, a worded chip a group, riskiest first, access apart from the rest: "−2 destroyed", "+45 access". `said` is the plan's sentence, read in their place. */
+export function PlanCounts({ plan, said }: { plan: PlannedShort; said?: string }) {
+  if (!plan.counts.length) return <span className="text-[12px] text-ink-400">Changes nothing</span>
+  return (
+    <>
+      {said && <span className="sr-only">{said}</span>}
+      {plan.counts.map(([g, n]) => {
+        const { act, word } = GROUP_CHIP[g]
+        return (
+          <span key={g} aria-hidden={said ? true : undefined} className={`rounded-md border px-1.5 py-px text-[12px] font-medium whitespace-nowrap tabular-nums ${ACT[act].ground} ${ACT[act].text}`}>
+            {ACT[act].sign}
+            {n.toLocaleString('en-US')} {word}
+          </span>
+        )
+      })}
+    </>
+  )
+}
+
 /** Where the plan lands, as a chip: a place people use is marked, never by colour alone. */
-export function WhereChip({ planned }: { planned: Planned }) {
-  const w = planned.where
+export function WhereChip({ where: w, small }: { where: PlannedWhere | undefined; /** In a list's row, beside a title. */ small?: boolean }) {
   if (!w) return null
   return (
-    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-px text-[12px] font-semibold ${w.live ? 'border-amber/45 text-amber' : 'border-ink-600 text-ink-300'}`} title={w.live ? 'People use what this changes' : undefined}>
-      {w.live && <span aria-hidden>◆</span>}
+    <span className={`inline-flex items-center rounded-full border text-[12px] font-semibold ${small ? 'shrink-0 gap-1 px-2 leading-4' : 'gap-1.5 px-2.5 py-px'} ${w.live ? 'border-amber/45 text-amber' : 'border-ink-600 text-ink-300'}`} title={w.live ? 'People use what this changes' : undefined}>
+      {w.live && (
+        <span aria-hidden className={small ? 'text-[13px] leading-none' : ''}>
+          ◆
+        </span>
+      )}
       {w.name}
       {w.live && <span className="sr-only">, in use</span>}
     </span>

@@ -7,8 +7,8 @@ import { useAccessSettings, startViewingAs, useAddUser, useHeld, useBlueprintNam
 import { ago, when } from '../format.ts'
 import { Drawer } from './Drawer.tsx'
 import { Icon } from '../icons.tsx'
-import { isPhoto } from '../../shared/icons.ts'
 import { WelcomeSettings } from './WelcomeSettings.tsx'
+import { Face } from './Face.tsx'
 import { HeldKinds, Waiting } from './Held.tsx'
 import { Badge, Button, Empty, ErrorNote, Fold, input, Kicker, Panel, swatch } from './ui.tsx'
 import { useVisit } from '../trail.ts'
@@ -230,7 +230,7 @@ function Card({ user, shown, domain, fresh, me, picked, onOpen, onViewAs, viewin
   return (
     <div className={`flex items-center gap-2 rounded-lg border p-1.5 pr-2 ${picked ? 'border-orbit bg-orbit/10' : user.firstSeenAt ? 'border-ink-700 bg-ink-900/70 hover:border-ink-600' : 'border-dashed border-ink-600 hover:border-ink-500'}`}>
       <button type="button" className="flex min-w-0 flex-1 items-center gap-3 rounded-md p-1 text-left" title={`${user.email}: their roles and what they may do`} onClick={onOpen}>
-        <Initial email={user.email} icon={shown?.icon} ring={RING[fresh]} />
+        <Face email={user.email} icon={shown?.icon} ring={RING[fresh]} />
         <span className="min-w-0">
           <span className="block font-medium wrap-anywhere text-ink-100">{name}</span>
           <span className="block text-[12px] text-ink-400">
@@ -246,15 +246,6 @@ function Card({ user, shown, domain, fresh, me, picked, onOpen, onViewAs, viewin
         </Button>
       )}
     </div>
-  )
-}
-
-/** A person's mark: their picture where the estate holds them, else their address's first letter. */
-function Initial({ email, icon, ring }: { email: string; icon?: string | null; ring: string }) {
-  return (
-    <span className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-full bg-ink-800 text-[13px] font-semibold text-ink-200" style={{ boxShadow: `0 0 0 2px var(--color-ink-950), 0 0 0 4px ${ring}` }} aria-hidden>
-      {icon ? <Icon name={icon} className={isPhoto(icon) ? 'size-8' : 'size-4'} /> : email.charAt(0).toUpperCase()}
-    </span>
   )
 }
 
@@ -277,7 +268,7 @@ function PersonDrawer({ user, shown, roles, me, onViewAs, viewing, onClose }: { 
   const orphans = user.roles.filter((id) => !roles.some((r) => r.id === id))
   const subtitle = user.firstSeenAt ? `Enrolled ${when(user.firstSeenAt)} · seen ${user.lastSeenAt ? ago(user.lastSeenAt) : 'never'}` : 'Added here ahead of sign-in. Their roles take effect the first time sign-in lets them in.'
   return (
-    <Drawer title={shown?.title ?? user.email} subtitle={shown ? `${user.email} · ${subtitle}` : subtitle} icon={<Initial email={user.email} icon={shown?.icon} ring="transparent" />} onClose={onClose} width={460}>
+    <Drawer title={shown?.title ?? user.email} subtitle={shown ? `${user.email} · ${subtitle}` : subtitle} icon={<Face email={user.email} icon={shown?.icon} ring="transparent" />} onClose={onClose} width={460}>
       <div className="space-y-6 p-4">
         <div className="flex gap-2">
           {onViewAs && (

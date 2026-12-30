@@ -291,8 +291,11 @@ splits, why it came to the reader, and its changes in groups, riskiest first
 in place, new things, taken in), one sentence a change. The statement, its
 route, the whole plan, and the inputs fold into one record under them. Once
 the run is decided the changes fold to one bar: who approved it, when, and
-its counts. A list of runs, the activity log, and a notice carry only the
-sentence. A plan of no things changes nothing; send `{ "items": [] }`.
+its counts. The activity log and a notice carry only the sentence. A list of
+runs carries the sentence as the input, and beside it `plan` on the run: how
+many things each group holds (`counts`, riskiest first, access apart from
+things) and `where` it lands. The desk draws a waiting run from it: a chip a
+group, and the place beside the name, marked when it is `live`. A plan of no things changes nothing; send `{ "items": [] }`.
 
 ### A change statement
 

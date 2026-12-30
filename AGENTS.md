@@ -1881,7 +1881,10 @@ never restate it.
   `planned` input (`src/shared/planned.ts`: what a run will remove, replace,
   change, add, or take in, thing by thing) is drawn by
   `components/Planned.tsx`: the sentence, the bar, and a card a thing while
-  it waits, its counts on the bar once decided. An input that holds JSON is a tree
+  it waits, its counts on the bar once decided. A list of runs carries it as
+  its sentence, with its counts and its place beside (`plannedShort`, `plan`
+  on the run), and whoever asked as `people`: the desk's waiting row draws
+  from those alone (`WaitingRun` in `components/Desk.tsx`). An input that holds JSON is a tree
   (`json.ts`, `components/JsonView.tsx`), and an attachment is
   drawn as its `format` says: `markdown` as a document (`Markdown` with
   `document`), and anything else as it was sent, in the terminal colours it

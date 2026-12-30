@@ -1177,6 +1177,8 @@ export interface ActionRunsResponse {
    * runs asked alone.
    */
   batches?: ActionBatchSummary[]
+  /** Who asked for each run that awaits approval, under their title and picture, by lowercase address: only those the reader may see. A hub one release back sends none. */
+  people?: Record<string, PersonShown>
   /**
    * With `group=batch` or `group=origin`: the change sets asked over the same
    * span as `runs`, each one line, and `runs` holds no run of one.
