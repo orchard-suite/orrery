@@ -301,7 +301,9 @@ The run's page says the plan in one sentence as its heading: by its counts
 ("Replaces 1 and adds 1."), or, where it is said in plain words, by what it
 does ("Lets reader-app read the secret in app-token.", "reader-app gets 2
 permissions on Directory.", "Makes 1 managed
-identity, gives 2 accesses, and takes 1 away."). Under it are why it was asked for, a bar of how it
+identity, gives 2 accesses, and takes 1 away.", "Changes 5 tool settings.").
+There each number names what it counts: the `about` the things share, else
+their `kind`, else "thing". Under it are why it was asked for, a bar of how it
 splits where it holds more than one change, why it came to the reader, and its changes in groups, riskiest first
 (removed, destroyed and made again, access taken away, access given, changed
 in place, new things, taken in), one sentence a change. The statement, its

@@ -174,7 +174,7 @@ describe('the change events, carried on', () => {
     const r = await ask('apply_planned', { plan: statement, planned: { where: { name: 'east' }, items: [{ act: 'remove', name: 'beacon', about: 'workload' }] }, summary: '**One** thing goes.', plan_digest: 'a'.repeat(64) })
     // A list carries the sentence and the counts, never the plan.
     const row = (await json<{ runs: ActionRun[] }>(await session('/v1/action-runs?state=awaiting&action=apply_planned'))).runs.find((x) => x.id === r.id)!
-    expect(row.inputs.planned).toBe('Removes 1.')
+    expect(row.inputs.planned).toBe('Removes 1 workload.')
     expect(row.plan).toEqual({ counts: [['removed', 1]], where: { name: 'east' } })
     const sent: NoticeEvent[] = []
     const desk = (takes: boolean) => new NoticeForwarder({ db: hub.db, actions: hub.actions, batches: hub.batches, sets: hub.changeSets, schedules: hub.schedules, people: () => hub.people(), reader: hub.reader, blueprints: hub.blueprints, log: createLogger('notices-test') }, { url: 'http://dispatch.test', token: 'tok', publicUrl: 'https://hub.example.com', remindHours: 0 }, async (url, init) => {
@@ -186,15 +186,15 @@ describe('the change events, carried on', () => {
     })
     const mine = () => sent.find((e) => e.kind === 'action.awaiting_approval' && e.links[0]?.url.endsWith(r.id))!
     await desk(true).pass()
-    expect(mine().brief).toMatchObject({ headline: 'Removes 1.', place: { name: 'east' }, blocks: [{ kind: 'changes', title: 'Removed', count: 1 }, { kind: 'prose', lines: ['One thing goes.'] }] })
-    expect(mine().text).toBe('Removes 1.')
-    expect(mine().facts).toContainEqual({ name: 'What it does', value: 'Removes 1.' })
+    expect(mine().brief).toMatchObject({ headline: 'Removes 1 workload.', place: { name: 'east' }, blocks: [{ kind: 'changes', title: 'Removed', count: 1 }, { kind: 'prose', lines: ['One thing goes.'] }] })
+    expect(mine().text).toBe('Removes 1 workload.')
+    expect(mine().facts).toContainEqual({ name: 'What it does', value: 'Removes 1 workload.' })
     expect(mine().facts).toContainEqual({ name: 'Summary', value: 'One thing goes.' })
     expect(JSON.stringify(mine().facts)).not.toMatch(/a{64}|"act/)
     sent.length = 0
     await desk(false).pass()
     expect(mine()).not.toHaveProperty('brief')
-    expect(mine().text).toBe('Removes 1.')
+    expect(mine().text).toBe('Removes 1 workload.')
   })
 
   it('leave a change that ran to its change events: the notices make no change on the desk', async () => {
