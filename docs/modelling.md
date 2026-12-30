@@ -498,6 +498,13 @@ alerts on recent windows. Mark only the few measures someone watches: each
 marked field is a point per entity on every move and, with `metric`, a series
 per entity.
 
+Some things go by more than one id: a cloud's directory may know one app by
+the id you made its key and by another it uses in grants. Keep the second as a
+`string` field and mark it `identifies: true`. A run's plan that could give
+only that id then says the thing's title and links to it. An entity's key
+needs no mark. Mark only ids that are the thing's own, never the id of
+something it points at.
+
 ### A fact its owner confirms
 
 A value that is a fact about one thing, such as how critical a workload is

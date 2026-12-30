@@ -35,7 +35,12 @@ export interface PlannedThing {
   id?: string
   /** Why the title is only an id, in the backend's words, shown in place of the id: "Name not found". */
   unnamed?: string
+  /** The catalog's entity it is, by id. Only the hub says it, as it names a thing (`withNames`): a backend's own word for it is not read. */
+  entity?: string
 }
+
+/** What the catalog calls a thing a plan could give only an id for. */
+export type PlannedName = Required<Pick<PlannedThing, 'title' | 'entity'>> & Pick<PlannedThing, 'icon' | 'about'>
 
 /** Who a thing lets in, to do what, and on what: "k8s-graft can read the secret in graft-token". */
 export interface PlannedAccess {
@@ -76,6 +81,9 @@ export interface Planned {
   items: PlannedItem[]
   where?: PlannedWhere
 }
+
+/** Whether a value is a plan, as the hub keeps one. */
+export const isPlanned = (v: unknown): v is Planned => !!v && typeof v === 'object' && Array.isArray((v as Planned).items)
 
 /** The most things one plan names, and the most parts one thing names. */
 export const PLANNED_MOST = 2000
@@ -227,6 +235,23 @@ const plain = (p: Planned) => p.items.some((i) => i.access || i.title || i.about
 
 /** The line under a thing's title: why it has no name, or its id. */
 export const underTitle = (t: PlannedThing): string | undefined => t.unnamed ?? t.id
+
+/** The ids of the things the backend could read no name for. */
+export function unnamedIds(p: Planned): string[] {
+  return [...new Set(p.items.flatMap((i) => (i.access ? [i.access.who, i.access.on] : [])).flatMap((t) => (t.unnamed && t.id ? [t.id] : [])))]
+}
+
+/** The plan with each thing it could not name called what the catalog calls it, its id kept under its title; one the names do not hold stays as the backend said it. */
+export function withNames(p: Planned, names: Readonly<Record<string, PlannedName>> | undefined): Planned {
+  if (!names || !Object.keys(names).length) return p
+  const named = (t: PlannedThing): PlannedThing => {
+    const name = t.unnamed && t.id && Object.hasOwn(names, t.id) ? names[t.id] : undefined
+    if (!name) return t
+    const { unnamed: _, ...rest } = t
+    return { ...rest, ...name }
+  }
+  return { ...p, items: p.items.map((i) => (i.access ? { ...i, access: { ...i.access, who: named(i.access.who), on: named(i.access.on) } } : i)) }
+}
 
 /** The one person or thing a plan is all about: every item gives it access, or every item takes its access away. */
 export function plannedWho(p: Planned): PlannedThing | undefined {

@@ -5,7 +5,7 @@
 import { Check, ChevronRight, Flag, Hand, KeyRound, CircleDot, Circle, CircleHelp, Hourglass, Minus, RotateCcw, Square, Undo2, X } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { changeInput, kindOf, plannedInput } from '../../shared/input-kinds.ts'
-import { inSentence, type Planned } from '../../shared/planned.ts'
+import { inSentence, isPlanned, withNames, type Planned } from '../../shared/planned.ts'
 import { PlannedBar, PlannedChips, PlannedGroups, PlannedHeadline, WhereChip } from './Planned.tsx'
 import { whyAsked, type ChangeReason, type ChangeStatement } from '../../shared/change.ts'
 import { ChangeStatementView, RouteView } from './ChangeStatement.tsx'
@@ -147,7 +147,7 @@ export function ActionRunPage({ id }: { id: string }) {
   const statement = stating && r.inputs[stating] && typeof r.inputs[stating] === 'object' ? (r.inputs[stating] as ChangeStatement) : null
   // What it plans to change, thing by thing: counted on the fold, drawn whole above the decision.
   const planning = plannedInput(action?.inputs)
-  const planned = planning ? plannedOf(r.inputs[planning]) : null
+  const planned = planning ? plannedOf(r.inputs[planning], r.plannedNames) : null
   const plain = given.filter(([k, v]) => !isProse(k, v) && !isAttached(k, v) && !changed.some(([n]) => n === k) && !(statement && k === stating) && !(planned && k === planning))
   const outputs = outputsOf(r)
   const wroteBack = wroteBackOf(r)
@@ -513,9 +513,9 @@ function StatePill({ run: r, now }: { run: ActionRun; now: number }) {
 
 const cap = (s: string) => s[0]!.toUpperCase() + s.slice(1)
 
-/** A plan as the hub keeps it, or null when the run holds none. */
-function plannedOf(value: unknown): Planned | null {
-  return value && typeof value === 'object' && Array.isArray((value as Planned).items) ? (value as Planned) : null
+/** A plan as the hub keeps it, its things called what the catalog calls them, or null when the run holds none. */
+function plannedOf(value: unknown, names: ActionRun['plannedNames']): Planned | null {
+  return isPlanned(value) ? withNames(value, names) : null
 }
 
 /** What the run was asked with, for the record: its plain inputs beside the change it states, kept as the JSON it is. */

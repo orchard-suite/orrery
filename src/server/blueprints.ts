@@ -87,6 +87,7 @@ const fieldSchema = z.object({
   spread: z.boolean().optional(),
   history: z.union([z.object({ keep: z.string().min(1) }).strict(), z.object({ of: z.string().min(1), every: z.string().min(1), last: z.string().min(1) }).strict()]).optional(),
   metric: z.boolean().optional(),
+  identifies: z.boolean().optional(),
   summary: z.boolean().optional(),
   budget: z.object({ max: budgetAmount.optional(), min: budgetAmount.optional(), look: budgetAmount.optional(), forecast: z.string().min(1).optional() }).strict().optional(),
   light: z.string().min(1).optional(),
@@ -610,6 +611,7 @@ export class Blueprints {
       }
       checkHistory(spec.fields, name, def)
       if (def.metric && def.type !== 'number' && def.type !== 'enum') throw new BlueprintError(`Field "${name}": only a number or an enum is exported as a metric, and this is a ${def.type}`)
+      if (def.identifies && def.type !== 'string') throw new BlueprintError(`Field "${name}": only a string holds an id a thing is known by, and this is a ${def.type}`)
       const before = existing?.fields[name]
       if (def.mirror) this.checkSaved(spec, before?.mirror === def.mirror ? existing : undefined, splitMirror(def.mirror).path, `Field "${name}": mirror`)
       if (def.aggregation) {
@@ -1469,7 +1471,7 @@ export function pivotPath(fields: Record<string, FieldDef>, name: string, seen: 
 /** What derivation never reads of a blueprint: who sees and changes it, how it is grouped and drawn, and what it was called. */
 const UNREAD_OF_BLUEPRINT = ['description', 'group', 'ground', 'map', 'access', 'timeline', 'adminEdit', 'formerly', 'folded', 'origin', 'updatedAt', 'restricted', 'noTimeline', 'onlyYours', 'onlyAbout', 'decides', 'sources'] as const
 /** What derivation never reads of a field: how it is named, explained, and shown, its range on a ground, and who sees it. */
-const UNREAD_OF_FIELD = ['title', 'description', 'format', 'chip', 'spread', 'colors', 'metric', 'offered', 'access', 'adminEdit', 'summary', 'restricted', 'sources'] as const
+const UNREAD_OF_FIELD = ['title', 'description', 'format', 'chip', 'spread', 'colors', 'metric', 'identifies', 'offered', 'access', 'adminEdit', 'summary', 'restricted', 'sources'] as const
 /** What derivation never reads of a relation: how it is named, explained, and drawn, and what it was called. */
 const UNREAD_OF_RELATION = ['title', 'inverseTitle', 'description', 'display', 'formerly'] as const
 

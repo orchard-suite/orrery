@@ -11,7 +11,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { Context } from 'hono'
 import { z } from 'zod'
 import { QUERY_GROUPS_MAX, QUERY_TOTALS, type Budgets as BudgetSet, type LoadResponse, type ChangesRead, type QueryAnswerGroup, type QueryRange, type ReportEditionRead, type SummaryResponse, type WriteLog } from '../shared/api.ts'
-import { attachedInputs, INPUT_KINDS, INPUT_RULES, withoutAttached } from '../shared/input-kinds.ts'
+import { attachedInputs, INPUT_KINDS, INPUT_RULES, namedPlans, withoutAttached } from '../shared/input-kinds.ts'
 import { runChanges } from '../shared/list-change.ts'
 import { ENTITY_STATES, HELD_MAX_MS, datasetOf, FILTER_OPS, actionTargets, blueprintNamer, can, entityId, inputPicks, isFinished, parseEntityId, REPORT_BLUEPRINT, type Action, type ActionRun, type Entity, type EntityState, type Filter, type Identity, type Permission } from '../shared/model.ts'
 import { listActivity, record } from './activity.ts'
@@ -742,7 +742,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
   )
 
   const getActionRun = async ({ id, action, limit, attachment }: { id?: string; action?: string; limit: number; attachment?: string }) => {
-    if (!id) return text(view.runs((await actions.listRuns({ action, limit })).runs).filter(visibleAction).map((r) => ({ id: r.id, action: r.action, entity: r.entity ? `${r.entity.blueprint}:${r.entity.key}` : undefined, state: r.state, url: r.url, by: r.by, createdAt: r.createdAt, finishedAt: r.finishedAt, summary: r.summary })))
+    if (!id) return text(view.runs((await actions.listRuns(view, { action, limit })).runs).filter(visibleAction).map((r) => ({ id: r.id, action: r.action, entity: r.entity ? `${r.entity.blueprint}:${r.entity.key}` : undefined, state: r.state, url: r.url, by: r.by, createdAt: r.createdAt, finishedAt: r.finishedAt, summary: r.summary })))
     const run = await visibleRun(id)
     if (!run) return text({ error: `no run ${id}` })
     const defs = actions.get(run.action)?.inputs
@@ -751,7 +751,9 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
       return text(named.includes(attachment) ? { run: run.id, attachment, text: run.inputs[attachment] ?? null } : { error: `run ${id} has no attachment ${attachment}`, attachments: named })
     }
     // An attachment, such as a whole plan, can be a megabyte: it is said by its length, and read alone with attachment.
-    return text({ ...run, inputs: withoutAttached(defs, run.inputs), outputs: shownOutputs(run.outputs), entity: run.entity ? `${run.entity.blueprint}:${run.entity.key}` : null })
+    // What its plan gives only an id for is named as the person may see it in the catalog.
+    const [named] = await actions.titles([run], view)
+    return text({ ...run, inputs: withoutAttached(defs, namedPlans(defs, run.inputs, named!.plannedNames)), outputs: shownOutputs(run.outputs), entity: run.entity ? `${run.entity.blueprint}:${run.entity.key}` : null })
   }
 
   server.registerTool('get_action_run', { description: 'One action run: its state, what the backend reported, the steps it named, the outputs it ended with, its url (the page a person opens: give them that, never one you put together), its link (where its backend shows it), and the log, each line under its step. Read it at any time, however long after it was asked for: a run needs nobody connected to go on, and heardAt says when the hub last heard from one under way. Omit id to list the latest runs. An input that is an attachment, such as a whole plan, is said by its length; give attachment, its name, to read its text alone.', inputSchema: { id: z.string().optional(), action: z.string().optional(), limit: z.number().int().min(1).max(100).default(20), attachment: z.string().optional().describe('With id: the name of one attachment input, read whole') } }, (args) => getActionRun(args))

@@ -393,7 +393,8 @@ export class NoticeForwarder {
     const statement = stating ? (run.inputs[stating] as ChangeStatement | null) : null
     const planning = plannedInput(action?.inputs)
     if (statement) facts.push({ name: 'Change', value: statement.key }, { name: 'Runs on', value: applierText(statement.applier) })
-    for (const [name, value] of Object.entries(run.inputs)) {
+    const told = await this.deps.actions.toldInputs(run)
+    for (const [name, value] of Object.entries(told)) {
       if (attached.has(name) || name === stating) continue
       // A plan is said in its sentence and Markdown in its words; anything else as it reads.
       const shows = kindOf(action?.inputs[name]?.type ?? '').shows
@@ -426,7 +427,7 @@ export class NoticeForwarder {
     // A run the judge routed says why it is asked as well; the hub's own route says nothing the run's deciders do not.
     if (kind === 'action.awaiting_approval' && statement) event.text = [...statementLines(statement), ...(run.routed && run.routed.judge?.name !== CHANGE_SENDER ? routingLines(run.routed, statement) : [])].join('\n').slice(0, 4000)
     if (kind === 'action.awaiting_approval') {
-      const brief = await runBrief({ doing, on: target?.title ?? null, by: run.requestedFor ? `${run.by}, for ${run.requestedFor}` : run.by, planned: planning ? run.inputs[planning] : null, statement, routed: run.routed ?? null, markdown: Object.entries(run.inputs).flatMap(([name, value]) => (!attached.has(name) && typeof value === 'string' && kindOf(action?.inputs[name]?.type ?? '').shows === 'prose' ? [value] : [])), noun: (id) => inSentence(this.deps.blueprints.get(id)?.title ?? id), icon: this.deps.icon })
+      const brief = await runBrief({ doing, on: target?.title ?? null, by: run.requestedFor ? `${run.by}, for ${run.requestedFor}` : run.by, planned: planning ? told[planning] : null, statement, routed: run.routed ?? null, markdown: Object.entries(run.inputs).flatMap(([name, value]) => (!attached.has(name) && typeof value === 'string' && kindOf(action?.inputs[name]?.type ?? '').shows === 'prose' ? [value] : [])), noun: (id) => inSentence(this.deps.blueprints.get(id)?.title ?? id), icon: this.deps.icon })
       if (brief) event.brief = brief.brief
       // What a phone's line, a chat with no cards, and a webhook read: the plan in a sentence, and why it is asked.
       if (brief?.text) event.text = cutBytes(brief.text, TEXT_MAX)

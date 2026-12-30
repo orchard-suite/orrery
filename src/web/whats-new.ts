@@ -19,6 +19,11 @@ export interface ReleaseNote {
 /** Newest first. */
 export const NOTES: ReleaseNote[] = [
   {
+    after: '3.98.2',
+    title: 'An approval names what the plan could not',
+    text: 'A plan sometimes knows a person, a group, or an app only by a long id. Where the catalog holds that id, the approval now shows its name, and the name opens its page. The email and the Teams card say the name too.',
+  },
+  {
     after: '3.97.1',
     title: 'An approval says what it is for',
     text: 'A run you are asked to approve now says why it was asked for, and names the work behind it with how that stands, what it is part of, and what decided it. Each name opens where the work is kept. A change asked for with no work says so.',
