@@ -67,8 +67,16 @@ export function waitingWords(w: { runs: number; sets: number; schedules: number 
 /** Whether a person picks an action by hand where its home or the desk lists actions: it has a form, is listed, and is not run by agents alone. */
 export const pickedByHand = (a: Pick<Action, 'form' | 'listed' | 'agents'>): boolean => a.form !== false && a.listed !== false && !a.agents
 
-/** The actions the desk's side bar offers: each a person picks by hand, and not one of the hub's own. */
-export const listedActions = <A extends Pick<Action, 'form' | 'listed' | 'agents' | 'origin'>>(all: A[]): A[] => all.filter((a) => pickedByHand(a) && a.origin.kind !== 'hub')
+/** Why the desk's side bar offers nobody this action, in words, or null when it offers it: one a person picks by hand, and not one of the hub's own. */
+export function whyHidden(a: Pick<Action, 'form' | 'listed' | 'agents' | 'origin'>): string | null {
+  if (a.origin.kind === 'hub') return 'Built into Orrery'
+  if (pickedByHand(a)) return null
+  const why = a.form === false ? 'Started by its tool' : a.agents ? 'Run by agents only' : "Run from an item's page"
+  return a.origin.kind === 'source' ? `${why} · put by ${a.origin.source}` : why
+}
+
+/** The actions the desk's side bar offers: each that nothing hides. */
+export const listedActions = <A extends Pick<Action, 'form' | 'listed' | 'agents' | 'origin'>>(all: A[]): A[] => all.filter((a) => whyHidden(a) === null)
 
 /** On whom a run that has not started waits, or null for one that has. `action` is the run's, when the reader has it. */
 export function waits(r: Pick<ActionRun, 'state' | 'by' | 'approvalsNeeded' | 'approvedBy'> & Partial<Pick<ActionRun, 'routeAsks' | 'retryAt' | 'attempt'>>, action: Pick<Action, 'backend'> | undefined, me: string): string | null {

@@ -1,17 +1,20 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { ActionRunsResponse, ActionsLayout, ActionsResponse, BlueprintsResponse, WhoAmIResponse } from '../../shared/api.ts'
 import type { Home, ActionRun, ActionView, Blueprint, Entity, Permission, Pin } from '../../shared/model.ts'
 import { keys } from '../api.ts'
-import { listedActions } from '../actions.ts'
 import { Actions } from './Actions.tsx'
 import { ActionsBar } from './ActionsBar.tsx'
 import { HomeActions } from './ActionStart.tsx'
 import { Desk } from './Desk.tsx'
 
 const ME = 'approver@example.com'
+
+/** What the open step holds of the page, by the name each part of it is kept under. */
+let held: Record<string, unknown> = {}
+vi.mock('../trail.ts', async (original) => ({ ...(await original<typeof import('../trail.ts')>()), useVisit: (name: string, initial: unknown) => [held[name] ?? (typeof initial === 'function' ? initial() : initial), () => {}] }))
 
 const view = (id: string, extra: Partial<ActionView> = {}): ActionView => ({ id, title: id, inputs: {}, backend: { type: 'webhook', url: 'https://hooks.example.com/run' }, origin: { kind: 'ui' }, updatedAt: '2026-01-05T15:00:00Z', canRun: true, lastRun: null, iconShown: 'rocket', stats: { usualSeconds: null, meanSeconds: null, failedInARow: 0 }, ...extra })
 
@@ -29,6 +32,10 @@ interface Seed {
   pins?: Pin[] | null
   /** An admin is viewing the hub as this person. */
   viewing?: boolean
+  /** Hidden actions are shown. */
+  showing?: boolean
+  /** What is typed in the search. */
+  query?: string
   /** The action whose own page is open, in place of the side bar. */
   id?: string
   /** The whole desk, in place of its side bar alone. */
@@ -41,7 +48,8 @@ const squad: Blueprint = { id: 'squad', title: 'Squad', fields: {}, relations: {
 const home = (key: string, title: string, yours = false): Home => ({ id: `squad:${key}`, entity: { blueprint: 'squad', key }, title, icon: 'team', yours })
 
 /** The desk's side bar of actions as a signed-in person first sees it, or the page `id`, `desk`, or `on` names. */
-function page({ actions, waiting: awaits = [], layout = { order: [], closed: [] }, permissions = [], pins, viewing = false, id, desk = false, on }: Seed): string {
+function page({ actions, waiting: awaits = [], layout = { order: [], closed: [] }, permissions = [], pins, viewing = false, showing = false, query = '', id, desk = false, on }: Seed): string {
+  held = { 'desk.actions.hidden': showing, 'desk.actions.query': query }
   const client = new QueryClient()
   client.setQueryData(keys.whoami, { identity: { kind: 'user', name: ME, admin: false, roles: [], permissions, ...(viewing ? { viewAs: { by: 'admin@example.com' } } : {}) }, version: '0.0.0', telemetry: false } satisfies WhoAmIResponse)
   if (pins !== undefined) client.setQueryData(keys.pins, pins)
@@ -49,7 +57,7 @@ function page({ actions, waiting: awaits = [], layout = { order: [], closed: [] 
   client.setQueryData(keys.blueprints, { blueprints: [squad], counts: {}, held: {}, layout: { order: [], closed: [], blueprints: {}, hidden: [] }, adminOnly: [] } satisfies BlueprintsResponse)
   client.setQueryData([...keys.actions, 'layout'], layout)
   client.setQueryData(keys.actionRuns(new URLSearchParams({ state: 'awaiting', limit: '100', sets: 'apart' }).toString()), { runs: awaits, more: false } satisfies ActionRunsResponse)
-  const shown = on ? createElement(HomeActions, { entity: on as Entity }) : id ? createElement(Actions, { id }) : desk ? createElement(Desk) : createElement(ActionsBar, { actions: listedActions(actions as ActionView[]), loading: false, onRun: () => {}, onCreate: () => {} })
+  const shown = on ? createElement(HomeActions, { entity: on as Entity }) : id ? createElement(Actions, { id }) : desk ? createElement(Desk) : createElement(ActionsBar, { all: actions as ActionView[], loading: false, onRun: () => {}, onCreate: () => {} })
   return renderToStaticMarkup(createElement(QueryClientProvider, { client }, shown))
 }
 
@@ -144,6 +152,61 @@ describe('the sections of the side bar', () => {
 
   it('offer one search, reached with the slash key', () => {
     expect(page({ actions: [view('a')] })).toMatch(/<input[^>]*type="search"[^>]*aria-keyshortcuts="\/"/)
+  })
+})
+
+describe('the hidden actions', () => {
+  const restart = view('restart', { title: 'Restart app', group: 'Apps' })
+  const tool = view('depot-apply', { title: 'Depot apply', group: 'Apps', form: false, origin: { kind: 'source', source: 'depot' }, canRun: true })
+  const agents = view('depot-query', { title: 'Depot query', group: 'Depot', agents: true, canRun: false })
+  const actions = [restart, tool, agents]
+  const manager: Permission[] = ['actions.manage']
+
+  it('are nowhere, and have no switch, for a reader who does not manage actions or is viewed as someone', () => {
+    for (const seed of [{ showing: true }, { showing: true, permissions: manager, viewing: true }]) {
+      const html = page({ actions, query: 'depot', ...seed })
+      expect(html).not.toContain('role="switch"')
+      expect(html).not.toContain('Depot apply')
+      expect(html).not.toContain('hidden action')
+    }
+  })
+
+  it('are counted beside a switch that starts off', () => {
+    const html = page({ actions, permissions: manager })
+    expect(words(/<button[^>]*role="switch".*?<\/button>/s.exec(html)?.[0] ?? '')).toBe('Show hidden 2')
+    expect(html).toContain('role="switch" aria-checked="false"')
+    expect(html).toContain('placeholder="Search 1 action"')
+    expect(headings(html)).toEqual(['Apps · 1'])
+  })
+
+  it('are said by a search that finds them while the switch is off', () => {
+    const html = page({ actions, permissions: manager, query: 'depot' })
+    expect(words(html)).toContain('No action matches.')
+    expect(words(html)).toContain('2 hidden actions match too. Show them')
+    expect(words(page({ actions, permissions: manager, query: 'query' }))).toContain('1 hidden action matches too. Show them')
+    expect(words(page({ actions, permissions: manager, query: 'restart' }))).not.toContain('Show them')
+  })
+
+  it('follow the ones a person runs in their section, each a link that says why, with nothing to run or pin', () => {
+    const html = page({ actions, permissions: manager, pins: [], showing: true })
+    expect(html).toContain('placeholder="Search 3 actions"')
+    expect(headings(html)).toEqual(['Apps · 1, 1 hidden', 'Depot · 1 hidden'])
+    expect(rows(under(html, 'Apps')).map((r) => r.includes('Restart app'))).toEqual([true, false])
+    const line = tile(html, 'Depot apply')
+    expect(words(line)).toContain('Started by its tool · put by depot')
+    expect(line).toContain('href="/actions/depot-apply"')
+    expect(line).not.toContain('<button')
+  })
+
+  it('leave a section of nothing else folded until a search opens it, after the sections with something to run', () => {
+    const opened = (html: string, heading: string) => /aria-expanded="(\w+)"/.exec(under(html, heading))?.[1]
+    const html = page({ actions, permissions: manager, showing: true })
+    expect(opened(html, 'Apps')).toBe('true')
+    expect(opened(html, 'Depot')).toBe('false')
+    const found = page({ actions: [{ ...restart, group: 'Zone', description: 'Reads the depot.' }, tool, agents], permissions: manager, showing: true, query: 'depot' })
+    expect(headings(found)).toEqual(['Zone · 1', 'Apps · 1 hidden', 'Depot · 1 hidden'])
+    expect(opened(found, 'Depot')).toBe('true')
+    expect(found).not.toContain('Show them')
   })
 })
 

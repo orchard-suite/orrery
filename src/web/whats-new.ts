@@ -19,6 +19,11 @@ export interface ReleaseNote {
 /** Newest first. */
 export const NOTES: ReleaseNote[] = [
   {
+    after: '3.103.0',
+    title: 'Managers can find hidden actions',
+    text: 'If you manage actions, **Show hidden** under the search on Self-service adds the actions nobody starts from the list, each with why it is hidden. Press one to open its page and change it. With it off, a search says how many hidden actions match.',
+  },
+  {
     after: '3.102.0',
     title: 'An approval says who gets what, and why',
     text: 'When a change gives one person access, its heading now says so outright: who, what they can use, and where. Under it is why the change was made. The file edit that brings a change about sits apart, under **The edit behind it**, and is no longer counted as a second change. The email and the Teams card say the same.',
