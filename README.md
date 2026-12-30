@@ -859,23 +859,25 @@ lets you explore it. Several queries stay open at once, one tab each.
   repository, the team above it, or a field there, such as its cost
   centre. Each hop reads only what you may see.
 - **The answer** is every row that matched, up to 50,000, as a grid or a
-  chart. A column's header sorts it, groups by it, adds it up (rows, rows
-  with a value, different values, sum, average, lowest, highest), moves it,
-  or removes it; drag its edge to widen it. A cell keeps only its value,
-  leaves it out, or groups by it. A group folds, and shows its count and what
-  each column adds up to; the foot adds up every row kept. A row opens in
-  place to show everything it holds. The chart draws a bar for each value of
-  one column, as long as the rows it stands for or a total over a number
-  column (the sum of a cost by type, say), longest first, and splits each bar
-  by another column or by blueprint. It starts on what the query groups by
-  and adds up, and what you pick is saved with the query. The arrow keys move through the cells,
-  Enter opens one, and Space opens a row. Its titles stay put while the other
-  columns scroll sideways. The conditions on columns, the order, the groups,
-  the totals, and the widths are kept with the query. **Export to Excel**
-  writes the rows the answer keeps, in its order, and a sheet for each
-  blueprint when it reads more than one; a schedule and an agent take the
-  same rows. **Run on all** opens any action that runs on many of a
-  blueprint read, on every row of it the answer keeps, as one batch.
+  chart. Groups and totals count every match, however many there are. A
+  column's header sorts it, groups by it, adds it up (rows, rows with a
+  value, different values, sum, average, lowest, highest), moves it, or
+  removes it; drag its edge to widen it. A cell keeps only its value, leaves
+  it out, or groups by it. A group folds, and shows its count and what each
+  column adds up to; the foot adds up every row kept. A row opens in place
+  to show everything it holds. The chart draws a bar for each value of one
+  column, as long as the rows it stands for or a total over a number column
+  (the sum of a cost by type, say), longest first, and splits each bar by
+  another column or by blueprint. It starts on what the query groups by and
+  adds up, and what you pick is saved with the query. The arrow keys move
+  through the cells, Enter opens one, and Space opens a row. Its titles stay
+  put while the other columns scroll sideways. The conditions on columns,
+  the order, the groups, the totals, and the widths are kept with the query.
+  **Export to Excel** writes the rows the answer keeps, in its order, and a
+  sheet for each blueprint when it reads more than one; a schedule and an
+  agent take the same rows. **Run on all** opens any action that runs on
+  many of a blueprint read, on every row of it the answer keeps, as one
+  batch.
 - **Save** keeps the query in your library. **Share** says where it belongs
   and who else may open it. Its home is one entity of any blueprint, such as
   a program or a team, as an action's is: the library lists each home's

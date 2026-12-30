@@ -6,7 +6,7 @@
 
 import { CHANGE_COLUMNS, isChangeColumn, RUN_COLUMNS, RUNS_SOURCE, type GridClause, type QueryColumn, type QueryRow, type QuerySort, type QueryTotal, type QueryView } from './api.ts'
 import { clauseValue } from './clauses.ts'
-import { askerValue, compare, holds, parsePath, stable, type Asked } from './filter.ts'
+import { askerValue, compare, holds, orderable, parsePath, stable, type Asked } from './filter.ts'
 import type { Blueprint, FieldDef, FieldFormat, FieldType } from './model.ts'
 
 /** What a query reads of a blueprint to know its columns. */
@@ -79,6 +79,52 @@ export function pathEnd(from: Readable, path: string, blueprints: readonly Reada
     }
   }
   return at
+}
+
+/** What a path of relations steps through: a blueprint, and what it is called. */
+export type Stepped = Readable & Pick<Blueprint, 'title'>
+
+/** The blueprints a path steps through, each with the title of the hop into it; null where a hop names no relation, or a path that does not parse. */
+export function hopsOf<B extends Stepped>(bp: Stepped, path: string, blueprints: readonly B[]): { bp: B; title: string }[] | null {
+  let hops
+  try {
+    hops = parsePath(path)
+  } catch {
+    return null
+  }
+  const out: { bp: B; title: string }[] = []
+  let at: Stepped = bp
+  for (const hop of hops) {
+    if (hop.incoming) {
+      const source = hop.from ? blueprints.find((b) => b.id === hop.from) : blueprints.find((b) => b.relations[hop.relation]?.target === at.id)
+      if (!source || source.relations[hop.relation]?.target !== at.id) return null
+      out.push({ bp: source, title: source.title })
+      at = source
+    } else {
+      const rel = at.relations[hop.relation]
+      const target = rel && blueprints.find((b) => b.id === rel.target)
+      if (!rel || !target) return null
+      out.push({ bp: target, title: rel.title ?? hop.relation })
+      at = target
+    }
+  }
+  return out
+}
+
+/** What a blueprint calls a column id: its field's title, or for a path the title of each hop and of the field at its end, joined by ›; else the id. */
+export function titleOf(bp: Stepped, id: string, blueprints: readonly Stepped[]): string {
+  const meta = metaIn(bp, id)
+  if (meta) return meta.title
+  const path = pathColumn(id)
+  if (!path) return bp.fields[id]?.title ?? id
+  const hops = hopsOf(bp, path.path, blueprints)
+  if (!hops) return id.slice(2)
+  const parts = hops.map((h) => h.title)
+  if (path.field !== null) {
+    const end = hops.at(-1)!.bp
+    parts.push(metaIn(end, path.field)?.title ?? end.fields[path.field]?.title ?? path.field)
+  }
+  return parts.join(' › ')
 }
 
 /** What one blueprint fills a column with, by the id it reads there. */
@@ -258,7 +304,7 @@ export function rowMeets(row: QueryRow, where: readonly GridClause[], columns: r
 }
 
 /** How two cells order: by `compare`, the one order, on their first values; an empty cell after every other, either way round. */
-function cellOrder(a: unknown, b: unknown, desc: boolean): number {
+export function cellOrder(a: unknown, b: unknown, desc: boolean): number {
   const x = cells(a)
   const y = cells(b)
   if (!x.length || !y.length) return x.length === y.length ? 0 : x.length ? -1 : 1
@@ -282,7 +328,13 @@ export function sortRows(rows: readonly QueryRow[], sort: readonly QuerySort[], 
     .map((x) => x.row)
 }
 
-/** What a column adds up to over some rows; null when it has nothing to add up. */
+/** The value a group is shown by: the one it holds, or several in the order a person reads, whichever of its rows comes first. */
+function groupValue(value: unknown): unknown {
+  const all = cells(value)
+  return all.length > 1 ? [...all].sort((a, b) => compare(a, b) || (stable(a) < stable(b) ? -1 : stable(a) > stable(b) ? 1 : 0)) : value
+}
+
+/** What a column adds up to over some rows; null when it has nothing to add up. An object is neither low nor high. */
 export function totalOf(values: readonly unknown[], total: QueryTotal): number | string | null {
   const all = values.flatMap(cells)
   switch (total) {
@@ -301,12 +353,17 @@ export function totalOf(values: readonly unknown[], total: QueryTotal): number |
     }
     case 'min':
     case 'max': {
-      if (!all.length) return null
-      const sorted = [...all].sort(compare)
-      const v = total === 'min' ? sorted[0] : sorted.at(-1)
-      return typeof v === 'number' || typeof v === 'string' ? v : textOf(v)
+      const v = end(all, total)
+      return v === null ? null : typeof v === 'boolean' ? textOf(v) : v
     }
   }
+}
+
+/** The lowest or highest of some values that take part in an order; null where none does. */
+function end(values: readonly unknown[], which: 'min' | 'max'): number | string | boolean | null {
+  let best: number | string | boolean | null = null
+  for (const v of values) if (orderable(v) && (best === null || (which === 'min' ? compare(v, best) < 0 : compare(v, best) > 0))) best = v
+  return best
 }
 
 /** One group of a grouped answer: the value it holds, how many rows, what each column adds up to, and the groups inside it or its rows. */
@@ -345,29 +402,176 @@ function groupRows(rows: readonly QueryRow[], by: readonly string[], columns: re
     bucket.rows.push(row)
     buckets.set(key, bucket)
   }
-  const order = sort.map((s) => ({ column: s.column, at: columns.findIndex((c) => c.id === s.column), desc: !!s.desc })).filter((s) => s.at >= 0)
   const list = [...buckets].map(([key, b]) => {
     const sums = totalsOver(b.rows, totals, columns)
-    return { key, value: b.value, rows: b.rows, totals: sums, order: order.map((s) => (s.column === column ? b.value : s.column in sums ? sums[s.column] : leading(b.rows, s.at, s.desc))) }
+    const value = groupValue(b.value)
+    return { key, value, count: b.rows.length, rows: b.rows, totals: sums, order: groupOrder(column, value, sums, sort, columns, (at, desc) => end(b.rows.map((r) => cells(r.values[at])[0]), desc ? 'max' : 'min')) }
   })
-  // The group with no value comes last. Otherwise groups follow the view's sort: by the group's own value on its column, and on any other by what the group adds up to there, or its leading row where the view adds nothing up. Biggest first after that.
-  list.sort((a, b) => {
-    if ((a.key === null) !== (b.key === null)) return a.key === null ? 1 : -1
-    for (const [n, s] of order.entries()) {
-      const d = cellOrder(a.order[n], b.order[n], s.desc)
-      if (d) return d
-    }
-    return b.rows.length - a.rows.length || cellOrder(a.value, b.value, false)
-  })
+  list.sort(groupsApart(sort, columns))
   return list.map((g) => {
     const path = [...outer, g.key]
-    return { path, column, value: g.rows[0]!.values[i], count: g.rows.length, totals: g.totals, groups: rest.length ? groupRows(g.rows, rest, columns, totals, sort, path) : null, rows: g.rows }
+    return { path, column, value: g.value, count: g.count, totals: g.totals, groups: rest.length ? groupRows(g.rows, rest, columns, totals, sort, path) : null, rows: g.rows }
   })
 }
 
-/** The cell a group leads with in one column's order: its first row, were its rows sorted by that column alone. */
-function leading(rows: readonly QueryRow[], at: number, desc: boolean): unknown {
-  return rows.reduce<unknown>((best, r) => (cellOrder(r.values[at], best, desc) < 0 ? r.values[at] : best), rows[0]!.values[at])
+/** The sort of a view, on the columns the answer holds. */
+const heldSort = (sort: readonly QuerySort[], columns: readonly QueryColumn[]) => sort.map((s) => ({ column: s.column, at: columns.findIndex((c) => c.id === s.column), desc: !!s.desc })).filter((s) => s.at >= 0)
+
+/** What a group is ordered by, for each column of the view's sort: its own value on its column, what it adds up to on one the view adds up, and on any other what its rows lead with, were they sorted by that column alone. */
+function groupOrder(column: string, value: unknown, totals: Readonly<Record<string, number | string | null>>, sort: readonly QuerySort[], columns: readonly QueryColumn[], lead: (at: number, desc: boolean) => unknown): unknown[] {
+  return heldSort(sort, columns).map((s) => (s.column === column ? value : s.column in totals ? totals[s.column] : lead(s.at, s.desc)))
+}
+
+/** The order of groups beside each other: the one with no value last, then the view's sort, then the biggest first, then by value. */
+function groupsApart(sort: readonly QuerySort[], columns: readonly QueryColumn[]): (a: Ordered, b: Ordered) => number {
+  const by = heldSort(sort, columns)
+  return (a, b) => {
+    if ((a.key === null) !== (b.key === null)) return a.key === null ? 1 : -1
+    for (const [n, s] of by.entries()) {
+      const d = cellOrder(a.order[n], b.order[n], s.desc)
+      if (d) return d
+    }
+    return b.count - a.count || cellOrder(a.value, b.value, false) || (a.key === b.key ? 0 : a.key! < b.key! ? -1 : 1)
+  }
+}
+
+interface Ordered {
+  key: string | null
+  value: unknown
+  count: number
+  order: unknown[]
+}
+
+/** What one column comes to over some rows: enough to work out every total of it but how many different values it holds, and to add up with another. */
+export interface Tally {
+  /** How many rows hold any value. */
+  filled: number
+  /** The sum of the numbers, and how many there are. */
+  sum: number
+  numbers: number
+  low: number | string | null
+  high: number | string | null
+  /** The first value of the row that leads, sorted by this column alone. */
+  lead: unknown
+}
+
+/** The tally of `rows` rows that all hold the same cell. */
+export function tallyOf(value: unknown, rows: number, desc: boolean): Tally {
+  const all = cells(value)
+  const nums = all.filter((v): v is number => typeof v === 'number')
+  return { filled: all.length ? rows : 0, sum: nums.reduce((s, n) => s + n, 0) * rows, numbers: nums.length * rows, low: totalOf([value], 'min'), high: totalOf([value], 'max'), lead: end(all.slice(0, 1), desc ? 'max' : 'min') }
+}
+
+function addTally(a: Tally, b: Tally, desc: boolean): Tally {
+  const pick = (x: number | string | null, y: number | string | null, which: 'min' | 'max') => end([x, y], which) as number | string | null
+  return { filled: a.filled + b.filled, sum: a.sum + b.sum, numbers: a.numbers + b.numbers, low: pick(a.low, b.low, 'min'), high: pick(a.high, b.high, 'max'), lead: end([a.lead, b.lead], desc ? 'max' : 'min') }
+}
+
+/** Rows added up before they reach the hub: how many, the cell every one of them holds in each column the answer is grouped by, and the tally of each column the view adds up or sorts by, by the column's place. */
+export interface Part {
+  rows: number
+  cells: ReadonlyMap<number, unknown>
+  tallies: ReadonlyMap<number, Tally>
+}
+
+/** A group being added up from parts: its place among the groups of its depth, and the groups inside it. */
+interface Node {
+  id: number
+  key: string | null
+  value: unknown
+  rows: number
+  tallies: Map<number, Tally>
+  inner: Map<string | null, Node>
+}
+
+/** Parts put into groups: the answer whole at depth 0, its outermost groups at depth 1, and so on. */
+export interface Gathered {
+  root: Node
+  /** For each part, the place of its innermost group among the innermost groups. */
+  leaves: number[]
+  /** For each depth from 1, the place there of the group round each innermost one. */
+  rounds: number[][]
+}
+
+/** Puts parts into the groups a view asks for, as `shape` puts rows. */
+export function gather(parts: readonly Part[], view: QueryView | undefined, columns: readonly QueryColumn[]): Gathered {
+  const by = groupColumns(view, columns).map((g) => columns.findIndex((c) => c.id === g))
+  const descOf = new Map([...heldSort(view?.sort ?? [], columns)].reverse().map((s) => [s.at, s.desc]))
+  const made = by.map(() => 0)
+  const rounds: number[][] = by.map(() => [])
+  const node = (id: number, key: string | null, value: unknown): Node => ({ id, key, value, rows: 0, tallies: new Map(), inner: new Map() })
+  const add = (n: Node, p: Part) => {
+    n.rows += p.rows
+    for (const [at, t] of p.tallies) {
+      const was = n.tallies.get(at)
+      n.tallies.set(at, was ? addTally(was, t, !!descOf.get(at)) : t)
+    }
+  }
+  const root = node(0, null, null)
+  const leaves = parts.map((p) => {
+    add(root, p)
+    let at = root
+    const trail = by.map((column, depth) => {
+      const value = p.cells.get(column)
+      const key = keyOf(value)
+      let next = at.inner.get(key)
+      if (!next) at.inner.set(key, (next = node(made[depth]!++, key, groupValue(value))))
+      add(next, p)
+      at = next
+      return next.id
+    })
+    trail.forEach((id, depth) => (rounds[depth]![at.id] = id))
+    return at.id
+  })
+  return { root, leaves, rounds }
+}
+
+/** The columns a view groups by, of those the answer holds. */
+const groupColumns = (view: QueryView | undefined, columns: readonly QueryColumn[]): string[] => (view?.group ?? []).filter((g) => columns.some((c) => c.id === g))
+
+/**
+ * Gathered parts as the groups and the totals of an answer, as `shape` gives
+ * them for the rows themselves. `distinct` says how many different values a
+ * column holds in the group at one place of one depth, which no tally can
+ * add up.
+ */
+export function groupsOf(gathered: Gathered, view: QueryView | undefined, columns: readonly QueryColumn[], distinct: (column: string, depth: number, id: number) => number): Pick<Shaped, 'groups' | 'totals'> {
+  const by = groupColumns(view, columns)
+  const sort = view?.sort ?? []
+  const totalled = Object.entries(view?.totals ?? {}).map(([column, total]) => ({ column, total, at: columns.findIndex((c) => c.id === column) })).filter((t) => t.at >= 0)
+  const totalsOfNode = (n: Node, depth: number) => Object.fromEntries(totalled.map(({ column, total, at }): [string, number | string | null] => {
+    const t = n.tallies.get(at)
+    switch (total) {
+      case 'count':
+        return [column, n.rows]
+      case 'distinct':
+        return [column, distinct(column, depth, n.id)]
+      case 'filled':
+        return [column, t?.filled ?? 0]
+      case 'sum':
+        return [column, t?.numbers ? t.sum : null]
+      case 'avg':
+        return [column, t?.numbers ? t.sum / t.numbers : null]
+      case 'min':
+        return [column, t?.low ?? null]
+      case 'max':
+        return [column, t?.high ?? null]
+    }
+  }))
+  const inside = (n: Node, depth: number, outer: (string | null)[]): AnswerGroup[] | null => {
+    const column = by[depth]
+    if (column === undefined) return null
+    const list = [...n.inner.values()].map((g) => {
+      const totals = totalsOfNode(g, depth + 1)
+      return { node: g, key: g.key, value: g.value, count: g.rows, totals, order: groupOrder(column, g.value, totals, sort, columns, (at) => g.tallies.get(at)?.lead ?? null) }
+    })
+    list.sort(groupsApart(sort, columns))
+    return list.map((g) => {
+      const path = [...outer, g.key]
+      return { path, column, value: g.value, count: g.count, totals: g.totals, groups: inside(g.node, depth + 1, path), rows: [] }
+    })
+  }
+  return { groups: inside(gathered.root, 0, []), totals: totalsOfNode(gathered.root, 0) }
 }
 
 /**

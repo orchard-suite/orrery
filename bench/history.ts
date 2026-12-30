@@ -3,7 +3,9 @@
 // field of its own. A few of the things they point at hold a hundred thousand
 // each. It times what a hub in use does with such a kind: the grid of one
 // group's records newest first, the page of the largest group, one expiry
-// pass, one findings pass, and one new record written and settled. Prints one
+// pass, the records grouped by what they point at (a month's, then all), one
+// findings pass, and one new record written and settled. It fails when a
+// grouped answer is wrong or takes over five seconds. Prints one
 // line a step and one JSON line last, each step's milliseconds in `metrics`.
 //
 //   LOG_LEVEL=error node bench/history.ts
@@ -32,6 +34,8 @@ const LARGE = 3
 /** Records older than the kind keeps, for one expiry pass to find. */
 const EXPIRED = 100
 const DAY = 86_400_000
+/** The longest a grouped answer over every record may take. */
+const GROUPED_LIMIT_MS = 5_000
 
 async function freshDatabase(): Promise<string> {
   const url = new URL(BASE_URL)
@@ -160,6 +164,22 @@ async function main(): Promise<void> {
   await time('expire.again', () => hub.runs.expireAged())
   while (await hub.deriver.depth()) await hub.deriver.drain()
   const findings = hub.findings as unknown as { work(): Promise<unknown[]> }
+  // Grouped by what the records point at: every match counted and every account shown, whatever the records number.
+  const grouped = async (name: string, clauses: unknown[]) => {
+    const spec = { sources: [{ blueprint: 'record', clauses }], columns: ['r:account@$key', 'received_at'], view: { group: ['r:account@$key'], totals: { received_at: 'max' } } }
+    const answer = (await time(name, () => session('/v1/query?shaped=true', { method: 'POST', body: JSON.stringify(spec) }))) as { kept: number; truncated: boolean; groups: { value: string | null; count: number; totals: Record<string, string> }[] }
+    const within = clauses.length ? `AND (e.pushed->'received_at'->>'value')::timestamptz >= now() - interval '30 days'` : ''
+    const { rows } = await hub.db.query<{ account: string; n: number; newest: string }>(`SELECT r.target_key AS account, count(*)::int AS n, max(e.pushed->'received_at'->>'value') AS newest FROM entities e JOIN relations r ON r.blueprint = e.blueprint AND r.key = e.key AND r.relation = 'account' WHERE e.blueprint = 'record' AND e.state <> 'deleted' ${within} GROUP BY 1`)
+    const truth = new Map(rows.map((r) => [r.account, r]))
+    // A record may leave the span between the answer and the check, so a span is held to one record a group.
+    const slack = clauses.length ? 1 : 0
+    const wrong = answer.groups.filter((g) => Math.abs((truth.get(g.value ?? '')?.n ?? 0) - g.count) > slack || truth.get(g.value ?? '')?.newest !== g.totals.received_at)
+    if (answer.truncated || answer.groups.length !== truth.size || wrong.length) throw new Error(`${name}: ${answer.groups.length} groups of ${truth.size}, ${wrong.length} wrong${answer.truncated ? ', cut short' : ''}`)
+    process.stdout.write(`  ${answer.kept} records in ${answer.groups.length} groups\n`)
+    if (metrics[name]! > GROUPED_LIMIT_MS) throw new Error(`${name} took ${metrics[name]} ms, over ${GROUPED_LIMIT_MS}`)
+  }
+  await grouped('grouped.month', [{ field: 'received_at', op: 'within', value: '30d' }])
+  await grouped('grouped.all', [])
   const found = await time('findings.pass', () => findings.work())
   process.stdout.write(`  ${found.length} findings\n`)
   // One record arrives for the largest client, one at a time, as mail does: written, then derived until the queue is empty.

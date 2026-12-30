@@ -21,10 +21,10 @@ import { parseQuery, printQuery } from '../../shared/query-text.ts'
 import { numberText } from '../../shared/currency.ts'
 import { periodWords } from '../../shared/period.ts'
 import { ACTION_RUN_STATES, datasetOf, ENTITY_STATES, isDerived, STATUS_LEVELS, TITLE_FIELD, valueColor, type ActionView, type Blueprint, type EntityState, type FieldDef, type FieldFormat, type Home } from '../../shared/model.ts'
-import { exportQuery, useBlueprintName, useDatasets, useQueryKinds, useRefreshDataset, useDeleteQuery, useQueryAnswer, useQueryAudiences, useSaveQuery, useSavedQueries, useSavedQuery, useViewingAs, useWhoAmI } from '../api.ts'
+import { exportQuery, useBlueprintName, useDatasets, useQueryKinds, useRefreshDataset, useDeleteQuery, useQueryAnswer, useQueryAudiences, useSaveQuery, useShapedAnswer, useSavedQueries, useSavedQuery, useViewingAs, useWhoAmI } from '../api.ts'
 import { conditionFields, opsFor } from '../conditions.ts'
 import { BlueprintIcon } from '../icons.tsx'
-import { BY_BLUEPRINT, changesColumns, chartBars, chartPlan, choicesIn, seenSources, clauseText, editable, hueOf, joined, left, library, readableOf, readingOf, removeQuestion, RUNS, sharingOf, shortName, withoutColumn, type Bar, type Readable, type Sharing } from '../query.ts'
+import { BY_BLUEPRINT, changesColumns, chartBars, chartPlan, choicesIn, seenSources, clauseText, editable, hueOf, joined, left, library, readableOf, readingOf, removeQuestion, RUNS, shapedAsk, sharingOf, shortName, withoutColumn, type Bar, type Readable, type Sharing } from '../query.ts'
 import { closeQuery, closeTab, newTab, openQuery, readOf, sameDraft, showTab, specOf, updateTab, useTabs, type Draft, type Tab } from '../query-tabs.ts'
 import { navigate } from '../router.ts'
 import { useHere } from '../trail.ts'
@@ -37,7 +37,7 @@ import { Picker } from './Picker.tsx'
 import { MenuItem, Popover } from './Popover.tsx'
 import { QueryColumns } from './QueryColumns.tsx'
 import { QueryFields } from './QueryFields.tsx'
-import { QueryGrid } from './QueryGrid.tsx'
+import { answerOf, QueryGrid, withRows } from './QueryGrid.tsx'
 import { Button, Empty, ErrorNote, Link, swatch, useNarrow, input } from './ui.tsx'
 
 /** How long the page waits after a change before it reads the query again. */
@@ -139,7 +139,7 @@ function Workbench({ tab }: { tab: Tab }) {
   useEffect(() => {
     if (tab.loaded || !tab.id || !saved.data || !all) return
     const read = saved.data.spec.sources.map((s) => readingOf(s, all)).filter((b): b is Readable => !!b)
-    const next: Draft = { title: saved.data.title, shared: saved.data.shared, audience: saved.data.audience?.id ?? null, home: saved.data.home?.id ?? null, homeShared: saved.data.homeShared, sources: saved.data.spec.sources, columns: editable(saved.data.spec.columns, read), ...(saved.data.spec.view ? { view: saved.data.spec.view } : {}), ...(saved.data.spec.range ? { range: saved.data.spec.range } : {}) }
+    const next: Draft = { title: saved.data.title, shared: saved.data.shared, audience: saved.data.audience?.id ?? null, home: saved.data.home?.id ?? null, homeShared: saved.data.homeShared, sources: saved.data.spec.sources, columns: editable(saved.data.spec.columns, read, all), ...(saved.data.spec.view ? { view: saved.data.spec.view } : {}), ...(saved.data.spec.range ? { range: saved.data.spec.range } : {}) }
     updateTab(tab.key, { draft: next, kept: next, loaded: true, ran: next.sources.length ? readOf(next) : null })
   }, [tab.loaded, tab.id, saved.data, all])
 
@@ -163,6 +163,15 @@ function Workbench({ tab }: { tab: Tab }) {
   const kinds = useMemo<ColumnKind[]>(() => (result ? result.columns.map((c) => columnKind(c, all ?? [])) : []), [result, all])
   const formats = useMemo(() => (result ? result.columns.map((c) => columnFormat(c, all ?? [])) : []), [result, all])
   const shaped = useMemo(() => (result ? shape(result.rows, askedView(draft.view, result.asked), result.columns, kinds) : null), [result, draft.view, kinds])
+  // Groups and totals over more than the page reads are the hub's: it adds up every match, and is asked beside the rows, since it answers first.
+  const hubs = useShapedAnswer(shapedAsk(tab.ran, draft.view, result), tab.asOf, tab.carry, tab.period)
+  const whole = hubs.data && !hubs.data.truncated && (!result || result.truncated) ? hubs.data : null
+  // What the page would add up from part of the rows is never shown while the whole is on its way.
+  const partial = !!result?.truncated && hubs.isFetching && !whole
+  const drawn = useMemo(() => {
+    const own = result && shaped ? answerOf(result, shaped, kinds, formats) : null
+    return whole && own ? withRows(whole, own) : (whole ?? (partial ? null : own))
+  }, [result, shaped, kinds, formats, whole, partial])
   const sourceTitle = (bp: string) => {
     const found = read.find((b) => b.id === bp)
     return found ? (found.id === RUNS_SOURCE ? found.title : name(found)) : bp
@@ -317,29 +326,24 @@ function Workbench({ tab }: { tab: Tab }) {
                 </Button>
               )}
             </div>
-            {result && shaped ? (
-              shown === 'table' ? (
-                <QueryGrid
-                  result={result}
-                  shaped={shaped}
-                  view={draft.view}
-                  kinds={kinds}
-                  formats={formats}
-                  hues={hues}
-                  fromWords={(c) => fromWords(c, Object.keys(result.counts), read, sourceTitle)}
-                  onView={setView}
-                  onNarrow={narrowBy}
-                  onRemove={(column) => setColumns(draft.columns.filter((c) => c.id !== column), column)}
-                  onMove={moveColumn}
-                  onEditColumn={editColumn}
-                />
-              ) : (
-                <AnswerChart result={result} rows={shaped.rows} kinds={kinds} formats={formats} view={draft.view} hues={hues} sourceTitle={sourceTitle} onView={setView} />
-              )
+            {shown === 'table' && drawn ? (
+              <QueryGrid
+                answer={drawn}
+                view={draft.view}
+                hues={hues}
+                fromWords={(c) => fromWords(c, Object.keys(drawn.counts), read, sourceTitle)}
+                onView={setView}
+                onNarrow={narrowBy}
+                onRemove={(column) => setColumns(draft.columns.filter((c) => c.id !== column), column)}
+                onMove={moveColumn}
+                onEditColumn={editColumn}
+              />
+            ) : result && shaped && shown === 'chart' ? (
+              <AnswerChart result={result} rows={shaped.rows} kinds={kinds} formats={formats} view={draft.view} hues={hues} sourceTitle={sourceTitle} onView={setView} />
             ) : (
               <Empty>{answer.isFetching ? 'Reading every match…' : 'Reading it…'}</Empty>
             )}
-            {result && shaped && <Foot result={result} kept={shaped.rows.length} draft={seen.shown} hues={hues} sourceTitle={sourceTitle} kinds={kinds} exporting={exporting === true} onExport={doExport} saved={tab.id && saved.data && !dirty ? { id: tab.id, title: saved.data.title } : undefined} />}
+            {result && shaped && <Foot result={result} kept={whole?.kept ?? shaped.rows.length} matched={whole ? Object.values(whole.counts).reduce((n, c) => n + c, 0) : result.rows.length} draft={seen.shown} hues={hues} sourceTitle={sourceTitle} kinds={kinds} exporting={exporting === true} onExport={doExport} saved={tab.id && saved.data && !dirty ? { id: tab.id, title: saved.data.title } : undefined} />}
           </section>
           {wider && (
             <aside aria-label="Columns" className="w-80 shrink-0 overflow-y-auto pl-1">
@@ -534,7 +538,7 @@ function QueryBar({ draft, read, all, hues, result, kinds, formats, mode, onMode
           </Button>
         </div>
       </div>
-      {mode === 'text' && <TextQuery draft={draft} names={names} blueprints={all} onDraft={onDraft} toColumns={(columns, sources) => editable(columns, sources.map((s) => readingOf(s, all)).filter((b): b is Readable => !!b))} />}
+      {mode === 'text' && <TextQuery draft={draft} names={names} blueprints={all} onDraft={onDraft} toColumns={(columns, sources) => editable(columns, sources.map((s) => readingOf(s, all)).filter((b): b is Readable => !!b), all)} />}
       {editing && (
         <Popover anchor={editing.anchor} width={460} label={`What to read of ${editing.blueprint}`} onClose={() => setEditing(null)}>
           <SourceEditor
@@ -785,13 +789,13 @@ function AnswerChart({ result, rows, kinds, formats, view, hues, sourceTitle, on
 const CHART_WORDS: Readonly<Record<Exclude<ChartTotal, 'count'>, string>> = { sum: 'Sum of', avg: 'Average', max: 'Highest', min: 'Lowest' }
 
 /** Under the answer: how many rows it keeps of how many it read, each blueprint's share, how long it took, and what to do with all of them. */
-function Foot({ result, kept, draft, hues, sourceTitle, kinds, exporting, onExport, saved }: { result: QueryResult; kept: number; draft: Draft; hues: ReadonlyMap<string, string>; sourceTitle: (bp: string) => string; kinds: readonly ColumnKind[]; exporting: boolean; onExport: () => void; saved?: { id: string; title: string } }) {
-  const narrowed = kept !== result.rows.length
+function Foot({ result, kept, matched, draft, hues, sourceTitle, kinds, exporting, onExport, saved }: { result: QueryResult; kept: number; matched: number; draft: Draft; hues: ReadonlyMap<string, string>; sourceTitle: (bp: string) => string; kinds: readonly ColumnKind[]; exporting: boolean; onExport: () => void; saved?: { id: string; title: string } }) {
+  const narrowed = kept !== matched
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px] text-ink-300">
       <span>
         <span className="font-medium text-ink-50 tabular-nums">{kept.toLocaleString('en-US')}</span> {kept === 1 ? 'row' : 'rows'}
-        {narrowed && <> of {result.rows.length.toLocaleString('en-US')} read</>}
+        {narrowed && <> of {matched.toLocaleString('en-US')} read</>}
       </span>
       {Object.keys(result.counts).length > 1 &&
         Object.entries(result.counts).map(([bp, n]) => (

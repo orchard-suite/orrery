@@ -10,7 +10,7 @@ import type { EntityHead, EntityRow, RelationRow } from './entities.ts'
 import { createHash } from 'node:crypto'
 import { isPhoto } from '../shared/icons.ts'
 import { hydrate, iconOf, rawIcons, type DerivedRow, type Looks, type Reads, type Runner, type StoredReason } from './derive.ts'
-import { ALL, Query, type Closest, type OrderValues } from './query.ts'
+import { ALL, Query, type Closest, type ListParams, type OrderValues } from './query.ts'
 import type { Sources } from './sources.ts'
 import { alertLevel, type Alerts } from './alerts.ts'
 import { checkLevel, healthcheckSchema, type Checks } from './checks.ts'
@@ -304,7 +304,7 @@ export class Reader {
   /** Told of rows read with no derived row stored yet, so they are queued to be derived; set by the hub. */
   onUnderived: (refs: EntityRef[]) => void = () => undefined
   /** Asked, before a blueprint is listed from its stored rows, to derive what is missing or stale among them while that is few; set by the hub. */
-  ensureDerived: (blueprint: string, staleBefore: Date | null, keys?: readonly string[]) => Promise<void> = async () => undefined
+  ensureDerived: (blueprint: string, staleBefore: Date | null, keys?: readonly string[]) => Promise<boolean> = async () => true
   /** When an entity was last seen, its scope's last snapshot counted; set by the hub. */
   seenAt: (row: EntityHead) => Date | null = (row) => row.last_seen_at
   /** The moment a value that reads the time is worked out at: now, or the moment a read of the past stands at (`past.ts`). */
@@ -422,12 +422,11 @@ export class Reader {
    * page shows. The page is then hydrated and put through the reader's view.
    */
   async list(opts: ListOptions = {}): Promise<{ entities: Entity[]; total: number; next: OrderValues | null; distribution?: Record<string, ColumnDistribution> }> {
-    const states = opts.states ?? ['active', 'missing']
-    const blueprint = opts.blueprint ? this.blueprints.resolve(opts.blueprint) : undefined
     const view = opts.view && !opts.view.all ? opts.view : null
     const sight = view ?? ALL
+    const params = this.asked(opts)
+    const blueprint = params.blueprint
     if (blueprint) await this.ensureDerived(blueprint, this.staleBefore(blueprint))
-    const params = { blueprint, states, includeHidden: !!opts.includeHidden, filter: opts.filter, sort: opts.sort, ...(opts.starredBy ? { starredBy: opts.starredBy } : {}), ...(opts.starredOnly ? { starredOnly: true } : {}), ...(opts.closest ? { closest: opts.closest } : {}) }
     const { rows, total, next } = await this.query.rows(params, sight, { limit: opts.limit ?? 200, offset: opts.offset ?? 0, after: opts.after, ...(view ? {} : { only: opts.only }) })
     let page = await this.derive(rows)
     if (opts.incoming || opts.layers) page = page.map(copyOf)
@@ -438,6 +437,25 @@ export class Reader {
     if (!bp) return { entities: page, total, next }
     const distribution = await this.query.distribution(params, sight)
     return { entities: page, total, next, distribution: view ? view.distribution(bp.id, distribution) : distribution }
+  }
+
+  /** A list's question as the SQL answers it. */
+  private asked(opts: ListOptions): ListParams {
+    const states = opts.states ?? ['active', 'missing']
+    const blueprint = opts.blueprint ? this.blueprints.resolve(opts.blueprint) : undefined
+    return { blueprint, states, includeHidden: !!opts.includeHidden, filter: opts.filter, sort: opts.sort, ...(opts.starredBy ? { starredBy: opts.starredBy } : {}), ...(opts.starredOnly ? { starredOnly: true } : {}), ...(opts.closest ? { closest: opts.closest } : {}) }
+  }
+
+  /** The references a list holds after one of its pages (`next`), in its order, up to `limit`: a long read finds them in one statement and reads them with `picked`, where a page at a time works the whole order out again for each. */
+  async rest(opts: ListOptions, after: OrderValues, limit: number): Promise<EntityRef[]> {
+    return this.query.refs(this.asked(opts), opts.view && !opts.view.all ? opts.view : ALL, { after, limit })
+  }
+
+  /** These entities, not deleted, in the order given, as a list shows them to the reader. One no longer there is left out. */
+  async picked(refs: EntityRef[], view?: View): Promise<Entity[]> {
+    const byId = new Map((await this.hydrated(refs)).map((e) => [e.id, e]))
+    const list = refs.flatMap((r) => byId.get(entityId(r)) ?? [])
+    return view && !view.all ? view.entities(list) : list
   }
 
   /** The grid questions, answered in SQL: `query.ts`. */

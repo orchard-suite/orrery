@@ -13,10 +13,10 @@ import { randomBytes } from 'node:crypto'
 import { plannedInput } from '../shared/input-kinds.ts'
 import { plannedText, readPlanned } from '../shared/planned.ts'
 import { CHANGE_COLUMNS, isChangeColumn, ROUTE_WORDS, RUN_COLUMNS, RUNS_SOURCE, STATE_CHANGE, type ChangeSpan, type ChangesRead, type GridClause, type QueryAnswer, type QueryAnswerGroup, type QueryAudiencesResponse, type QueryColumn, type QueryRange, type ReadRange, type QueryColumnSpec, type QueryResult, type QueryRow, type QuerySpec, type QueryView, type SaveQueryRequest, type SavedQuery } from '../shared/api.ts'
-import { askedView, columnBudget, columnFormat, columnKind, columnLight, columnLink, keptRows, labelOf, META_COLUMNS, metaIn, pathColumn, shape, viewProblem, type AnswerGroup } from '../shared/answer.ts'
+import { askedView, cellMeets, cellOrder, cells, columnBudget, columnFormat, columnKind, columnLight, columnLink, gather, groupId, groupsOf, hopsOf, keptRows, keyOf, labelOf, META_COLUMNS, metaIn, pathColumn, shape, sortRows, tallyOf, textOf, titleOf, viewProblem, type AnswerGroup, type ColumnKind, type Part, type Tally } from '../shared/answer.ts'
 import { sheetMoney } from '../shared/currency.ts'
-import { askerValue, FilterError, forAsker, matches, namesAsker, neighbourWheres, parsePath, whereSets, type Asker } from '../shared/filter.ts'
-import { datasetOf, ENTITY_STATES, entityId, isDerived, parseEntityId, TITLE_FIELD, type ActionRun, type Blueprint, type Entity, type EntityRef, type EntityState, type Filter, type Identity } from '../shared/model.ts'
+import { askerValue, FilterError, forAsker, matches, namesAsker, neighbourWheres, parsePath, stable, whereSets, type Asker } from '../shared/filter.ts'
+import { datasetOf, SOURCE_STANDING, ENTITY_STATES, entityId, isDerived, parseEntityId, TITLE_FIELD, type ActionRun, type Blueprint, type Entity, type EntityRef, type EntityState, type Filter, type Identity, type RelatedRef } from '../shared/model.ts'
 import { audienceGrants } from '../shared/policy.ts'
 import { namesPeriod, PERIOD_COLUMNS, PERIOD_EXAMPLES, periodColumnValue, withPeriod, type Period } from '../shared/period.ts'
 import type { Actions } from './actions.ts'
@@ -26,18 +26,21 @@ import { DatasetError, type DatasetRead, type Datasets } from './datasets.ts'
 import type { Db } from './db.ts'
 import type { Logger } from './log.ts'
 import { keysNamed, PastTooLarge, type Carried, type Past, type PastBuilt, type PastMoment } from './past.ts'
+import { ALL, leafOf, type AnswerCell, type AnswerPart, type CellTally, type CellTest, type ListParams, type PartsAsk } from './query.ts'
 import { winningLayer, type Reader } from './read.ts'
 import { inOrder, linkChanges, valueChanges, type Change } from './changes.ts'
 import { BadRange, changeSpan, periodRange } from '../shared/range.ts'
 import { SpanTooLarge, type ValueHistory } from './value-history.ts'
 import type { View, Visibility } from './visibility.ts'
 import { cellValue, workbook, type Sheet } from './xlsx.ts'
-import { conditionsFilter, typesIn } from '../shared/clauses.ts'
+import { clauseValue, conditionsFilter, typesIn } from '../shared/clauses.ts'
 
 /** The most blueprints one query reads. */
 export const QUERY_SOURCES_MAX = 20
 /** The most rows one answer holds, over every source. */
 export const QUERY_ROWS_MAX = 50_000
+/** The most different sets of cells the database adds an answer's rows up into: past it the rows themselves are read, up to `QUERY_ROWS_MAX`. */
+export const QUERY_PARTS_MAX = 100_000
 /** How many rows are read at a time. */
 const READ_PAGE = 1000
 /** How many runs are read at a time. */
@@ -161,6 +164,39 @@ export interface QueryMoment {
   zone?: string
 }
 
+/** A query to answer as a view shows it: `check` refuses a view the answer's columns cannot be judged by (`viewProblem`). */
+export interface AnswerAsk {
+  sources: readonly ReadSource[]
+  columns: QuerySpec['columns']
+  view: View
+  identity?: Identity
+  at?: QueryMoment
+  shown: QueryView | undefined
+  /** The most rows the answer carries. */
+  limit: number
+  check?: boolean
+}
+
+/** What fills one column of an answer on the rows of one source: the same value on every row; a cell the database reads; or what its links reach, which the hub reads once for each different list of links. */
+type Fill = { always: unknown } | { cell: AnswerCell } | { links: string; read: { far: { rest: string | null; field: string | null } } | 'titles' }
+
+/** One source of an answer the database adds up. */
+interface AddedSource {
+  bp: Blueprint
+  params: ListParams
+  /** What fills each column, by its place. */
+  fills: Fill[]
+  ask: PartsAsk
+  /** Where each column's cell is among those asked, by the column's place; none for one that is the same on every row. */
+  cellOf: Map<number, number>
+  /** Where each column's cell is among the key cells, for a column every row of a part holds the same cell in. */
+  keyOf: Map<number, number>
+  /** Where each column's tally is among those asked, by the column's place. */
+  tallyAt: Map<number, number>
+  /** Whether a condition on a column that reads the same on every row leaves the source out. */
+  out: boolean
+}
+
 /** The columns that name what a row is, never what it held: known whenever the row is. */
 const NAMES_ROW = new Set(['$key', 'key', '$type', 'type', 'blueprint'])
 
@@ -254,9 +290,7 @@ export class Queries {
    * unless `at.carry` is false, and what rests on it is marked (ORY-3005).
    */
   async run(sources: readonly ReadSource[], columns: QuerySpec['columns'], view: View, identity?: Identity, at: QueryMoment = {}): Promise<QueryResult> {
-    // Who it is read for, now: what `@me` and the day names in its conditions stand for, and in its view's, which the answer carries.
-    const who = identity ? await this.deps.askers.of(identity, { ...(at.zone ? { zone: at.zone } : {}), sees: (r) => view.seesEntity(r) }) : null
-    const asked = who ? { asked: { address: who.address, times: who.times } } : {}
+    const { who, asked } = await this.readFor(view, identity, at)
     // A query that names a report's period reads nothing without one, so it says so in place of an empty answer.
     if (!at.period && (namesPeriod(sources) || namesPeriod(columns))) throw new QueryError(`It reads for a report's period: name one (${PERIOD_EXAMPLES}), or read it in its report`, 400)
     const filled = this.filled(sources, at, who)
@@ -278,6 +312,321 @@ export class Queries {
     })
     const flagged = read.partial ? noHistory(result) : result
     return { ...flagged, asOf: { at: asOf.toISOString(), wholeFrom: read.wholeFrom.toISOString(), partial: read.partial, carried: read.carried }, ...asked }
+  }
+
+  /** Who a query is read for, now: what `@me` and the day names in its conditions stand for, and in its view's, which the answer carries. */
+  private async readFor(view: View, identity: Identity | undefined, at: QueryMoment): Promise<{ who: Asker | null; asked: Pick<QueryResult, 'asked'> }> {
+    const who = identity ? await this.deps.askers.of(identity, { ...(at.zone ? { zone: at.zone } : {}), sees: (r) => view.seesEntity(r) }) : null
+    return { who, asked: who ? { asked: { address: who.address, times: who.times } } : {} }
+  }
+
+  /**
+   * A query answered as its view shows it. Where the view groups or adds up,
+   * the database adds every matching row up and the hub reads only the rows
+   * the answer carries (`added`), so the groups and the totals are whole
+   * however many rows match. Any other answer, and one the database cannot
+   * add up, is shaped from the rows read, up to `QUERY_ROWS_MAX`, and says
+   * so when more matched.
+   */
+  async answer(ask: AnswerAsk): Promise<QueryAnswer> {
+    const added = await this.added(ask)
+    if (added) return added
+    const result = await this.run(ask.sources, ask.columns, ask.view, ask.identity, ask.at)
+    const problem = ask.check ? this.problem(result, ask.shown) : null
+    if (problem) throw new QueryError(problem, 400)
+    return this.shown(result, ask.shown, ask.limit)
+  }
+
+  /**
+   * An answer whose groups and totals the database adds up, or null where it
+   * cannot: a view that neither groups nor adds up, a moment of the past, a
+   * source that is not the catalog as it stands, a column the view reads
+   * that is worked out only as an entity is shown, or rows that fall into
+   * more than `QUERY_PARTS_MAX` parts. The database groups rows by the cells
+   * as they are stored; what a cell stands for (what its links reach, as the
+   * reader sees it), which cells are one group, and how groups are ordered
+   * are worked out here, once for each part, by the code that shapes rows.
+   */
+  private async added(ask: AnswerAsk): Promise<QueryAnswer | null> {
+    const { view, at = {} } = ask
+    const started = Date.now()
+    if (at.asOf || (!ask.shown?.group?.length && !Object.keys(ask.shown?.totals ?? {}).length)) return null
+    if (!at.period && (namesPeriod(ask.sources) || namesPeriod(ask.columns))) return null
+    if (!ask.sources.length || this.catalogOf(ask.sources).length < ask.sources.length) return null
+    if (ask.sources.some((s) => s.states?.includes('deleted') || SOURCE_STANDING.includes(this.deps.blueprints.resolve(s.blueprint)))) return null
+    const { who, asked } = await this.readFor(view, ask.identity, at)
+    const sources = this.filled(ask.sources, at, who)
+    const cols = this.columns(ask.columns, sources.map((s) => this.blueprint(s.blueprint)), view, false, at.period)
+    const all = this.kinds()
+    const kinds = cols.map((c) => columnKind(c, all))
+    const shown = askedView(ask.shown, asked.asked)
+    const problem = ask.check ? viewProblem(shown, cols, kinds) : null
+    if (problem) throw new QueryError(problem, 400)
+
+    const reads: AddedSource[] = []
+    for (const s of sources) {
+      const read = this.addedSource(s, cols, kinds, shown, view, at)
+      if (!read) return null
+      reads.push(read)
+    }
+    const { reader } = this.deps
+    const sight = view.all ? ALL : view
+    let current = true
+    for (const id of new Set(reads.map((r) => r.bp.id))) if (!(await reader.ensureDerived(id, reader.staleBefore(id)))) current = false
+    // The database adds up what is stored. While more waits to be derived than a request derives, rows few enough to read whole are read, each derived as it is read.
+    if (!current && (await Promise.all(reads.map((r) => reader.sql.count(r.params, sight)))).reduce((s, n) => s + n, 0) <= QUERY_ROWS_MAX) {
+      this.deps.log.info('query not added up by the database: its rows wait to be derived', { sources: reads.map((r) => r.bp.id) })
+      return null
+    }
+
+    // The rows the answer carries do not wait for the parts, unless what links reach orders or keeps them.
+    const place = (id: string) => cols.findIndex((c) => c.id === id)
+    const linked = [...(shown?.where ?? []).map((c) => c.field), ...(shown?.sort ?? []).map((c) => c.column)].some((id) => reads.some((r) => { const f = r.fills[place(id)]; return !!f && 'links' in f }))
+    const early = linked ? null : this.leadingRows(reads, null, cols, kinds, shown, view, at, ask.limit)
+    // Awaited below; a failure before then must not go unhandled.
+    early?.catch(() => undefined)
+    const [found, counted] = await Promise.all([
+      Promise.all(reads.map((r) => (r.out ? [] : reader.sql.parts(r.params, sight, r.ask, QUERY_PARTS_MAX)))),
+      // The parts hold only the rows the view's own conditions keep; what a source matched is counted before them.
+      Promise.all(reads.map((r) => (r.out || r.ask.where.length ? reader.sql.count(r.params, sight) : null))),
+    ])
+    if (found.some((f) => f === null)) {
+      this.deps.log.info('query not added up by the database: too many different cells', { sources: reads.map((r) => r.bp.id), most: QUERY_PARTS_MAX })
+      await early?.catch(() => undefined)
+      return null
+    }
+    const counts: Record<string, number> = {}
+    const parts: { source: number; part: AnswerPart; read: Part }[] = []
+    const reached: Map<string, unknown>[][] = []
+    for (const [i, r] of reads.entries()) {
+      const mine = found[i]!
+      counts[r.bp.id] = (counts[r.bp.id] ?? 0) + (counted[i] ?? mine.reduce((n, p) => n + p.rows, 0))
+      const cellsOf = await this.keyCells(r, mine, view)
+      reached.push(cellsOf)
+      parts.push(...this.readParts(r, mine, cellsOf, cols, kinds, shown).map((p) => ({ source: i, ...p })))
+    }
+    const gathered = gather(parts.map((p) => p.read), shown, cols)
+    const distinct = await this.distinctIn(reads, reached, parts, gathered, cols, shown, view)
+    const { groups, totals } = groupsOf(gathered, shown, cols, distinct)
+
+    const rows = await (early ?? this.leadingRows(reads, reached, cols, kinds, shown, view, at, ask.limit))
+    if (groups) {
+      const by = shown!.group!.map(place).filter((i) => i >= 0)
+      const leaves = new Map<string, AnswerGroup>()
+      const walk = (list: AnswerGroup[]) => { for (const g of list) if (g.groups) walk(g.groups); else leaves.set(groupId(g.path), g) }
+      walk(groups)
+      for (const row of rows) leaves.get(groupId(by.map((i) => keyOf(row.values[i]))))?.rows.push(row)
+    }
+    const at_ = new Map(rows.map((r, i) => [r, i]))
+    this.deps.log.info('query added up', { sources: reads.map((r) => r.bp.id), columns: cols.length, matched: gathered.root.rows, parts: parts.length, rows: rows.length, ms: Date.now() - started })
+    return { counts, columns: this.shownColumns(cols, kinds), kept: gathered.root.rows, rows, shown: rows.length, truncated: false, ...(groups ? { groups: groups.map((g) => groupSummary(g, at_)) } : {}), ...(Object.keys(totals).length ? { totals } : {}) }
+  }
+
+  /** What one source of an answer asks the database to add up, or null where a column the view reads is one it cannot. */
+  private addedSource(source: ReadSource, cols: readonly QueryColumn[], kinds: readonly ColumnKind[], shown: QueryView | undefined, view: View, at: QueryMoment): AddedSource | null {
+    const bp = this.blueprint(source.blueprint)
+    const place = (id: string) => cols.findIndex((c) => c.id === id)
+    const grouped = new Set((shown?.group ?? []).map(place))
+    const totals = Object.entries(shown?.totals ?? {}).map(([id, total]) => ({ at: place(id), total })).filter((t) => t.at >= 0)
+    const sorts = (shown?.sort ?? []).map((s) => ({ at: place(s.column), desc: !!s.desc })).filter((s) => s.at >= 0)
+    const where = (shown?.where ?? []).map((c) => ({ at: place(c.field), clause: c })).filter((c) => c.at >= 0)
+    const used = [...new Set([...grouped, ...totals.map((t) => t.at), ...sorts.map((s) => s.at), ...where.map((w) => w.at)])].filter((i) => i >= 0)
+    const fills: Fill[] = []
+    for (const i of used) {
+      const fill = this.fillOf(cols[i]!.from[bp.id], bp, view, at)
+      if (!fill) return null
+      fills[i] = fill
+    }
+    const ask: PartsAsk = { cells: [], keys: [], tallies: [], where: [] }
+    const cellOf = new Map<number, number>()
+    const keys = new Map<number, number>()
+    const tallyAt = new Map<number, number>()
+    const places = new Map<string, number>()
+    for (const i of used) {
+      const fill = fills[i]!
+      if ('always' in fill) continue
+      const cell: AnswerCell = 'links' in fill ? { links: fill.links } : fill.cell
+      const name = JSON.stringify(cell)
+      let c = places.get(name)
+      if (c === undefined) {
+        places.set(name, (c = ask.cells.length))
+        ask.cells.push(cell)
+      }
+      cellOf.set(i, c)
+      if (!grouped.has(i) && !('links' in fill)) continue
+      if (!ask.keys.includes(c)) ask.keys.push(c)
+      keys.set(i, ask.keys.indexOf(c))
+    }
+    for (const i of used) {
+      const cell = cellOf.get(i)
+      if (cell === undefined || keys.has(i)) continue
+      const mine = totals.filter((t) => t.at === i).map((t) => t.total)
+      const lead = sorts.find((s) => s.at === i)
+      const tally: CellTally = { cell, filled: mine.includes('filled'), sum: mine.includes('sum') || mine.includes('avg'), low: mine.includes('min'), high: mine.includes('max'), ...(lead ? { lead: lead.desc ? 'max' : 'min' } : {}) }
+      if (tally.filled || tally.sum || tally.low || tally.high || tally.lead) tallyAt.set(i, ask.tallies.push(tally) - 1)
+    }
+    let out = false
+    for (const { at: i, clause } of where) {
+      const fill = fills[i]!
+      if ('always' in fill) out ||= !cellMeets(fill.always, clause, kinds[i])
+      else if ('cell' in fill) ask.where.push({ cell: cellOf.get(i)!, op: clause.op, value: clauseValue(clause, () => (kinds[i] === 'relation' ? 'string' : kinds[i])), ...(clause.not ? { not: true } : {}) } satisfies CellTest)
+    }
+    const params: ListParams = { blueprint: bp.id, states: source.states ?? ['active', 'missing'], includeHidden: !!source.hidden, ...(source.filter ? { filter: source.filter } : {}) }
+    return { bp, params, fills, ask, cellOf, keyOf: keys, tallyAt, out }
+  }
+
+  /** What fills a column on every row of a blueprint, by the id it reads there, or null for one worked out only as an entity is shown: a summary, whose links are left out, and a path that starts at what points here. */
+  private fillOf(id: string | undefined, bp: Blueprint, view: View, at: QueryMoment): Fill | null {
+    if (!id) return { always: null }
+    const path = pathColumn(id)
+    if (path) {
+      const [first, ...rest] = parsePath(path.path)
+      if (!first || first.incoming || !bp.relations[first.relation]) return null
+      if (!walked(id)) return { links: first.relation, read: 'titles' }
+      return { links: first.relation, read: { far: { rest: rest.length ? path.path.slice(path.path.indexOf('.') + 1) : null, field: path.field } } }
+    }
+    const period = at.period ? periodColumnValue(id, at.period) : undefined
+    if (period !== undefined) return { always: period }
+    const meta = metaIn(bp, id)?.id
+    if (meta === '$type') return { always: bp.title }
+    if (meta) return { cell: { own: meta.replace('$', '') } }
+    if (!bp.fields[id]) return { always: null }
+    return view.summaries(bp.id).has(id) ? null : { cell: { field: id } }
+  }
+
+  /** What each part's key cells stand for in each column that reads one, by the column's place and then by the cell as stored: what links reach is read once for each different target, as the reader sees it. */
+  private async keyCells(read: AddedSource, parts: readonly AnswerPart[], view: View): Promise<Map<string, unknown>[]> {
+    const { reader } = this.deps
+    const out: Map<string, unknown>[] = []
+    const linked = [...read.keyOf].filter(([i]) => 'links' in read.fills[i]!)
+    for (const [i, key] of read.keyOf) {
+      const cellsOf = new Map<string, unknown>()
+      for (const p of parts) cellsOf.set(p.keys[key] ?? '', p.keys[key] === null ? null : (JSON.parse(p.keys[key]!) as unknown))
+      out[i] = cellsOf
+    }
+    if (!linked.length) return out
+    const targets = new Map<string, EntityRef>()
+    for (const [i] of linked) for (const list of out[i]!.values()) for (const t of (list as RelatedRef[] | null) ?? []) targets.set(entityId(t), { blueprint: t.blueprint, key: t.key })
+    const refs = [...targets.values()]
+    // Each path past the first hop is walked from what the first hop reaches; a path of one hop ends there.
+    const rests = new Set<string>()
+    for (const [i] of linked) { const f = read.fills[i]!; if ('links' in f && f.read !== 'titles' && f.read.far.rest) rests.add(f.read.far.rest) }
+    const walkedOn = new Map<string, Map<string, string[]>>()
+    for (let n = 0; rests.size && n < refs.length; n += READ_PAGE) {
+      for (const [path, byStart] of await reader.reachAll(refs.slice(n, n + READ_PAGE), [...rests])) walkedOn.set(path, new Map([...(walkedOn.get(path) ?? []), ...byStart]))
+    }
+    const wanted = new Set<string>()
+    if (linked.some(([i]) => { const f = read.fills[i]!; return 'links' in f && f.read !== 'titles' && !f.read.far.rest })) for (const id of targets.keys()) wanted.add(id)
+    for (const byStart of walkedOn.values()) for (const ends of byStart.values()) for (const id of ends) wanted.add(id)
+    const ends = new Map<string, Entity>()
+    const ids = [...wanted]
+    for (let n = 0; n < ids.length; n += READ_PAGE) for (const e of await reader.picked(ids.slice(n, n + READ_PAGE).map(refOf), view)) ends.set(e.id, e)
+    for (const [i] of linked) {
+      const fill = read.fills[i]!
+      if (!('links' in fill)) continue
+      const how = fill.read
+      const cellsOf = out[i]!
+      for (const [text, list] of cellsOf) {
+        const links = (list as RelatedRef[] | null) ?? []
+        if (how === 'titles') {
+          const titles = links.filter((t) => view.seesEntity(t)).map((t) => t.title ?? t.key)
+          cellsOf.set(text, titles.length ? titles : null)
+          continue
+        }
+        const { rest, field } = how.far
+        const reached = new Set(links.flatMap((t) => (rest ? (walkedOn.get(rest)?.get(entityId(t)) ?? []) : [entityId(t)])))
+        cellsOf.set(text, this.endValues([...reached].flatMap((id) => ends.get(id) ?? []), field))
+      }
+    }
+    return out
+  }
+
+  /** The parts of one source an answer keeps, each with the cells and the tallies its groups are made of. */
+  private readParts(read: AddedSource, parts: readonly AnswerPart[], cellsOf: readonly Map<string, unknown>[], cols: readonly QueryColumn[], kinds: readonly ColumnKind[], shown: QueryView | undefined): { part: AnswerPart; read: Part }[] {
+    const place = (id: string) => cols.findIndex((c) => c.id === id)
+    const descOf = new Map([...(shown?.sort ?? [])].reverse().map((s) => [place(s.column), !!s.desc]))
+    const tallied = new Set([...Object.keys(shown?.totals ?? {}), ...(shown?.sort ?? []).map((s) => s.column)].map(place).filter((i) => i >= 0))
+    const grouped = (shown?.group ?? []).map(place).filter((i) => i >= 0)
+    const linkWhere = (shown?.where ?? []).map((c) => ({ i: place(c.field), clause: c })).filter(({ i }) => i >= 0 && 'links' in read.fills[i]!)
+    return parts.flatMap((part) => {
+      const cell = (i: number): unknown => {
+        const fill = read.fills[i]!
+        return 'always' in fill ? fill.always : cellsOf[i]!.get(part.keys[read.keyOf.get(i)!] ?? '')
+      }
+      if (!part.rows || !linkWhere.every(({ i, clause }) => cellMeets(cell(i), clause, kinds[i]))) return []
+      const tallies = new Map<number, Tally>()
+      for (const i of tallied) {
+        if ('always' in read.fills[i]! || read.keyOf.has(i)) tallies.set(i, tallyOf(cell(i), part.rows, !!descOf.get(i)))
+        else {
+          const n = read.tallyAt.get(i)
+          if (n === undefined) continue
+          const t = part.tallies[n]!
+          // A boolean comes back as its text: a total says it as a person reads it.
+          const said = (v: number | string | null) => (kinds[i] === 'boolean' && typeof v === 'string' ? textOf(v === 'true') : v)
+          tallies.set(i, { ...t, low: said(t.low), high: said(t.high) })
+        }
+      }
+      return [{ part, read: { rows: part.rows, cells: new Map(grouped.map((i) => [i, cell(i)])), tallies } }]
+    })
+  }
+
+  /** How many different values each column the view counts so holds, in every group and over the answer whole. */
+  private async distinctIn(reads: readonly AddedSource[], reached: readonly Map<string, unknown>[][], parts: readonly { source: number; part: AnswerPart }[], gathered: ReturnType<typeof gather>, cols: readonly QueryColumn[], shown: QueryView | undefined, view: View): Promise<(column: string, depth: number, id: number) => number> {
+    const byColumn = new Map<string, Map<number, number>[]>()
+    for (const [id, total] of Object.entries(shown?.totals ?? {})) {
+      const i = cols.findIndex((c) => c.id === id)
+      if (total !== 'distinct' || i < 0) continue
+      // What the parts hold is counted from them; what they do not is counted by the database, over the rows of every source at once.
+      const held: { leaf: number; value: unknown }[] = []
+      const leaves = reads.map((): Record<string, number> => ({}))
+      const asks = new Set<number>()
+      for (const [n, { source, part }] of parts.entries()) {
+        const read = reads[source]!
+        const leaf = gathered.leaves[n]!
+        const fill = read.fills[i]!
+        const key = read.keyOf.get(i)
+        if (!('always' in fill) && key === undefined) {
+          asks.add(source)
+          leaves[source]![leafOf(part.keys)] = leaf
+        } else for (const value of cells('always' in fill ? fill.always : reached[source]![i]!.get(part.keys[key!] ?? ''))) held.push({ leaf, value })
+      }
+      byColumn.set(id, asks.size ? await this.deps.reader.sql.distinct([...asks].map((s) => ({ p: reads[s]!.params, ask: reads[s]!.ask, cell: reads[s]!.cellOf.get(i)!, leaves: leaves[s]! })), view.all ? ALL : view, held, gathered.rounds) : distinctHeld(held, gathered.rounds))
+    }
+    return (column, depth, id) => byColumn.get(column)?.[depth]?.get(id) ?? 0
+  }
+
+  /** The first rows an answer keeps, in the view's order: the first of each source, found by the database, then put in one order. */
+  private async leadingRows(reads: readonly AddedSource[], reached: readonly Map<string, unknown>[][] | null, cols: QueryColumn[], kinds: readonly ColumnKind[], shown: QueryView | undefined, view: View, at: QueryMoment, limit: number): Promise<QueryRow[]> {
+    const place = (id: string) => cols.findIndex((c) => c.id === id)
+    const sorts = (shown?.sort ?? []).map((s) => ({ i: place(s.column), desc: !!s.desc })).filter((s) => s.i >= 0)
+    const rows: QueryRow[] = []
+    for (const [n, read] of reads.entries()) {
+      if (read.out || (!sorts.length && rows.length >= limit)) continue
+      const places: { cell: number; of: Record<string, number> }[] = []
+      for (const c of shown?.where ?? []) {
+        const i = place(c.field)
+        const fill = i >= 0 ? read.fills[i]! : null
+        if (fill && 'links' in fill) places.push({ cell: read.cellOf.get(i)!, of: Object.fromEntries([...reached![n]![i]!].filter(([, v]) => cellMeets(v, c, kinds[i])).map(([text]) => [text, 0])) })
+      }
+      const sort = sorts.flatMap(({ i, desc }): ({ cell: number; desc: boolean } | { place: number })[] => {
+        const fill = read.fills[i]!
+        if ('always' in fill) return []
+        const cell = read.cellOf.get(i)!
+        if (!('links' in fill)) return [{ cell, desc }]
+        let before: unknown
+        let rank = 0
+        const ranked = [...reached![n]![i]!].sort(([, a], [, b]) => cellOrder(a, b, desc)).map(([text, v], k): [string, number] => {
+          if (k && cellOrder(before, v, desc)) rank++
+          before = v
+          return [text, rank]
+        })
+        places.push({ cell, of: Object.fromEntries(ranked) })
+        return [{ place: places.length - 1 }]
+      })
+      const keys = await this.deps.reader.sql.leading(read.params, view.all ? ALL : view, { cells: read.ask.cells, where: read.ask.where, sort, places }, limit)
+      for (let k = 0; k < keys.length; k += READ_PAGE) rows.push(...(await this.rowsOf(this.deps.reader, await this.deps.reader.picked(keys.slice(k, k + READ_PAGE).map((key) => ({ blueprint: read.bp.id, key })), view), cols, read.bp, view, at)))
+    }
+    return sortRows(rows, shown?.sort ?? [], cols).slice(0, limit)
   }
 
   /**
@@ -397,19 +746,34 @@ export class Queries {
           truncated = true
           break
         }
-        const page = await reader.list({ blueprint: bp.id, filter: source.filter, states: source.states, includeHidden: !!source.hidden, sort: 'title', limit: Math.min(READ_PAGE, room), after, view })
+        const asked = { blueprint: bp.id, filter: source.filter, states: source.states, includeHidden: !!source.hidden, sort: 'title', view }
+        const page = await reader.list({ ...asked, limit: Math.min(READ_PAGE, room), after })
         if (first) counts[bp.id] = (counts[bp.id] ?? 0) + page.total
         first = false
-        const far = await this.reached(reader, page.entities, cols.map((c) => c.from[bp.id]).filter((id): id is string => !!id && walked(id)), view)
-        for (const e of page.entities) rows.push({ blueprint: e.blueprint, key: e.key, values: cols.map((c) => { const id = c.from[bp.id]; return id ? this.cell(e, id, bp, far, at) : null }) })
+        rows.push(...(await this.rowsOf(reader, page.entities, cols, bp, view, at)))
         if (!page.next || page.entities.length === 0) break
         after = page.next
+        // A deleted entity is read only by the list itself: `picked` gives none.
+        if (source.states?.includes('deleted')) continue
+        const rest = await reader.rest(asked, page.next, QUERY_ROWS_MAX - rows.length + 1)
+        if (rows.length + rest.length > QUERY_ROWS_MAX) {
+          truncated = true
+          rest.pop()
+        }
+        for (let i = 0; i < rest.length; i += READ_PAGE) rows.push(...(await this.rowsOf(reader, await reader.picked(rest.slice(i, i + READ_PAGE), view), cols, bp, view, at)))
+        break
       }
       if (truncated) break
     }
     const ms = Date.now() - started
     this.deps.log.info('query run', { sources: sources.map((s) => s.blueprint), columns: cols.length, rows: rows.length, truncated, ms })
     return { columns: cols, rows, counts, truncated, ms, ...(Object.keys(ranges).length ? { ranges } : {}), ...(Object.keys(spans).length ? { spans } : {}) }
+  }
+
+  /** Entities of one blueprint as rows of an answer. */
+  private async rowsOf(reader: Reader, entities: readonly Entity[], cols: readonly QueryColumn[], bp: Blueprint, view: View, at: QueryMoment): Promise<QueryRow[]> {
+    const far = await this.reached(reader, entities, cols.map((c) => c.from[bp.id]).filter((id): id is string => !!id && walked(id)), view)
+    return entities.map((e) => ({ blueprint: e.blueprint, key: e.key, values: cols.map((c) => { const id = c.from[bp.id]; return id ? this.cell(e, id, bp, far, at) : null }) }))
   }
 
   /** What one entity fills a column with: read along a path, a report's period, or its own. */
@@ -561,6 +925,11 @@ export class Queries {
   private farValue(far: Map<string, Map<string, Entity[]>>, e: Entity, id: string): unknown {
     const { path, field } = pathColumn(id)!
     const ends = far.get(path)?.get(entityId(e)) ?? []
+    return this.endValues(ends, field)
+  }
+
+  /** What the ends of a path fill a column with: their titles, or a field of each, as a list; null for none. */
+  private endValues(ends: readonly Entity[], field: string | null): unknown {
     const values = ends.map((end) => {
       if (field === null) return end.title
       const bp = this.deps.blueprints.get(end.blueprint)
@@ -577,19 +946,25 @@ export class Queries {
     const bps = this.kinds()
     const kinds = result.columns.map((c) => columnKind(c, bps))
     const shaped = shape(result.rows, askedView(view, result.asked), result.columns, kinds)
-    // A column shown as money says so, so its stored minor units are read as the amounts they are.
-    // Each column says what its cells hold, so a caller shows a time as a time without reading the model.
-    const columns = result.columns.map((c, i) => {
-      const format = columnFormat(c, bps)
-      const link = columnLink(c, bps)
-      const light = columnLight(c, result.columns, bps)
-      const budget = columnBudget(c, result.columns, bps)
-      const kind = kinds[i]
-      return { ...c, ...(kind ? { kind } : {}), ...(format ? { format } : {}), ...(link ? { link } : {}), ...(light ? { light } : {}), ...(budget ? { budget } : {}) }
-    })
+    const columns = this.shownColumns(result.columns, kinds)
     const rows = shaped.rows.slice(0, limit)
     const at = new Map(rows.map((r, i) => [r, i]))
     return { counts: result.counts, columns, kept: shaped.rows.length, rows, shown: rows.length, truncated: result.truncated, ...(shaped.groups ? { groups: shaped.groups.map((g) => groupSummary(g, at)) } : {}), ...(Object.keys(shaped.totals).length ? { totals: shaped.totals } : {}), ...(result.asOf ? { asOf: result.asOf } : {}), ...(result.ranges ? { ranges: result.ranges } : {}), ...(result.spans ? { spans: result.spans } : {}) }
+  }
+
+  /** An answer's columns, each with what its cells hold and how they are shown. */
+  private shownColumns(columns: readonly QueryColumn[], kinds: readonly ColumnKind[]): QueryAnswer['columns'] {
+    const bps = this.kinds()
+    // A column shown as money says so, so its stored minor units are read as the amounts they are.
+    // Each column says what its cells hold, so a caller shows a time as a time without reading the model.
+    return columns.map((c, i) => {
+      const format = columnFormat(c, bps)
+      const link = columnLink(c, bps)
+      const light = columnLight(c, columns, bps)
+      const budget = columnBudget(c, columns, bps)
+      const kind = kinds[i]
+      return { ...c, ...(kind ? { kind } : {}), ...(format ? { format } : {}), ...(link ? { link } : {}), ...(light ? { light } : {}), ...(budget ? { budget } : {}) }
+    })
   }
 
   /** What in a view a caller just sent cannot be judged against the answer, said so they mend it, or null (`viewProblem`). */
@@ -874,33 +1249,6 @@ function refOf(id: string): EntityRef {
   return { blueprint: id.slice(0, at), key: id.slice(at + 1) }
 }
 
-/** The blueprints a path steps through, each with the title of the hop into it; null where a hop names no relation, or a path that does not parse. */
-function hopsOf(bp: Blueprint, path: string, blueprints: readonly Blueprint[]): { bp: Blueprint; title: string }[] | null {
-  let hops
-  try {
-    hops = parsePath(path)
-  } catch {
-    return null
-  }
-  const out: { bp: Blueprint; title: string }[] = []
-  let at = bp
-  for (const hop of hops) {
-    if (hop.incoming) {
-      const source = hop.from ? blueprints.find((b) => b.id === hop.from) : blueprints.find((b) => b.relations[hop.relation]?.target === at.id)
-      if (!source || source.relations[hop.relation]?.target !== at.id) return null
-      out.push({ bp: source, title: source.title })
-      at = source
-    } else {
-      const rel = at.relations[hop.relation]
-      const target = rel && blueprints.find((b) => b.id === rel.target)
-      if (!rel || !target) return null
-      out.push({ bp: target, title: rel.title ?? hop.relation })
-      at = target
-    }
-  }
-  return out
-}
-
 /**
  * Refuses a name a source read as its changes may not read: one that is no
  * field or relation of its blueprint (nor its title or `$state`), a field the
@@ -961,20 +1309,17 @@ function readable(bp: Blueprint, id: string, view: View, blueprints: readonly Bl
   return path.field === null || fieldReadable(hops.at(-1)!.bp, path.field, view)
 }
 
-/** What a blueprint calls a column id: its field's title, or for a path the title of each hop and of the field at its end, joined by ›; else the id. */
-function titleOf(bp: Blueprint, id: string, blueprints: readonly Blueprint[]): string {
-  const meta = metaIn(bp, id)
-  if (meta) return meta.title
-  const path = pathColumn(id)
-  if (!path) return bp.fields[id]?.title ?? id
-  const hops = hopsOf(bp, path.path, blueprints)
-  if (!hops) return id.slice(2)
-  const parts = hops.map((h) => h.title)
-  if (path.field !== null) {
-    const end = hops.at(-1)!.bp
-    parts.push(metaIn(end, path.field)?.title ?? end.fields[path.field]?.title ?? path.field)
-  }
-  return parts.join(' › ')
+/** `Query.distinct` for a column whose values the hub holds: how many different ones each group holds, by depth and then by group. */
+function distinctHeld(held: readonly { leaf: number; value: unknown }[], rounds: readonly (readonly number[])[]): Map<number, number>[] {
+  return [null, ...rounds].map((ids) => {
+    const seen = new Map<number, Set<string>>()
+    for (const h of held) {
+      const id = ids ? ids[h.leaf]! : 0
+      const values = seen.get(id) ?? new Set()
+      seen.set(id, values.add(stable(h.value)))
+    }
+    return new Map([...seen].map(([id, values]) => [id, values.size]))
+  })
 }
 
 /** One column's value for one entity: a column every entity has, a field, or the titles a relation points at. */

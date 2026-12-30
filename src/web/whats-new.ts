@@ -19,6 +19,11 @@ export interface ReleaseNote {
 /** Newest first. */
 export const NOTES: ReleaseNote[] = [
   {
+    after: '3.104.1',
+    title: 'Groups count every match',
+    text: 'A query that groups its rows, or adds a column up, now counts every match, even when there are a million. Before, it stopped at the first 50,000 and left the rest out of its groups. It also answers in seconds.',
+  },
+  {
     after: '3.103.0',
     title: 'Managers can find hidden actions',
     text: 'If you manage actions, **Show hidden** under the search on Self-service adds the actions nobody starts from the list, each with why it is hidden. Press one to open its page and change it. With it off, a search says how many hidden actions match.',

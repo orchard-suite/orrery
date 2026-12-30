@@ -549,9 +549,9 @@ export class Deriver implements Queue {
    * Before a blueprint is listed from its stored rows: derives now what has
    * no row, or a row older than `staleBefore`, while those are few enough
    * for a request. More than that is left to the leader, and the list shows
-   * the rows as they stand until it lands.
+   * the rows as they stand until it lands. Answers whether none was left.
    */
-  async ensure(blueprint: string, staleBefore: Date | null, keys?: readonly string[]): Promise<void> {
+  async ensure(blueprint: string, staleBefore: Date | null, keys?: readonly string[]): Promise<boolean> {
     // Asked about some entities, only theirs are looked at: a page of a grid, not the whole blueprint. Asked about the
     // whole blueprint, it is read whole once for the model as it stands; after that only what waits on the queue can
     // be missing or stale, since every writer queues what it touched: a kind of a million is not read on every build.
@@ -573,13 +573,14 @@ export class Deriver implements Queue {
       this.swept.set(blueprint, stamp)
       this.log.debug('read a blueprint whole for rows to derive before a list', { blueprint, found: cold.rows.length })
     } else if (queued) this.log.debug('read the queue for rows to derive before a list', { blueprint, found: cold.rows.length })
-    if (!cold.rows.length) return
+    if (!cold.rows.length) return true
     if (cold.rows.length > this.config.inlineMax) {
       // Too many for a request: queued for the leader, and the list shows what is stored meanwhile.
       await this.enqueue(this.db, cold.rows)
-      return
+      return false
     }
     await this.inline(cold.rows)
+    return true
   }
 
   /** How many entities wait to be derived. */

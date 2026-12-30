@@ -2057,10 +2057,9 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   app.post('/v1/query', async (c) => {
     const { person, view } = await queryReader(c)
     const spec = ranged(querySchema.parse(await c.req.json()), c)
-    const result = await queries.run(readSources(view, spec), spec.columns, view, person, { ...asOfAsked(c), ...(await periodAsked(c, person)) })
-    if (!shapedAsked(c)) return c.json(result satisfies QueryResult)
-    const problem = queries.problem(result, spec.view)
-    return problem ? c.json({ error: problem }, 400) : c.json(queries.shown(result, spec.view, shownLimit(c)) satisfies QueryAnswer)
+    const read = { sources: readSources(view, spec), columns: spec.columns, view, identity: person, at: { ...asOfAsked(c), ...(await periodAsked(c, person)) } }
+    if (!shapedAsked(c)) return c.json((await queries.run(read.sources, read.columns, view, person, read.at)) satisfies QueryResult)
+    return c.json((await queries.answer({ ...read, shown: spec.view, limit: shownLimit(c), check: true })) satisfies QueryAnswer)
   })
   app.post('/v1/query/export', async (c) => {
     const { person, view } = await queryReader(c)
@@ -2083,8 +2082,9 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const { person, view } = await queryReader(c)
     const saved = await queries.get(c.req.param('id'), person)
     const spec = ranged(saved.spec, c)
-    const result = await queries.run(readSources(view, spec), spec.columns, view, person, { ...asOfAsked(c), ...(await periodAsked(c, person)) })
-    return shapedAsked(c) ? c.json(queries.shown(result, spec.view, shownLimit(c)) satisfies QueryAnswer) : c.json(result satisfies QueryResult)
+    const read = { sources: readSources(view, spec), columns: spec.columns, view, identity: person, at: { ...asOfAsked(c), ...(await periodAsked(c, person)) } }
+    if (!shapedAsked(c)) return c.json((await queries.run(read.sources, read.columns, view, person, read.at)) satisfies QueryResult)
+    return c.json((await queries.answer({ ...read, shown: spec.view, limit: shownLimit(c) })) satisfies QueryAnswer)
   })
   app.get('/v1/queries/:id/export', async (c) => {
     const { person, view } = await queryReader(c)
