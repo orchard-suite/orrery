@@ -33,6 +33,7 @@
 
 import type { MyApprovals, WaitingApproval } from '../shared/api.ts'
 import { approverInputs } from '../shared/asked.ts'
+import { askWords, type Ask } from '../shared/asker.ts'
 import { inputEmpty, kindOf } from '../shared/input-kinds.ts'
 import { changeLines, runChanges } from '../shared/list-change.ts'
 import { actionTargets, entityId, parseEntityId, type Action, type ActionInputDef, type ActionRun, type ActionRunState, type Blueprint, type Entity, type EntityRef, type Identity } from '../shared/model.ts'
@@ -422,12 +423,13 @@ export class Approvals {
 
   /**
    * What a run is for, as the first lines of its reason: why it was asked
-   * for, then the work it names (ORC-1032). Work goes by its title where each
-   * person who decides the run sees it in the catalog, and by the name its
-   * asker sent where one does not.
+   * for, the agent that asked it where one did, then the work it names
+   * (ORC-1032). Work goes by its title where each person who decides the run
+   * sees it in the catalog, and by the name its asker sent where one does not.
    */
-  private async aboutParts(run: RunAbout, deciders: string[]): Promise<ReasonPart[]> {
-    const parts: ReasonPart[] = run.why ? [{ title: 'Why', value: run.why }] : []
+  private async aboutParts(run: RunAbout & Ask, deciders: string[]): Promise<ReasonPart[]> {
+    // Who it is for is a field of its own; that an agent asked it is said here, so whoever decides reads it before they do.
+    const parts: ReasonPart[] = [...(run.why ? [{ title: 'Why', value: run.why }] : []), ...(run.agent ? [{ title: 'Asked by', value: askWords(run) }] : [])]
     if (!run.work?.length) return parts
     const views = await Promise.all(this.deps.people().filter((p) => deciders.includes(p.name)).map((p) => this.deps.viewOf(p)))
     const found = views.length ? await this.deps.works.found(run.work, views[0]!) : null
@@ -451,7 +453,7 @@ export class Approvals {
     return {
       key: approvalKey('set', id),
       title: `Change set: ${set.title}`,
-      reason: [...(await this.aboutParts(aboutOfSet(runs), set.decision === 'pending' ? deciders : set.decidedBy ? [set.decidedBy] : [])), ...[set.note, ...changes].filter((p): p is string => !!p)],
+      reason: [...(await this.aboutParts({ ...set, ...aboutOfSet(runs) }, set.decision === 'pending' ? deciders : set.decidedBy ? [set.decidedBy] : [])), ...[set.note, ...changes].filter((p): p is string => !!p)],
       requester: set.by,
       approvers: deciders,
       on: one,

@@ -148,7 +148,7 @@ export class ChangeSets {
     if ('none' in hold) throw new ActionError(hold.none, 409)
     await this.deps.db.tx(async (client) => {
       await client.query('INSERT INTO change_sets (id, title, note, actor, through, retries, ordered, sealed_at) VALUES ($1,$2,$3,$4,$5,$6,$7,now())', [id, title.slice(0, 200), req.note?.trim() || null, identity.name, how.through ?? null, how.retries ?? null, !!req.ordered])
-      await this.deps.actions.putSet(client, id, judged, hold.held, identity, how.through, 0, undefined, req)
+      await this.deps.actions.putSet(client, id, judged, hold.held, identity, how.through, 0, undefined, req, how.via === 'form')
       await record(client, 'action.set_requested', null, null, identity.name, { set: id, title, runs: judged.length, actions: [...new Set(judged.map((j) => j.action.id))], held: hold.held, ...(how.through ? { via: how.through } : {}), ...(how.retries ? { retries: how.retries } : {}) })
     })
     this.deps.log.info('change set asked', { set: id, by: identity.name, through: how.through ?? null, ordered: !!req.ordered, runs: judged.length, actions: new Set(judged.map((j) => j.action.id)).size, held: hold.held, retries: how.retries ?? null })
@@ -543,6 +543,9 @@ export class ChangeSets {
       note: row.note,
       by: row.actor,
       through: row.through,
+      // Its runs are asked together, so what one says of who asked is the set's.
+      agent: runs[0]?.agent ?? null,
+      byHand: runs[0]?.byHand ?? null,
       retries: row.retries,
       createdAt: row.created_at.toISOString(),
       decision: row.decision ?? (counts.awaiting || !row.sealed_at ? 'pending' : 'approved'),

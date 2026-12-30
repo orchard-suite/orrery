@@ -308,6 +308,16 @@ describe('what waits on the reader, on the desk', () => {
     expect(rows(waits)[3]).toContain('Search')
   })
 
+  it('puts the agent that asked on the corner of its person, and nothing where a person asked by hand', () => {
+    const waits = part(page({ actions, desk: true, waiting: [waiting('deploy', { by: 'user@example.com', agent: 'Claude Code on laptop-1' }), waiting('deploy', { by: 'user@example.com', agent: 'scratch' }), waiting('deploy', { by: 'user@example.com', byHand: true })] }), 'Waiting on you')
+    const [claude, unknown, hand] = rows(waits)
+    expect(claude).toContain('title="Asked by Claude Code, for user@example.com"')
+    expect(claude).toContain('claude.svg')
+    expect(unknown).toContain('lucide-bot')
+    expect(hand).toContain('title="Asked by user@example.com, by hand in Orrery"')
+    expect(hand).not.toMatch(/claude\.svg|lucide-bot/)
+  })
+
   it('names a target by its key when the hub sends no title', () => {
     const waits = part(page({ actions, desk: true, waiting: [waiting('deploy', { entity: { blueprint: 'service', key: 'svc-1' } })] }), 'Waiting on you')
     expect(words(waits)).toContain('1 run waits for your approval')

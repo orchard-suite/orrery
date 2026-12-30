@@ -13,6 +13,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/orchard-suite/platformkit/v3/agent"
 )
 
 // The commands a person runs: sign in, read the catalog, and run self-service
@@ -68,6 +70,8 @@ func (e *hubError) Error() string {
 type person struct {
 	hub   string
 	token string
+	// agent is the agent this command runs under, or empty at the person's own keyboard. The hub shows it beside them.
+	agent string
 	http  *http.Client
 }
 
@@ -91,6 +95,9 @@ func (p *person) call(ctx context.Context, method, path string, query url.Values
 	}
 	req.Header.Set("authorization", "Bearer "+p.token)
 	req.Header.Set("user-agent", "orrery-cli/"+version)
+	if p.agent != "" {
+		req.Header.Set(agent.Header, p.agent)
+	}
 	if body != nil {
 		req.Header.Set("content-type", "application/json")
 	}
@@ -118,6 +125,16 @@ func (p *person) call(ctx context.Context, method, path string, query url.Values
 		return nil
 	}
 	return json.Unmarshal(data, out)
+}
+
+// agent is the agent this command line runs under: the name ORRERY_AGENT
+// gives, else the one the agent's own variables give away. It is empty at a
+// person's own keyboard.
+func (c *cli) agent() string {
+	if name := strings.TrimSpace(c.getenv("ORRERY_AGENT")); name != "" {
+		return name
+	}
+	return agent.Name(c.getenv)
 }
 
 // hubOf picks the hub a command speaks to: the one named with --hub, else
@@ -160,11 +177,11 @@ func (c *cli) signedIn(named string) (*person, error) {
 			if err != nil {
 				return nil, err
 			}
-			return &person{hub: hub, token: token, http: c.http}, nil
+			return &person{hub: hub, token: token, agent: c.agent(), http: c.http}, nil
 		}
 	}
 	if token := c.getenv("ORRERY_TOKEN"); token != "" {
-		return &person{hub: hub, token: token, http: c.http}, nil
+		return &person{hub: hub, token: token, agent: c.agent(), http: c.http}, nil
 	}
 	return nil, fmt.Errorf("not signed in to %s: run `orrery login --hub %s`", hub, hub)
 }
@@ -201,7 +218,7 @@ func (c *cli) login(ctx context.Context, named, command string) error {
 	}
 	check := func(token string) (whoAmI, error) {
 		var who whoAmI
-		err := (&person{hub: hub, token: token, http: c.http}).call(ctx, http.MethodGet, "/v1/whoami", nil, nil, &who)
+		err := (&person{hub: hub, token: token, agent: c.agent(), http: c.http}).call(ctx, http.MethodGet, "/v1/whoami", nil, nil, &who)
 		if err == nil && who.Identity.Kind != "user" {
 			err = fmt.Errorf("that token is a %s token, not a person's: make a personal key under your name in the hub, API keys", who.Identity.Kind)
 		}

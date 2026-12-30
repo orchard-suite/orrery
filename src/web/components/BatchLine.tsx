@@ -7,6 +7,7 @@
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { useState } from 'react'
 import type { ActionBatchSummary } from '../../shared/api.ts'
+import { askWords } from '../../shared/asker.ts'
 import { isFinished, type ActionRunState, type ActionView } from '../../shared/model.ts'
 import { roughly } from '../../shared/estimate.ts'
 import { runImageUrl, useActionBatch, useBlueprintName } from '../api.ts'
@@ -79,7 +80,7 @@ export function BatchRunRow({ batch, action, who }: { batch: ActionBatchSummary;
   const asked = batchAsked(batch)
   const took = batchTook(batch)
   return (
-    <li className="px-1 py-2" title={who ? `Asked by ${batch.by}` : undefined}>
+    <li className="px-1 py-2" title={who ? `Asked by ${askWords(batch)}` : undefined}>
       <div className="flex items-center gap-2.5">
         <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-label={open ? 'Hide its runs' : 'Show its runs'} className="-m-[5px] flex size-6 shrink-0 items-center justify-center rounded-sm text-ink-400 hover:bg-ink-800 hover:text-ink-100">
           {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
@@ -104,7 +105,7 @@ export function BatchRunRow({ batch, action, who }: { batch: ActionBatchSummary;
           )}
           <p className="text-[12px] text-ink-400">
             {`A batch of ${size.toLocaleString('en-US')} ${size === 1 ? name(batch.blueprint) : `${name(batch.blueprint)}s`} · `}
-            {who ? `${batch.by} · ` : ''}
+            {who ? `${askWords(batch)} · ` : ''}
             {took ? `took ${took}` : batch.done ? 'stopped' : 'running'}
           </p>
         </div>

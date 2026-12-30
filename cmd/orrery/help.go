@@ -9,6 +9,7 @@ As a person (sign in once; you see and run what you may in the web app):
   orrery login --hub <address>          sign in to a hub with a personal key, kept in the system keychain
   orrery logout                         forget the hub and the key
   orrery whoami                         who the hub says you are
+  orrery agent                          the agent this command runs under, or nothing at your own keyboard
   orrery actions [--entity bp:key]      the self-service actions you may run, or the ones you may run on one entity
   orrery action <id>                    one action: what it does and the inputs it takes
   orrery run <action> [--entity bp:key] [--input name=value]...
@@ -20,6 +21,10 @@ As a person (sign in once; you see and run what you may in the web app):
                                         entities by text, by a filter, or both
   orrery queries                        the saved queries you may open
   orrery query <id> | --file q.json     run a saved query, or one written as JSON
+
+  A command an agent runs for you names the agent on what it asks, so an
+  approver sees "asked by Claude Code, for you". The hub still takes it as
+  your ask: the name grants nothing.
 
   Every one of those takes --hub <address> and -o json. Table output is for
   reading; -o json is the hub's own answer, for a script or an agent.
@@ -83,6 +88,20 @@ keychain when this command line put it there. A command you gave with
 
 Who the hub says you are: your name, whether you are an admin, your roles,
 and the hub's version. The quickest check that a sign-in works.` + whichHub,
+
+	"agent": `orrery agent
+
+The agent this command runs under, as the other commands name it to the hub
+on everything they ask, or nothing when you type the command yourself. Known
+agents (Claude Code, Codex, Cursor, Gemini CLI) are recognised by the
+variables they set, and any other by AI_AGENT. Set ORRERY_AGENT to give a
+name of your own. It asks no hub and needs no sign-in.
+
+The name is a label for whoever approves. It never lets a run through: the
+hub judges you, and an agent it knows by its own key or sign-in keeps the
+name the hub gave it.
+
+  orrery agent`,
 
 	"actions": `orrery actions [--entity <blueprint:key>] [-o json]
 

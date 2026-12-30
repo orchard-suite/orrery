@@ -72,6 +72,8 @@ interface Standing {
   counts: BatchCounts
   ended: Date | null
   cover: { run: string; name: string } | null
+  agent: string | null
+  hand: boolean | null
 }
 
 interface ItemRow {
@@ -206,14 +208,14 @@ export class Batches {
    * with what narrows the target filled from each entity;
    * an entity a run alone would refuse is kept on the batch with why.
    */
-  async start(id: string, req: BatchRequest, matched: EntityRef[] | null, identity: Identity, view: View): Promise<ActionBatchSummary> {
+  async start(id: string, req: BatchRequest, matched: EntityRef[] | null, identity: Identity, view: View, how: { hand?: boolean } = {}): Promise<ActionBatchSummary> {
     const action = this.deps.actions.require(id)
     await this.open(action, identity)
     const plan = await this.plan(action, this.picked(action, req, matched), identity, view)
     if (!plan.take.length) throw new ActionError(plan.refused.length ? `It may run on none of the ${plan.refused.length} picked: ${plan.refused[0]!.reason}` : 'Nothing is picked', 400)
     const batchId = randomBytes(6).toString('hex')
     // Every run is checked as one alone would be; a refusal of what was sent stops the batch before anything is written.
-    const asked = await this.deps.actions.askMany(action, plan.take, req.inputs, identity, view, batchId)
+    const asked = await this.deps.actions.askMany(action, plan.take, req.inputs, identity, view, batchId, how.hand)
     const refused = [...plan.refused, ...asked.refused]
     await this.deps.db.query('INSERT INTO action_batches (id, action, blueprint, query, inputs, actor, asked, refused) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)', [
       batchId,
@@ -344,7 +346,7 @@ export class Batches {
     if (!ids.length) return out
     const [counts, ended, covers] = await Promise.all([
       this.counts(ids),
-      this.deps.db.query<{ batch: string; ended: Date | null }>(`SELECT batch, max(finished_at) AS ended FROM action_runs WHERE batch = ANY($1) GROUP BY batch`, [ids]),
+      this.deps.db.query<{ batch: string; ended: Date | null; agent: string | null; hand: boolean | null }>(`SELECT batch, max(finished_at) AS ended, max(agent) AS agent, bool_or(by_hand) AS hand FROM action_runs WHERE batch = ANY($1) GROUP BY batch`, [ids]),
       this.deps.db.query<{ batch: string; run: string; name: string }>(
         `SELECT b.id AS batch, c.run, c.name FROM unnest($1::text[]) b(id)
          CROSS JOIN LATERAL (
@@ -354,9 +356,9 @@ export class Batches {
         [ids],
       ),
     ])
-    const endedOf = new Map(ended.rows.map((r) => [r.batch, r.ended]))
+    const endedOf = new Map(ended.rows.map((r) => [r.batch, r]))
     const coverOf = new Map(covers.rows.map((r) => [r.batch, { run: r.run, name: r.name }]))
-    for (const id of ids) out.set(id, { counts: counts.get(id) ?? {}, ended: endedOf.get(id) ?? null, cover: coverOf.get(id) ?? null })
+    for (const id of ids) out.set(id, { counts: counts.get(id) ?? {}, ended: endedOf.get(id)?.ended ?? null, cover: coverOf.get(id) ?? null, agent: endedOf.get(id)?.agent ?? null, hand: endedOf.get(id)?.hand ?? null })
     return out
   }
 
@@ -371,6 +373,9 @@ export class Batches {
       blueprint: row.blueprint,
       inputs: row.inputs,
       by: row.actor,
+      // Its runs are asked together, so what they say of who asked is the batch's.
+      agent: st?.agent ?? null,
+      byHand: st?.hand ?? null,
       asked: row.asked,
       refused: row.refused.length,
       counts: c,
@@ -504,9 +509,10 @@ export class Batches {
   }
 
   /** What a batch holds, for its notice: the action, who asked, and how its runs stand. */
-  async told(id: string): Promise<{ row: BatchRow; counts: BatchCounts } | null> {
+  async told(id: string): Promise<{ row: BatchRow; counts: BatchCounts; asker: Pick<ActionBatchSummary, 'agent' | 'byHand'> } | null> {
     const row = await this.row(id)
     if (!row) return null
-    return { row, counts: (await this.counts([id])).get(id) ?? {} }
+    const standing = (await this.standings([id])).get(id)
+    return { row, counts: standing?.counts ?? {}, asker: { agent: standing?.agent ?? null, byHand: standing?.hand ?? null } }
   }
 }

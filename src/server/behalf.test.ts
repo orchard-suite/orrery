@@ -614,14 +614,14 @@ describe('an approval record of a run made as a person', () => {
     expect(said.state).toBe('awaiting')
     await hub.approvals.pass()
     const { fields } = await recordOf(said.run as string)
-    expect(fields.reason).toBe('Environment: prod\n\nPlanned: Removes 1 and adds 1.')
-    expect(fields.reason_parts).toEqual([{ title: 'Environment', value: 'prod' }, { title: 'Planned', planned }])
+    expect(fields.reason).toBe('Asked by: agent, for dev@example.org\n\nEnvironment: prod\n\nPlanned: Removes 1 and adds 1.')
+    expect(fields.reason_parts).toEqual([{ title: 'Asked by', value: 'agent, for dev@example.org' }, { title: 'Environment', value: 'prod' }, { title: 'Planned', planned }])
     // What the backend gave only an id for is named as the catalog knows it.
     const grant = { items: [{ act: 'add', name: 'g', access: { who: { title: 'ada', id: 'ada', unnamed: 'Name not found' }, can: 'read', on: { title: 'reports' } } }] }
     const named = await tool(agentKey, 'run_action', { action: 'planned_unlock', entity: 'account:ada', inputs: { planned: grant, environment: 'prod' } })
     await hub.approvals.pass()
     const title = (await hub.reader.get({ blueprint: 'account', key: 'ada' }))!.title
-    expect((await recordOf(named.run as string)).fields.reason).toBe(`Environment: prod\n\nPlanned: Lets ${title} read reports.`)
+    expect((await recordOf(named.run as string)).fields.reason).toBe(`Asked by: agent, for dev@example.org\n\nEnvironment: prod\n\nPlanned: Lets ${title} read reports.`)
   })
 
   it('is approved from its row as the person who pressed Approve, signed in, and runs as them', async () => {

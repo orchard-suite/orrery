@@ -2106,12 +2106,38 @@ person. Either way the hub keeps one agent: its name, the client it came
 through, and the machine it runs on, read as `<name> on <host>`.
 
 A run an agent asks for is the person's run (`by`) and the agent's ask
-(`agent`). The run page says `Asked by the agent <name> for <person>`, its
-log says `requested by <name>, the agent of <person>`, and every activity row
-the agent writes carries `detail.agent` and `detail.agentId`, so Annals
-records the agent as the actor, for its person. The agent sees and may run
-what its person may, and it never decides a run or a schedule: its person,
-or someone else, decides it signed in.
+(`agent`). Its log says `requested by <name>, the agent of <person>`, and
+every activity row the agent writes carries `detail.agent` and
+`detail.agentId`, so Annals records the agent as the actor, for its person.
+The agent sees and may run what its person may, and it never decides a run
+or a schedule: its person, or someone else, decides it signed in.
+
+An agent that reaches the hub some other way, through the command line or a
+pipeline that holds its person's token, names itself in the header
+`x-orrery-agent`, on the machine port alone. The run then keeps the name as
+`agent`, with `agentNamed: true`, and reads as that agent's ask everywhere.
+The name is a label and grants nothing. It only takes away: a named agent
+decides nothing and is refused what is reserved for people, and it never
+changes who may decide the run. An agent the hub knows by its key or its
+sign-in keeps the name the hub has. `orrery` sends the header by itself when
+an agent runs it (`orrery agent` prints the name). A machine that carries an
+agent's work, such as a pipeline that asks about a commit an agent wrote,
+sends the same header beside its own token and says whom it asks for with
+`requestedFor`.
+
+`byHand` is true on a run a person asked for in the web app, with no agent;
+it is null on a run older than the hub's record of it. Every row that says
+who asked, and the run's own page, draws it: a person's face alone asked by
+hand, and a small logo on the corner of the face, or of a machine's logo, is
+the agent that asked. In words, on the page, in a notice, and in the
+approvals inbox:
+
+| Who asked | How it reads |
+| --- | --- |
+| A person in the web app | `Ada, by hand in Orrery` |
+| Their agent | `Claude Code, for Ada` |
+| A machine, for a person | `Graft, for Ada` |
+| A machine, for a person, about an agent's work | `Gate, for Ada. Claude Code wrote the change` |
 
 A person lists their agents under their name, **Your agents**
 (`GET /v1/me/agents`), and disconnects one there
@@ -2188,8 +2214,11 @@ holding `actions.ask`. The action's own access must let the product in, as
 any caller: a grant that names the token, `{ values: [<token name>] }`. The
 person needs no role and sees nothing; the hub does not add them. The run
 is the product's (`by` is the token), keeps the person as `requestedFor`,
-and its page reads "Asked by the product for them". The person never
-decides it, whoever else would. With `approvers` it always waits, for one
+and its page reads "Asked by <product>, for <person>". The person never
+decides it, whoever else would, unless the product sends `requesterDecides:
+true` with it: then the person may decide it as anyone the approvers let in,
+is told that it waits, and the run says so. Their agent still never decides
+it. With `approvers` it always waits, for one
 of them, whatever the rule says: the product asks for their decision. Its
 waiting notice goes to the approvers and names the person as "Asked for";
 what becomes of it is told to nobody, so whatever the person hears comes

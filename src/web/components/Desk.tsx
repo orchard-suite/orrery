@@ -22,13 +22,13 @@ import { RunDrawer } from './ActionForm.tsx'
 import { DecideButtons, lineKey, linesOf, RowDecide } from './ActionRun.tsx'
 import { ActionsBar } from './ActionsBar.tsx'
 import { SetDecide } from './ChangeSet.tsx'
-import { AskerMark } from './Face.tsx'
+import { AskerMark, useAsker, type Asker } from './Asker.tsx'
 import { Finished } from './Finished.tsx'
 import { HeldRow } from './Held.tsx'
 import { NeedRow } from './Now.tsx'
 import { PlanCounts, WhereChip } from './Planned.tsx'
 import { ErrorNote, Link, useNow } from './ui.tsx'
-import { UnderWayRow, useAsker, type Asker } from './UnderWay.tsx'
+import { UnderWayRow } from './UnderWay.tsx'
 
 /** How many of the reader's own things that need them the desk lists before it sends them to Now. */
 const OWN_FIRST = 3
@@ -130,12 +130,15 @@ function WaitingOnYou() {
   // The count is what the reader decides here. What only needs them says its own number, in its own line.
   const count = decisions + vetting.length
   const row = 'flex flex-wrap items-center gap-x-4 gap-y-1.5 py-2.5'
-  const asked = (by: string, at: string) => (
-    <span className="text-[12px] text-ink-400">
-      asked by {by},{' '}
-      <time dateTime={at} title={when(at)}>
-        {ago(at)}
-      </time>
+  const asked = (who: Asker, at: string) => (
+    <span className="flex items-center gap-3 self-center text-[12px] text-ink-400">
+      <AskerMark name={who.name} face={who.face} logo={who.logo} agent={who.agent} />
+      <span>
+        asked by {who.said} ·{' '}
+        <time dateTime={at} title={when(at)}>
+          {ago(at)}
+        </time>
+      </span>
     </span>
   )
   return (
@@ -153,13 +156,13 @@ function WaitingOnYou() {
                       {s.title}
                     </Link>
                     <span className="min-w-0 text-[13px] text-ink-300">{setSaid(s)}</span>
-                    {asked(s.by, s.createdAt)}
+                    {asked(askerOf(s), s.createdAt)}
                   </div>
-                  <SetDecide set={s} what={`change set ${s.title}, asked by ${s.by}`} />
+                  <SetDecide set={s} what={`change set ${s.title}, asked by ${askerOf(s).said}`} />
                 </li>
               ))}
               {runs.map((r) => {
-                const asker = askerOf(r.by)
+                const asker = askerOf(r)
                 return <WaitingRun key={r.id} run={r} action={actions.find((a) => a.id === r.action)} asker={asker} />
               })}
               {schedules.map((s) => (
@@ -172,7 +175,7 @@ function WaitingOnYou() {
                       {titleOf(s.action)}
                       {s.targetTitle ? ` on ${s.targetTitle}` : ''} · {s.when}
                     </span>
-                    {asked(s.owner, s.createdAt)}
+                    {asked(askerOf({ by: s.owner }), s.createdAt)}
                   </div>
                   <ScheduleDecide schedule={s} what={`schedule ${s.title}, asked by ${s.owner}`} />
                 </li>
@@ -205,11 +208,10 @@ function WaitingOnYou() {
  * under its name, then the buttons under both. The page has the whole plan.
  */
 function WaitingRun({ run: r, action, asker: who }: { run: ActionRun; action: ActionView | undefined; asker: Asker }) {
-  const asker = who.name
   const title = action?.title ?? r.action
   const on = targetOf(r)
   const under = [on ? title : null, r.why].filter(Boolean).join(' · ')
-  const said = `Asked by ${asker}${asker === r.by ? '' : ` (${r.by})`}${r.agent ? `, through ${r.agent}` : ''}`
+  const said = `Asked by ${who.said}`
   const planning = plannedInput(action?.inputs)
   const sentence = planning ? r.inputs[planning] : undefined
   return (
@@ -231,9 +233,9 @@ function WaitingRun({ run: r, action, asker: who }: { run: ActionRun; action: Ac
         )}
       </div>
       <div className="flex flex-wrap justify-end gap-1.5 @max-[861px]:col-start-2 @max-[861px]:row-start-2 @max-[861px]:justify-start @max-[861px]:empty:hidden">{r.plan && <PlanCounts plan={r.plan} said={typeof sentence === 'string' ? sentence : undefined} />}</div>
-      <div className={`flex min-w-13 items-center gap-1.5 text-[12px] text-ink-400 @max-[861px]:col-start-3 @max-[861px]:row-start-1 @max-[561px]:min-w-0 ${r.plan ? '@max-[861px]:row-span-2 @max-[561px]:row-span-1 @max-[561px]:row-start-2' : ''}`}>
+      <div className={`flex min-w-[66px] items-center gap-3 text-[12px] text-ink-400 @max-[861px]:col-start-3 @max-[861px]:row-start-1 @max-[561px]:min-w-0 ${r.plan ? '@max-[861px]:row-span-2 @max-[561px]:row-span-1 @max-[561px]:row-start-2' : ''}`}>
         <span title={said}>
-          <AskerMark {...who} />
+          <AskerMark name={who.name} face={who.face} logo={who.logo} agent={who.agent} />
           <span className="sr-only">{said},</span>
         </span>
         <time dateTime={r.createdAt} title={when(r.createdAt)}>
@@ -242,7 +244,7 @@ function WaitingRun({ run: r, action, asker: who }: { run: ActionRun; action: Ac
         </time>
       </div>
       <div className={`@max-[861px]:col-start-4 @max-[861px]:row-start-1 @max-[561px]:col-span-2 @max-[561px]:col-start-2 ${r.plan ? '@max-[861px]:row-span-2 @max-[561px]:row-span-1 @max-[561px]:row-start-3' : '@max-[561px]:row-start-2'}`}>
-        <RowDecide run={r} fill what={`${named(title, r)}, asked by ${asker}`} />
+        <RowDecide run={r} fill what={`${named(title, r)}, asked by ${who.said}`} />
       </div>
     </li>
   )

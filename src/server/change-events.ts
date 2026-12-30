@@ -34,7 +34,8 @@ export interface ChangeAsker {
 
 /** Who asks, as a change statement names them: a person, an agent or a product for them, or a token for itself. */
 export function actorOf(by: ChangeAsker): ChangeActor {
-  if (by.agent) return { kind: 'agent', id: by.agent, on_behalf_of: by.name }
+  // A product that names an agent carries that agent's work for the person it asks for.
+  if (by.agent) return { kind: 'agent', id: by.agent, on_behalf_of: (by.kind === 'user' ? null : by.requestedFor) ?? by.name }
   if (by.through) return { kind: 'system', id: by.through, on_behalf_of: by.name }
   if (by.kind === 'user') return { kind: 'person', id: by.name }
   return by.requestedFor ? { kind: 'system', id: by.name, on_behalf_of: by.requestedFor } : { kind: 'system', id: by.name }

@@ -41,6 +41,18 @@ const ACCESS_TOKEN_HEADER = 'x-forwarded-access-token'
  */
 export const KEY_HEADER = 'x-orrery-key'
 
+/**
+ * The name of the agent running whatever holds the token, on the machine port: a command line or a pipeline says it, so an
+ * ask reads as the agent's and never as its person's by hand (ORY-2003). A label alone: an agent the hub knows keeps its own.
+ */
+export const AGENT_HEADER = 'x-orrery-agent'
+
+/** The caller as the agent it says it is, where it says so and signed in as no agent of its own. */
+function namingAgent(c: Context<AppEnv>, identity: Identity): Identity {
+  const name = c.env.surface === 'machine' && !identity.agent ? (c.req.header(AGENT_HEADER) ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 120) : ''
+  return name ? { ...identity, agent: name, agentNamed: true } : identity
+}
+
 /** Where a caller without a working token is sent to learn the API. */
 const SPEC = '/v1/openapi.json'
 
@@ -134,8 +146,11 @@ export function authenticate(config: Config, sources: Sources, access: Access, l
           admitted.agent = agentLabel(found.agent)
           admitted.agentId = found.agent.id
           log.info('agent acting for its person', { user: admitted.name, agent: found.agent.id, client: person.client, made: found.made })
-        } else log.info('person acting through an app', { user: admitted.name, path: c.req.path })
-        c.set('identity', admitted)
+        }
+        const caller = namingAgent(c, admitted)
+        if (!caller.agent) log.info('person acting through an app', { user: admitted.name, path: c.req.path })
+        else if (caller.agentNamed) log.info('agent acting for its person through an app, by the name it gave', { user: admitted.name, agent: caller.agent, path: c.req.path })
+        c.set('identity', caller)
         // The token that says who they are is also what the hub may trade to call another API as them.
         return askingAs(admitted.name, token, next)
       }
@@ -206,7 +221,7 @@ export function authenticate(config: Config, sources: Sources, access: Access, l
         const agent = found.agent ? await sources.agentOf(found.agent) : null
         c.set('identity', { kind: 'user', name: user.email, admin: user.admin, roles: user.admin ? [ADMIN_ROLE, ...user.roles] : user.roles, permissions: user.admin ? PERMISSION_IDS : access.permissionsOf(user.roles), token: found.id, agent: agent ? agentLabel(agent) : found.name, ...(agent ? { agentId: agent.id } : {}) })
         await access.touch(user.email)
-      } else c.set('identity', accessTokenIdentity(found, access))
+      } else c.set('identity', namingAgent(c, accessTokenIdentity(found, access)))
       recordAuth(c.env.surface, 'ok')
       return next()
     }

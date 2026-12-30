@@ -7,7 +7,7 @@ import { ago, when } from '../format.ts'
 import { navigate } from '../router.ts'
 import { Badge, Button, CopyButton, Empty, ErrorNote, input, Kicker, Lamp, Link, Panel } from './ui.tsx'
 import { IconPicker } from './editors.tsx'
-import { AskerMark } from './Face.tsx'
+import { AskerMark } from './Asker.tsx'
 import { Drawer } from './Drawer.tsx'
 import { useChanged } from '../layers.ts'
 import { keysOf, looseKeys, needsKey, ownedByHub, shelves } from '../sources.ts'
@@ -547,7 +547,7 @@ function KeyLogo({ token }: { token: TokenSummary }) {
   return (
     <>
       <button type="button" className="-m-1 shrink-0 rounded-sm p-1 hover:bg-ink-700" aria-label={`Change the logo of ${token.name}`} title="Change the logo" onClick={(event) => setAnchor(event.currentTarget)}>
-        <AskerMark name={token.name} face={null} logo={token.icon ?? null} />
+        <AskerMark name={token.name} face={null} logo={token.icon ?? null} size={22} />
       </button>
       <ErrorNote error={pick.error} />
       {anchor && <IconPicker anchor={anchor} value={token.icon} onPick={choose} resets={token.icon ? [{ label: 'Back to its first letter', run: () => choose(null) }] : []} onClose={close} />}

@@ -14,6 +14,7 @@ import type { ActionBatchResponse, BatchItem, BatchRequest } from '../../shared/
 import { isFinished, type Action, type ActionRunState, type ActionView } from '../../shared/model.ts'
 import { unbatchable } from '../../shared/action-spec.ts'
 import { approverInputs } from '../../shared/asked.ts'
+import { AskerMark, useAsker } from './Asker.tsx'
 import { inputEmpty } from '../../shared/input-kinds.ts'
 import { iconOf, inputShown } from '../actions.ts'
 import { runImageUrl, useActionBatch, useActions, useBatchControl, useBatchPreview, useBlueprintName, useStartBatch } from '../api.ts'
@@ -238,6 +239,7 @@ function batchHeading(batch: ActionBatchResponse): string {
 
 function Header({ batch, action, title, icon }: { batch: ActionBatchResponse; action: Action | undefined; title: string; icon: string }) {
   const control = useBatchControl(batch.id)
+  const who = useAsker(batch.people, batch.machines)(batch)
   // What the action asks of whoever approves: given once, for every run approved.
   const gives = action ? approverInputs(action.inputs) : []
   const [given, setGiven] = useState<Record<string, unknown>>({})
@@ -255,9 +257,12 @@ function Header({ batch, action, title, icon }: { batch: ActionBatchResponse; ac
           · batch
         </Kicker>
         <h1 className="page-title">{batchHeading(batch)}</h1>
-        <p className="mt-1 text-[13px] text-ink-400">
-          Asked by {batch.by} {ago(batch.createdAt)}
+        <p className="mt-1.5 flex items-center gap-3 text-[13px] text-ink-400" title={[batch.agent, batch.by].filter(Boolean).join(', for ')}>
+          <AskerMark name={who.name} face={who.face} logo={who.logo} agent={who.agent} />
+          <span>
+          Asked by {who.said} · {ago(batch.createdAt)}
           {batch.stoppedAt ? ` · stopped by ${batch.stoppedBy} ${ago(batch.stoppedAt)}` : batch.done ? ` · finished${batchTook(batch) ? ` in ${batchTook(batch)}` : ''}` : ' · running'}
+          </span>
         </p>
       </div>
       {(batch.canAct || (batch.canDecide && waiting > 0)) && (

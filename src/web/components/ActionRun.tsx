@@ -17,7 +17,9 @@ import { holdsDiff } from '../diff.ts'
 import { ago, day, duration, stamp, when } from '../format.ts'
 import { Icon } from '../icons.tsx'
 import { ApproverFields, refusedInput, RUN_STATE, RunDrawer } from './ActionForm.tsx'
+import { askWords } from '../../shared/asker.ts'
 import { approverInputs } from '../../shared/asked.ts'
+import { AskerMark, useAsker } from './Asker.tsx'
 import { ListChangeView } from './ListChange.tsx'
 import { Markdown } from './Markdown.tsx'
 import { DiffView } from './Diff.tsx'
@@ -125,6 +127,7 @@ export function ActionRunPage({ id }: { id: string }) {
   const [reveal, setReveal] = useState<{ step: number; at: number }>()
   // One clock for the whole page while the run is under way, so every time on it moves together.
   const now = useNow(!!run.data && !isFinished(run.data.state))
+  const askerOf = useAsker(run.data?.people, run.data?.machines)
   useHere(run.data && named(actions.data?.actions.find((a) => a.id === run.data.action)?.title ?? run.data.action, run.data))
   if (run.isLoading) return <div className="py-12 text-sm text-ink-400">Loading…</div>
   if (!run.data) return <Empty>No run {id}.</Empty>
@@ -203,25 +206,14 @@ export function ActionRunPage({ id }: { id: string }) {
     inputs
   )
   const approver = r.decidedBy && r.decidedAt && !['awaiting', 'declined', 'returned'].includes(r.state) ? { by: r.decidedBy, at: r.decidedAt } : null
+  const who = askerOf(r)
   const asked = (
-    <span>
-      {r.agent ? (
-        <>
-          Asked by the agent <span className="text-ink-100">{r.agent}</span> for <span className="text-ink-100">{r.by}</span>
-        </>
-      ) : (
-        <>
-          Asked by <span className="text-ink-100">{r.by}</span>
-        </>
-      )}
-      {r.requestedFor && (
-        <>
-          {' '}
-          for <span className="text-ink-100">{r.requestedFor}</span>
-          {r.requesterDecides && ', who may decide it'}
-        </>
-      )}{' '}
-      <span title={when(r.createdAt)}>{ago(r.createdAt, now)}</span>
+    <span className="flex items-center gap-3" title={[r.agent, r.by, r.requestedFor].filter(Boolean).join(', for ')}>
+      <AskerMark name={who.name} face={who.face} logo={who.logo} agent={who.agent} />
+      <span>
+        Asked by <span className="text-ink-100">{who.said}</span>
+        {r.requestedFor && r.requesterDecides && ' · whoever it is for may decide it'} · <span title={when(r.createdAt)}>{ago(r.createdAt, now)}</span>
+      </span>
     </span>
   )
   const controls = (
@@ -1139,7 +1131,7 @@ export function RunRow({ run: r, action, me, scoped, who, decide }: { run: Actio
   const cover = "after:absolute after:inset-0 after:content-['']"
   const title = action?.title ?? r.action
   const on = targetOf(r)
-  const by = r.by === me ? 'you' : r.by
+  const by = askWords(r, (a) => (a === me ? 'you' : a))
   const wait = waits(r, action, me)
   const more = r.state === 'failed' ? (r.summary ?? r.label) : r.state === 'returned' ? r.note : wait && who ? `${wait} · asked by ${by}` : wait
   return (

@@ -38,6 +38,7 @@ import type { Identity } from '../shared/model.ts'
 import type { Reader } from './read.ts'
 import type { Blueprints } from './blueprints.ts'
 import { fetchTimed } from './metrics.ts'
+import { agentName, askWords } from '../shared/asker.ts'
 import { attachedInputs, changeInput, kindOf, plannedInput } from '../shared/input-kinds.ts'
 import { applierText, CHANGE_SENDER, CHECK_OUTPUT, routingLines, statementLines, type ChangeStatement } from '../shared/change.ts'
 import { cutBytes, endedBrief, markdownLines, runBrief, type NoticeBrief } from './notice-brief.ts'
@@ -370,7 +371,7 @@ export class NoticeForwarder {
     const finished = row.kind === 'action.finished' ? (typeof row.detail.state === 'string' ? row.detail.state : run.state) : null
     const kind = row.kind === 'action.requested' && row.detail.state === 'awaiting' ? 'action.awaiting_approval' : finished ? (finished === 'failed' ? 'action.failed' : finished === 'unknown' ? 'action.unknown' : 'action.succeeded') : row.kind
     const title = {
-      'action.requested': `${run.by} ran ${doing}${on}`,
+      'action.requested': `${run.agent ? agentName(run.agent) : run.by} ran ${doing}${on}`,
       'action.awaiting_approval': `${doing}${on} ${again ? 'still waits' : 'waits'} for approval`,
       'action.approved': `${who} approved ${doing}${on}`,
       'action.declined': `${who} declined ${doing}${on}`,
@@ -382,7 +383,7 @@ export class NoticeForwarder {
     }[kind] ?? `${doing}${on}`
     const facts: NoticeEvent['facts'] = [{ name: 'Action', value: doing }]
     if (target) facts.push({ name: this.deps.blueprints.get(target.blueprint)?.title ?? target.blueprint, value: target.title })
-    facts.push({ name: 'Asked by', value: run.by })
+    facts.push({ name: 'Asked by', value: askWords({ ...run, requestedFor: null }) })
     if (run.requestedFor) facts.push({ name: 'Asked for', value: run.requestedFor })
     const labels: Record<string, string> = { action: run.action, state: finished ?? run.state }
     if (run.entity) labels.blueprint = run.entity.blueprint
@@ -427,7 +428,7 @@ export class NoticeForwarder {
     // A run the judge routed says why it is asked as well; the hub's own route says nothing the run's deciders do not.
     if (kind === 'action.awaiting_approval' && statement) event.text = [...statementLines(statement), ...(run.routed && run.routed.judge?.name !== CHANGE_SENDER ? routingLines(run.routed, statement) : [])].join('\n').slice(0, 4000)
     if (kind === 'action.awaiting_approval') {
-      const brief = await runBrief({ doing, on: target?.title ?? null, by: run.requestedFor ? `${run.by}, for ${run.requestedFor}` : run.by, planned: planning ? told[planning] : null, statement, routed: run.routed ?? null, markdown: Object.entries(run.inputs).flatMap(([name, value]) => (!attached.has(name) && typeof value === 'string' && kindOf(action?.inputs[name]?.type ?? '').shows === 'prose' ? [value] : [])), noun: (id) => inSentence(this.deps.blueprints.get(id)?.title ?? id), icon: this.deps.icon })
+      const brief = await runBrief({ doing, on: target?.title ?? null, by: askWords(run), planned: planning ? told[planning] : null, statement, routed: run.routed ?? null, markdown: Object.entries(run.inputs).flatMap(([name, value]) => (!attached.has(name) && typeof value === 'string' && kindOf(action?.inputs[name]?.type ?? '').shows === 'prose' ? [value] : [])), noun: (id) => inSentence(this.deps.blueprints.get(id)?.title ?? id), icon: this.deps.icon })
       if (brief) event.brief = brief.brief
       // What a phone's line, a chat with no cards, and a webhook read: the plan in a sentence, and why it is asked.
       if (brief?.text) event.text = cutBytes(brief.text, TEXT_MAX)
@@ -535,7 +536,7 @@ export class NoticeForwarder {
     const id = typeof row.detail.batch === 'string' ? row.detail.batch : null
     const told = id ? await this.deps.batches.told(id) : null
     if (!told) return null
-    const { row: batch, counts } = told
+    const { row: batch, counts, asker } = told
     const action = this.deps.actions.get(batch.action)
     const doing = action?.title ?? batch.action
     const n = (k: keyof typeof counts) => counts[k] ?? 0
@@ -543,7 +544,7 @@ export class NoticeForwarder {
     const kind = ended ? (n('failed') ? 'action.batch_failed' : n('unknown') ? 'action.batch_unknown' : 'action.batch_succeeded') : row.kind
     const many = (count: number, one: string) => `${count.toLocaleString('en-US')} ${count === 1 ? one : `${one}s`}`
     const runs = Object.values(counts).reduce((a, b) => a + (b ?? 0), 0)
-    const facts: NoticeEvent['facts'] = [{ name: 'Action', value: doing }, { name: 'Asked by', value: batch.actor }, { name: 'Runs', value: String(runs) }]
+    const facts: NoticeEvent['facts'] = [{ name: 'Action', value: doing }, { name: 'Asked by', value: askWords({ by: batch.actor, ...asker }) }, { name: 'Runs', value: String(runs) }]
     if (ended) for (const [s, name] of [['succeeded', 'Succeeded'], ['failed', 'Failed'], ['unknown', 'Outcome unknown'], ['cancelled', 'Cancelled'], ['declined', 'Declined']] as const) if (n(s)) facts.push({ name, value: String(n(s)) })
     for (const [name, value] of Object.entries(batch.inputs)) {
       const shown = await this.shown(value)
@@ -554,7 +555,7 @@ export class NoticeForwarder {
     const event: NoticeEvent = {
       kind,
       key: `change:${row.id}`,
-      title: ended ? `${doing} on ${many(runs, 'thing')}: ${[n('failed') && `${n('failed').toLocaleString('en-US')} failed`, n('unknown') && `${n('unknown').toLocaleString('en-US')} not known`].filter(Boolean).join(', ') || 'all done'}` : `${batch.actor} ran ${doing} on ${many(runs, 'thing')}`,
+      title: ended ? `${doing} on ${many(runs, 'thing')}: ${[n('failed') && `${n('failed').toLocaleString('en-US')} failed`, n('unknown') && `${n('unknown').toLocaleString('en-US')} not known`].filter(Boolean).join(', ') || 'all done'}` : `${asker.agent ? agentName(asker.agent) : batch.actor} ran ${doing} on ${many(runs, 'thing')}`,
       facts: facts.slice(0, 20),
       links: [{ title: 'Open the batch', url: `${this.config.publicUrl.replace(/\/+$/, '')}/actions/batches/${encodeURIComponent(batch.id)}` }],
       labels,
@@ -601,7 +602,7 @@ export class NoticeForwarder {
       'action.set_failed': `${set.title}: ${n('failed').toLocaleString('en-US')} of ${many(set.size, 'change')} failed`,
       'action.set_unknown': `${set.title}: ${n('unknown').toLocaleString('en-US')} of ${many(set.size, 'change')} not known`,
     }[kind] ?? set.title
-    const facts: NoticeEvent['facts'] = [{ name: 'Asked by', value: set.by }, { name: 'Changes', value: String(set.size) }, ...set.actions.map((a) => ({ name: a.title, value: many(a.runs, 'change') }))]
+    const facts: NoticeEvent['facts'] = [{ name: 'Asked by', value: askWords(set) }, { name: 'Changes', value: String(set.size) }, ...set.actions.map((a) => ({ name: a.title, value: many(a.runs, 'change') }))]
     if (kind === 'action.set_failed' || kind === 'action.set_unknown' || kind === 'action.set_succeeded') for (const [s, name] of [['succeeded', 'Succeeded'], ['failed', 'Failed'], ['unknown', 'Outcome unknown'], ['cancelled', 'Cancelled']] as const) if (n(s)) facts.push({ name, value: String(n(s)) })
     if (set.decidedBy && !asked) facts.push({ name: 'Decided by', value: set.decidedBy })
     const event: NoticeEvent = {

@@ -1185,6 +1185,17 @@ export interface RunsDay {
   hours: RunsHour[]
 }
 
+/** Whoever asked, and whom a machine asked it for, as a page draws them. A hub one release back sends neither with one run, batch, or change set. */
+export interface AskersShown {
+  /** The people among them the reader may see, under their title and picture, by lowercase address. */
+  people?: Record<string, PersonShown>
+  /** The logo of each machine among them that has one, by the lowercase name of its token. */
+  machines?: Record<string, string>
+}
+
+/** One run as its page reads it: the run, and who asked. */
+export interface ActionRunResponse extends ActionRun, AskersShown {}
+
 export interface ActionRunsResponse {
   runs: ActionRun[]
   /** Older runs match too: ask again with a larger limit. Only the runs the reader may see are in `runs`, so it may hold fewer than the limit. */
@@ -1297,6 +1308,10 @@ export interface ActionBatchSummary {
   blueprint: string
   inputs: Record<string, unknown>
   by: string
+  /** The agent that asked for them, as on a run. A hub one release back sends none. */
+  agent?: string | null
+  /** Whether they asked by hand, in their own browser. Null for one asked before the hub kept it. */
+  byHand?: boolean | null
   asked: number
   refused: number
   counts: BatchCounts
@@ -1338,7 +1353,7 @@ export interface BatchItem {
   finishedAt: string | null
 }
 
-export interface ActionBatchResponse extends ActionBatchSummary {
+export interface ActionBatchResponse extends ActionBatchSummary, AskersShown {
   /** How long it still has, while any of its runs waits or runs; null when it is over or nothing says. */
   left: BatchEstimate | null
   items: BatchItem[]
@@ -1414,6 +1429,10 @@ export interface ChangeSetSummary {
   by: string
   /** The product that asked in the person's name, when one did. */
   through: string | null
+  /** The agent that asked for them, as on a run. A hub one release back sends none. */
+  agent?: string | null
+  /** Whether they asked by hand, in their own browser. Null for one asked before the hub kept it. */
+  byHand?: boolean | null
   /** The set whose failed items this one asks again for. */
   retries: string | null
   /** Its runs start one at a time, in its order, each once the one before it succeeded (ORY-5029). */
@@ -1460,7 +1479,7 @@ export interface ChangeSetItem {
 }
 
 /** `work` and `why` are what its runs are for, as one. */
-export interface ChangeSetResponse extends ChangeSetSummary, RunAbout {
+export interface ChangeSetResponse extends ChangeSetSummary, RunAbout, AskersShown {
   /** The work its runs name, as the catalog holds it now and the reader may see it. Absent on a hub whose admin has named no work blueprint. */
   workFound?: RunWork
   items: ChangeSetItem[]

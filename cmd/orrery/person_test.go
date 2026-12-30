@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -100,6 +101,7 @@ type bench struct {
 	tty    *fakeTTY
 	tokens string
 	keys   *fakeKeys
+	env    map[string]string
 }
 
 // signedInBench is a command line signed in to a fake hub as a person.
@@ -114,6 +116,7 @@ func signedInBench(t *testing.T, routes map[string]func(*http.Request) (int, any
 	}
 	b := &bench{hub: hub, url: server.URL, out: &bytes.Buffer{}, err: &bytes.Buffer{}, tty: &fakeTTY{}, tokens: tokens, keys: &fakeKeys{kept: map[string]string{}}}
 	env := map[string]string{"ORRERY_TOKENS_FILE": tokens}
+	b.env = env
 	b.cli = &cli{in: strings.NewReader(""), out: b.out, err: b.err, getenv: func(k string) string { return env[k] }, secret: func(string) (string, error) { return "key-of-ada\n", nil }, tty: func() (io.WriteCloser, error) { return b.tty, nil }, keys: b.keys, http: server.Client(), poll: time.Millisecond}
 	return b
 }
@@ -302,6 +305,36 @@ func TestRunAsksAsThePersonAndFollowsTheRunToItsEnd(t *testing.T) {
 	}
 	if strings.Count(out, "draining") != 1 {
 		t.Fatalf("a log line was printed twice:\n%s", out)
+	}
+}
+
+func TestARunNamesTheAgentTheCommandRunsUnder(t *testing.T) {
+	var named []string
+	b := signedInBench(t, map[string]func(*http.Request) (int, any){
+		"GET /v1/actions/restart": always(200, map[string]any{"id": "restart", "backend": map[string]any{"type": "runner"}}),
+		"POST /v1/actions/restart/run": func(r *http.Request) (int, any) {
+			named = append(named, r.Header.Get("x-orrery-agent"))
+			return 201, runOf("queued", nil)
+		},
+	})
+	for _, env := range []map[string]string{{}, {"CLAUDECODE": "1"}, {"CLAUDECODE": "1", "ORRERY_AGENT": "release helper"}} {
+		for _, k := range []string{"CLAUDECODE", "ORRERY_AGENT"} {
+			b.env[k] = env[k]
+		}
+		b.out.Reset()
+		if err := b.run("agent"); err != nil {
+			t.Fatal(err)
+		}
+		said := strings.TrimSpace(b.out.String())
+		if err := b.run("run", "restart", "--no-wait"); err != nil {
+			t.Fatal(err)
+		}
+		if named[len(named)-1] != said {
+			t.Fatalf("orrery agent says %q and the run named %q", said, named[len(named)-1])
+		}
+	}
+	if want := []string{"", "Claude Code", "release helper"}; !slices.Equal(named, want) {
+		t.Fatalf("named %q, want %q", named, want)
 	}
 }
 

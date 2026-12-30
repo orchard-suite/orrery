@@ -259,6 +259,8 @@ interface RunRow {
   requested_for: string | null
   requester_decides: boolean | null
   agent: string | null
+  agent_named: boolean
+  by_hand: boolean | null
   by_address: string | null
   current: Record<string, unknown[]> | null
   batch: string | null
@@ -445,7 +447,10 @@ interface Stated {
   routing: ChangeRouting
 }
 
-type Waiting = Pick<ActionRun, 'id' | 'action' | 'entity' | 'by' | 'agent' | 'state' | 'approvedBy' | 'approvalsNeeded' | 'requestedFor' | 'requesterDecides' | 'approvers' | 'heldFor' | 'tiers' | 'changeSet' | 'routeAsks'>
+/** Whoever asks, as a run's log says it: an agent for its person, or a product with the agent whose work it carries. */
+const askerWords = (by: Pick<Identity, 'kind' | 'name' | 'agent'>): string => (!by.agent ? by.name : by.kind === 'user' ? `${by.agent}, the agent of ${by.name}` : `${by.name}, naming the agent ${by.agent}`)
+
+type Waiting = Pick<ActionRun, 'id' | 'action' | 'entity' | 'by' | 'agent' | 'agentNamed' | 'state' | 'approvedBy' | 'approvalsNeeded' | 'requestedFor' | 'requesterDecides' | 'approvers' | 'heldFor' | 'tiers' | 'changeSet' | 'routeAsks'>
 
 /** A URL with the rendered query added to it, each value encoded. A value that rendered to nothing is left out, so an input nobody filled changes nothing. */
 function withQuery(url: string, query: Record<string, unknown>): string {
@@ -1327,7 +1332,7 @@ export class Actions {
     const action = this.require(id)
     if (how.hand) await this.refuseByHand(action, identity)
     await this.admit(action, identity, via, through)
-    return this.ask(action, body, identity, view, { through, ...(address && !through ? { address } : {}), ...(how.askedBy ? { askedBy: how.askedBy } : {}) })
+    return this.ask(action, body, identity, view, { through, ...(address && !through ? { address } : {}), ...(how.askedBy ? { askedBy: how.askedBy } : {}), ...(how.hand ? { hand: true } : {}) })
   }
 
   /**
@@ -1375,7 +1380,7 @@ export class Actions {
    * in the person's name. A tool's run never waits, and is not held to the
    * action's rules: its tier was the check.
    */
-  private async ask(action: Action, body: RunActionRequest, identity: Identity, view: View | undefined, how: { through?: string; tool?: boolean; address?: string; askedBy?: string }): Promise<ActionRun> {
+  private async ask(action: Action, body: RunActionRequest, identity: Identity, view: View | undefined, how: { through?: string; tool?: boolean; address?: string; askedBy?: string; hand?: boolean }): Promise<ActionRun> {
     const { entity, inputs, kept, listed, differs, tiers, requestedFor, requesterDecides, approvers, revisedRun, runId, requestedAt, scope, waits, selfHeld, needed: asks, judged } = await this.judge(action, body, identity, view, how)
     const revises = revisedRun?.id ?? null
     const about = aboutOf(aboutFrom(body, revisedRun))
@@ -1401,7 +1406,7 @@ export class Actions {
     // Approvers a product named decide it instead, and never its asker.
     const held: HeldFor | null = !waits ? null : selfHeld && !tiers.length && !approvers ? 'self' : 'others'
     const routeAsks = judged?.asks ?? null
-    const waiting: Waiting = { id: runId, action: action.id, entity: entity ? { blueprint: entity.blueprint, key: entity.key } : null, by: identity.name, agent: identity.agent ?? null, state: 'awaiting', approvedBy: [], approvalsNeeded: asks, requestedFor, requesterDecides, approvers, heldFor: held, tiers, routeAsks }
+    const waiting: Waiting = { id: runId, action: action.id, entity: entity ? { blueprint: entity.blueprint, key: entity.key } : null, by: identity.name, agent: identity.agent ?? null, agentNamed: !!identity.agentNamed, state: 'awaiting', approvedBy: [], approvalsNeeded: asks, requestedFor, requesterDecides, approvers, heldFor: held, tiers, routeAsks }
     // What the route asks waits for the people it names, however few of them have signed in yet; the action's own approval must have someone who could give it.
     if (waits && asks > 0) {
       const decider = await this.undecided({ ...waiting, routeAsks: null }, await this.deps.deciding())
@@ -1411,7 +1416,7 @@ export class Actions {
       }
       this.deps.log.debug('action run waits for someone who may approve it', { action: action.id, by: identity.name, entity: entity?.id ?? null, decider: decider.by })
     }
-    const who = `${identity.agent ? `${identity.agent}, the agent of ${identity.name}` : identity.name}${how.through ? ` through ${how.through}` : ''}${requestedFor ? ` for ${requestedFor}` : ''}`
+    const who = `${askerWords(identity)}${how.through ? ` through ${how.through}` : ''}${requestedFor ? ` for ${requestedFor}` : ''}`
     const requested = { at: requestedAt.toISOString(), message: waits ? `requested by ${who}; waiting for approval${madeAsPerson(action) ? '; it runs as whoever approves it' : ''}` : `requested by ${who}` }
     const noted = differs.map((d) => ({ at: requestedAt.toISOString(), message: `input "${d.input}" differs from what the hub filled in for whoever asked: ${asText(d.filled)} filled in, ${asText(d.sent)} sent` }))
     const stated = await this.statementOf(action, inputs, waits ? waiting : null, judged)
@@ -1421,7 +1426,7 @@ export class Actions {
     if (judged && stated) noted.push({ at: requestedAt.toISOString(), message: verdictText(judged.answer, judged.fences, judged.own, stated.statement) })
     // The run, the row that says it was asked, and its change events are written together: what was stated is never lost to a run that failed to be written, nor the run to its events.
     await this.deps.db.tx(async (client) => {
-      await client.query('INSERT INTO action_runs (id, action, blueprint, key, inputs, actor, state, log, created_at, tiers, revises, approvals_needed, held_for, approvers, requested_for, by_address, current, statement_digest, routed, route_asks, agent, requester_decides, change_later, asked_by_run, work, why) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)', [
+      await client.query('INSERT INTO action_runs (id, action, blueprint, key, inputs, actor, state, log, created_at, tiers, revises, approvals_needed, held_for, approvers, requested_for, by_address, current, statement_digest, routed, route_asks, agent, requester_decides, change_later, asked_by_run, work, why, agent_named, by_hand) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)', [
         runId,
         action.id,
         entity?.blueprint ?? null,
@@ -1448,6 +1453,8 @@ export class Actions {
         how.askedBy ?? null,
         about.work ? JSON.stringify(about.work) : null,
         about.why,
+        !!identity.agentNamed,
+        !!how.hand && !identity.agent,
       ])
       // The row says who really called, the tier a tool reached with, and what the run asked to be granted, each only when there is one.
       const told = { ...(how.through ? { via: how.through } : {}), ...(requestedFor ? { requestedFor } : {}), ...(requesterDecides ? { requesterDecides } : {}), ...(action.tool ? { tool: action.tool.tier } : {}), ...(tiers.length ? { tiers } : {}), ...(revises ? { revises } : {}), ...(differs.length ? { differs: differs.map((d) => d.input) } : {}), ...(listed.length ? { current: kept } : {}) }
@@ -1705,7 +1712,7 @@ export class Actions {
    * run the rules or its own values turn down is named with why, and the rest
    * go on.
    */
-  async askMany(action: Action, entities: { blueprint: string; key: string; title: string }[], sent: Record<string, unknown>, identity: Identity, view: View, batch: string): Promise<{ runs: number; waiting: number; inputs: Record<string, unknown>; refused: { blueprint: string; key: string; title: string; reason: string }[] }> {
+  async askMany(action: Action, entities: { blueprint: string; key: string; title: string }[], sent: Record<string, unknown>, identity: Identity, view: View, batch: string, hand = false): Promise<{ runs: number; waiting: number; inputs: Record<string, unknown>; refused: { blueprint: string; key: string; title: string; reason: string }[] }> {
     const allowed = await this.targets(identity, view, action, entities)
     const filled = await this.inputsForMany(action, entities, sent, identity, view, batch)
     const refused = [...filled.refused]
@@ -1726,7 +1733,7 @@ export class Actions {
       const row = { id: randomBytes(6).toString('hex'), entity: { blueprint: e.blueprint, key: e.key }, state: (waits ? 'awaiting' : 'queued') as ActionRunState, held: (!waits ? null : target.approval === 'self' ? 'self' : 'others') as HeldFor | null, inputs: filled.inputs.get(entityId(e))! }
       if (waits) {
         // A run nobody could approve would wait for ever: it is turned down with why, as one the rules turn down is.
-        const decider = await this.undecided({ id: row.id, action: action.id, entity: row.entity, by: identity.name, agent: identity.agent ?? null, state: 'awaiting', approvedBy: [], approvalsNeeded: needed(action), requestedFor: null, approvers: null, heldFor: row.held, tiers: [] }, (pool ??= await this.deps.deciding()), found)
+        const decider = await this.undecided({ id: row.id, action: action.id, entity: row.entity, by: identity.name, agent: identity.agent ?? null, agentNamed: !!identity.agentNamed, state: 'awaiting', approvedBy: [], approvalsNeeded: needed(action), requestedFor: null, approvers: null, heldFor: row.held, tiers: [] }, (pool ??= await this.deps.deciding()), found)
         if ('why' in decider) {
           refused.push({ ...e, reason: decider.why })
           undecided++
@@ -1741,13 +1748,13 @@ export class Actions {
     if (!rows.length) throw new ActionError(refused.length ? `It may run on none of the ${refused.length} picked: ${refused[0]!.reason}` : 'Nothing is picked', 400)
     if (madeAsPerson(action) && rows.some((r) => r.state === 'queued')) needsOwnSignIn(identity.name, 'Running these')
     // One statement for every run, and one line in each log: a batch of thousands is asked in a moment.
-    const said = (state: ActionRunState) => JSON.stringify([{ at: at.toISOString(), message: state === 'awaiting' ? `requested by ${identity.name} in batch ${batch}; waiting for approval${madeAsPerson(action) ? '; it runs as whoever approves it' : ''}` : `requested by ${identity.name} in batch ${batch}` }])
+    const said = (state: ActionRunState) => JSON.stringify([{ at: at.toISOString(), message: state === 'awaiting' ? `requested by ${askerWords(identity)} in batch ${batch}; waiting for approval${madeAsPerson(action) ? '; it runs as whoever approves it' : ''}` : `requested by ${askerWords(identity)} in batch ${batch}` }])
     for (let i = 0; i < rows.length; i += 1000) {
       const part = rows.slice(i, i + 1000)
       await this.deps.db.query(
-        `INSERT INTO action_runs (id, action, blueprint, key, inputs, actor, state, log, created_at, tiers, batch, approvals_needed, held_for, agent)
-         SELECT id, $1, blueprint, key, inputs::jsonb, $2, state, log::jsonb, $3, '[]'::jsonb, $4, CASE WHEN state = 'awaiting' THEN $11::int ELSE 1 END, held, $13 FROM unnest($5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[], $12::text[]) AS t(id, blueprint, key, state, log, inputs, held)`,
-        [action.id, identity.name, at, batch, part.map((r) => r.id), part.map((r) => r.entity.blueprint), part.map((r) => r.entity.key), part.map((r) => r.state), part.map((r) => said(r.state)), part.map((r) => JSON.stringify(r.inputs)), needed(action), part.map((r) => r.held), identity.agent ?? null],
+        `INSERT INTO action_runs (id, action, blueprint, key, inputs, actor, state, log, created_at, tiers, batch, approvals_needed, held_for, agent, agent_named, by_hand)
+         SELECT id, $1, blueprint, key, inputs::jsonb, $2, state, log::jsonb, $3, '[]'::jsonb, $4, CASE WHEN state = 'awaiting' THEN $11::int ELSE 1 END, held, $13, $14, $15 FROM unnest($5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[], $12::text[]) AS t(id, blueprint, key, state, log, inputs, held)`,
+        [action.id, identity.name, at, batch, part.map((r) => r.id), part.map((r) => r.entity.blueprint), part.map((r) => r.entity.key), part.map((r) => r.state), part.map((r) => said(r.state)), part.map((r) => JSON.stringify(r.inputs)), needed(action), part.map((r) => r.held), identity.agent ?? null, !!identity.agentNamed, hand && !identity.agent],
       )
     }
     // A run that waits is told to its deciders as any other is; a run that goes straight to its runner is the batch's to tell.
@@ -1866,7 +1873,7 @@ export class Actions {
 
   /** A judged item as the run it would be, waiting in its set. */
   private setWaiting(set: string, i: JudgedRun, identity: Identity, held: HeldFor): Waiting {
-    return { id: i.runId, action: i.action.id, entity: i.entity ? { blueprint: i.entity.blueprint, key: i.entity.key } : null, by: identity.name, agent: identity.agent ?? null, state: 'awaiting', approvedBy: [], approvalsNeeded: setNeed(i), requestedFor: null, approvers: null, heldFor: held, tiers: [], changeSet: set, routeAsks: i.judged?.asks ?? null }
+    return { id: i.runId, action: i.action.id, entity: i.entity ? { blueprint: i.entity.blueprint, key: i.entity.key } : null, by: identity.name, agent: identity.agent ?? null, agentNamed: !!identity.agentNamed, state: 'awaiting', approvedBy: [], approvalsNeeded: setNeed(i), requestedFor: null, approvers: null, heldFor: held, tiers: [], changeSet: set, routeAsks: i.judged?.asks ?? null }
   }
 
   /**
@@ -1875,9 +1882,9 @@ export class Actions {
    * place in it, with the one activity row a run alone that waits writes.
    * `said` is what the set is for, kept on each of its runs.
    */
-  async putSet(client: Queryable, set: string, items: JudgedRun[], held: HeldFor, identity: Identity, through?: string, from = 0, askedBy?: string, said: RunAbout = {}): Promise<void> {
+  async putSet(client: Queryable, set: string, items: JudgedRun[], held: HeldFor, identity: Identity, through?: string, from = 0, askedBy?: string, said: RunAbout = {}, hand = false): Promise<void> {
     const about = aboutOf(said)
-    const who = through ? `${identity.name} through ${through}` : identity.name
+    const who = `${askerWords(identity)}${through ? ` through ${through}` : ''}`
     // Each run of a set waits for the set's one decision, so each that states a change is routed to the people who decide it in the set.
     const stated: (Stated | null)[] = []
     for (const i of items) stated.push(await this.statementOf(i.action, i.inputs, this.setWaiting(set, i, identity, held), i.judged, set))
@@ -1887,7 +1894,7 @@ export class Actions {
       const noted = i.differs.map((d) => ({ at, message: `input "${d.input}" differs from what the hub filled in for whoever asked: ${asText(d.filled)} filled in, ${asText(d.sent)} sent` }))
       const ofRun = stated[index]
       if (i.judged && ofRun) noted.push({ at, message: verdictText(i.judged.answer, i.judged.fences, i.judged.own, ofRun.statement) })
-      await client.query('INSERT INTO action_runs (id, action, blueprint, key, inputs, actor, state, log, created_at, tiers, approvals_needed, held_for, current, change_set, set_index, statement_digest, routed, route_asks, agent, asked_by_run, work, why) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)', [
+      await client.query('INSERT INTO action_runs (id, action, blueprint, key, inputs, actor, state, log, created_at, tiers, approvals_needed, held_for, current, change_set, set_index, statement_digest, routed, route_asks, agent, asked_by_run, work, why, agent_named, by_hand) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)', [
         i.runId,
         i.action.id,
         i.entity?.blueprint ?? null,
@@ -1910,6 +1917,8 @@ export class Actions {
         askedBy ?? null,
         about.work ? JSON.stringify(about.work) : null,
         about.why,
+        !!identity.agentNamed,
+        hand && !identity.agent,
       ])
       const told = { ...(through ? { via: through } : {}), ...(i.differs.length ? { differs: i.differs.map((d) => d.input) } : {}), ...(i.listed.length ? { current: i.kept } : {}) }
       await record(client, 'action.requested', i.entity, null, identity.name, { action: i.action.id, run: i.runId, inputs: withoutAttached(i.action.inputs, i.inputs), state: 'awaiting', set, ...told })
@@ -1983,7 +1992,7 @@ export class Actions {
     }
     if (run.changeSet && run.changeSet !== set) throw new ActionError(`Run "${id}" is one of a change set, which is withdrawn whole: ${this.setUrl(run.changeSet)}`, 409)
     if (run.state !== 'awaiting' && run.state !== 'queued') throw new ActionError(`Run "${id}" is ${run.state}: only a run not started yet is withdrawn, or a job's run under way, whose job is then stopped`, 409)
-    const who = identity.agent ? `${identity.agent}, the agent of ${identity.name}` : identity.name
+    const who = askerWords(identity)
     if (!(await this.cancel(run, `withdrawn by ${who}${reason ? `: ${reason}` : ''}`, identity.name))) throw new ActionError(`Run "${id}" started or ended while it was withdrawn`, 409)
     return this.requireRun(id)
   }
@@ -2222,10 +2231,11 @@ export class Actions {
    */
   /**
    * Whether `identity` asked for a run themselves, as the rules that keep an asker from deciding mean it: the run's
-   * person, unless their agent asked it and the hub lets a person decide what their agent asks (ORY-2002).
+   * person, unless their agent asked it and the hub lets a person decide what their agent asks (ORY-2002). An agent that
+   * only said its name counts for nothing here: anyone could say one to approve their own run.
    */
-  private asked(run: Pick<Waiting, 'by' | 'agent'>, identity: Pick<Identity, 'name'>): boolean {
-    return run.by === identity.name && !(run.agent && this.deps.agentPersonDecides)
+  private asked(run: Pick<Waiting, 'by' | 'agent' | 'agentNamed'>, identity: Pick<Identity, 'name'>): boolean {
+    return run.by === identity.name && !(run.agent && !run.agentNamed && this.deps.agentPersonDecides)
   }
 
   /** Whether `identity` is the person a product asked the run for. */
@@ -2947,7 +2957,7 @@ export class Actions {
       action = consenting[0]
     }
     if (!them.view.seesAction(action!)) refuse(`Action "${action!.id}" is not open to ${run.by}`, 'the person does not see the action')
-    const asker: Identity = run.agent ? { ...them.person, agent: run.agent } : them.person
+    const asker: Identity = run.agent ? { ...them.person, agent: run.agent, ...(run.agentNamed ? { agentNamed: true as const } : {}) } : them.person
     return { run, action: action!, entity, asker, view: them.view, through: `run ${id} of ${run.action}` }
   }
 
@@ -4597,6 +4607,8 @@ function runOf(r: RunRow): ActionRun {
     suspends: r.suspends ?? false,
     suspend: r.suspend ?? false,
     agent: r.agent ?? null,
+    agentNamed: r.agent_named ?? false,
+    byHand: r.by_hand ?? null,
     byAddress: r.by_address ?? null,
     ...(r.current ? { current: r.current } : {}),
     batch: r.batch ?? null,
@@ -4647,7 +4659,7 @@ function fitting(held: RunLine[], lines: RunLine[]): RunLine[] {
 }
 
 /** Every column of a run but its log, as `listEnded` reads them. A new column fails the build here until it is named. */
-const LISTED: Record<Exclude<keyof RunRow, 'log'>, true> = { id: true, action: true, blueprint: true, key: true, inputs: true, actor: true, state: true, label: true, link: true, summary: true, steps: true, outputs: true, claimed_by: true, carried_by: true, decided_by: true, decided_at: true, created_at: true, started_at: true, finished_at: true, heard_at: true, watch_url: true, tiers: true, revises: true, note: true, approvals_needed: true, approved_by: true, held_for: true, approvers: true, requested_for: true, requester_decides: true, agent: true, by_address: true, current: true, batch: true, change_set: true, set_index: true, asked_by_run: true, work: true, why: true, job_template: true, attempt: true, final: true, retry_at: true, schedule: true, images: true, refresh: true, wrote_back: true, statement_digest: true, change_ended_at: true, change_later: true, routed: true, route_asks: true, suspends: true, suspend: true }
+const LISTED: Record<Exclude<keyof RunRow, 'log'>, true> = { id: true, action: true, blueprint: true, key: true, inputs: true, actor: true, state: true, label: true, link: true, summary: true, steps: true, outputs: true, claimed_by: true, carried_by: true, decided_by: true, decided_at: true, created_at: true, started_at: true, finished_at: true, heard_at: true, watch_url: true, tiers: true, revises: true, note: true, approvals_needed: true, approved_by: true, held_for: true, approvers: true, requested_for: true, requester_decides: true, agent: true, agent_named: true, by_hand: true, by_address: true, current: true, batch: true, change_set: true, set_index: true, asked_by_run: true, work: true, why: true, job_template: true, attempt: true, final: true, retry_at: true, schedule: true, images: true, refresh: true, wrote_back: true, statement_digest: true, change_ended_at: true, change_later: true, routed: true, route_asks: true, suspends: true, suspend: true }
 const LISTED_COLUMNS = Object.keys(LISTED).join(', ')
 /** The most runs one answer lists by end: a page is at most 500, and the hour it stops in is listed whole. */
 const ENDED_MOST = 2000
