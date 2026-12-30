@@ -1705,7 +1705,8 @@ address, `data:image/jpeg;base64,...`, of at most 256 KB. The run page shows
 it as an image, such as a screenshot of what the job looked at. Where no
 picture shows, in a notification or an agent's answer, it reads as what it
 is and its size.
-`get_action_run` and `GET /v1/action-runs/{id}` carry `steps` and `outputs`,
+`get_action_run` and `GET /v1/action-runs/{id}` carry `steps`, `outputs`, and
+`url`, the run's page for a person (`link` is where its backend shows it),
 and the finished event the notification desk gets carries the outputs.
 
 The markers are what a `runner` job uses: the runner passes each line of the
@@ -2954,8 +2955,9 @@ where it is, and the next pass sends again.
 The product reads each run it waits on with its own token, as the person
 it reads for: `GET /v1/action-runs/{id}?for=<address>`, with a token that
 holds `actions.list`. The answer is the run as that person may see it:
-`state`, `summary`, `note` (why it was declined or sent back), and `link`;
-its page is `<hub>/actions/runs/{id}`. A run that person may not see
+`state`, `summary`, `note` (why it was declined or sent back), `link`, and
+`url`, its page on the hub: hand out that one, and never put an address
+together from the id. A run that person may not see
 answers `404`, as an unknown one does. The event is only a hint: a product
 keeps a timed read of the runs it still waits on, for an event it missed.
 

@@ -198,6 +198,9 @@ describe('running an action', () => {
   })
   it('takes the backend report and closes the run', async () => {
     expect((await machine(`/v1/action-runs/${run.id}/report`, { method: 'POST', ...body({ log: ['nope'] }) }, viewer)).status).toBe(403)
+    // Whoever asks or reads is told the run's page, so nobody puts an address together from its id.
+    expect(run.url).toBe(`https://hub.example.org/actions/runs/${run.id}`)
+    expect((await json<ActionRun>(await machine(`/v1/action-runs/${run.id}`, {}, reporter))).url).toBe(run.url)
     const progress = await machine(`/v1/action-runs/${run.id}/report`, { method: 'POST', ...body({ label: 'committing', link: 'https://github.com/example/mono/actions/runs/1', log: ['checked out', 'tag set'] }) }, reporter)
     expect(progress.status).toBe(200)
     const done = await json<ActionRun>(await machine(`/v1/action-runs/${run.id}/report`, { method: 'POST', ...body({ state: 'succeeded', summary: 'orrery is at 0.9.13', log: ['pushed'] }) }, reporter))

@@ -402,6 +402,7 @@ type actionRun struct {
 	State   string     `json:"state"`
 	Label   string     `json:"label"`
 	Link    string     `json:"link"`
+	URL     string     `json:"url"`
 	Summary string     `json:"summary"`
 	Note    string     `json:"note"`
 	Log     []struct {

@@ -91,9 +91,8 @@ describe('the search route', () => {
 })
 
 describe('the front page', () => {
-  it('is the reports, at the root, at any path the app does not know, and at their old address', () => {
+  it('is the reports, at the root and at their old address', () => {
     expect(at('/')).toEqual({ page: 'reports' })
-    expect(at('/nowhere')).toEqual({ page: 'reports' })
     expect(at('/reports')).toEqual({ page: 'reports' })
     expect(href({ page: 'reports' })).toBe('/')
   })
@@ -108,6 +107,22 @@ describe('the front page', () => {
     expect(href({ page: 'now' })).toBe('/now')
     expect(at('/actions/restart')).toEqual({ page: 'actions', id: 'restart' })
     expect(href({ page: 'actions', id: 'restart' })).toBe('/actions/restart')
+  })
+})
+
+describe('a run', () => {
+  it('opens at its own address, and at the short one written by hand', () => {
+    expect(at('/actions/runs/0f3a')).toEqual({ page: 'action-run', id: '0f3a' })
+    expect(at('/runs/0f3a')).toEqual({ page: 'action-run', id: '0f3a' })
+    expect(href(at('/runs/0f3a'))).toBe('/actions/runs/0f3a')
+    expect(at('/runs')).toEqual({ page: 'desk' })
+  })
+})
+
+describe('an address that names no page', () => {
+  it('is said to be unknown, never another page, and keeps its address', () => {
+    expect(at('/nowhere/at-all?x=1')).toEqual({ page: 'unknown', path: '/nowhere/at-all?x=1' })
+    expect(href(at('/nowhere/at-all?x=1'))).toBe('/nowhere/at-all?x=1')
   })
 })
 

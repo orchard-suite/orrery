@@ -19,6 +19,11 @@ export interface ReleaseNote {
 /** Newest first. */
 export const NOTES: ReleaseNote[] = [
   {
+    after: '3.97.0',
+    title: 'A wrong link says so',
+    text: 'A link to a page that does not exist now says there is no such page, in place of opening Reports. A short link to a run, `/runs/` and its id, opens the run.',
+  },
+  {
     after: '3.94.1',
     title: 'An approval email shows what will change',
     text: 'When a run asks for your approval, the email and the Teams card now list what it removes, gives, and changes, riskiest first, with why you are asked and when to decide by. The reasons on the run\'s page are in the same plain words.',

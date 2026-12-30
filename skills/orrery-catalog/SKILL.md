@@ -99,7 +99,7 @@ The catalog is fixed at its source, never worked around:
   hand instead. An action that calls an API as a person (its log says "it
   runs as whoever approves it") runs as the approver, once they approve it
   signed in on that page. A batch that waits is approved at once on its own
-  page, `/actions/batches/<id>`: give that link, not each run's.
+  page, its `url`: give that link, not each run's.
 - Every run that waits is one the person may approve. When a new run takes
   the place of one that still waits, name the old one as `revises`, or take
   it back with `withdraw_run`, before you give the person a link. Take back
@@ -127,10 +127,12 @@ The catalog is fixed at its source, never worked around:
   browser.
 - A run goes on without you. `run_action` answers `next`, which says
   whether anything of yours must stay for it; for every backend but `caller`
-  nothing must. Give the person the run's id and its link, then stop: never
+  nothing must. Give the person the run's id and its `url`, then stop: never
   sleep, poll in a loop, or keep a shell alive to wait for an approval or a
   long job. Read the run later, from any session, with `get_action_run`: its
-  state, steps, log, outputs, and link.
+  state, steps, log, outputs, and url. Every run, batch, and change set the
+  hub answers with, over REST too, carries `url`, the page a person opens:
+  give that one whole, and never put an address together from an id.
 - When the person wants many changes, each with its own action, thing, or
   inputs, ask them as one change set with `propose_changes`, never as many
   runs or many batches: they approve it once, on the page its `approve` link

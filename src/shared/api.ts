@@ -1261,6 +1261,8 @@ export type BatchCounts = Partial<Record<ActionRunState, number>>
 /** A batch as a list shows it: what it ran, on how many, by whom, and how its runs stand. */
 export interface ActionBatchSummary {
   id: string
+  /** Where a person opens it on the hub. A hub one release back sends none. */
+  url?: string
   action: string
   blueprint: string
   inputs: Record<string, unknown>

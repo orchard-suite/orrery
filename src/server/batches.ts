@@ -364,6 +364,7 @@ export class Batches {
     const open = (c.awaiting ?? 0) + (c.queued ?? 0) + (c.running ?? 0)
     return {
       id: row.id,
+      url: this.deps.actions.batchUrl(row.id),
       action: row.action,
       blueprint: row.blueprint,
       inputs: row.inputs,

@@ -664,7 +664,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
         // What the run does to each list it edits, against the list kept as it was asked for: tell the person this.
         const changed = Object.entries(runChanges(a.inputs, run.inputs, run.current))
         const lists = changed.length ? { changes: Object.fromEntries(changed.map(([name, c]) => [name, { added: c.added, removed: c.removed, unchanged: c.unchanged.length }])) } : {}
-        return text({ run: run.id, state: run.state, url: run.link, ...lists, ...waits, ...revealedTo(run), log: run.log.map((l) => (l.stream === 'stderr' ? `stderr: ${l.message}` : l.message)) })
+        return text({ run: run.id, state: run.state, url: run.url, ...(run.link ? { link: run.link } : {}), ...lists, ...waits, ...revealedTo(run), log: run.log.map((l) => (l.stream === 'stderr' ? `stderr: ${l.message}` : l.message)) })
       } catch (error) {
         if (error instanceof ActionError) return text(error.input === undefined ? { error: error.message } : { error: error.message, input: error.input })
         throw error
@@ -727,7 +727,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
       if (run.state === 'running') return text({ error: `Run "${id}" is under way: only a run not started yet is withdrawn` })
       try {
         const gone = await actions.withdraw(id, identity, reason?.trim() || undefined)
-        return text({ run: gone.id, state: gone.state, url: gone.link, log: gone.log.at(-1)?.message })
+        return text({ run: gone.id, state: gone.state, url: gone.url, log: gone.log.at(-1)?.message })
       } catch (error) {
         if (error instanceof ActionError) return text({ error: error.message })
         throw error
@@ -736,7 +736,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
   )
 
   const getActionRun = async ({ id, action, limit, attachment }: { id?: string; action?: string; limit: number; attachment?: string }) => {
-    if (!id) return text(view.runs((await actions.listRuns({ action, limit })).runs).filter(visibleAction).map((r) => ({ id: r.id, action: r.action, entity: r.entity ? `${r.entity.blueprint}:${r.entity.key}` : undefined, state: r.state, by: r.by, createdAt: r.createdAt, finishedAt: r.finishedAt, summary: r.summary })))
+    if (!id) return text(view.runs((await actions.listRuns({ action, limit })).runs).filter(visibleAction).map((r) => ({ id: r.id, action: r.action, entity: r.entity ? `${r.entity.blueprint}:${r.entity.key}` : undefined, state: r.state, url: r.url, by: r.by, createdAt: r.createdAt, finishedAt: r.finishedAt, summary: r.summary })))
     const run = await visibleRun(id)
     if (!run) return text({ error: `no run ${id}` })
     const defs = actions.get(run.action)?.inputs
@@ -748,7 +748,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
     return text({ ...run, inputs: withoutAttached(defs, run.inputs), outputs: shownOutputs(run.outputs), entity: run.entity ? `${run.entity.blueprint}:${run.entity.key}` : null })
   }
 
-  server.registerTool('get_action_run', { description: 'One action run: its state, what the backend reported, the steps it named, the outputs it ended with, its link, and the log, each line under its step. Read it at any time, however long after it was asked for: a run needs nobody connected to go on, and heardAt says when the hub last heard from one under way. Omit id to list the latest runs. An input that is an attachment, such as a whole plan, is said by its length; give attachment, its name, to read its text alone.', inputSchema: { id: z.string().optional(), action: z.string().optional(), limit: z.number().int().min(1).max(100).default(20), attachment: z.string().optional().describe('With id: the name of one attachment input, read whole') } }, (args) => getActionRun(args))
+  server.registerTool('get_action_run', { description: 'One action run: its state, what the backend reported, the steps it named, the outputs it ended with, its url (the page a person opens: give them that, never one you put together), its link (where its backend shows it), and the log, each line under its step. Read it at any time, however long after it was asked for: a run needs nobody connected to go on, and heardAt says when the hub last heard from one under way. Omit id to list the latest runs. An input that is an attachment, such as a whole plan, is said by its length; give attachment, its name, to read its text alone.', inputSchema: { id: z.string().optional(), action: z.string().optional(), limit: z.number().int().min(1).max(100).default(20), attachment: z.string().optional().describe('With id: the name of one attachment input, read whole') } }, (args) => getActionRun(args))
 
   const getReport = async ({ report, edition, compare, period, comparePeriod, layout }: { report?: string; edition?: number; compare?: number; period?: string; comparePeriod?: string; layout?: boolean }) => {
     if (!report) return text({ error: `report is the key of a report. ${FIND_FIRST}` })
@@ -871,6 +871,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
         case 'scorecards':
           return getScorecard({ ...(route.id ? { id: route.id } : {}), failingOnly: false, limit: PAGE, offset: 0 })
       }
+      if (route.page === 'unknown') return text({ ...page, error: 'This address names no page of the hub. Ask the person where the link came from, or find what it was for with search_entities.' })
       const read = readWith(route)
       return text(read ? { ...page, read } : { ...page, error: 'No tool reads this page for an agent. Tell the person to open the link in their browser, and say what they asked for that you could not read.' })
     },
