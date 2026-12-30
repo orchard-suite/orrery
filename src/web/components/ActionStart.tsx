@@ -2,7 +2,7 @@
 // what the reader pinned, one action as a line in the side bar, and one as a
 // tile among those an entity is home to.
 
-import { Info, Lock, TriangleAlert, UserCheck } from 'lucide-react'
+import { ChevronRight, EyeOff, Info, Lock, TriangleAlert, UserCheck } from 'lucide-react'
 import { useId, useState, type ReactNode } from 'react'
 import type { ActionView, Entity, Pin } from '../../shared/model.ts'
 import { failing, homeOf, iconOf, pickedByHand, pinnedOf } from '../actions.ts'
@@ -164,6 +164,34 @@ export function ActionLine({ action, onRun, children }: { action: ActionView; on
           {action.description}
         </span>
       )}
+    </li>
+  )
+}
+
+/**
+ * An action the side bar offers nobody, as a line for whoever manages
+ * actions: its title, and why it is hidden. The line is the link to its page,
+ * where it is changed; nothing here runs or pins it.
+ */
+export function HiddenLine({ action, why }: { action: ActionView; why: string }) {
+  const about = useId()
+  return (
+    <li className="group relative flex min-h-[46px] items-center gap-2.5 rounded-md py-0.5 pr-0.5 pl-1.5 transition-colors hover:bg-ink-850 focus-within:bg-ink-850">
+      <span className="flex shrink-0 opacity-60">
+        <Icon name={iconOf(action)} className="size-4" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <Link to={{ page: 'actions', id: action.id }} title={action.description} describedBy={about} className="block truncate rounded-sm text-[13px] text-ink-200 after:absolute after:inset-0 after:content-['']">
+          {action.title}
+        </Link>
+        <span id={about} className="flex items-center gap-1.5 text-[12px] text-ink-400">
+          <EyeOff aria-hidden className="size-3 shrink-0" />
+          <span className="min-w-0 truncate">{why}</span>
+        </span>
+      </span>
+      <span aria-hidden className="flex size-7 shrink-0 items-center justify-center text-ink-400">
+        <ChevronRight className="size-3.5" />
+      </span>
     </li>
   )
 }

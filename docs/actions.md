@@ -1992,6 +1992,17 @@ none. An admin viewing the hub as someone sees that person's pins and
 changes none. On a phone a switch at the top of Self-service turns between what
 happens and the actions.
 
+A holder of `actions.manage` also finds the actions nobody starts there. Under
+the search, **Show hidden** says how many there are, and turned on it adds them
+to the sections and the search, after the ones a person runs. Each says why it
+is hidden: started by its tool (`form: false`), run by agents only
+(`agents: true`), run from an item's page (`listed: false`), or built into
+Orrery, and which source put it, if one did. A line opens the action's page,
+where it is changed, and never runs or pins it. While it is off, a search says
+how many hidden actions match too and shows them in one click. It starts off on
+each visit and is stored nowhere. Nobody else sees any of it, and an admin
+viewing the hub as someone sees what that person does.
+
 | Call | What it does |
 | --- | --- |
 | `GET /v1/mine/pins` | `{pins: [{kind, id}]}`, in order: the pins to actions the caller may run or change today, and to blueprints they see, which the catalog's list puts first |
@@ -2239,7 +2250,8 @@ actions an agent is offered, and a browser or an agent that asks to run it
 is refused with 403, recorded as a refusal. A tool asks for its runs on the
 machine port, under the action's own `access`. Its runs, the approvals they
 wait for, the notices they send, and their history show as any other's, and
-a holder of `actions.manage` still opens the action from its runs to edit it.
+a holder of `actions.manage` still opens the action to edit it, from its runs
+or from Self-service with **Show hidden** on.
 
 ### An action only agents run
 
@@ -2270,7 +2282,8 @@ inputs:
 - Its page stays at `/actions/{id}`, for whoever opens it by its address:
   it says the action is run by agents, in place of the form, and lists its
   runs. An admin, or a holder of `actions.manage`, edits it there, reached
-  from **Security**, **Actions**, or from any of its runs. The builder marks
+  from **Security**, **Actions**, from Self-service with **Show hidden** on, or
+  from any of its runs. The builder marks
   it with **Only agents run it**.
 - A person's own browser is refused its run and its batch with 403, `run by
   agents: ask your agent to run it for you`, recorded as a refusal.
@@ -3076,7 +3089,8 @@ member:
   also holds `actions`. The hub opens each to the people its record names in
   `approvers` (a rule `{ where: { relation: approvers, target: "@me" } }`,
   unless an admin set other access), marks it `people: true`, and keeps it
-  off Self-service. The member's own offer never says who runs it.
+  off Self-service, but for whoever manages actions and shows the hidden ones,
+  with no way to run it there. The member's own offer never says who runs it.
 
 The member's action calls its decide endpoint with `onBehalf`, so pressing
 Approve or Decline on a record calls the member as the person who pressed,

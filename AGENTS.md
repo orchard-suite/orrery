@@ -1986,7 +1986,10 @@ never restate it.
   a hub that keeps no pins as null, and then there is no star and no Pinned. `actions.ts` is what those pages say of an
   action and of a run: the icon to draw, whether it is failing, how long it
   usually takes, what a run was on, and the sections of the side bar
-  (`listedActions` is which actions it offers). `sectionOf`
+  (`listedActions` is which actions it offers, and `whyHidden` the one reading
+  of why it offers any other nobody; `ActionsBar` shows those as `HiddenLine`,
+  a link that runs and pins nothing, only to a holder of `actions.manage` who
+  turned **Show hidden** on). `sectionOf`
   says which section an action sits in: its home as the reader sees it, else
   its group. `sectionsOf` is the one order: the reader's own homes, then the
   shared order, the other homes, the other groups, and what has neither

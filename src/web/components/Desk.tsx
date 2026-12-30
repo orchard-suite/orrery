@@ -8,7 +8,7 @@ import { useId, useState, type ReactNode } from 'react'
 import type { ActionSchedule } from '../../shared/api.ts'
 import { plannedInput } from '../../shared/input-kinds.ts'
 import { ACTION_ICON, type ActionRun, type ActionView } from '../../shared/model.ts'
-import { iconOf, listedActions, named, targetOf, waitingWords } from '../actions.ts'
+import { iconOf, named, targetOf, waitingWords } from '../actions.ts'
 import { useActionRuns, useActions, useAlerts, useApprovals, useBlueprintName, useCan, useHeld, useMine, useScheduleApprovals, useScheduleControl, useSetApprovals, useWhoAmI, RUNS_PAGE } from '../api.ts'
 import { setSaid } from '../change-sets.ts'
 import { age, ago, when } from '../format.ts'
@@ -35,7 +35,6 @@ const OWN_FIRST = 3
 
 export function Desk() {
   const list = useActions()
-  const actions = listedActions(list.data?.actions ?? [])
   const [side, setSide] = useVisit<'activity' | 'actions'>('desk.side', 'activity')
   const [creating, setCreating] = useState(false)
   const [running, setRunning] = useState<ActionView | null>(null)
@@ -65,7 +64,7 @@ export function Desk() {
         <Finished />
       </div>
       <aside aria-label="Actions" className={`min-w-0 xl:sticky xl:top-6 xl:max-h-[calc(100dvh-3rem)] xl:self-start desk:static desk:flex desk:max-h-none desk:min-h-0 desk:flex-col desk:self-stretch ${side === 'activity' ? 'max-xl:hidden' : ''}`}>
-        <ActionsBar actions={actions} loading={list.isLoading} onRun={setRunning} onCreate={() => setCreating(true)} />
+        <ActionsBar all={list.data?.actions ?? []} loading={list.isLoading} onRun={setRunning} onCreate={() => setCreating(true)} />
       </aside>
       {running && <RunDrawer action={running} onClose={() => setRunning(null)} />}
     </div>

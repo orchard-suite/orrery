@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Action, Home, ActionInputDef, ActionRun, Blueprint, Entity, Pin } from '../shared/model.ts'
 import type { ServerEvent } from '../shared/api.ts'
-import { actionsMoved, listedActions, pickedByHand, optionLine, ranInputs, walkSteps, failing, happened, trackOf, homeOf, iconOf, movedPin, movedSection, reordered, outputsOf, pinnedOf, sectionOf, sectionsOf, targetOf, usual, waitingWords, waits, type Shown } from './actions.ts'
+import { actionsMoved, listedActions, pickedByHand, optionLine, ranInputs, whyHidden, walkSteps, failing, happened, trackOf, homeOf, iconOf, movedPin, movedSection, reordered, outputsOf, pinnedOf, sectionOf, sectionsOf, targetOf, usual, waitingWords, waits, type Shown } from './actions.ts'
 
 const action = (extra: Partial<Shown> = {}): Shown => ({ id: 'restart', title: 'Restart', inputs: {}, backend: { type: 'webhook', url: 'https://hooks.example.com/restart' }, origin: { kind: 'ui' }, updatedAt: '2026-01-05T15:00:00Z', ...extra })
 
@@ -380,5 +380,15 @@ describe('what a person picks by hand', () => {
     ]
     expect(listedActions(all).map((a) => a.id)).toEqual(['form'])
     expect(all.filter(pickedByHand).map((a) => a.id)).toEqual(['form', 'hub'])
+  })
+
+  it('says why each of the others is hidden, and which source put it', () => {
+    const source = { kind: 'source', source: 'depot' } as const
+    expect(whyHidden({ origin })).toBeNull()
+    expect(whyHidden({ origin: source })).toBeNull()
+    expect(whyHidden({ agents: true, origin })).toBe('Run by agents only')
+    expect(whyHidden({ form: false, origin: source })).toBe('Started by its tool · put by depot')
+    expect(whyHidden({ listed: false, origin })).toBe("Run from an item's page")
+    expect(whyHidden({ listed: false, origin: { kind: 'hub' } })).toBe('Built into Orrery')
   })
 })

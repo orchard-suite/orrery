@@ -2441,7 +2441,9 @@ their own, or what failed. Beside it, the actions: a search, the ones they
 pinned, and a line for each action in sections, the homes the reader owns
 first, then the other homes and the groups. A person
 pins an action with its star, 50 at most; the pins are theirs alone, in the
-order they keep them, and the same in every browser.
+order they keep them, and the same in every browser. Whoever manages actions
+has **Show hidden** there, which adds the ones nobody starts from the list,
+each with why it is hidden.
 An app can put its own actions with its source token when an admin gives its
 source the `actions` grant; such an action's origin is `{kind: "source",
 source}`, and no other source may put over it or remove it.
