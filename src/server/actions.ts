@@ -7,10 +7,11 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import { ROUTE_WORDS } from '../shared/api.ts'
-import type { GridClause, ActionReport, EndRunRequest, JobAsk, JobAskResponse, ActionTargetsResponse, RunActionRequest, RunnerJob, ServerEvent, StarterJob, StarterRun, ToolCaller, ToolCallRequest, ToolSummary } from '../shared/api.ts'
+import type { GridClause, ActionReport, EndRunRequest, JobAsk, JobAskResponse, ActionTargetsResponse, RunActionRequest, RunnerJob, RunsDay, RunsHour, ServerEvent, StarterJob, StarterRun, ToolCaller, ToolCallRequest, ToolSummary } from '../shared/api.ts'
 import { checkAction, jobTemplate, narrowedBy, narrowValue, templateReads, unbatchable, type ActionSpec } from '../shared/action-spec.ts'
 import { approverInputs, isAsked, workedOut } from '../shared/asked.ts'
-import { changeInput, countError, INPUT_KINDS, inputEmpty, listOf, namedPlans, plansIn, twiceIn, withoutAttached } from '../shared/input-kinds.ts'
+import { changeInput, countError, INPUT_KINDS, inputEmpty, listOf, namedPlans, plannedInput, plansIn, twiceIn, withoutAttached } from '../shared/input-kinds.ts'
+import { askOf, carriedInputs } from '../shared/same-ask.ts'
 import { CHANGE_SENDER, CHECK_OUTPUT, DIFFERS_OUTPUT, readStatement, STATEMENT_FIELDS, verdictText, type ChangeGrant, type ChangeReason, type ChangeRouting, type ChangeStatement } from '../shared/change.ts'
 import { changes, editsList, heldList, runChanges } from '../shared/list-change.ts'
 import { ACTION_ICON, HELD_MAX_MS, REVEAL_WAIT_MS, byHand, reservedForPeople, type ActionAccess, JOB_CEILING, RESERVED_PREFIX, SCHEDULE_BLUEPRINT, namesSelf, TOOL_TIERS, actionTargets, can, entityId, isFinished, narrowingInputs, parseDuration, retryWait, type BatchWidth, parseEntityId, entityIdFor, inputPicks, type Action, type ActionBackend, type Home, type ActionInputDef, type ActionRun, type ActionRunState, type HeldFor, type AccessGrant, type Approval, type ApprovalPart, type RouteAsks, owedOf, owedWords, type ActionOrigin, type ActionStats, type ActionRule, type ActionTool, type ActionTrigger, type ActionView, type Entity, type EntityRef, type Filter, type Identity, type InputUnique, type Outcome, type Source, type ToolTier, type WroteBack } from '../shared/model.ts'
@@ -289,6 +290,21 @@ interface RunRow {
   suspends: boolean | null
   /** Whether whoever asked for it asked that its job be suspended. */
   suspend: boolean | null
+}
+
+/** Which runs a list names. */
+interface RunsQuery {
+  action?: string
+  state?: string
+  by?: string
+  entity?: EntityRef
+  tools?: boolean
+  byHand?: boolean
+  alone?: 'batch' | 'origin'
+  sets?: 'apart'
+  schedule?: string
+  from?: Date
+  to?: Date
 }
 
 /** What a change to a run replaces on its row. */
@@ -934,7 +950,19 @@ export class Actions {
   // Runs ---------------------------------------------------------------------------
 
   /** The runs that match, newest first, up to `limit`, and whether older ones match too, each plan said in a sentence with the names `view` may see. */
-  async listRuns(view: View, q: { action?: string; state?: string; by?: string; entity?: EntityRef; limit?: number; tools?: boolean; byHand?: boolean; alone?: 'batch' | 'origin'; sets?: 'apart'; schedule?: string; from?: Date; to?: Date }): Promise<{ runs: ActionRun[]; more: boolean }> {
+  async listRuns(view: View, q: RunsQuery & { limit?: number }): Promise<{ runs: ActionRun[]; more: boolean }> {
+    const { params, where } = this.runsWhere(q)
+    const limit = Math.min(q.limit ?? 50, 500)
+    // One row past the page says whether there is more.
+    params.push(limit + 1)
+    const rows = await this.deps.db.query<RunRow>(`SELECT * FROM action_runs ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC LIMIT $${params.length}`, params)
+    // A list shows what each run was, not what it carries: an attachment is read on the run's own page.
+    const runs = await this.brief(rows.rows.slice(0, limit).map((r) => this.toRun(r)), view)
+    return { runs, more: rows.rows.length > limit }
+  }
+
+  /** The conditions of a list of runs as SQL tests, with their parameters. */
+  private runsWhere(q: RunsQuery): { params: unknown[]; where: string[] } {
     const params: unknown[] = []
     const where: string[] = []
     const add = (sql: string, value: unknown) => {
@@ -958,13 +986,128 @@ export class Actions {
       add('blueprint = ?', q.entity.blueprint)
       add('key = ?', q.entity.key)
     }
-    const limit = Math.min(q.limit ?? 50, 500)
-    // One row past the page says whether there is more.
-    params.push(limit + 1)
-    const rows = await this.deps.db.query<RunRow>(`SELECT * FROM action_runs ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC LIMIT $${params.length}`, params)
-    // A list shows what each run was, not what it carries: an attachment is read on the run's own page.
-    const runs = await this.brief(rows.rows.slice(0, limit).map((r) => this.toRun(r)), view)
-    return { runs, more: rows.rows.length > limit }
+    return { params, where }
+  }
+
+  /**
+   * The runs that ended and match, the last to end first: `limit` of them and
+   * the rest of the hour the last of those ended in, on the clock of `tz`, so
+   * an hour is never listed in part. `from` is where that hour begins when
+   * older ones match too, else null. A run's log is left out: a list shows
+   * none, and it is most of a run's size.
+   */
+  async listEnded(view: View, q: RunsQuery & { limit?: number; tz: string; changed?: boolean }): Promise<{ runs: ActionRun[]; from: Date | null }> {
+    const { params, where } = this.runsWhere(q)
+    where.push('finished_at IS NOT NULL')
+    const p = (v: unknown) => (params.push(v), `$${params.length}`)
+    if (q.changed) where.push(this.changedTest(p))
+    const matches = `WHERE ${where.join(' AND ')}`
+    const last = `(SELECT finished_at FROM action_runs ${matches} ORDER BY finished_at DESC OFFSET ${p(Math.min(q.limit ?? 50, 500) - 1)} LIMIT 1)`
+    const tz = p(q.tz)
+    const cut = await this.deps.db.query<{ from: Date; more: boolean }>(
+      `SELECT h.hour AS "from", EXISTS (SELECT 1 FROM action_runs ${matches} AND finished_at < h.hour) AS more
+         FROM (SELECT date_trunc('hour', l.finished_at AT TIME ZONE ${tz}) AT TIME ZONE ${tz} AS hour FROM ${last} l) h`,
+      params,
+    )
+    const from = cut.rows[0]?.more ? cut.rows[0].from : null
+    const asked = this.runsWhere(q)
+    const ask = (v: unknown) => (asked.params.push(v), `$${asked.params.length}`)
+    asked.where.push('finished_at IS NOT NULL')
+    if (q.changed) asked.where.push(this.changedTest(ask))
+    if (from) asked.where.push(`finished_at >= ${ask(from)}`)
+    const rows = await this.deps.db.query<Omit<RunRow, 'log'>>(`SELECT ${LISTED_COLUMNS} FROM action_runs WHERE ${asked.where.join(' AND ')} ORDER BY finished_at DESC LIMIT ${ENDED_MOST}`, asked.params)
+    return { runs: await this.brief(rows.rows.map((r) => this.toRun({ ...r, log: [] })), view), from }
+  }
+
+  /** Whether an action's runs say what they change: it has an input that carries a plan, or one that states a change. */
+  changes(id: string): boolean {
+    const defs = this.get(id)?.inputs
+    return plannedInput(defs) !== null || Object.values(defs ?? {}).some((d) => d.type === 'change')
+  }
+
+  /** Whether a run changes something, as an SQL test: its plan names a thing, or, where its action carries no plan, it stated a change. */
+  private changedTest(p: (v: unknown) => string): string {
+    const planned = p(JSON.stringify(Object.fromEntries(this.cache.flatMap((a) => (plannedInput(a.inputs) ? [[a.id, plannedInput(a.inputs)]] : [])))))
+    const items = `inputs -> (${planned}::jsonb ->> action) -> 'items'`
+    return `(CASE WHEN ${planned}::jsonb ->> action IS NULL THEN statement_digest IS NOT NULL WHEN jsonb_typeof(${items}) = 'array' THEN jsonb_array_length(${items}) > 0 ELSE false END)`
+  }
+
+  /**
+   * What ended since `since`, by day and hour on the clock of `tz`, newest day
+   * first: every run the reader may see, however it was asked, `DAYS_COUNTED`
+   * days at most. One the reader may not see is counted nowhere.
+   */
+  async endedByDay(identity: Identity, view: View, q: { since: Date; tz: string; by?: string }): Promise<RunsDay[]> {
+    const params: unknown[] = []
+    const p = (v: unknown) => (params.push(v), `$${params.length}`)
+    const tz = p(q.tz)
+    const since = p(q.since)
+    const rows = await this.deps.db.query<{ day: string; hour: number; action: string; blueprint: string | null; key: string | null; actor: string; decided_by: string | null; worked: boolean; changed: boolean; n: number }>(
+      `SELECT to_char(finished_at AT TIME ZONE ${tz}, 'YYYY-MM-DD') AS day, extract(hour FROM finished_at AT TIME ZONE ${tz})::int AS hour, action, blueprint, key, actor, decided_by,
+              state = 'succeeded' AS worked, state = 'succeeded' AND ${this.changedTest(p)} AS changed, count(*)::int AS n
+         FROM action_runs
+        WHERE finished_at >= greatest(date_trunc('day', ${since}::timestamptz AT TIME ZONE ${tz}), date_trunc('day', now() AT TIME ZONE ${tz}) - make_interval(days => ${DAYS_COUNTED - 1})) AT TIME ZONE ${tz}
+          AND state IN ('succeeded', 'failed', 'unknown') AND NOT (action = ANY(${p(this.cache.filter((a) => a.tool).map((a) => a.id))}))${q.by ? ` AND actor = ${p(q.by)}` : ''}
+        GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9`,
+      params,
+    )
+    const reads = this.reads(identity, view)
+    const days = new Map<string, Map<number, RunsHour>>()
+    let hidden = 0
+    for (const r of rows.rows) {
+      const run = { action: r.action, entity: r.blueprint && r.key ? { blueprint: r.blueprint, key: r.key } : null, by: r.actor, decidedBy: r.decided_by }
+      if (!view.runs([run]).length || !(await reads(run))) {
+        hidden += r.n
+        continue
+      }
+      if (!days.has(r.day)) days.set(r.day, new Map())
+      const hours = days.get(r.day)!
+      const h = hours.get(r.hour) ?? { hour: r.hour, succeeded: 0, failed: 0, changed: 0 }
+      hours.set(r.hour, { hour: r.hour, succeeded: h.succeeded + (r.worked ? r.n : 0), failed: h.failed + (r.worked ? 0 : r.n), changed: h.changed + (r.changed ? r.n : 0) })
+    }
+    this.deps.log.debug(hidden ? 'ended runs left out of a reader\'s days' : 'ended runs all counted for a reader', { reader: identity.name, hidden })
+    return [...days].sort(([a], [b]) => b.localeCompare(a)).map(([day, hours]) => ({ day, hours: [...hours.values()].sort((a, b) => a.hour - b.hour) }))
+  }
+
+  /** Each run, a failed one with the first run after it that asked for the same work (`askOf`) and succeeded, among those the reader may see. */
+  async withWorkedLater(identity: Identity, view: View, runs: ActionRun[]): Promise<ActionRun[]> {
+    const failed = runs.filter((r) => (r.state === 'failed' || r.state === 'unknown') && r.finishedAt)
+    if (!failed.length) return runs
+    const on = (r: Pick<ActionRun, 'action' | 'entity'>) => JSON.stringify([r.action, r.entity?.blueprint ?? '', r.entity?.key ?? ''])
+    const asked = [...new Map(failed.map((r) => [on(r), r])).values()]
+    const carried = Object.fromEntries(asked.map((r) => [r.action, carriedInputs(this.get(r.action)?.inputs)]))
+    const rows = await this.deps.db.query<{ id: string; action: string; blueprint: string | null; key: string | null; actor: string; decided_by: string | null; finished_at: Date; inputs: Record<string, unknown> }>(
+      `SELECT r.id, r.action, r.blueprint, r.key, r.actor, r.decided_by, r.finished_at, r.inputs - ARRAY(SELECT jsonb_array_elements_text($4::jsonb -> r.action)) AS inputs
+         FROM action_runs r JOIN unnest($1::text[], $2::text[], $3::text[]) AS f(action, blueprint, key) ON r.action = f.action AND coalesce(r.blueprint, '') = f.blueprint AND coalesce(r.key, '') = f.key
+        WHERE r.state = 'succeeded' AND r.finished_at > $5
+        ORDER BY r.finished_at LIMIT ${WORKED_MOST}`,
+      [asked.map((r) => r.action), asked.map((r) => r.entity?.blueprint ?? ''), asked.map((r) => r.entity?.key ?? ''), JSON.stringify(carried), new Date(Math.min(...failed.map((r) => Date.parse(r.finishedAt!))))],
+    )
+    const reads = this.reads(identity, view)
+    const worked = new Map<string, { run: string; at: string }[]>()
+    const key = (r: Pick<ActionRun, 'action' | 'entity' | 'inputs'>) => `${on(r)}${askOf(r.inputs, carried[r.action] ?? [])}`
+    for (const r of rows.rows) {
+      const run = { action: r.action, entity: r.blueprint && r.key ? { blueprint: r.blueprint, key: r.key } : null, by: r.actor, decidedBy: r.decided_by, inputs: r.inputs }
+      if (!(await reads(run))) continue
+      worked.set(key(run), [...(worked.get(key(run)) ?? []), { run: r.id, at: r.finished_at.toISOString() }])
+    }
+    return runs.map((r) => {
+      const later = failed.includes(r) ? worked.get(key(r))?.find((w) => w.at > r.finishedAt!) : undefined
+      return later ? { ...r, workedLater: later } : r
+    })
+  }
+
+  /** Whether one reader may read a run on an entity they see: a run of an action they see and may run or manage, or one they asked for or decided. An action is asked of once. */
+  private reads(identity: Identity, view: View): (run: Pick<ActionRun, 'action' | 'by' | 'decidedBy'>) => Promise<boolean> {
+    if (view.all) return async () => true
+    const runs = new Map<string, boolean>()
+    return async (run) => {
+      const action = this.get(run.action)
+      if (!action || !view.seesAction(action)) return false
+      if (run.by === identity.name || run.decidedBy === identity.name || can(identity, 'actions.manage')) return true
+      if (!runs.has(action.id)) runs.set(action.id, await this.deps.mayRun(identity, action))
+      return runs.get(action.id)!
+    }
   }
 
   /**
@@ -978,17 +1121,11 @@ export class Actions {
   async runsFor(identity: Identity, view: View, list: ActionRun[]): Promise<ActionRun[]> {
     const shown = await Promise.all(view.runs(list).map(async (run) => (run.state === 'awaiting' ? { ...run, canDecide: await this.mayDecide(identity, view, run), askerDecides: await this.askerDecides(run) } : run.state === 'running' && this.stoppable(run) ? { ...run, canStop: run.by === identity.name || identity.admin } : run)))
     if (view.all) return this.titled(shown, view)
-    const runs = new Map<string, boolean>()
+    const reads = this.reads(identity, view)
     const out: ActionRun[] = []
     for (const run of shown) {
       const action = this.get(run.action)
-      if (!action || !view.seesAction(action)) continue
-      if (run.by === identity.name || run.decidedBy === identity.name || run.canDecide || can(identity, 'actions.manage')) {
-        out.push(run)
-        continue
-      }
-      if (!runs.has(action.id)) runs.set(action.id, await this.deps.mayRun(identity, action))
-      if (runs.get(action.id)) out.push(run)
+      if ((run.canDecide && action && view.seesAction(action)) || (await reads(run))) out.push(run)
     }
     if (out.length < list.length) this.deps.log.debug('runs hidden from a reader', { reader: identity.name, shown: out.length, hidden: list.length - out.length })
     else this.deps.log.debug('runs all shown to a reader', { reader: identity.name, shown: out.length })
@@ -4508,6 +4645,16 @@ function fitting(held: RunLine[], lines: RunLine[]): RunLine[] {
   }
   return out
 }
+
+/** Every column of a run but its log, as `listEnded` reads them. A new column fails the build here until it is named. */
+const LISTED: Record<Exclude<keyof RunRow, 'log'>, true> = { id: true, action: true, blueprint: true, key: true, inputs: true, actor: true, state: true, label: true, link: true, summary: true, steps: true, outputs: true, claimed_by: true, carried_by: true, decided_by: true, decided_at: true, created_at: true, started_at: true, finished_at: true, heard_at: true, watch_url: true, tiers: true, revises: true, note: true, approvals_needed: true, approved_by: true, held_for: true, approvers: true, requested_for: true, requester_decides: true, agent: true, by_address: true, current: true, batch: true, change_set: true, set_index: true, asked_by_run: true, work: true, why: true, job_template: true, attempt: true, final: true, retry_at: true, schedule: true, images: true, refresh: true, wrote_back: true, statement_digest: true, change_ended_at: true, change_later: true, routed: true, route_asks: true, suspends: true, suspend: true }
+const LISTED_COLUMNS = Object.keys(LISTED).join(', ')
+/** The most runs one answer lists by end: a page is at most 500, and the hour it stops in is listed whole. */
+const ENDED_MOST = 2000
+/** The most days counted beside a list. */
+const DAYS_COUNTED = 31
+/** The most later runs read to tell which failures worked since. */
+const WORKED_MOST = 2000
 
 /** What a run whose backend had it, and never said how it ended, says of what it may have done. */
 const HANDED = 'It was handed on, so it may have done its work: check before running it again'

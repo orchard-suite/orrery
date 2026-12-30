@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ActionRun } from '../shared/model.ts'
-import { finishedQuery, progressOf, tallyOf, timeline } from './desk.ts'
+import { alike, changes, endedWords, finishedQuery, folded, foldWords, progressOf, tallyOf, timeline, whyEnded } from './desk.ts'
 
 describe('the runs the desk asks for as finished', () => {
   it('are every ended state for everyone, grouped by origin in the reader’s zone', () => {
@@ -15,6 +15,14 @@ describe('the runs the desk asks for as finished', () => {
   it('are the reader’s own under Mine, and what failed or ended unknown under Failed', () => {
     expect(finishedQuery('mine', 'user@example.com', 50, 'UTC').get('by')).toBe('user@example.com')
     expect(finishedQuery('failed', 'user@example.com', 50, 'UTC').get('state')).toBe('failed,unknown')
+  })
+
+  it('come by when each ended, and under Changes are only what changed something', () => {
+    expect(finishedQuery('everyone', 'user@example.com', 50, 'UTC').get('order')).toBe('ended')
+    expect(finishedQuery('everyone', 'user@example.com', 50, 'UTC').has('changed')).toBe(false)
+    const q = finishedQuery('changes', 'user@example.com', 50, 'UTC')
+    expect(q.get('changed')).toBe('true')
+    expect(q.get('state')).toBe('succeeded,failed,unknown')
   })
 })
 
@@ -73,5 +81,50 @@ describe('how far a run under way is', () => {
       failed: 1,
       parts: [{ state: 'succeeded', share: 11 / 40 }, { state: 'failed', share: 1 / 40 }, { state: 'running', share: 1 / 40 }],
     })
+  })
+})
+
+describe('the lines of what finished', () => {
+  let next = 0
+  const run = (r: Partial<ActionRun>) => ({ id: String(++next), action: 'deploy', state: 'succeeded', steps: [], summary: null, label: null, note: null, startedAt: '2026-01-05T15:00:00Z', finishedAt: '2026-01-05T15:04:00Z', ...r }) as ActionRun
+  const line = (r: ActionRun) => ({ kind: 'run' as const, run: r })
+  const step = (name: string) => [{ name, at: '2026-01-05T15:01:00Z' }]
+  const on = (r: ActionRun) => r.label
+
+  it('fold three or more runs of one action, where the newest stood', () => {
+    const [a, b, c, d] = [run({}), run({ action: 'sync' }), run({}), run({})]
+    const lines = folded([a, b, c, d].map(line), (l) => l.run)
+    expect(lines).toEqual([{ action: 'deploy', runs: [a, c, d] }, line(b!)])
+    expect(folded([a, c].map(line), (l) => l.run)).toHaveLength(2)
+  })
+
+  it('never fold a run that changed something', () => {
+    const plan = { counts: [['made', 1]] } as ActionRun['plan']
+    expect(changes(run({ plan }))).toBe(true)
+    expect(changes(run({ plan: { counts: [] } as ActionRun['plan'] }))).toBe(false)
+    expect(folded([1, 2, 3, 4].map(() => line(run({ plan }))), (l) => l.run)).toHaveLength(4)
+  })
+
+  it('say how each ended, how long it took, and the step it broke on', () => {
+    expect(endedWords(run({}))).toMatch(/^Done in 4m/)
+    expect(endedWords(run({ state: 'cancelled' }))).toBe('Cancelled')
+    expect(endedWords(run({ startedAt: null }))).toBe('Done')
+    expect(whyEnded(run({ state: 'failed', steps: step('Migrate'), summary: 'x' }))).toBe('Migrate failed')
+    expect(whyEnded(run({ state: 'failed', summary: 'No room.\nmore' }))).toBe('No room.')
+    expect(whyEnded(run({}))).toBeNull()
+  })
+
+  it('join failures alike, and only those', () => {
+    const [a, b, c] = [run({ state: 'failed', label: 'web', steps: step('Migrate') }), run({ state: 'failed', label: 'web', steps: step('Migrate') }), run({ state: 'failed', label: 'api', steps: step('Migrate') })]
+    expect(alike([a!, b!, c!], on)).toEqual([[a, b], [c]])
+  })
+
+  it('sum a fold up: what broke, on what, and whether it worked later', () => {
+    const later = { run: '9', at: '2026-01-05T16:00:00Z' }
+    const good = run({ label: 'docs' })
+    const web = run({ state: 'failed', label: 'web', workedLater: later })
+    expect(foldWords([good, web], on)).toEqual({ word: '1 of 2 done', broken: 1, names: 'web', later: 'It worked later', settled: true })
+    expect(foldWords([web, web, run({ state: 'failed', label: 'api' })], on)).toMatchObject({ broken: 3, names: 'web, api', later: '2 of 3 worked later', settled: false })
+    expect(foldWords([1, 2, 3, 4, 5].map((n) => run({ label: `app${n}` })), on)).toMatchObject({ word: '5 done', names: 'app1, app2, app3 and 2 more', later: null, settled: true })
   })
 })

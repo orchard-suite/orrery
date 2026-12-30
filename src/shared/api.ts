@@ -1169,6 +1169,22 @@ export interface ActionsResponse {
 }
 export type { ActionView }
 
+/** What ended in one hour of a day, everything the reader may see: a run of a batch, of a change set, and of a schedule each counts once. A run stopped or turned away before it did anything is not counted. */
+export interface RunsHour {
+  /** The hour on the reader's clock, 0 to 23. */
+  hour: number
+  succeeded: number
+  /** Failed, or ended with nobody knowing how. */
+  failed: number
+  /** Of those that succeeded, how many changed something: they carried a plan that names a thing, or stated a change. */
+  changed: number
+}
+/** One day of what ended, as `YYYY-MM-DD` on the reader's clock, with the hours anything ended in, earliest first. */
+export interface RunsDay {
+  day: string
+  hours: RunsHour[]
+}
+
 export interface ActionRunsResponse {
   runs: ActionRun[]
   /** Older runs match too: ask again with a larger limit. Only the runs the reader may see are in `runs`, so it may hold fewer than the limit. */
@@ -1179,7 +1195,9 @@ export interface ActionRunsResponse {
    * runs asked alone.
    */
   batches?: ActionBatchSummary[]
-  /** Who asked for each run that awaits approval or is under way, and for each batch, change set, and schedule's day beside them that has not ended, under their title and picture, by lowercase address: only those the reader may see. A hub one release back sends none. */
+  /** With `order=ended`: each day the list reaches, counted whole whatever the page holds, newest first, 31 at most. Only `by` narrows it. */
+  days?: RunsDay[]
+  /** Who asked for each run that awaits approval or is under way (each run listed, with `order=ended`), and for each batch, change set, and schedule's day beside them that has not ended, under their title and picture, by lowercase address: only those the reader may see. A hub one release back sends none. */
   people?: Record<string, PersonShown>
   /** The logo of each machine among those askers that has one, by the lowercase name of its token. A hub one release back sends none. */
   machines?: Record<string, string>

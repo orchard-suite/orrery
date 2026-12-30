@@ -1944,8 +1944,16 @@ never restate it.
   place (runs, change sets, and schedules that wait for their word, the
   entries they vet, and their own things failing or firing, the worst few,
   the rest on Now); what is under way; and what finished, on a timeline by
-  day and hour (`timeline` in `src/web/desk.ts`), everyone's, Mine, or
-  Failed. It is the one list of runs beside the actions: an action's own
+  day and hour (`components/Finished.tsx`, over `timeline` in
+  `src/web/desk.ts`), everyone's, Mine, Failed, or Changes. That list is by
+  when each line ended (`order=ended` on `GET /v1/action-runs`, `listEnded`
+  in `actions.ts`), its hours always whole, so `folded` can make one line of
+  an hour's runs of one action; a run that changed something is never
+  folded. Each day's counts and chart are the hub's (`endedByDay`), never
+  counted from the page listed, and a failure says it worked later only
+  where a later run asked for the same work (`src/shared/same-ask.ts`), so
+  a doubt says nothing. What is under way and what finished draw one row
+  (`Row` in `components/UnderWay.tsx`). It is the one list of runs beside the actions: an action's own
   page keeps its own (`RunsPanel` in `components/ActionRun.tsx`), and every
   list of runs draws its lines with `LineRow` there. The actions sit in a
   side bar (`ActionsBar` in `components/ActionsBar.tsx`): the search, what

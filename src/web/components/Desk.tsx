@@ -11,7 +11,6 @@ import { ACTION_ICON, type ActionRun, type ActionView } from '../../shared/model
 import { iconOf, listedActions, named, targetOf, waitingWords } from '../actions.ts'
 import { useActionRuns, useActions, useAlerts, useApprovals, useBlueprintName, useCan, useHeld, useMine, useScheduleApprovals, useScheduleControl, useSetApprovals, useWhoAmI, RUNS_PAGE } from '../api.ts'
 import { setSaid } from '../change-sets.ts'
-import { finishedQuery, timeline, type FinishedFilter } from '../desk.ts'
 import { age, ago, when } from '../format.ts'
 import { Icon } from '../icons.tsx'
 import { alertsOn, needsOf, perspectiveOf, yoursOf } from '../now.ts'
@@ -20,20 +19,19 @@ import { useVisit } from '../trail.ts'
 import { useZen } from '../zen.ts'
 import { ActionEditor } from './ActionEditor.tsx'
 import { RunDrawer } from './ActionForm.tsx'
-import { DecideButtons, lineKey, LineRow, linesOf, RowDecide } from './ActionRun.tsx'
+import { DecideButtons, lineKey, linesOf, RowDecide } from './ActionRun.tsx'
 import { ActionsBar } from './ActionsBar.tsx'
 import { SetDecide } from './ChangeSet.tsx'
 import { AskerMark } from './Face.tsx'
+import { Finished } from './Finished.tsx'
 import { HeldRow } from './Held.tsx'
 import { NeedRow } from './Now.tsx'
 import { PlanCounts, WhereChip } from './Planned.tsx'
-import { ErrorNote, Link, TabPanel, Tabs, useNow } from './ui.tsx'
+import { ErrorNote, Link, useNow } from './ui.tsx'
 import { UnderWayRow, useAsker, type Asker } from './UnderWay.tsx'
 
 /** How many of the reader's own things that need them the desk lists before it sends them to Now. */
 const OWN_FIRST = 3
-/** The most finished runs a person may page back to. */
-const MOST = 500
 
 export function Desk() {
   const list = useActions()
@@ -314,67 +312,11 @@ function UnderWay() {
       <ErrorNote error={runs.error} />
       <ul className="@container divide-y divide-ink-800/70 border-b border-ink-800/70">
         {lines.map((l) => (
-          <UnderWayRow key={lineKey(l)} line={l} actions={actions} people={runs.data?.people ?? {}} machines={runs.data?.machines ?? {}} now={now} />
+          <li key={lineKey(l)}>
+            <UnderWayRow line={l} actions={actions} people={runs.data?.people ?? {}} machines={runs.data?.machines ?? {}} now={now} />
+          </li>
         ))}
       </ul>
     </Part>
-  )
-}
-
-/**
- * What finished, on a timeline by day and hour: everyone's, the reader's own,
- * or what failed. A batch, a change set, and a schedule's day are one line
- * each. Older runs come a page at a time.
- */
-function Finished() {
-  const me = useWhoAmI().data?.identity.name ?? ''
-  const actions = useActions().data?.actions ?? []
-  const [filter, setFilter] = useVisit<FinishedFilter>('desk.finished', 'everyone')
-  const [limit, setLimit] = useState(RUNS_PAGE)
-  const runs = useActionRuns(finishedQuery(filter, me, limit, zone()), !!me)
-  const days = timeline(linesOf(runs.data?.runs ?? [], runs.data))
-  const none = filter === 'mine' ? 'You have not run anything yet.' : filter === 'failed' ? 'Nothing failed.' : 'Nothing has finished yet.'
-  const tabs: { id: FinishedFilter; label: string }[] = [
-    { id: 'everyone', label: 'Everyone' },
-    { id: 'mine', label: 'Mine' },
-    { id: 'failed', label: 'Failed' },
-  ]
-  return (
-    <section aria-labelledby="desk-finished" className="min-w-0">
-      <div className="flex flex-wrap items-end gap-x-4 border-b border-ink-800">
-        <h2 id="desk-finished" className="flex-1 pb-2.5 text-lg font-semibold tracking-tight text-ink-50">
-          Finished
-        </h2>
-        <Tabs id="desk-finished-tabs" label="Whose runs" tabs={tabs} value={filter} onChange={(f) => (setFilter(f), setLimit(RUNS_PAGE))} />
-      </div>
-      <TabPanel id="desk-finished-tabs" value={filter}>
-        <ErrorNote error={runs.error} />
-        {days.length === 0 && <p className="py-3 text-sm text-ink-400">{runs.isLoading ? 'Loading…' : none}</p>}
-        {days.map((d, i) => (
-          <div key={d.day}>
-            <h3 id={`desk-day-${i}`} className="mt-4 mb-1 text-[12px] font-medium text-ink-400">
-              {d.day}
-            </h3>
-            <ol aria-labelledby={`desk-day-${i}`} className="border-t border-ink-800/70">
-              {d.hours.map((h) => (
-                <li key={h.hour} className="grid grid-cols-[3.25rem_minmax(0,1fr)] border-b border-ink-800/70">
-                  <span className="border-r border-ink-800/70 pt-2.5 pr-2 text-right text-[12px] text-ink-400 tabular-nums">{h.hour}</span>
-                  <ul className="divide-y divide-ink-800/70 pl-2">
-                    {h.lines.map((l) => (
-                      <LineRow key={lineKey(l)} line={l} actions={actions} me={me} who={filter !== 'mine'} />
-                    ))}
-                  </ul>
-                </li>
-              ))}
-            </ol>
-          </div>
-        ))}
-        {runs.data?.more && limit < MOST && (
-          <button type="button" onClick={() => setLimit(limit + RUNS_PAGE)} disabled={runs.isFetching} className="mt-3 block py-1 text-[13px] font-medium text-ink-200 hover:text-ink-50 disabled:text-ink-400">
-            {runs.isFetching ? 'Loading…' : 'Show older runs'}
-          </button>
-        )}
-      </TabPanel>
-    </section>
   )
 }

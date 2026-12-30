@@ -24,7 +24,7 @@ import { ActionError, CLAIM_MAX, RUNNER_WIDTH_MAX, STARTER_SEEN_MAX, type Action
 import { SignInAgain, type Behalf } from './behalf.ts'
 import type { Batches } from './batches.ts'
 import { ChangeSetRefused, type ChangeSets } from './change-sets.ts'
-import { ScheduleError, type Schedules } from './schedules.ts'
+import { ScheduleError, zoneOr, type Schedules } from './schedules.ts'
 import { ReportError, type Reports } from './reports.ts'
 import { DatasetError, type Datasets } from './datasets.ts'
 import { drawEdition } from '../shared/report-draw.ts'
@@ -2279,15 +2279,44 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const group = entity ? undefined : q.group === 'batch' || q.group === 'origin' ? q.group : undefined
     const instant = (v: string | undefined) => (v && !Number.isNaN(Date.parse(v)) ? new Date(v) : undefined)
     const schedule = group && q.schedule ? { schedule: q.schedule, from: instant(q.from), to: instant(q.to) } : undefined
-    const { runs, more } = await actions.listRuns(await viewOf(c), { action: q.action, state: q.state, by: q.by, entity, limit: Number(q.limit) || undefined, tools: q.tools === 'true', byHand: q.scheduled === 'false', ...(group ? { alone: schedule ? 'batch' : group } : {}), ...(q.sets === 'apart' ? { sets: 'apart' as const } : {}), ...schedule })
-    const shown = await actions.runsFor(c.get('identity'), view, runs)
-    // Who asked for what has not ended, under their title and picture: a list draws their face there, and nobody's beside what is over.
-    const askers = async (open: ActionRun[], others: string[] = []) => {
-      const by = [...open.filter((r) => !isFinished(r.state)).map((r) => r.by), ...others]
+    /** Whoever asked, a person under their title and picture, a machine by its logo. */
+    const drawn = async (by: string[]) => {
       const people = await visibility.peopleShown(view, by)
       const machines = pictures.machines(by.filter((name) => !people[addressKey(name)]))
       return { ...(Object.keys(people).length ? { people } : {}), ...(Object.keys(machines).length ? { machines } : {}) }
     }
+    // What the desk lists as finished: by when each ended, each hour whole, with every day it reaches counted.
+    if (group === 'origin' && q.order === 'ended' && !schedule) {
+      const me = c.get('identity')
+      const tz = zoneOr(q.tz ?? 'UTC')
+      const changed = q.changed === 'true'
+      const listed = await actions.listEnded(view, { action: q.action, state: q.state, by: q.by, limit: Math.max(1, Number(q.limit) || 50), tools: q.tools === 'true', alone: 'origin', tz, changed })
+      const states = q.state?.split(',').filter((s): s is ActionRunState => (ACTION_RUN_STATES as readonly string[]).includes(s))
+      const ended = listed.from ? { since: listed.from } : {}
+      const narrowed = { ...(q.action ? { action: q.action } : {}), ...(q.by ? { by: q.by } : {}), ...(states ? { states } : {}) }
+      const [seen, asked, sets, fired] = await Promise.all([
+        actions.runsFor(me, view, listed.runs),
+        batches.list(me, view, { ...narrowed, ended, schedule: null }),
+        changeSets.list(me, view, { ...(q.by ? { by: q.by } : {}), ended }),
+        schedules.days(me, view, { ...narrowed, tz, ...ended }),
+      ])
+      const lines = {
+        batches: asked.filter((b) => !changed || actions.changes(b.action)),
+        sets: sets.filter((s) => (!q.action || s.actions.some((a) => a.id === q.action)) && (!states || states.some((st) => (s.counts[st] ?? 0) > 0)) && (!changed || s.actions.some((a) => actions.changes(a.id)))),
+        schedules: fired.filter((d) => !changed || actions.changes(d.action)),
+      }
+      const oldest = [...seen.map((r) => r.finishedAt!), ...lines.batches.map((b) => b.endedAt!), ...lines.sets.map((s) => s.endedAt!), ...lines.schedules.map((d) => d.lastAt)].sort()[0]
+      const [shown, days, askers] = await Promise.all([
+        actions.withWorkedLater(me, view, seen),
+        oldest ? actions.endedByDay(me, view, { since: new Date(oldest), tz, ...(q.by ? { by: q.by } : {}) }) : [],
+        drawn([...seen.map((r) => r.by), ...[...lines.batches, ...lines.sets].map((l) => l.by), ...lines.schedules.map((d) => d.owner)]),
+      ])
+      return c.json({ runs: shown, more: !!listed.from, ...lines, days, ...askers } satisfies ActionRunsResponse)
+    }
+    const { runs, more } = await actions.listRuns(await viewOf(c), { action: q.action, state: q.state, by: q.by, entity, limit: Number(q.limit) || undefined, tools: q.tools === 'true', byHand: q.scheduled === 'false', ...(group ? { alone: schedule ? 'batch' : group } : {}), ...(q.sets === 'apart' ? { sets: 'apart' as const } : {}), ...schedule })
+    const shown = await actions.runsFor(c.get('identity'), view, runs)
+    // Who asked for what has not ended, under their title and picture: a list draws their face there, and nobody's beside what is over.
+    const askers = (open: ActionRun[], others: string[] = []) => drawn([...open.filter((r) => !isFinished(r.state)).map((r) => r.by), ...others])
     if (!group) {
       return c.json({ runs: shown, more, ...(await askers(shown)) } satisfies ActionRunsResponse)
     }

@@ -32,7 +32,7 @@ const HUB: Identity = { kind: 'user', name: 'hub', admin: false, roles: [], perm
 const DAYS_MOST = 200
 
 /** A time zone Postgres and the browser both know, or UTC. */
-function zoneOr(tz: string): string {
+export function zoneOr(tz: string): string {
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: tz })
     return tz

@@ -19,6 +19,11 @@ export interface ReleaseNote {
 /** Newest first. */
 export const NOTES: ReleaseNote[] = [
   {
+    after: '3.101.0',
+    title: 'Finished shows what changed and what broke',
+    text: 'On Self-service, each day under **Finished** opens with how many runs it had, how many changed something, and how many failed, beside a chart of its hours. Press an hour to go to it. Three or more runs of one action in an hour fold into one line; press it to see each. A failure names the step it broke on, and says when the same work succeeded later. **Changes** lists only the runs that changed something.',
+  },
+  {
     after: '3.99.0',
     title: 'A run under way says how far it is',
     text: 'On Self-service, a run you approve keeps its look while it runs: its icon, where it lands, what it changes, and who asked. Where the buttons were is the step it is on and how long it has run against how long it usually takes. A run well past its usual time turns amber. Many runs asked at once count how many are done.',

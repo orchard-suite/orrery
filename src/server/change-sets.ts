@@ -91,6 +91,8 @@ export interface ChangeSetListQuery {
   waiting?: boolean
   /** Asked at or after this. */
   since?: Date
+  /** Only those that ended and with `since`, at or after it. */
+  ended?: { since?: Date }
   limit?: number
 }
 
@@ -378,8 +380,8 @@ export class ChangeSets {
     // A page of sets at a time, with their runs, until the list is full: a reader is shown only the sets they may see.
     for (let read = 0; read < LIST_READ && out.length < most; read += LIST_MAX) {
       const rows = await this.deps.db.query<SetRow>(
-        `SELECT * FROM change_sets WHERE sealed_at IS NOT NULL AND ($1::text IS NULL OR actor = $1) AND ($2::timestamptz IS NULL OR created_at >= $2) AND (NOT $3::boolean OR decision IS NULL) ORDER BY created_at DESC, id LIMIT $4 OFFSET $5`,
-        [q.by ?? null, q.since ?? null, !!q.waiting, LIST_MAX, read],
+        `SELECT * FROM change_sets WHERE sealed_at IS NOT NULL AND ($1::text IS NULL OR actor = $1) AND ($2::timestamptz IS NULL OR created_at >= $2) AND (NOT $3::boolean OR decision IS NULL) AND ($6::timestamptz IS NULL OR EXISTS (SELECT 1 FROM action_runs r WHERE r.change_set = change_sets.id AND r.finished_at >= $6)) ORDER BY created_at DESC, id LIMIT $4 OFFSET $5`,
+        [q.by ?? null, q.since ?? null, !!q.waiting, LIST_MAX, read, q.ended?.since ?? null],
       )
       const runs = await this.runsOfMany(rows.rows.map((r) => r.id))
       for (const row of rows.rows) {
@@ -387,7 +389,9 @@ export class ChangeSets {
         const held = runs.get(row.id) ?? []
         if (!(await this.sees(row, held, identity, view))) continue
         if (q.waiting && (identity.viewAs || !held.some((r) => r.state === 'awaiting') || (await this.whyNot(identity, view, row.id, held)) !== null)) continue
-        out.push(this.summary(row, held))
+        const summary = this.summary(row, held)
+        if (q.ended && !summary.endedAt) continue
+        out.push(summary)
       }
       if (rows.rows.length < LIST_MAX) break
     }
