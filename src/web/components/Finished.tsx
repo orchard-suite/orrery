@@ -20,7 +20,8 @@ import { batchState } from './BatchLine.tsx'
 import { PlanCounts, WhereChip } from './Planned.tsx'
 import { Firings } from './ScheduleLine.tsx'
 import { ErrorNote, Link, TabPanel, Tabs } from './ui.tsx'
-import { Gauge, ManyRow, Row, Tally, useAsker } from './UnderWay.tsx'
+import { useAsker } from './Asker.tsx'
+import { Gauge, ManyRow, Row, Tally } from './UnderWay.tsx'
 
 /** The most runs the list grows to; older ones are read on the page of what ran. */
 const MOST = 500
@@ -260,7 +261,7 @@ function AloneRow({ run: r, actions, people, machines }: { run: ActionRun; actio
           </>
         ) : undefined
       }
-      by={{ ...askerOf(r.by), address: r.by, word: 'Asked', through: r.agent }}
+      by={{ ...askerOf(r), word: 'Asked' }}
       at={r.createdAt}
       far={<EndGauge run={r} />}
       width="ended"
@@ -297,8 +298,8 @@ function FoldRow({ fold: f, actions, people, machines }: { fold: Fold; actions: 
   const w = foldWords(f.runs, targetOf)
   const counts: Partial<Record<ActionRun['state'], number>> = {}
   for (const r of f.runs) counts[r.state] = (counts[r.state] ?? 0) + 1
-  const askers = [...new Set(f.runs.map((r) => r.by))]
-  const by = askerOf(newest.by)
+  const by = askerOf(newest)
+  const others = new Set(f.runs.map((r) => askerOf(r).said)).size - 1
   const bad = f.runs.filter(broke)
   const loud = !w.settled
   return (
@@ -322,7 +323,7 @@ function FoldRow({ fold: f, actions, people, machines }: { fold: Fold; actions: 
             </>
           ) : undefined
         }
-        by={{ ...by, name: askers.length > 1 ? `${by.name} and ${n(askers.length - 1)} more` : by.name, address: newest.by, word: 'Asked', through: newest.agent }}
+        by={{ ...by, said: others ? `${by.said}, and ${n(others)} more` : by.said, word: 'Asked' }}
         at={newest.createdAt}
         far={<Tally counts={counts} word={w.word} time={clock(newest.finishedAt ?? newest.createdAt)} mark={<RunMark state={loud ? 'failed' : 'succeeded'} />} loud={loud} />}
         width="ended"

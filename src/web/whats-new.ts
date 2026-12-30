@@ -19,6 +19,11 @@ export interface ReleaseNote {
 /** Newest first. */
 export const NOTES: ReleaseNote[] = [
   {
+    after: '3.104.3',
+    title: 'See when an agent asked',
+    text: 'A small logo on the corner of a face means that person’s agent asked, not the person by hand. It shows on Self-service, on a run’s own page, and wherever else a row says who asked. Point at it to read who asked, and for whom.',
+  },
+  {
     after: '3.104.1',
     title: 'Groups count every match',
     text: 'A query that groups its rows, or adds a column up, now counts every match, even when there are a million. Before, it stopped at the first 50,000 and left the rest out of its groups. It also answers in seconds.',

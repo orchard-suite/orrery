@@ -1020,8 +1020,12 @@ never restate it.
     photo never enters `/v1/icons`. The web app draws a photo round, small
     everywhere and large only where `Icon` is told `large`. A machine's logo
     is a pick kept by its token's name (`/v1/tokens/{id}/picture`), set by
-    whoever manages tokens: a run list sends it as `machines`, and
-    `AskerMark` draws it whole, with no circle behind it.
+    whoever manages tokens: every answer that says who asked sends it as
+    `machines` beside `people` (`drawn` in `http.ts`). Who asked is said in
+    one place, `askWords` in `src/shared/asker.ts`, for a page, a notice, and
+    an approvals record alike, and drawn by one, `AskerMark` in
+    `components/Asker.tsx`: a machine's logo whole, with no circle behind it,
+    and the logo of the agent that asked on the corner.
   - `notices.ts` sends every self-service run to the notification desk at
     `DISPATCH_URL` as events, read from the activity log the way the Annals
     forwarder reads it. The hub names the people an event is for (`reaches`):
@@ -2336,11 +2340,17 @@ never restate it.
   (`issuerAgent`). The identity is the person's, with the agent's label on
   `identity.agent` and its id on `identity.agentId`, so their rules and view
   judge it; every row it writes carries `detail.agent` and `detail.agentId`,
-  and every run it asks keeps `agent`. A person lists and disconnects their
-  agents under `/v1/me/agents`, and nothing else ends one. It never decides a
-  run or a schedule (`counts` in `actions.ts`, `decide` in `schedules.ts`),
-  and never runs an action `reservedForPeople` says only a person runs: the
-  gate in `visibility.ts` closes it, and the ask refuses it.
+  and every run it asks keeps `agent`. An agent the hub does not know names
+  itself in `x-orrery-agent` (`namingAgent` in `auth.ts`), read on the machine
+  port alone, beside a person's token or a machine's: a label, marked
+  `agentNamed`, that never replaces a known agent's and only ever takes away.
+  A run keeps `by_hand` where a person asked on the session port with no
+  agent; a batch and a change set read both from their runs. A person lists
+  and disconnects their agents under `/v1/me/agents`, and nothing else ends
+  one. It never decides a run or a schedule (`counts` in `actions.ts`,
+  `decide` in `schedules.ts`), and never runs an action `reservedForPeople`
+  says only a person runs: the gate in `visibility.ts` closes it, and the ask
+  refuses it.
   The other way round, an action marked `agents: true` is a tool for agents
   alone: `byHand` in `src/shared/model.ts` is the one answer to whether a
   caller is a person by their own hand (no agent), to whom `offered` gives

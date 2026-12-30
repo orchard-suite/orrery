@@ -1392,6 +1392,8 @@ export interface Identity {
   agent?: string
   /** The agent's own id, beside its label: one row a person lists and disconnects. */
   agentId?: string
+  /** Set when the agent only said its name (`x-orrery-agent`), beside a token that is not its own: a label the hub cannot vouch for. */
+  agentNamed?: true
   /** Set while an admin views the hub as this person: the identity is theirs, and this names the admin who is really calling. */
   viewAs?: { by: string }
 }
@@ -2245,6 +2247,10 @@ export interface ActionRun {
    * Null for a run a person asked themselves. A hub one release back sends none.
    */
   agent?: string | null
+  /** Whether that agent only said its name as it asked, beside its person's or a product's token: then it opens no approval its person did not have. */
+  agentNamed?: boolean
+  /** Whether a person asked for it by hand, in their own browser. Null for one asked before the hub kept it. */
+  byHand?: boolean | null
   /**
    * Where the person who asked called from, as the hub read it from the request through the proxy header it trusts:
    * only on a run a person asked for themselves, signed in. A schedule's, a batch's, a product's, and a token's run hold none.

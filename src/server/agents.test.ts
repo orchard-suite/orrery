@@ -146,3 +146,75 @@ describe('an agent signed in through the issuer', () => {
     expect(now[0]!.id).not.toBe(agent!.id)
   })
 })
+
+describe('an agent that only says its name', () => {
+  const NAMED = { 'x-orrery-agent': 'Claude Code on laptop-1' }
+  const ask = (door: typeof session, action: string, headers: Record<string, string> = {}) => door(`/v1/actions/${action}/run`, { method: 'POST', headers, ...body({ inputs: {} }) })
+  const run = async (res: Response) => {
+    expect(res.status, await res.clone().text()).toBe(201)
+    return json<ActionRun>(res)
+  }
+
+  beforeAll(async () => {
+    // Ada and Grace may each approve, so what waits has someone to decide it whoever asked.
+    const admin = { admin: true, permissions: [] }
+    await hub.access.saveRole('lead', { title: 'Lead', permissions: ['actions.approve'] }, admin)
+    await hub.access.setRoles(ADA, ['lead'], admin)
+    await hub.access.addUser('grace@example.com', ['lead'], admin)
+    await hub.actions.save({ id: 'ship', title: 'Ship', backend: { type: 'caller' }, inputs: {}, approval: true, selfApproval: false, access: { everyone: true } }, { kind: 'ui' }, true)
+  })
+
+  it('is on the run its person\'s own sign-in asks, and on the row it writes', async () => {
+    const asked = await run(await ask(machine(await appToken()), 'restart', NAMED))
+    expect(asked).toMatchObject({ by: ADA, agent: 'Claude Code on laptop-1', agentNamed: true, byHand: false })
+    const row = (await changes('action.requested')).find((c) => (c.detail as { run?: string }).run === asked.id)!
+    expect(row).toMatchObject({ actor: ADA, detail: { agent: 'Claude Code on laptop-1' } })
+  })
+
+  it('never takes the place of the agent a key is made for', async () => {
+    const key = await json<TokenIssued>(await session('/v1/me/tokens', { method: 'POST', ...body({ name: 'codex', host: 'laptop-1' }) }))
+    const asked = await run(await ask(machine(key.token), 'restart', NAMED))
+    expect(asked).toMatchObject({ by: ADA, agent: 'codex on laptop-1' })
+    expect(asked.agentNamed ?? false).toBe(false)
+  })
+
+  it('is not read in the browser: what a person asks there is asked by hand', async () => {
+    const asked = await run(await ask(session, 'restart', NAMED))
+    expect(asked).toMatchObject({ by: ADA, byHand: true })
+    expect(asked.agent ?? null).toBeNull()
+  })
+
+  it('is not by hand and names nobody when nothing said so', async () => {
+    const asked = await run(await ask(machine(await appToken()), 'restart'))
+    expect(asked).toMatchObject({ by: ADA, byHand: false })
+    expect(asked.agent ?? null).toBeNull()
+  })
+
+  it('decides nothing, and runs nothing kept for people', async () => {
+    expect((await ask(machine(await appToken()), 'grant_admin', NAMED)).status).toBe(403)
+    const waits = await run(await ask(session, 'ship'))
+    const yes = await machine(await appToken())(`/v1/action-runs/${waits.id}/approve`, { method: 'POST', headers: NAMED, ...body({}) })
+    expect(yes.status).toBe(403)
+  })
+
+  it('opens no approval its person did not have: they still never decide a run whose action keeps the asker out', async () => {
+    const own = async (id: string) => session(`/v1/action-runs/${id}/approve`, { method: 'POST', ...body({}) })
+    const said = await run(await ask(machine(await appToken()), 'ship', NAMED))
+    const refused = await own(said.id)
+    expect(refused.status).toBe(403)
+    expect(await refused.text()).toContain('someone other than the person who asked')
+    // The agent the hub knows is another asker than its person, so there they decide it.
+    const key = await json<TokenIssued>(await session('/v1/me/tokens', { method: 'POST', ...body({ name: 'known' }) }))
+    expect((await own((await run(await ask(machine(key.token), 'ship'))).id)).status).toBe(200)
+  })
+
+  it('goes beside the machine whose token carries its work, and the person it is for', async () => {
+    await hub.access.saveRole('gate', { title: 'Gate', permissions: ['actions.ask', 'actions.list'] }, { admin: true, permissions: [] })
+    const gate = machine((await hub.sources.issueToken('access', 'gate', { role: 'gate' })).token)
+    await hub.actions.save({ id: 'go_live', title: 'Go live', backend: { type: 'caller' }, inputs: {}, approval: true, selfApproval: false, access: { grants: [{ values: ['gate'] }] } }, { kind: 'ui' }, true)
+    const asked = await run(await gate('/v1/actions/go_live/run', { method: 'POST', headers: NAMED, ...body({ inputs: {}, requestedFor: ADA, requesterDecides: true }) }))
+    expect(asked).toMatchObject({ by: 'gate', requestedFor: ADA, agent: 'Claude Code on laptop-1', agentNamed: true, byHand: false, state: 'awaiting' })
+    const yes = await session(`/v1/action-runs/${asked.id}/approve`, { method: 'POST', ...body({}) })
+    expect(yes.status, await yes.clone().text()).toBe(200)
+  })
+})

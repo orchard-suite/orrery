@@ -133,5 +133,7 @@ describe('who asks, as a statement names them', () => {
     expect(actorOf({ kind: 'user', name: 'ada@example.org', through: 'desk' })).toEqual({ kind: 'system', id: 'desk', on_behalf_of: 'ada@example.org' })
     expect(actorOf({ kind: 'token', name: 'desk', requestedFor: 'ada@example.org' })).toEqual({ kind: 'system', id: 'desk', on_behalf_of: 'ada@example.org' })
     expect(actorOf({ kind: 'token', name: 'deploy' })).toEqual({ kind: 'system', id: 'deploy' })
+    expect(actorOf({ kind: 'token', name: 'gate', agent: 'claude on laptop', requestedFor: 'ada@example.org' })).toEqual({ kind: 'agent', id: 'claude on laptop', on_behalf_of: 'ada@example.org' })
+    expect(actorOf({ kind: 'token', name: 'gate', agent: 'claude on laptop' })).toEqual({ kind: 'agent', id: 'claude on laptop', on_behalf_of: 'gate' })
   })
 })

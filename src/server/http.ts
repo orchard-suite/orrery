@@ -7,7 +7,7 @@ import { matchedRoutes, routePath } from 'hono/route'
 import { streamSSE } from 'hono/streaming'
 import { stringify as toYaml } from 'yaml'
 import { z } from 'zod'
-import type { JobSetRequest, ChangeSetApproval, ChangeSetRequest, ChangeSetResponse, ChangeSetSummary, ChangeSetsResponse, ActionInsights, DatasetsResponse, ReportsResponse, ActionSchedule, MyApprovals, ScheduleHistory, ScheduleRequest, SchedulesResponse, QueryAnswer, QueryRange, QueryResult, QuerySpec, SaveQueryRequest, SavedQueriesResponse, QueryAudiencesResponse, SavedQuery, AccessSettingsResponse, ActionBatchResponse, ActionBatchSummary, ActionBatchesResponse, BatchAgainRequest, BatchApproval, BatchPreview, BulkEditResponse, StreamHello, IconsResponse, MyPerson, PicturesResponse, ActionReport, EndRunRequest, JobAskResponse, ActionSummariesResponse, ActionSummary, ActionTriggered, ActionsTriggeredResponse, EventsTakenResponse, ActionRunsResponse, ActionTargetsResponse, ActionsLayout, ActionsResponse, ActionView, AssignedCheckView, BlueprintsResponse, ModelLayout, ModelPlacement, ChangesResponse, EntitiesResponse, FindResponse, LoadResponse, Budgets as BudgetSet, EntityPageResponse, FindingsResponse, GridLayout, GridLayoutPatch, MineResponse, NotGreenCounts, PinsResponse, StarResponse, StarsResponse, RolesResponse, RunActionRequest, ScorecardResults, SummaryResponse, UsersResponse, WallResponse, ProtectedResourceInfo, SignInInfo, WhoAmIResponse, MapIndexResponse, MapResponse, WalkResponse, GroundIndexResponse, GroundItemResponse, GroundResponse, PreviewsResponse, ReturnRunRequest, ToolCallRequest, ToolCallResponse, ToolCaller, ToolsResponse, StarterRunsRequest, StarterRunsResponse, BackfillResponse, ReportEditionRead, ReportSectionRead } from '../shared/api.ts'
+import type { JobSetRequest, ChangeSetApproval, ChangeSetRequest, ChangeSetResponse, ChangeSetSummary, ChangeSetsResponse, ActionInsights, DatasetsResponse, ReportsResponse, ActionSchedule, MyApprovals, ScheduleHistory, ScheduleRequest, SchedulesResponse, QueryAnswer, QueryRange, QueryResult, QuerySpec, SaveQueryRequest, SavedQueriesResponse, QueryAudiencesResponse, SavedQuery, AccessSettingsResponse, ActionBatchResponse, ActionBatchSummary, ActionBatchesResponse, BatchAgainRequest, BatchApproval, BatchPreview, BulkEditResponse, StreamHello, IconsResponse, MyPerson, PicturesResponse, ActionReport, EndRunRequest, JobAskResponse, ActionSummariesResponse, ActionSummary, ActionTriggered, ActionsTriggeredResponse, EventsTakenResponse, ActionRunResponse, ActionRunsResponse, AskersShown, ActionTargetsResponse, ActionsLayout, ActionsResponse, ActionView, AssignedCheckView, BlueprintsResponse, ModelLayout, ModelPlacement, ChangesResponse, EntitiesResponse, FindResponse, LoadResponse, Budgets as BudgetSet, EntityPageResponse, FindingsResponse, GridLayout, GridLayoutPatch, MineResponse, NotGreenCounts, PinsResponse, StarResponse, StarsResponse, RolesResponse, RunActionRequest, ScorecardResults, SummaryResponse, UsersResponse, WallResponse, ProtectedResourceInfo, SignInInfo, WhoAmIResponse, MapIndexResponse, MapResponse, WalkResponse, GroundIndexResponse, GroundItemResponse, GroundResponse, PreviewsResponse, ReturnRunRequest, ToolCallRequest, ToolCallResponse, ToolCaller, ToolsResponse, StarterRunsRequest, StarterRunsResponse, BackfillResponse, ReportEditionRead, ReportSectionRead } from '../shared/api.ts'
 import { MONTH_DAY_MAX, WEEKDAYS } from '../shared/cadence.ts'
 import { SCHEDULE_TELLS } from '../shared/schedule.ts'
 import { type BatchCounts, CHART_TOTALS, clauseRelation, ENTITY_LINKS, QUERY_GROUPS_MAX, RELATION_MATCHES, type GridClause, QUERY_TOTALS, TARGET_PAGE_MAX, type QueryView } from '../shared/api.ts'
@@ -739,13 +739,14 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
    * is added with no role, so they are judged as a person from their first
    * request; without it they are nobody here.
    */
-  const standIn = async (given: string, meet: boolean): Promise<{ person: Identity; view: View }> => {
+  const standIn = async (given: string, meet: boolean, by?: Identity): Promise<{ person: Identity; view: View }> => {
     const known = access.find(given)
     // Someone the hub has not met is judged as who they are: a person with no role, whom a rule may still name by address. Reading adds nobody.
     const stranger = (): User => ({ email: access.address(given), admin: false, roles: [], firstSeenAt: null, lastSeenAt: null })
     if (!known && meet) log.info('person met through a product that asks for them; added with no role', { person: given })
     const user = known ?? (meet ? await access.addUser(given, [], { admin: false, permissions: [] }) : stranger())
-    const person = identityOf({ ...user, admin: false }, access)
+    // The agent a product names as it asks for someone is that person's here: a name the product gave, and no more.
+    const person = { ...identityOf({ ...user, admin: false }, access), ...(by?.agent ? { agent: by.agent, agentNamed: true as const } : {}) }
     return { person, view: await visibility.view(person) }
   }
   /**
@@ -1721,7 +1722,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
 
   // An action on, or picking from, a blueprint a person may not see is not there for them; its templates would read what they cannot.
   /** Runs `fn` as the person a product speaks for, so every row it writes is theirs; each such row names the product that carried it. */
-  const spokenFor = <T>(person: Identity, fn: () => Promise<T>): Promise<T> => actingAs({ kind: 'user', name: person.name }, fn)
+  const spokenFor = <T>(person: Identity, fn: () => Promise<T>): Promise<T> => actingAs({ kind: 'user', name: person.name, ...(person.agent ? { agent: person.agent } : {}) }, fn)
   const seenAction = async (c: Context<AppEnv>, id: string) => {
     const a = actions.get(id)
     if (!a || !(await viewOf(c)).seesAction(a)) throw new Hidden(`Unknown action "${id}"`)
@@ -1737,6 +1738,13 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   const withWork = async <T extends RunAbout>(it: T, view: View): Promise<T & { workFound?: RunWork }> => {
     const found = await works.found(it.work ?? [], view)
     return found ? { ...it, workFound: found } : it
+  }
+  /** Whoever asked, a person under their title and picture, a machine by its logo, and whom a machine asked it for. */
+  const drawn = async (view: View, asks: { by: string; requestedFor?: string | null }[]): Promise<AskersShown> => {
+    const by = asks.flatMap((a) => (a.requestedFor ? [a.by, a.requestedFor] : [a.by]))
+    const people = await visibility.peopleShown(view, by)
+    const machines = pictures.machines(by.filter((name) => !people[addressKey(name)]))
+    return { ...(Object.keys(people).length ? { people } : {}), ...(Object.keys(machines).length ? { machines } : {}) }
   }
   app.get('/v1/actions', async (c) => {
     const type = c.req.query('on')
@@ -1968,7 +1976,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     if (person) {
       // A product that takes a person's request asks as them: the hub judges it by that person's rules, and the row says who carried it.
       await machineHolds(c, 'actions.ask')
-      const them = await standIn(person, true)
+      const them = await standIn(person, true, c.get('identity'))
       if (!them.view.seesAction(action)) throw new Hidden(`Unknown action "${action.id}"`)
       return c.json(asked(await spokenFor(them.person, () => actions.request(action.id, body, them.person, them.view, { via: 'tool', through: actor(c) }))), 201)
     }
@@ -2204,10 +2212,14 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const action = await seenAction(c, c.req.param('id'))
     if (c.env.surface === 'session') await actions.refuseByHand(action, c.get('identity'))
     const body = manySchema.parse(await c.req.json())
-    return c.json((await batches.start(action.id, body, await matchedBy(c, body), c.get('identity'), await viewOf(c))) satisfies ActionBatchSummary, 201)
+    return c.json((await batches.start(action.id, body, await matchedBy(c, body), c.get('identity'), await viewOf(c), { hand: c.env.surface === 'session' })) satisfies ActionBatchSummary, 201)
   })
   app.get('/v1/action-batches', async (c) => c.json({ batches: await batches.list(c.get('identity'), await viewOf(c), { ...(c.req.query('action') ? { action: c.req.query('action') } : {}) }) } satisfies ActionBatchesResponse))
-  app.get('/v1/action-batches/:id', async (c) => c.json((await batches.get(c.req.param('id'), c.get('identity'), await viewOf(c))) satisfies ActionBatchResponse))
+  app.get('/v1/action-batches/:id', async (c) => {
+    const view = await viewOf(c)
+    const batch = await batches.get(c.req.param('id'), c.get('identity'), view)
+    return c.json({ ...batch, ...(await drawn(view, [batch])) } satisfies ActionBatchResponse)
+  })
   // One approval of a batch approves each of its waiting runs as one alone would be, by `mayDecide` on each.
   app.post('/v1/action-batches/:id/approve', allow(null, 'action.approved', { deep: true }), async (c) => {
     const { note, inputs } = z.object({ note: z.string().max(4000).optional(), inputs: z.record(z.string(), z.unknown()).optional() }).safeParse(await c.req.json().catch(() => ({}))).data ?? {}
@@ -2232,7 +2244,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     if (person) {
       // A product that takes a person's request asks as them, as it does for one run.
       await machineHolds(c, 'actions.ask')
-      const them = await standIn(person, true)
+      const them = await standIn(person, true, c.get('identity'))
       return c.json((await spokenFor(them.person, () => changeSets.create(body, them.person, them.view, { via: 'tool', through: actor(c) }))) satisfies ChangeSetSummary, 201)
     }
     return c.json((await changeSets.create(body, c.get('identity'), await viewOf(c), { via: c.env.surface === 'machine' ? 'tool' : 'form' })) satisfies ChangeSetSummary, 201)
@@ -2244,7 +2256,8 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   })
   app.get('/v1/change-sets/:id', async (c) => {
     const view = await viewOf(c)
-    return c.json((await withWork(await changeSets.get(c.req.param('id'), c.get('identity'), view), view)) satisfies ChangeSetResponse)
+    const set = await changeSets.get(c.req.param('id'), c.get('identity'), view)
+    return c.json({ ...(await withWork(set, view)), ...(await drawn(view, [set])) } satisfies ChangeSetResponse)
   })
   // One approval approves every run of a set, each as it would be approved alone, once the caller may decide every one.
   app.post('/v1/change-sets/:id/approve', allow(null, 'action.set_approved', { deep: true }), async (c) => {
@@ -2279,12 +2292,6 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const group = entity ? undefined : q.group === 'batch' || q.group === 'origin' ? q.group : undefined
     const instant = (v: string | undefined) => (v && !Number.isNaN(Date.parse(v)) ? new Date(v) : undefined)
     const schedule = group && q.schedule ? { schedule: q.schedule, from: instant(q.from), to: instant(q.to) } : undefined
-    /** Whoever asked, a person under their title and picture, a machine by its logo. */
-    const drawn = async (by: string[]) => {
-      const people = await visibility.peopleShown(view, by)
-      const machines = pictures.machines(by.filter((name) => !people[addressKey(name)]))
-      return { ...(Object.keys(people).length ? { people } : {}), ...(Object.keys(machines).length ? { machines } : {}) }
-    }
     // What the desk lists as finished: by when each ended, each hour whole, with every day it reaches counted.
     if (group === 'origin' && q.order === 'ended' && !schedule) {
       const me = c.get('identity')
@@ -2309,14 +2316,14 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
       const [shown, days, askers] = await Promise.all([
         actions.withWorkedLater(me, view, seen),
         oldest ? actions.endedByDay(me, view, { since: new Date(oldest), tz, ...(q.by ? { by: q.by } : {}) }) : [],
-        drawn([...seen.map((r) => r.by), ...[...lines.batches, ...lines.sets].map((l) => l.by), ...lines.schedules.map((d) => d.owner)]),
+        drawn(view, [...seen, ...lines.batches, ...lines.sets, ...lines.schedules.map((d) => ({ by: d.owner }))]),
       ])
       return c.json({ runs: shown, more: !!listed.from, ...lines, days, ...askers } satisfies ActionRunsResponse)
     }
     const { runs, more } = await actions.listRuns(await viewOf(c), { action: q.action, state: q.state, by: q.by, entity, limit: Number(q.limit) || undefined, tools: q.tools === 'true', byHand: q.scheduled === 'false', ...(group ? { alone: schedule ? 'batch' : group } : {}), ...(q.sets === 'apart' ? { sets: 'apart' as const } : {}), ...schedule })
     const shown = await actions.runsFor(c.get('identity'), view, runs)
     // Who asked for what has not ended, under their title and picture: a list draws their face there, and nobody's beside what is over.
-    const askers = (open: ActionRun[], others: string[] = []) => drawn([...open.filter((r) => !isFinished(r.state)).map((r) => r.by), ...others])
+    const askers = (open: ActionRun[], others: { by: string }[] = []) => drawn(view, [...open.filter((r) => !isFinished(r.state)), ...others])
     if (!group) {
       return c.json({ runs: shown, more, ...(await askers(shown)) } satisfies ActionRunsResponse)
     }
@@ -2334,14 +2341,15 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     if (group === 'batch') return c.json({ runs: shown, more, batches: listed, sets } satisfies ActionRunsResponse)
     const days = await schedules.days(c.get('identity'), view, { ...narrowed, tz: q.tz ?? 'UTC', ...(since ? { since } : {}) })
     const going = (counts: BatchCounts) => ACTION_RUN_STATES.some((s) => !isFinished(s) && counts[s])
-    const others = [...[...listed, ...sets].filter((l) => !l.done).map((l) => l.by), ...days.filter((d) => going(d.counts)).map((d) => d.owner)]
+    const others = [...[...listed, ...sets].filter((l) => !l.done), ...days.filter((d) => going(d.counts)).map((d) => ({ by: d.owner }))]
     return c.json({ runs: shown, more, batches: listed, sets, schedules: days, ...(await askers(shown, others)) } satisfies ActionRunsResponse)
   })
   app.get('/v1/action-runs/:id', async (c) => {
     const person = c.req.query('for')?.trim()
     if (!person) {
       const run = await seenRun(c, c.req.param('id'))
-      return c.json(await withWork(run, await viewOf(c)))
+      const view = await viewOf(c)
+      return c.json({ ...(await withWork(run, view)), ...(await drawn(view, [run])) } satisfies ActionRunResponse)
     }
     // A product that tracks work waiting on a run reads it as the person it reads for (Orchard decision 1019), and changes nothing.
     await machineHolds(c, 'actions.list')
@@ -2353,7 +2361,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
       throw new Hidden(`Unknown run "${c.req.param('id')}"`)
     }
     log.debug('run read for a person', { actor: actor(c), run: shown.id, state: shown.state })
-    return c.json(await withWork(shown, them.view))
+    return c.json({ ...(await withWork(shown, them.view)), ...(await drawn(them.view, [shown])) } satisfies ActionRunResponse)
   })
   // Who decides a run is the run's to say (`mayDecide` in actions.ts): a holder of actions.approve, or someone a rule trusts there without approval.
   app.post('/v1/action-runs/:id/approve', allow(null, 'action.approved', { deep: true }), async (c) => {
@@ -2588,7 +2596,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   })
   /** A personal token acts as its person, but it never makes or changes tokens: a stolen one cannot outlive its revocation. */
   const noPersonalToken = (c: Context<AppEnv>) => {
-    if (c.get('identity').token || c.get('identity').agentId) throw new AdminOnly('An agent cannot issue, rotate, or revoke tokens, or disconnect an agent; sign in to do that')
+    if (c.get('identity').token || c.get('identity').agent) throw new AdminOnly('An agent cannot issue, rotate, or revoke tokens, or disconnect an agent; sign in to do that')
   }
   app.get('/v1/tokens', allow('tokens.manage'), async (c) => {
     const tokens = await sources.listTokens()

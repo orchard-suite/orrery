@@ -1179,7 +1179,7 @@ describe('who may run an action on which entity', () => {
       entity: { blueprint: 'svc_app', key: 'ember-api-prod', title: 'ember-api-prod' },
       labels: { action: 'restart', blueprint: 'svc_app', environment: 'env:prod' },
     })
-    expect(waiting.facts).toEqual(expect.arrayContaining([{ name: 'Action', value: 'Restart a service' }, { name: 'App service', value: 'ember-api-prod' }, { name: 'Asked by', value: 'bob@example.org' }, { name: 'environment', value: 'prod' }]))
+    expect(waiting.facts).toEqual(expect.arrayContaining([{ name: 'Action', value: 'Restart a service' }, { name: 'App service', value: 'ember-api-prod' }, { name: 'Asked by', value: 'bob@example.org, by hand in Orrery' }, { name: 'environment', value: 'prod' }]))
     expect(waiting.links[0]!.url).toMatch(/^https:\/\/orrery\.example\.org\/actions\/runs\/[0-9a-f]+$/)
     const runId = waiting.links[0]!.url.split('/').pop()
     expect(waiting.actions).toEqual([

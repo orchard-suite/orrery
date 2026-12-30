@@ -16,24 +16,9 @@ import { Icon } from '../icons.tsx'
 import type { Route } from '../../shared/routes.ts'
 import { STATE_WORD, type Line } from './ActionRun.tsx'
 import { BAR, batchAsked, batchSize } from './BatchLine.tsx'
-import { AskerMark } from './Face.tsx'
+import { AskerMark, useAsker, type Asker } from './Asker.tsx'
 import { PlanCounts, WhereChip } from './Planned.tsx'
 import { Link } from './ui.tsx'
-
-export interface Asker {
-  name: string
-  face: string | null
-  logo: string | null
-}
-
-/** Whoever asked, as a row draws them: their name, or their address, and their own picture, or a machine's logo. The icon every person has says nothing of this one, so then it is null and their initial stands. */
-export function useAsker(people: Record<string, PersonShown>, machines: Record<string, string>): (by: string) => Asker {
-  const kinds = useBlueprints().data?.blueprints ?? []
-  return (by) => {
-    const person = people[addressKey(by)]
-    return { name: person?.title ?? by, face: person && person.icon !== kinds.find((b) => b.id === person.blueprint)?.icon ? person.icon : null, logo: person ? null : (machines[addressKey(by)] ?? null) }
-  }
-}
 
 /** One line of what is under way. `now` moves while anything is, so the times keep counting. */
 export function UnderWayRow({ line: l, actions, people, machines, now }: { line: Line; actions: ActionView[]; people: Record<string, PersonShown>; machines: Record<string, string>; now: number }) {
@@ -53,7 +38,7 @@ export function UnderWayRow({ line: l, actions, people, machines, now }: { line:
         where={<WhereChip where={r.plan?.where} small />}
         under={[on ? title : null, r.why]}
         counts={r.plan && <PlanCounts plan={r.plan} said={typeof sentence === 'string' ? sentence : undefined} />}
-        by={{ ...askerOf(r.by), address: r.by, word: 'Asked', through: r.agent }}
+        by={{ ...askerOf(r), word: 'Asked' }}
         at={r.createdAt}
         far={<Far run={r} usual={action?.stats?.usualSeconds} now={now} />}
       />
@@ -81,7 +66,7 @@ export function ManyRow({ line: l, actions, people, machines, far, below, toggle
         to={{ page: 'action-batch', id: b.id }}
         title={of(b.action)?.title ?? b.action}
         under={[`${size.toLocaleString('en-US')} ${name(b.blueprint)}${size === 1 ? '' : 's'}`, batchAsked(b)]}
-        by={{ ...askerOf(b.by), address: b.by, word: 'Asked' }}
+        by={{ ...askerOf(b), word: 'Asked' }}
         at={b.createdAt}
         far={far(b.counts, b.createdAt)}
         {...more}
@@ -96,7 +81,7 @@ export function ManyRow({ line: l, actions, people, machines, far, below, toggle
         to={{ page: 'action-set', id: s.id }}
         title={s.title}
         under={[setSaid(s)]}
-        by={{ ...askerOf(s.by), address: s.by, word: 'Asked' }}
+        by={{ ...askerOf(s), word: 'Asked' }}
         at={s.createdAt}
         far={far(s.counts, s.decidedAt ?? s.createdAt)}
         {...more}
@@ -111,7 +96,7 @@ export function ManyRow({ line: l, actions, people, machines, far, below, toggle
       to={d.title ? { page: 'action-schedules', id: d.schedule } : null}
       title={d.title ?? action}
       under={[d.title && d.title !== action ? action : null, d.targetTitle, d.when ?? 'a removed schedule']}
-      by={{ ...askerOf(d.owner), address: d.owner, word: 'Scheduled' }}
+      by={{ ...askerOf({ by: d.owner }), word: 'Scheduled' }}
       at={d.lastAt}
       far={far(d.counts, d.lastAt)}
       {...more}
@@ -138,14 +123,14 @@ const FAR = { under: { '--far': '210px', '--far-less': '190px' }, ended: { '--fa
  * in place of the words under the name. `toggle` opens it in place: the whole
  * row where it leads nowhere, else a button beside its name.
  */
-export function Row({ icon, to, title, where, under, below, counts, by, at, far, width = 'under', quiet = false, toggle }: { icon: string; to: Route | null; title: string; where?: ReactNode; under: (string | null | undefined)[]; below?: ReactNode; counts?: ReactNode; by: Asker & { address: string; word: string; through?: string | null }; at: string; far: ReactNode; width?: keyof typeof FAR; quiet?: boolean; toggle?: Toggle }) {
+export function Row({ icon, to, title, where, under, below, counts, by, at, far, width = 'under', quiet = false, toggle }: { icon: string; to: Route | null; title: string; where?: ReactNode; under: (string | null | undefined)[]; below?: ReactNode; counts?: ReactNode; by: Asker & { word: string }; at: string; far: ReactNode; width?: keyof typeof FAR; quiet?: boolean; toggle?: Toggle }) {
   const second = under.filter(Boolean).join(' · ')
-  const said = `${by.word} by ${by.name}${by.name === by.address ? '' : ` (${by.address})`}${by.through ? `, through ${by.through}` : ''}, ${when(at)}`
+  const said = `${by.word} by ${by.said} · ${when(at)}`
   const named = `min-w-0 truncate text-left text-sm font-semibold ${quiet ? 'text-ink-400' : 'text-ink-50'} @max-[561px]:[overflow-wrap:anywhere] @max-[561px]:whitespace-normal`
   const cover = "after:absolute after:inset-0 after:content-['']"
   const chevron = toggle && <ChevronRight aria-hidden className={`size-3.5 shrink-0 text-ink-400 ${toggle.open ? 'rotate-90' : ''}`} />
   return (
-    <div style={FAR[width] as CSSProperties} className="relative grid grid-cols-[24px_minmax(0,1fr)_auto_22px_var(--far)] items-center gap-x-3 py-2 focus-within:bg-ink-850 hover:bg-ink-850 @max-[861px]:grid-cols-[24px_minmax(0,1fr)_22px_var(--far-less)] @max-[861px]:gap-y-[7px] @max-[561px]:grid-cols-[24px_minmax(0,1fr)_22px]">
+    <div style={FAR[width] as CSSProperties} className="relative grid grid-cols-[24px_minmax(0,1fr)_auto_26px_var(--far)] items-center gap-x-3 py-2 focus-within:bg-ink-850 hover:bg-ink-850 @max-[861px]:grid-cols-[24px_minmax(0,1fr)_26px_var(--far-less)] @max-[861px]:gap-y-[7px] @max-[561px]:grid-cols-[24px_minmax(0,1fr)_26px]">
       <span aria-hidden className="grid size-6 place-items-center text-ink-300 @max-[861px]:mt-1 @max-[861px]:self-start">
         <Icon name={icon} className="size-6" />
       </span>
@@ -179,7 +164,7 @@ export function Row({ icon, to, title, where, under, below, counts, by, at, far,
       </div>
       <div className="flex flex-wrap items-center justify-end gap-1.5 @max-[861px]:col-start-2 @max-[861px]:row-start-2 @max-[861px]:justify-start @max-[861px]:empty:hidden">{counts}</div>
       <span title={said} className={`relative z-10 @max-[861px]:col-start-3 @max-[861px]:row-start-1 ${counts ? '@max-[861px]:row-span-2 @max-[561px]:row-span-1 @max-[561px]:row-start-2' : ''}`}>
-        <AskerMark name={by.name} face={by.face} logo={by.logo} />
+        <AskerMark name={by.name} face={by.face} logo={by.logo} agent={by.agent} />
         <span className="sr-only">{said}</span>
       </span>
       <div className={`min-w-0 @max-[861px]:col-start-4 @max-[861px]:row-start-1 @max-[561px]:col-span-2 @max-[561px]:col-start-2 ${counts ? '@max-[861px]:row-span-2 @max-[561px]:row-span-1 @max-[561px]:row-start-3' : '@max-[561px]:row-start-2'}`}>{far}</div>

@@ -11,6 +11,7 @@
 import { Check, Layers, ListOrdered, RotateCcw, Undo2, X } from 'lucide-react'
 import { useId, useState } from 'react'
 import type { ChangeSetItem, ChangeSetResponse, ChangeSetSummary } from '../../shared/api.ts'
+import { askWords } from '../../shared/asker.ts'
 import type { ActionInputDef } from '../../shared/model.ts'
 import { DECISION_WORD, groupItems, setSaid, setState, type InputGroup } from '../change-sets.ts'
 import { inputShown } from '../actions.ts'
@@ -19,6 +20,7 @@ import { ago, when } from '../format.ts'
 import { navigate } from '../router.ts'
 import { useHere } from '../trail.ts'
 import { RunMark, STATE_WORD } from './ActionRun.tsx'
+import { AskerMark, useAsker } from './Asker.tsx'
 import { BatchCounts } from './BatchLine.tsx'
 import { WorkCard } from './WorkCard.tsx'
 import { Button, Empty, ErrorNote, Kicker, Link, Panel, input } from './ui.tsx'
@@ -26,6 +28,7 @@ import { Button, Empty, ErrorNote, Kicker, Link, Panel, input } from './ui.tsx'
 export function ChangeSetPage({ id }: { id: string }) {
   const set = useChangeSet(id)
   const actions = useActions().data?.actions ?? []
+  const askerOf = useAsker(set.data?.people, set.data?.machines)
   useHere(set.data?.title)
   if (set.isLoading) return <p className="py-12 text-sm text-ink-400">Loading…</p>
   if (set.error) return <div className="py-6"><ErrorNote error={set.error} /></div>
@@ -33,6 +36,7 @@ export function ChangeSetPage({ id }: { id: string }) {
   if (!s) return <Empty>No change set {id}.</Empty>
   const defsOf = (action: string) => actions.find((a) => a.id === action)?.inputs ?? {}
   const groups = groupItems(s.items)
+  const who = askerOf(s)
   return (
     <div className="space-y-6 py-6">
       <nav aria-label="Breadcrumb">
@@ -61,12 +65,15 @@ export function ChangeSetPage({ id }: { id: string }) {
               </span>
             )}
             {s.open && <span className="text-ink-100">Still being filled by the job that opened it</span>}
-            <span>
-              Asked by <span className="text-ink-100">{s.by}</span>
-              {s.through && <> through <span className="text-ink-100">{s.through}</span></>}{' '}
-              <time dateTime={s.createdAt} title={when(s.createdAt)}>
-                {ago(s.createdAt)}
-              </time>
+            <span className="flex items-center gap-3" title={[s.agent, s.by].filter(Boolean).join(', for ')}>
+              <AskerMark name={who.name} face={who.face} logo={who.logo} agent={who.agent} />
+              <span>
+                Asked by <span className="text-ink-100">{who.said}</span>
+                {s.through && <> through <span className="text-ink-100">{s.through}</span></>} ·{' '}
+                <time dateTime={s.createdAt} title={when(s.createdAt)}>
+                  {ago(s.createdAt)}
+                </time>
+              </span>
             </span>
             {s.retries && (
               <Link to={{ page: 'action-set', id: s.retries }} className="text-ink-100 underline hover:text-ink-50">
@@ -288,14 +295,14 @@ function Retry({ set }: { set: ChangeSetSummary }) {
 export function SetRunRow({ set, who }: { set: ChangeSetSummary; who: boolean }) {
   const cover = "after:absolute after:inset-0 after:content-['']"
   return (
-    <li title={who ? `Asked by ${set.by}` : undefined} className="relative px-1 py-2 hover:bg-ink-850 focus-within:bg-ink-850">
+    <li title={who ? `Asked by ${askWords(set)}` : undefined} className="relative px-1 py-2 hover:bg-ink-850 focus-within:bg-ink-850">
       <div className="flex items-center gap-2.5">
         <RunMark state={setState(set)} />
         <Link to={{ page: 'action-set', id: set.id }} className={`min-w-0 truncate text-sm font-medium text-ink-50 hover:underline ${cover}`}>
           {set.title}
         </Link>
         <span className="shrink-0 rounded-sm border border-ink-700 px-1 text-[11px] text-ink-300">change set of {set.size.toLocaleString('en-US')}</span>
-        {who && <span className="sr-only">, asked by {set.by}</span>}
+        {who && <span className="sr-only">, asked by {askWords(set)}</span>}
         <time dateTime={set.createdAt} title={when(set.createdAt)} className="ml-auto shrink-0 pl-1 text-[12px] text-ink-400">
           {ago(set.createdAt)}
         </time>

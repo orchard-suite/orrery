@@ -16,7 +16,7 @@ import (
 )
 
 // personCommands are the commands run as a person. Every other command is a machine's, with a source or access token.
-var personCommands = map[string]bool{"login": true, "logout": true, "whoami": true, "actions": true, "action": true, "run": true, "runs": true, "watch": true, "get": true, "search": true, "queries": true, "query": true}
+var personCommands = map[string]bool{"login": true, "logout": true, "whoami": true, "agent": true, "actions": true, "action": true, "run": true, "runs": true, "watch": true, "get": true, "search": true, "queries": true, "query": true}
 
 // shared are the flags every person command takes.
 type shared struct {
@@ -75,6 +75,14 @@ func (c *cli) person(args []string) error {
 			return helped(err)
 		}
 		return c.logout(s.hub)
+	case "agent":
+		if err := parse(); err != nil {
+			return helped(err)
+		}
+		if name := c.agent(); name != "" {
+			fmt.Fprintln(c.out, name)
+		}
+		return nil
 	}
 
 	// Everything below reads or asks as the person signed in.
