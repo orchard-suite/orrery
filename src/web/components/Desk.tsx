@@ -6,12 +6,14 @@
 import { Hourglass } from 'lucide-react'
 import { useId, useState, type ReactNode } from 'react'
 import type { ActionSchedule } from '../../shared/api.ts'
-import type { ActionView } from '../../shared/model.ts'
-import { listedActions, named, targetOf, waitingWords } from '../actions.ts'
-import { useActionRuns, useActions, useAlerts, useApprovals, useBlueprintName, useCan, useHeld, useMine, useScheduleApprovals, useScheduleControl, useSetApprovals, useWhoAmI, RUNS_PAGE } from '../api.ts'
+import { plannedInput } from '../../shared/input-kinds.ts'
+import { ACTION_ICON, addressKey, type ActionRun, type ActionView } from '../../shared/model.ts'
+import { iconOf, listedActions, named, targetOf, waitingWords } from '../actions.ts'
+import { useActionRuns, useActions, useAlerts, useApprovals, useBlueprintName, useBlueprints, useCan, useHeld, useMine, useScheduleApprovals, useScheduleControl, useSetApprovals, useWhoAmI, RUNS_PAGE } from '../api.ts'
 import { setSaid } from '../change-sets.ts'
 import { finishedQuery, timeline, type FinishedFilter } from '../desk.ts'
-import { ago, when } from '../format.ts'
+import { age, ago, when } from '../format.ts'
+import { Icon } from '../icons.tsx'
 import { alertsOn, needsOf, perspectiveOf, yoursOf } from '../now.ts'
 import { spot } from '../spots.ts'
 import { useVisit } from '../trail.ts'
@@ -21,8 +23,10 @@ import { RunDrawer } from './ActionForm.tsx'
 import { DecideButtons, lineKey, LineRow, linesOf, RowDecide } from './ActionRun.tsx'
 import { ActionsBar } from './ActionsBar.tsx'
 import { SetDecide } from './ChangeSet.tsx'
+import { Face } from './Face.tsx'
 import { HeldRow } from './Held.tsx'
 import { NeedRow } from './Now.tsx'
+import { PlanCounts, WhereChip } from './Planned.tsx'
 import { ErrorNote, Link, TabPanel, Tabs } from './ui.tsx'
 
 /** How many of the reader's own things that need them the desk lists before it sends them to Now. */
@@ -110,7 +114,7 @@ function Part({ title, count, quiet, children, mark }: { title: string; count?: 
  * and their own things that are failing or firing, worst first.
  */
 function WaitingOnYou() {
-  const { runs, settled } = useApprovals()
+  const { runs, people, settled } = useApprovals()
   const sets = useSetApprovals()
   const schedules = useScheduleApprovals()
   const held = useHeld()
@@ -118,13 +122,15 @@ function WaitingOnYou() {
   const alerts = useAlerts()
   const actions = useActions().data?.actions ?? []
   const name = useBlueprintName()
+  const kinds = useBlueprints().data?.blueprints ?? []
   const zen = useZen()
   const titleOf = (action: string) => actions.find((a) => a.id === action)?.title ?? action
   const vetting = held.data?.waiting ?? []
   // The reader's own things that need them, when the hub knows what is theirs: what is failing, and what fires on it.
   const own = mine.data && perspectiveOf(mine.data).whose === 'yours' ? needsOf(yoursOf(mine.data), alertsOn(alerts.data?.alerts ?? [])).filter((n) => n.kind === 'alert' || n.level === 'red') : []
   const decisions = runs.length + sets.length + schedules.length
-  const count = decisions + vetting.length + own.length
+  // The count is what the reader decides here. What only needs them says its own number, in its own line.
+  const count = decisions + vetting.length
   const row = 'flex flex-wrap items-center gap-x-4 gap-y-1.5 py-2.5'
   const asked = (by: string, at: string) => (
     <span className="text-[12px] text-ink-400">
@@ -136,12 +142,12 @@ function WaitingOnYou() {
   )
   return (
     <div {...spot('desk.waiting')}>
-      <Part title="Waiting on you" count={count} mark={count > 0 ? <Hourglass aria-hidden className="size-4 shrink-0 text-amber" /> : undefined} quiet={count === 0 ? (settled ? 'Nothing waits on you.' : 'Loading…') : null}>
+      <Part title="Waiting on you" count={count} mark={count > 0 ? <Hourglass aria-hidden className="size-4 shrink-0 text-amber" /> : undefined} quiet={count + own.length === 0 ? (settled ? 'Nothing waits on you.' : 'Loading…') : null}>
         <ErrorNote error={held.error} />
         {decisions > 0 && (
           <div className="mt-3">
             <h3 className="text-[12px] font-medium text-ink-400">{waitingWords({ runs: runs.length, sets: sets.length, schedules: schedules.length }, 'for your approval')}</h3>
-            <ul className="mt-1 divide-y divide-ink-800/70 border-y border-ink-800/70">
+            <ul className="@container mt-1 divide-y divide-ink-800/70 border-y border-ink-800/70">
               {sets.map((s) => (
                 <li key={s.id} className={row}>
                   <div className="flex min-w-0 flex-1 basis-64 flex-wrap items-baseline gap-x-2.5">
@@ -155,20 +161,10 @@ function WaitingOnYou() {
                 </li>
               ))}
               {runs.map((r) => {
-                const title = titleOf(r.action)
-                const on = targetOf(r)
-                return (
-                  <li key={r.id} className={row}>
-                    <div className="flex min-w-0 flex-1 basis-64 flex-wrap items-baseline gap-x-2.5">
-                      <Link to={{ page: 'action-run', id: r.id }} className="text-sm font-medium text-ink-50 hover:underline">
-                        {title}
-                      </Link>
-                      {on && <span className="min-w-0 [overflow-wrap:anywhere] text-[13px] text-ink-300">{on}</span>}
-                      {asked(r.by, r.createdAt)}
-                    </div>
-                    <RowDecide run={r} what={`${named(title, r)}, asked by ${r.by}`} />
-                  </li>
-                )
+                const person = people[addressKey(r.by)]
+                // The icon every person has says nothing of this one: their initial does.
+                const face = person && person.icon !== kinds.find((b) => b.id === person.blueprint)?.icon ? person.icon : null
+                return <WaitingRun key={r.id} run={r} action={actions.find((a) => a.id === r.action)} asker={person?.title ?? r.by} face={face} />
               })}
               {schedules.map((s) => (
                 <li key={s.id} className={row}>
@@ -203,6 +199,55 @@ function WaitingOnYou() {
         {own.length > 0 && <Yours needs={own} name={name} zen={zen} />}
       </Part>
     </div>
+  )
+}
+
+/**
+ * A run that waits for the reader's word, as one row: what it is on and where
+ * that is, the action and why it was asked, what it will do, and who asked.
+ * It folds by the width of its list, not the window's: what it will do goes
+ * under its name, then the buttons under both. The page has the whole plan.
+ */
+function WaitingRun({ run: r, action, asker, face }: { run: ActionRun; action: ActionView | undefined; /** Their name, or their address. */ asker: string; /** Their picture. */ face: string | null }) {
+  const title = action?.title ?? r.action
+  const on = targetOf(r)
+  const under = [on ? title : null, r.why].filter(Boolean).join(' · ')
+  const said = `Asked by ${asker}${asker === r.by ? '' : ` (${r.by})`}${r.agent ? `, through ${r.agent}` : ''}`
+  const planning = plannedInput(action?.inputs)
+  const sentence = planning ? r.inputs[planning] : undefined
+  return (
+    <li className="grid grid-cols-[24px_minmax(0,1fr)_auto_auto_auto] items-center gap-x-3 py-2 @max-[861px]:grid-cols-[24px_minmax(0,1fr)_auto_auto] @max-[861px]:gap-y-[7px] @max-[561px]:grid-cols-[24px_minmax(0,1fr)_auto]">
+      <span aria-hidden className="grid size-6 place-items-center text-ink-300 @max-[861px]:mt-1 @max-[861px]:self-start">
+        <Icon name={action ? iconOf(action) : ACTION_ICON} className="size-6" />
+      </span>
+      <div className={`min-w-0 ${r.plan ? '@max-[561px]:col-span-2' : ''}`}>
+        <div className="flex min-w-0 items-center gap-x-2 gap-y-0.5 @max-[561px]:flex-wrap">
+          <Link to={{ page: 'action-run', id: r.id }} className="min-w-0 truncate text-sm font-semibold text-ink-50 hover:underline @max-[561px]:[overflow-wrap:anywhere] @max-[561px]:whitespace-normal">
+            {on ?? title}
+          </Link>
+          <WhereChip where={r.plan?.where} small />
+        </div>
+        {under && (
+          <p className="truncate text-[12px] text-ink-400 @max-[561px]:whitespace-normal" title={under}>
+            {under}
+          </p>
+        )}
+      </div>
+      <div className="flex flex-wrap justify-end gap-1.5 @max-[861px]:col-start-2 @max-[861px]:row-start-2 @max-[861px]:justify-start @max-[861px]:empty:hidden">{r.plan && <PlanCounts plan={r.plan} said={typeof sentence === 'string' ? sentence : undefined} />}</div>
+      <div className={`flex min-w-13 items-center gap-1.5 text-[12px] text-ink-400 @max-[861px]:col-start-3 @max-[861px]:row-start-1 @max-[561px]:min-w-0 ${r.plan ? '@max-[861px]:row-span-2 @max-[561px]:row-span-1 @max-[561px]:row-start-2' : ''}`}>
+        <span title={said}>
+          <Face email={asker} icon={face} className="size-[22px] text-[11px]" />
+          <span className="sr-only">{said},</span>
+        </span>
+        <time dateTime={r.createdAt} title={when(r.createdAt)}>
+          {age(r.createdAt)}
+          <span className="sr-only"> ago</span>
+        </time>
+      </div>
+      <div className={`@max-[861px]:col-start-4 @max-[861px]:row-start-1 @max-[561px]:col-span-2 @max-[561px]:col-start-2 ${r.plan ? '@max-[861px]:row-span-2 @max-[561px]:row-span-1 @max-[561px]:row-start-3' : '@max-[561px]:row-start-2'}`}>
+        <RowDecide run={r} fill what={`${named(title, r)}, asked by ${asker}`} />
+      </div>
+    </li>
   )
 }
 

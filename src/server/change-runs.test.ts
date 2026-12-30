@@ -172,6 +172,10 @@ describe('the change events, carried on', () => {
 
   it('ask a planned run with its plan laid out, and never with its JSON or a digest, and a desk that takes no brief with its words', async () => {
     const r = await ask('apply_planned', { plan: statement, planned: { where: { name: 'east' }, items: [{ act: 'remove', name: 'beacon', about: 'workload' }] }, summary: '**One** thing goes.', plan_digest: 'a'.repeat(64) })
+    // A list carries the sentence and the counts, never the plan.
+    const row = (await json<{ runs: ActionRun[] }>(await session('/v1/action-runs?state=awaiting&action=apply_planned'))).runs.find((x) => x.id === r.id)!
+    expect(row.inputs.planned).toBe('Removes 1.')
+    expect(row.plan).toEqual({ counts: [['removed', 1]], where: { name: 'east' } })
     const sent: NoticeEvent[] = []
     const desk = (takes: boolean) => new NoticeForwarder({ db: hub.db, actions: hub.actions, batches: hub.batches, sets: hub.changeSets, schedules: hub.schedules, people: () => hub.people(), reader: hub.reader, blueprints: hub.blueprints, log: createLogger('notices-test') }, { url: 'http://dispatch.test', token: 'tok', publicUrl: 'https://hub.example.com', remindHours: 0 }, async (url, init) => {
       const event = JSON.parse(String(init?.body)) as NoticeEvent

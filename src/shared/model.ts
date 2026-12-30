@@ -2,6 +2,7 @@
 // knows blueprints, entities, relations, sources, and the layers a value can
 // come from. Both the server and the web app import this file.
 
+import type { PlannedShort } from './planned.ts'
 import type { RunWork } from './run-work.ts'
 import { lightCalculation, type FieldBudget as Budget } from './budget.ts'
 import { INPUT_KINDS, kindOf, type InputKindName, type InputRules } from './input-kinds.ts'
@@ -2169,6 +2170,8 @@ export interface ActionRun {
   askedByRun?: string | null
   /** The names of the work it is for, as whoever asked sent them (ORC-1032). Absent when they named none; a hub one release back sends none. */
   work?: string[]
+  /** On a run in a list: how many things its plan touches, by what happens to them, and where it lands. Absent when it carries no plan; a hub one release back sends none. */
+  plan?: PlannedShort
   /** Why it was asked for, in its asker's words. Absent when they said nothing. */
   why?: string
   /** On a run read alone: the work it names, as the catalog holds it now and the reader may see it. Absent on a hub whose admin has named no work blueprint. */

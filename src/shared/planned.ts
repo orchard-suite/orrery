@@ -318,6 +318,18 @@ export function plannedGroups(p: Planned): [PlannedGroup, PlannedItem[]][] {
   return PLANNED_GROUPS.map((g) => [g, p.items.filter((i) => plannedGroup(i) === g)] as [PlannedGroup, PlannedItem[]]).filter(([, l]) => l.length > 0)
 }
 
+/** What a list of runs carries of a plan beside its sentence: how many things each group holds, riskiest first and none empty, and where the plan lands. */
+export interface PlannedShort {
+  counts: [PlannedGroup, number][]
+  where?: PlannedWhere
+}
+
+export function plannedShort(p: Planned): PlannedShort {
+  const n = new Map<PlannedGroup, number>()
+  for (const i of p.items) n.set(plannedGroup(i), (n.get(plannedGroup(i)) ?? 0) + 1)
+  return { counts: PLANNED_GROUPS.flatMap((g): [PlannedGroup, number][] => (n.has(g) ? [[g, n.get(g)!]] : [])), ...(p.where ? { where: p.where } : {}) }
+}
+
 /** A part in plain words: its title, or its name with the backend's wrapping taken off (`body["audiences"]` is "audiences"). */
 export const partWords = (p: PlannedPart): string => p.title ?? /^\w+\["([^"]+)"\]$/.exec(p.name)?.[1] ?? p.name
 

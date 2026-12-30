@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { ChangesResponse, EntitiesResponse, EntityPageResponse, PicturesResponse, WhoAmIResponse } from '../shared/api.ts'
+import type { ActionRunsResponse, ChangesResponse, EntitiesResponse, EntityPageResponse, PicturesResponse, WhoAmIResponse } from '../shared/api.ts'
 import { loadConfig } from './config.ts'
 import { createHub, type Hub } from './hub.ts'
 import { jpegSize, photoSha, refusedPhoto } from './pictures.ts'
@@ -122,6 +122,15 @@ describe('pictures', () => {
     const web = list.entities.find((e) => e.key === 'web')!
     expect(web.relations.owner?.[0]).toMatchObject({ key: 'ada', icon: `photo:${sha}` })
     expect(web.people?.['ada@example.org']).toMatchObject({ title: 'Ada Lovelace', icon: `photo:${sha}` })
+  })
+
+  it('names who asked for a run that waits, with their picture, beside the list of runs', async () => {
+    const sha = photoSha(photo(1).small, photo(1).large)
+    expect((await admin('/v1/actions/restart', put({ title: 'Restart', inputs: {}, backend: { type: 'caller' }, approval: true, access: { everyone: true } }))).status).toBe(200)
+    expect((await ada('/v1/actions/restart/run', post({ inputs: {} }))).status).toBe(201)
+    const waiting = await json<ActionRunsResponse>(await admin('/v1/action-runs?state=awaiting'))
+    expect(waiting.people?.['ada@example.org']).toMatchObject({ title: 'Ada Lovelace', icon: `photo:${sha}` })
+    expect((await json<ActionRunsResponse>(await admin('/v1/action-runs?state=succeeded'))).people).toBeUndefined()
   })
 
   it('tells a person who they are, with their photo', async () => {

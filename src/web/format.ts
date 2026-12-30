@@ -10,6 +10,9 @@ export function ago(iso: string | null | undefined, now = Date.now()): string {
   return `${span(ms)} ago`
 }
 
+/** How long ago, with no word after it: "4m". For where the space is a face's. */
+export const age = (iso: string, now = Date.now()): string => span(Math.max(0, now - new Date(iso).getTime()))
+
 function span(ms: number): string {
   const s = Math.round(ms / 1000)
   if (s < 60) return `${s}s`

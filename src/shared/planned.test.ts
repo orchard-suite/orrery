@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { INPUT_KINDS, withoutAttached } from './input-kinds.ts'
-import { inSentence, partWords, plannedAlike, plannedCounts, plannedGroups, plannedOrder, plannedText, plannedWho, readPlanned, underTitle, unnamedIds, withNames, type Planned, type PlannedThing } from './planned.ts'
+import { inSentence, partWords, plannedAlike, plannedCounts, plannedGroups, plannedOrder, plannedShort, plannedText, plannedWho, readPlanned, underTitle, unnamedIds, withNames, type Planned, type PlannedThing } from './planned.ts'
 
 const plan: Planned = {
   items: [
@@ -111,6 +111,15 @@ describe('a plan said in plain words', () => {
   it('groups a plan riskiest first, grants apart from things', () => {
     const p: Planned = { items: [{ act: 'add', name: 'id' }, grant('read', 'a'), { act: 'remove', name: 'old' }, { ...grant('read', 'b'), act: 'remove' }, { act: 'replace', name: 'r' }, { act: 'change', name: 'c' }] }
     expect(plannedGroups(p).map(([g, l]) => [g, l.length])).toEqual([['removed', 1], ['replaced', 1], ['lost', 1], ['given', 1], ['changed', 1], ['made', 1]])
+  })
+})
+
+describe('a plan in a list', () => {
+  it('is its counts, riskiest first with access apart, and where it lands', () => {
+    const access = { who: { title: 'reader' }, can: 'read', on: { title: 'token' } }
+    const where = { name: 'prod', live: true }
+    expect(plannedShort({ where, items: [{ act: 'add', name: 'a' }, { act: 'add', name: 'b', access }, { act: 'add', name: 'c', access }, { act: 'remove', name: 'd', access }, { act: 'remove', name: 'e' }] })).toEqual({ where, counts: [['removed', 1], ['lost', 1], ['given', 2], ['made', 1]] })
+    expect(plannedShort({ items: [] })).toEqual({ counts: [] })
   })
 })
 
