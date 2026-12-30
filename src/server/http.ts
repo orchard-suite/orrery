@@ -32,6 +32,7 @@ import { mailPictures } from './mail-pictures.ts'
 import { LAYOUT_MAX } from '../shared/report.ts'
 import { actionInsights } from './insights.ts'
 import type { Approvals } from './approvals.ts'
+import type { Works } from './work.ts'
 import { QUERY_SOURCES_MAX, QueryError, type Queries, type ReadSource } from './queries.ts'
 import { BATCH_ROW, actingAs, listActivity, record } from './activity.ts'
 import { acting, actor, authenticate, guards, identityOf, requireReader, requireSource, viewingAs, type AppEnv, type Surface } from './auth.ts'
@@ -72,6 +73,8 @@ import { SourceError, type Sources } from './sources.ts'
 import type { IdTokenVerifier } from './signin.ts'
 import { MCP_SCOPE, oauthRoutes, type OAuth } from './oauth.ts'
 import { reachesOut, type Lists } from './lists.ts'
+import type { WorkSettingResponse } from '../shared/api.ts'
+import type { RunAbout, RunWork, WorkSetting } from '../shared/run-work.ts'
 import { PolicyError, type View, type Visibility } from './visibility.ts'
 import { countingOwnershipWait, type OwnershipWait, type WaitedOn } from './ownership.ts'
 import { mayRelease, UnknownAudience, type Vetting } from './vetting.ts'
@@ -137,6 +140,7 @@ export interface HttpDeps {
   reports: Reports
   datasets: Datasets
   approvals: Approvals
+  works: Works
   /** The watch's verdicts on the changes this hub stated. */
   verdicts: Verdicts
   /** The writes the estate's activity logs recorded, as their readers post them. */
@@ -222,6 +226,8 @@ const walkStepSchema = z.object({
 })
 const pinsOrderSchema = z.object({ order: z.array(z.object({ kind: z.enum(PIN_KINDS), id: z.string().min(1) })).max(MOST_PINS) })
 const entityRefSchema = z.object({ blueprint: z.string().min(1), key: z.string().min(1) })
+// What a run is for (ORC-1032): read loosely and cut to what a card holds as it is kept, so no ask is refused over its words.
+const aboutShape = { work: z.array(z.string().max(4000)).max(200).optional(), why: z.string().max(20_000).optional() }
 const runActionSchema = z.object({
   entity: entityRefSchema.optional(),
   inputs: z.record(z.string(), z.unknown()).default({}),
@@ -231,7 +237,10 @@ const runActionSchema = z.object({
   approvers: z.array(grantSchema).min(1).max(20).optional(),
   requestedFor: z.string().trim().min(1).max(320).optional(),
   requesterDecides: z.boolean().optional(),
+  ...aboutShape,
 }) satisfies z.ZodType<RunActionRequest, Omit<RunActionRequest, 'inputs'> & { inputs?: Record<string, unknown> }>
+const relationNames = z.array(z.string().min(1).max(200)).max(10)
+const workSettingSchema = z.object({ blueprint: z.string().min(1), key: z.string().min(1).max(300).optional(), state: z.string().min(1).optional(), url: z.string().min(1).optional(), partOf: relationNames.optional(), decidedIn: relationNames.optional() }).strict() satisfies z.ZodType<WorkSetting>
 const returnRunSchema = z.object({ note: z.string().trim().min(1, 'Say what to change').max(4000) }) satisfies z.ZodType<ReturnRunRequest>
 const toolCallerSchema = z
   .object({ person: z.string().trim().min(1).max(320).optional(), agent: z.string().trim().min(1).max(200).optional(), action: z.string().min(1), entity: entityRefSchema, run: z.string().min(1).optional() })
@@ -256,7 +265,7 @@ const reportSchema = z.object({
     )
     .optional(),
   suspends: z.boolean().optional(),
-  ask: z.object({ action: z.string().min(1).max(100).optional(), entity: z.object({ blueprint: z.string().min(1), key: z.string().min(1) }).optional(), inputs: z.record(z.string(), z.unknown()).optional(), set: z.string().min(1).max(40).optional() }).optional(),
+  ask: z.object({ action: z.string().min(1).max(100).optional(), entity: z.object({ blueprint: z.string().min(1), key: z.string().min(1) }).optional(), inputs: z.record(z.string(), z.unknown()).optional(), set: z.string().min(1).max(40).optional(), ...aboutShape }).optional(),
 }) satisfies z.ZodType<ActionReport>
 const endRunSchema = z.object({ state: z.enum(['succeeded', 'failed']), summary: z.string().max(4000).optional() }) satisfies z.ZodType<EndRunRequest>
 const heldBlueprintSchema = z.object({ blueprint: z.string().min(1), audience: z.string().min(1) })
@@ -328,7 +337,7 @@ const backfillSchema = z.object({
 })
 
 export function createApp(deps: HttpDeps): Hono<AppEnv> {
-  const { config, db, values, blueprints, standards, conventions, entities, reader, runs, rules, sources, writes, access, findings, git, scorecards, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, events, visibility, lists, icons, pictures, pins, stars, walks, log } = deps
+  const { config, db, values, blueprints, standards, conventions, entities, reader, runs, rules, sources, writes, access, findings, git, scorecards, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, works, events, visibility, lists, icons, pictures, pins, stars, walks, log } = deps
   const app = new Hono<AppEnv>()
   const modelEdits = new ModelEdits({ blueprints, folds: new Folds({ db, blueprints, reader, queue: entities.queue, log }), actions, holds: deps.holds, rules, scorecards, alerts, sources, entities, runs, events, visibility, log })
 
@@ -1724,6 +1733,11 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     if (!shown) throw new Hidden(`Unknown run "${id}"`)
     return shown
   }
+  /** What a run or a change set is for, with the work it names as its reader sees it in the catalog now. */
+  const withWork = async <T extends RunAbout>(it: T, view: View): Promise<T & { workFound?: RunWork }> => {
+    const found = await works.found(it.work ?? [], view)
+    return found ? { ...it, workFound: found } : it
+  }
   app.get('/v1/actions', async (c) => {
     const type = c.req.query('on')
     if (type !== undefined) {
@@ -2209,6 +2223,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     items: z.array(z.object({ action: z.string().min(1).max(200), entity: refSchema.optional(), inputs: z.record(z.string(), z.unknown()).default({}) })).min(1).max(CHANGE_SET_MAX),
     ordered: z.boolean().optional(),
     for: z.string().trim().min(1).max(320).optional(),
+    ...aboutShape,
   }) satisfies z.ZodType<ChangeSetRequest, unknown>
   const jobSetSchema = z.object({ title: z.string().trim().min(1).max(200), note: z.string().max(4000).optional(), ordered: z.boolean().optional() }) satisfies z.ZodType<JobSetRequest, unknown>
   // No permission gates a set: each item's action names who may run it, and each is judged as a run alone; the activity rows are written inside.
@@ -2227,7 +2242,10 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const since = q.since && !Number.isNaN(Date.parse(q.since)) ? new Date(q.since) : undefined
     return c.json({ sets: await changeSets.list(c.get('identity'), await viewOf(c), { ...(q.by ? { by: q.by } : {}), ...(q.waiting === 'true' ? { waiting: true } : {}), ...(since ? { since } : {}), ...(q.limit ? { limit: Number(q.limit) || undefined } : {}) }) } satisfies ChangeSetsResponse)
   })
-  app.get('/v1/change-sets/:id', async (c) => c.json((await changeSets.get(c.req.param('id'), c.get('identity'), await viewOf(c))) satisfies ChangeSetResponse))
+  app.get('/v1/change-sets/:id', async (c) => {
+    const view = await viewOf(c)
+    return c.json((await withWork(await changeSets.get(c.req.param('id'), c.get('identity'), view), view)) satisfies ChangeSetResponse)
+  })
   // One approval approves every run of a set, each as it would be approved alone, once the caller may decide every one.
   app.post('/v1/change-sets/:id/approve', allow(null, 'action.set_approved', { deep: true }), async (c) => {
     const { note } = z.object({ note: z.string().max(4000).optional() }).safeParse(await c.req.json().catch(() => ({}))).data ?? {}
@@ -2281,7 +2299,10 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   })
   app.get('/v1/action-runs/:id', async (c) => {
     const person = c.req.query('for')?.trim()
-    if (!person) return c.json(await seenRun(c, c.req.param('id')))
+    if (!person) {
+      const run = await seenRun(c, c.req.param('id'))
+      return c.json(await withWork(run, await viewOf(c)))
+    }
     // A product that tracks work waiting on a run reads it as the person it reads for (Orchard decision 1019), and changes nothing.
     await machineHolds(c, 'actions.list')
     const them = await standIn(person, false)
@@ -2292,7 +2313,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
       throw new Hidden(`Unknown run "${c.req.param('id')}"`)
     }
     log.debug('run read for a person', { actor: actor(c), run: shown.id, state: shown.state })
-    return c.json(shown)
+    return c.json(await withWork(shown, them.view))
   })
   // Who decides a run is the run's to say (`mayDecide` in actions.ts): a holder of actions.approve, or someone a rule trusts there without approval.
   app.post('/v1/action-runs/:id/approve', allow(null, 'action.approved', { deep: true }), async (c) => {
@@ -2665,6 +2686,20 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     }
     await record(db, 'access.changed', null, null, null, { approvals: { before, after: next } })
     return c.json({ approvals: approvals.setting() })
+  })
+  // The blueprint that holds the estate's work, which a run names what it is for in: an admin's to name.
+  app.get('/v1/access/work', (c) => c.json({ work: works.setting() } satisfies WorkSettingResponse))
+  app.put('/v1/access/work', async (c) => {
+    onlyAdmin(c)
+    const next = workSettingSchema.nullable().parse(await c.req.json())
+    const before = works.setting()
+    try {
+      await works.set(next)
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : String(error) }, 400)
+    }
+    await record(db, 'access.changed', null, null, null, { work: { before, after: next } })
+    return c.json({ work: works.setting() } satisfies WorkSettingResponse)
   })
   // Previews: the views held back until an admin opens them, to the people named and then to everyone.
   app.get('/v1/access/previews', (c) => {
@@ -3122,7 +3157,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
 
   // MCP ----------------------------------------------------------------------------
 
-  const mcp = createMcpHandler({ model: modelEdits, queries, datasets, blueprints, reader, findings, sources, db, scorecards, actions, changeSets, visibility, reports, version: deps.version, summary: async (view) => summary(reader, blueprints, sources, findings, alerts, view, counts), load: loadOver, budgets: { get: () => deps.budgets.get(), set: setBudgets }, publicUrl: config.PUBLIC_URL, grounds, maps, previews: deps.previews, preferences: deps.preferences, askers: deps.askers })
+  const mcp = createMcpHandler({ works, model: modelEdits, queries, datasets, blueprints, reader, findings, sources, db, scorecards, actions, changeSets, visibility, reports, version: deps.version, summary: async (view) => summary(reader, blueprints, sources, findings, alerts, view, counts), load: loadOver, budgets: { get: () => deps.budgets.get(), set: setBudgets }, publicUrl: config.PUBLIC_URL, grounds, maps, previews: deps.previews, preferences: deps.preferences, askers: deps.askers })
   app.all('/mcp', (c) => mcp(c))
 
   // The machine surface has no web app: a token cannot sign a person in. A

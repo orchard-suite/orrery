@@ -20,6 +20,7 @@ import { navigate } from '../router.ts'
 import { useHere } from '../trail.ts'
 import { RunMark, STATE_WORD } from './ActionRun.tsx'
 import { BatchCounts } from './BatchLine.tsx'
+import { WorkCard } from './WorkCard.tsx'
 import { Button, Empty, ErrorNote, Kicker, Link, Panel, input } from './ui.tsx'
 
 export function ChangeSetPage({ id }: { id: string }) {
@@ -42,6 +43,7 @@ export function ChangeSetPage({ id }: { id: string }) {
           / change set <span className="font-mono normal-case tracking-normal">{s.id}</span>
         </Kicker>
       </nav>
+      <WorkCard about={s} found={s.workFound} owed={false} />
       <div className="flex flex-wrap items-start gap-4">
         <Layers aria-hidden className="mt-1 size-7 text-ink-300" />
         <div className="min-w-0 flex-1 basis-64">

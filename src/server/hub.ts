@@ -11,6 +11,7 @@ import { Queries } from './queries.ts'
 import { Schedules } from './schedules.ts'
 import { Reports } from './reports.ts'
 import { Approvals } from './approvals.ts'
+import { Works } from './work.ts'
 import { ScheduleRecords } from './schedule-records.ts'
 import type { Identity } from '../shared/model.ts'
 import { pruneActivity } from './activity.ts'
@@ -113,6 +114,7 @@ export interface Hub {
   reports: Reports
   datasets: Datasets
   approvals: Approvals
+  works: Works
   scheduleRecords: ScheduleRecords
   safePaths: SafePaths
   /** Everyone enrolled, as the hub judges each now. */
@@ -277,7 +279,8 @@ export async function createHub(config: Config, version: string, opts: { reset?:
   const past = new Past({ db, blueprints, sources, icons, history: values, model: reader, most: config.PAST_ENTITIES_MAX, atOnce: config.PAST_READS_AT_ONCE, waiting: config.PAST_READS_WAITING, log: createLogger('past') })
   const queries = new Queries({ db, actions, reader, blueprints, datasets, visibility, askers, past, history: values, log: createLogger('queries') })
   const schedules = new Schedules({ db, actions, batches, queries, reader, blueprints, identityFor: (email) => people().find((p) => p.name === email) ?? null, viewOf: (identity) => visibility.view(identity), events, log: createLogger('schedules') })
-  const approvals = new Approvals({ db, blueprints, entities, reader, sources, actions, schedules, sets: changeSets, holds, held: (blueprint) => holdOn(visibility.accessPolicy(), blueprint), people, viewOf: (identity) => visibility.view(identity), person: () => visibility.personSetting(), personOf: (address) => visibility.personOf(address), publicUrl: config.PUBLIC_URL, log: createLogger('approvals') })
+  const works = new Works({ db, blueprints, reader, log: createLogger('work') })
+  const approvals = new Approvals({ works, db, blueprints, entities, reader, sources, actions, schedules, sets: changeSets, holds, held: (blueprint) => holdOn(visibility.accessPolicy(), blueprint), people, viewOf: (identity) => visibility.view(identity), person: () => visibility.personSetting(), personOf: (address) => visibility.personOf(address), publicUrl: config.PUBLIC_URL, log: createLogger('approvals') })
   actions.controlsSchedulesWith(schedules)
   actions.controlsHoldsWith(vetting)
   const reports = new Reports({ db, entities, reader, blueprints, sources, queries, actions, schedules, events, identityFor: (email) => people().find((p) => p.name.toLowerCase() === email.toLowerCase()) ?? null, arriving: (email) => identityOf({ email: email.toLowerCase(), admin: false, roles: [], firstSeenAt: null, lastSeenAt: null }, access), viewOf: (identity) => visibility.view(identity), viewNamed: (identity, ref) => visibility.viewNamed(identity, [ref]), zoneOf: async (person) => (await preferences.of(person)).timeZone, owns: (identity, home) => visibility.homeLetsIn(identity, home, true), grantsLetIn: (address, grants) => visibility.grantsLetIn(address, grants), audience: (id) => (visibility.accessPolicy().audiences.some((a) => a.id === id) ? audienceGrants(visibility.accessPolicy(), [id]) : null), publicUrl: config.PUBLIC_URL, icon: (name, theme) => icons.image(name, theme), log: createLogger('reports') })
@@ -292,6 +295,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
     else if (event.type === 'entity' && !event.values && holdOn(visibility.accessPolicy(), event.blueprint)) approvals.soon()
   })
   await approvals.load()
+  await works.load()
   entities.inbox(() => approvals.setting()?.blueprint ?? null)
   if (approvals.setting()) await sources.ensureBuiltins([approvals.setting()!.blueprint])
   const safePaths = new SafePaths({ db, entities, blueprints, reader, sources, events, log: createLogger('safe-paths') })
@@ -302,7 +306,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
   const oauth = new OAuth(db, createLogger('oauth'))
   const idTokens = opts.idTokens ?? (config.AUTH_MODE === 'proxy' && config.AUTH_ISSUER ? idTokenVerifier(config.AUTH_ISSUER, config.AUTH_AUDIENCE ?? '', undefined, config.AUTH_API_SCOPE) : undefined)
   let draining = false
-  const app = createApp({ draining: () => draining, idTokens, oauth, behalf, config, db, values, blueprints, standards, conventions, welcome, entities, reader, runs, rules, sources, writes, load, cardinality, budgets, previews, holds, vetting, access, findings, git, scorecards, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, verdicts, logWrites, triggers, events, visibility, lists, icons, pictures, presence, pins, stars, walks, preferences, askers, log: createLogger('http'), version, webDir: existsSync(webDir) ? webDir : null })
+  const app = createApp({ draining: () => draining, idTokens, oauth, behalf, config, db, values, blueprints, standards, conventions, welcome, entities, reader, runs, rules, sources, writes, load, cardinality, budgets, previews, holds, vetting, access, findings, git, scorecards, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, works, verdicts, logWrites, triggers, events, visibility, lists, icons, pictures, presence, pins, stars, walks, preferences, askers, log: createLogger('http'), version, webDir: existsSync(webDir) ? webDir : null })
   const tick = () => timed('lifecycle.tick', async () => {
     await runs.tick(config.TOMBSTONE_DAYS, config.RUN_DAYS, config.RELINK_MINUTES)
     await scorecards.recordHistory()
@@ -373,7 +377,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
       }),
     catchUp,
   })
-  return { people, app, db, walks: walking, blueprints, standards, conventions, welcome, preferences, entities, reader, rules, runs, sources, writes, load, cardinality, budgets, previews, holds, access, findings, git, scorecards, history, values, past, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, scheduleRecords, safePaths, events, visibility, lists, icons, pictures, log, webDir: existsSync(webDir) ? webDir : null, deriver, tick, catchUp, bridge,
+  return { people, app, db, works, walks: walking, blueprints, standards, conventions, welcome, preferences, entities, reader, rules, runs, sources, writes, load, cardinality, budgets, previews, holds, access, findings, git, scorecards, history, values, past, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, scheduleRecords, safePaths, events, visibility, lists, icons, pictures, log, webDir: existsSync(webDir) ? webDir : null, deriver, tick, catchUp, bridge,
     drain: () => {
       draining = true
     },

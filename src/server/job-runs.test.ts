@@ -210,7 +210,7 @@ describe('a job run', () => {
     await define('apply_asked', apply({ access, approval: true, serial: ['workspace'], askedBy: ['plan_asks'] }))
     await define('apply_silent', apply({ access, approval: true }))
     await define('apply_not_hers', apply({ access: { grants: [{ values: ['bob@example.org'] }] }, askedBy: ['plan_asks'] }))
-    const planned = await ask(ada, 'plan_asks')
+    const planned = await json<ActionRun>(await ada('/v1/actions/plan_asks/run', post({ inputs: { workspace: 'network' }, work: ['SHOP-12'], why: 'The cache must exist first.' })))
     const job = (await claim()).find((j) => j.run === planned.id)!
     const asks = (body: Record<string, unknown>, bearer = job.token) => machine(`/v1/action-runs/${planned.id}/report`, post(body), bearer)
 
@@ -225,7 +225,8 @@ describe('a job run', () => {
     const answered = await asks({ ask: { action: 'apply_asked', inputs: { workspace: 'network', plan } } })
     expect(answered.status).toBe(201)
     const first = await json<{ asked: ActionRun; standing: string[] }>(answered)
-    expect(first.asked).toMatchObject({ action: 'apply_asked', by: 'ada@example.org', state: 'awaiting' })
+    // What the plan was asked for, its apply is asked for too (ORC-1032).
+    expect(first.asked).toMatchObject({ action: 'apply_asked', by: 'ada@example.org', state: 'awaiting', work: ['SHOP-12'], why: 'The cache must exist first.' })
     expect(first.standing).toEqual([first.asked.id])
     expect(JSON.stringify(first.asked).length).toBeLessThan(10_000)
     const held = await run(first.asked.id)
@@ -234,7 +235,8 @@ describe('a job run', () => {
     // Whoever asked for the plan asked for its apply: they never approve it.
     expect((await ada(`/v1/action-runs/${first.asked.id}/approve`, post({}))).status).toBe(403)
     // The next plan's apply takes the place of one not started yet.
-    const second = await json<{ asked: ActionRun; standing: string[] }>(await asks({ ask: { action: 'apply_asked', inputs: { workspace: 'network', plan: 'y' } } }))
+    const second = await json<{ asked: ActionRun; standing: string[] }>(await asks({ ask: { action: 'apply_asked', inputs: { workspace: 'network', plan: 'y' }, work: ['SHOP-13'] } }))
+    expect(second.asked).toMatchObject({ work: ['SHOP-13'], why: 'The cache must exist first.' })
     expect(second.standing).toEqual([second.asked.id])
     expect((await run(first.asked.id)).state).toBe('cancelled')
 

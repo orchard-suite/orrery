@@ -33,6 +33,7 @@ import { ScheduleCard } from './Schedules.tsx'
 import { ScheduleDayRow } from './ScheduleLine.tsx'
 import type { ActionBatchSummary, ChangeSetSummary, ScheduleDay } from '../../shared/api.ts'
 import { SetRunRow } from './ChangeSet.tsx'
+import { WorkCard } from './WorkCard.tsx'
 import { useHere, useVisit } from '../trail.ts'
 
 /**
@@ -254,6 +255,7 @@ export function ActionRunPage({ id }: { id: string }) {
           / run <span className="font-mono normal-case tracking-normal">{r.id}</span>
         </Kicker>
       </nav>
+      <WorkCard about={r} found={r.workFound} owed={!!r.statementDigest || !!r.agent} />
       {planned ? (
         <header className="flex flex-wrap items-start gap-x-4 gap-y-3">
           <div className="min-w-0 flex-1 basis-72 space-y-3">
