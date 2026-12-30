@@ -340,10 +340,11 @@ export function openapi(serverUrl: string, version: string): Record<string, unkn
         delete: { summary: 'Remove a secret (needs secrets.manage)', security: bearer, parameters: nameParam },
       },
       '/v1/tokens': {
-        get: { summary: 'Every token the hub issued, never its secret: {tokens: [{id, name, kind, role, source, owner, agent, createdAt, lastUsedAt}]} (needs tokens.manage)', security: bearer },
+        get: { summary: 'Every token the hub issued, never its secret: {tokens: [{id, name, kind, role, source, owner, agent, icon, createdAt, lastUsedAt}]} (needs tokens.manage)', security: bearer },
         post: { summary: 'Issue a token: body {kind: source, name, source} for a pusher or a runner, or {kind: access, name, role} for a machine that reads and acts with the role\'s permissions, which the caller must hold. Answers {id, name, kind, token}, the token shown this once (needs tokens.manage; never with a personal token or by an agent)', security: bearer, requestBody: modelBody },
       },
       '/v1/tokens/{id}': { delete: { summary: 'Revoke a token: it stops working now (needs tokens.manage; never with a personal token or by an agent)', security: bearer, parameters: idParam } },
+      '/v1/tokens/{id}/picture': { put: { summary: 'The logo a machine is drawn by where it asked for something: body {icon}, a name from the icon set or a custom icon, or null for its first letter. Kept by the token\'s name, so every token of that name shares it. Never on a personal token (422) (needs tokens.manage)', security: bearer, parameters: idParam, requestBody: modelBody } },
       '/v1/scorecards': { get: { summary: 'Every scorecard with its levels and rules', security: bearer } },
       '/v1/scorecards/{id}': {
         put: {

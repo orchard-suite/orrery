@@ -15,23 +15,29 @@ import { Icon } from '../icons.tsx'
 import type { Route } from '../../shared/routes.ts'
 import { STATE_WORD, type Line } from './ActionRun.tsx'
 import { BAR, batchAsked, batchSize } from './BatchLine.tsx'
-import { Face } from './Face.tsx'
+import { AskerMark } from './Face.tsx'
 import { PlanCounts, WhereChip } from './Planned.tsx'
 import { Link } from './ui.tsx'
 
-/** Whoever asked, as a row draws them: their name, or their address, and their own picture. The icon every person has says nothing of this one, so then it is null and their initial stands. */
-export function useAsker(people: Record<string, PersonShown>): (by: string) => { name: string; face: string | null } {
+export interface Asker {
+  name: string
+  face: string | null
+  logo: string | null
+}
+
+/** Whoever asked, as a row draws them: their name, or their address, and their own picture, or a machine's logo. The icon every person has says nothing of this one, so then it is null and their initial stands. */
+export function useAsker(people: Record<string, PersonShown>, machines: Record<string, string>): (by: string) => Asker {
   const kinds = useBlueprints().data?.blueprints ?? []
   return (by) => {
     const person = people[addressKey(by)]
-    return { name: person?.title ?? by, face: person && person.icon !== kinds.find((b) => b.id === person.blueprint)?.icon ? person.icon : null }
+    return { name: person?.title ?? by, face: person && person.icon !== kinds.find((b) => b.id === person.blueprint)?.icon ? person.icon : null, logo: person ? null : (machines[addressKey(by)] ?? null) }
   }
 }
 
 /** One line of what is under way. `now` moves while anything is, so the times keep counting. */
-export function UnderWayRow({ line: l, actions, people, now }: { line: Line; actions: ActionView[]; people: Record<string, PersonShown>; now: number }) {
+export function UnderWayRow({ line: l, actions, people, machines, now }: { line: Line; actions: ActionView[]; people: Record<string, PersonShown>; machines: Record<string, string>; now: number }) {
   const name = useBlueprintName()
-  const askerOf = useAsker(people)
+  const askerOf = useAsker(people, machines)
   const of = (id: string) => actions.find((a) => a.id === id)
   const icon = (id: string | undefined) => {
     const a = id === undefined ? undefined : of(id)
@@ -103,7 +109,7 @@ export function UnderWayRow({ line: l, actions, people, now }: { line: Line; act
 }
 
 /** The row every line of what is under way is drawn as. It folds by the width of its list, as the row that waits does: what it changes goes under its name, then how far it is under both. */
-function Row({ icon, to, title, where, under, counts, by, at, far }: { icon: string; to: Route | null; title: string; where?: ReactNode; under: (string | null | undefined)[]; counts?: ReactNode; by: { name: string; face: string | null; address: string; word: string; through?: string | null }; at: string; far: ReactNode }) {
+function Row({ icon, to, title, where, under, counts, by, at, far }: { icon: string; to: Route | null; title: string; where?: ReactNode; under: (string | null | undefined)[]; counts?: ReactNode; by: Asker & { address: string; word: string; through?: string | null }; at: string; far: ReactNode }) {
   const second = under.filter(Boolean).join(' · ')
   const said = `${by.word} by ${by.name}${by.name === by.address ? '' : ` (${by.address})`}${by.through ? `, through ${by.through}` : ''}, ${when(at)}`
   const named = 'min-w-0 truncate text-sm font-semibold text-ink-50 @max-[561px]:[overflow-wrap:anywhere] @max-[561px]:whitespace-normal'
@@ -131,7 +137,7 @@ function Row({ icon, to, title, where, under, counts, by, at, far }: { icon: str
       </div>
       <div className="flex flex-wrap justify-end gap-1.5 @max-[861px]:col-start-2 @max-[861px]:row-start-2 @max-[861px]:justify-start @max-[861px]:empty:hidden">{counts}</div>
       <span title={said} className={`relative z-10 @max-[861px]:col-start-3 @max-[861px]:row-start-1 ${counts ? '@max-[861px]:row-span-2 @max-[561px]:row-span-1 @max-[561px]:row-start-2' : ''}`}>
-        <Face email={by.name} icon={by.face} className="size-[22px] text-[11px]" />
+        <AskerMark name={by.name} face={by.face} logo={by.logo} />
         <span className="sr-only">{said}</span>
       </span>
       <div className={`min-w-0 @max-[861px]:col-start-4 @max-[861px]:row-start-1 @max-[561px]:col-span-2 @max-[561px]:col-start-2 ${counts ? '@max-[861px]:row-span-2 @max-[561px]:row-span-1 @max-[561px]:row-start-3' : '@max-[561px]:row-start-2'}`}>{far}</div>

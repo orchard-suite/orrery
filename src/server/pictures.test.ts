@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { ActionRunsResponse, ChangesResponse, EntitiesResponse, EntityPageResponse, PicturesResponse, WhoAmIResponse } from '../shared/api.ts'
+import type { ActionRunsResponse, ChangesResponse, EntitiesResponse, EntityPageResponse, PicturesResponse, TokenSummary, WhoAmIResponse } from '../shared/api.ts'
 import { loadConfig } from './config.ts'
 import { createHub, type Hub } from './hub.ts'
 import { jpegSize, photoSha, refusedPhoto } from './pictures.ts'
@@ -174,6 +174,31 @@ describe('pictures', () => {
     expect(await iconOf(admin, 'person', 'bob')).toMatchObject({ icon: 'bug', picture: 'picked' })
     await bob('/v1/mine/picture', put({ icon: null }))
     expect((await iconOf(admin, 'person', 'bob')).picture).toBeUndefined()
+  })
+
+  it('draws a machine by the logo whoever manages tokens set, under its name, until it is taken off', async () => {
+    const issued = await hub.sources.issueToken('access', 'Night Shift', { role: 'admin' })
+    const own = await hub.sources.issueToken('personal', 'laptop', { owner: 'bob@example.org' })
+    const picture = `/v1/tokens/${issued.id}/picture`
+    expect((await machine(issued.token)('/v1/actions/restart/run', post({ inputs: {} }))).status).toBe(201)
+    const waiting = async () => json<ActionRunsResponse>(await admin('/v1/action-runs?state=awaiting'))
+    expect((await waiting()).machines).toBeUndefined()
+    expect((await bob(picture, put({ icon: 'gitlab' }))).status).toBe(403)
+    expect((await admin(picture, put({ icon: 'no_such_icon' }))).status).toBe(422)
+    expect((await admin(`/v1/tokens/${own.id}/picture`, put({ icon: 'gitlab' }))).status).toBe(422)
+    expect((await admin('/v1/tokens/none/picture', put({ icon: 'gitlab' }))).status).toBe(404)
+    expect((await admin(picture, put({ icon: 'gitlab' }))).status).toBe(200)
+    const list = await waiting()
+    expect(list.machines).toEqual({ 'night shift': 'gitlab' })
+    expect(list.people?.['night shift']).toBeUndefined()
+    // A new token of the same name keeps the logo, and the store reads it back as it was.
+    const next = await hub.sources.issueToken('access', 'Night Shift', { role: 'admin' })
+    await hub.pictures.load()
+    const { tokens } = await json<{ tokens: TokenSummary[] }>(await admin('/v1/tokens'))
+    expect(tokens.find((t) => t.id === next.id)?.icon).toBe('gitlab')
+    expect(tokens.find((t) => t.id === own.id)).not.toHaveProperty('icon')
+    expect((await admin(picture, put({ icon: null }))).status).toBe(200)
+    expect((await waiting()).machines).toBeUndefined()
   })
 
   it('lets only the source that put a photo take it away', async () => {

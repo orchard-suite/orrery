@@ -215,7 +215,7 @@ features:
   domain: sources
   status: released
   surfaces:
-    api: ["GET /v1/sources", "GET /v1/sources/{id}", "PUT /v1/sources/{id}", "DELETE /v1/sources/{id}", "GET /v1/runs", "GET /v1/tokens", "POST /v1/tokens", "DELETE /v1/tokens/{id}", "GET /v1/secrets", "PUT /v1/secrets/{name}", "DELETE /v1/secrets/{name}"]
+    api: ["GET /v1/sources", "GET /v1/sources/{id}", "PUT /v1/sources/{id}", "DELETE /v1/sources/{id}", "GET /v1/runs", "GET /v1/tokens", "POST /v1/tokens", "DELETE /v1/tokens/{id}", "PUT /v1/tokens/{id}/picture", "GET /v1/secrets", "PUT /v1/secrets/{name}", "DELETE /v1/secrets/{name}"]
     pages: [Sources]
     events: [Source Changed, Secret Changed, Token Issued, Token Revoked, Token Rotated]
 - id: push
