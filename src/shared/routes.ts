@@ -54,6 +54,8 @@ export type Route =
   /** A report's layout changed on a page of its own beside the edition it would draw; with no key, a new report. */
   /** A report's editor; a new one may start from a saved query (`from`). */
   | { page: 'report-edit'; key: string | null; from?: string }
+  /** An address that names no page. It is said to be wrong, never answered with another page. */
+  | { page: 'unknown'; path: string }
 
 export function parseRoute({ pathname, search }: { pathname: string; search: string }): Route {
   const parts = pathname.split('/').filter(Boolean).map(decodeURIComponent)
@@ -103,6 +105,9 @@ export function parseRoute({ pathname, search }: { pathname: string; search: str
       if (parts[1] === 'schedules') return { page: 'action-schedules', id: parts[2] ?? null }
       if (parts[1] === 'insights') return { page: 'action-insights' }
       return parts[1] ? { page: 'actions', id: parts[1] } : { page: 'desk' }
+    // A run's id straight after `runs`, as people and agents write it by hand from the API's own words.
+    case 'runs':
+      return parts[1] ? { page: 'action-run', id: parts[1] } : { page: 'desk' }
     case 'now':
       return { page: 'now' }
     case 'wall':
@@ -132,8 +137,10 @@ export function parseRoute({ pathname, search }: { pathname: string; search: str
       const kind = q.get('kind')
       return { ...route, at, ...(plot ? { plot } : kind ? { kind } : {}) }
     }
-    default:
+    case undefined:
       return { page: 'reports' }
+    default:
+      return { page: 'unknown', path: `${pathname}${search}` }
   }
 }
 
@@ -193,6 +200,8 @@ export function href(route: Route): string {
       return `/ground/${encodeURIComponent(route.blueprint)}${route.key ? `/${route.key.split('/').map(encodeURIComponent).join('/')}` : ''}`
     case 'reports':
       return '/'
+    case 'unknown':
+      return route.path
     case 'report-edit':
       return route.key ? `/reports/${encodeURIComponent(route.key)}?edit` : `/reports?new${route.from ? `&from=${encodeURIComponent(route.from)}` : ''}`
     case 'report': {

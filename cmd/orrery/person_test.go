@@ -285,7 +285,7 @@ func TestRunAsksAsThePersonAndFollowsTheRunToItsEnd(t *testing.T) {
 		"POST /v1/actions/restart/run": always(201, runOf("queued", map[string]any{"log": []any{line("requested by ada@example.org", "")}})),
 		"GET /v1/action-runs/r1": inTurn(
 			runOf("running", map[string]any{"log": []any{line("requested by ada@example.org", ""), line("draining", "Stop")}}),
-			runOf("succeeded", map[string]any{"summary": "restarted", "link": "https://ci.example.org/9", "log": []any{line("requested by ada@example.org", ""), line("draining", "Stop"), line("3 replicas ready", "Verify")}, "steps": []any{map[string]any{"name": "Stop"}, map[string]any{"name": "Verify"}}, "outputs": map[string]any{"replicas": 3, "url": "https://shop.example.org"}}),
+			runOf("succeeded", map[string]any{"summary": "restarted", "link": "https://ci.example.org/9", "url": "https://hub.example.org/actions/runs/r1", "log": []any{line("requested by ada@example.org", ""), line("draining", "Stop"), line("3 replicas ready", "Verify")}, "steps": []any{map[string]any{"name": "Stop"}, map[string]any{"name": "Verify"}}, "outputs": map[string]any{"replicas": 3, "url": "https://shop.example.org"}}),
 		),
 	})
 	if err := b.run("run", "restart", "--entity", "service:shop/checkout", "--input", "why=stuck", "--input", "wait=30"); err != nil {
@@ -295,7 +295,7 @@ func TestRunAsksAsThePersonAndFollowsTheRunToItsEnd(t *testing.T) {
 		t.Fatalf("asked with %s", b.hub.bodies["POST /v1/actions/restart/run"])
 	}
 	out := b.out.String()
-	for _, want := range []string{"run r1 of restart on service:shop/checkout\n", "requested by ada@example.org\n== Stop ==\n", "draining\n== Verify ==\n", "3 replicas ready\n", "state    succeeded\n", "summary  restarted\n", "steps    Stop, Verify\n", "link     https://ci.example.org/9\n", "outputs:\n  replicas  3\n  url       https://shop.example.org\n"} {
+	for _, want := range []string{"run r1 of restart on service:shop/checkout\n", "requested by ada@example.org\n== Stop ==\n", "draining\n== Verify ==\n", "3 replicas ready\n", "state    succeeded\n", "summary  restarted\n", "steps    Stop, Verify\n", "link     https://ci.example.org/9\n", "page     https://hub.example.org/actions/runs/r1\n", "outputs:\n  replicas  3\n  url       https://shop.example.org\n"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("the output lacks %q:\n%s", want, out)
 		}

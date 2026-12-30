@@ -46,6 +46,7 @@ export const PAGES: Record<Route['page'], string> = {
   search: 'Search',
   ground: 'Ground',
   map: 'Map',
+  unknown: 'Unknown',
 }
 
 let on = false

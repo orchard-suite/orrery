@@ -38,7 +38,7 @@ import { Now } from './components/Now.tsx'
 import { Desk } from './components/Desk.tsx'
 import { SearchPage } from './components/Search.tsx'
 import { Sources } from './components/Sources.tsx'
-import { ErrorNote, Lamp, Link, useNarrow, WaitingBadge } from './components/ui.tsx'
+import { Empty, ErrorNote, Lamp, Link, useNarrow, WaitingBadge } from './components/ui.tsx'
 import { Wall } from './components/Wall.tsx'
 import { navigate, useRoute } from './router.ts'
 import type { Route } from '../shared/routes.ts'
@@ -137,6 +137,7 @@ export function App() {
                 {route.page === 'search' && <SearchPage />}
                 {route.page === 'favorites' && <FavoritesPage />}
                 {route.page === 'reports' && <ReportsPage />}
+                {route.page === 'unknown' && <NoSuchPage path={route.path} />}
                 {route.page === 'report-edit' && <ReportEditorPage key={route.key ?? `new:${route.from ?? ''}`} reportKey={route.key} from={route.from ?? null} />}
                 {route.page === 'report' && <ReportPage reportKey={route.key} edition={route.edition ?? null} compare={route.compare ?? null} period={route.period ?? null} comparePeriod={route.comparePeriod ?? null} preview={route.preview ?? null} number={route.number ?? null} />}
               </main>
@@ -168,6 +169,25 @@ function ViewingAsBanner() {
       <button type="button" className="ml-auto rounded-md border border-ink-100 px-3 py-1 text-[13px] font-medium text-ink-100 hover:bg-ink-950/40" onClick={stopViewingAs}>
         Exit
       </button>
+    </div>
+  )
+}
+
+/** What an address that names no page shows: the address, so a link that is wrong is seen to be wrong. */
+function NoSuchPage({ path }: { path: string }) {
+  return (
+    <div className="flex flex-col gap-3 py-3">
+      <h1 className="page-title">No such page</h1>
+      <Empty>
+        <p>
+          Nothing in Orrery is at <span className="font-mono break-all text-ink-200">{path}</span>. The link may be mistyped.
+        </p>
+        <p className="mt-4 flex justify-center">
+          <Link start to={{ page: 'reports' }} className="btn btn-ghost">
+            Go to Reports
+          </Link>
+        </p>
+      </Empty>
     </div>
   )
 }

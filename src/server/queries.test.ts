@@ -241,6 +241,7 @@ describe('a query shared with an audience', () => {
     expect(await carols('open_link', { url: 'http://localhost:8080/entities/k8s_cluster/lab' })).toEqual(await carols('get_entity', { id: 'k8s_cluster:lab' }))
     expect(await carols('open_link', { url: 'http://localhost:8080/inventory/k8s_node' })).toEqual({ page: 'inventory', url: 'http://localhost:8080/inventory/k8s_node', read: { tool: 'search_entities', args: { blueprint: 'k8s_node' } } })
     // A link to anywhere else is not this hub's to read.
+    expect(await carols('open_link', { url: 'http://localhost:8080/nowhere/7' })).toMatchObject({ page: 'unknown', error: expect.stringContaining('names no page') })
     expect((await carols('open_link', { url: `https://elsewhere.example.org/query/${saved.id}` })).error).toContain('Not a link to this hub')
   })
 })

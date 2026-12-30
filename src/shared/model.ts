@@ -2096,6 +2096,8 @@ export interface Approval {
 
 export interface ActionRun {
   id: string
+  /** Where a person opens it on the hub, to read it or decide it. A hub one release back sends none. */
+  url?: string
   action: string
   entity: EntityRef | null
   /** The title of the entity it is on, as the hub reads it now. Null when that entity is gone. */

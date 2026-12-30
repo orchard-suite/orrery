@@ -765,7 +765,7 @@ export class Actions {
   async lastRuns(view: View): Promise<Map<string, NonNullable<ActionView['lastRun']>>> {
     const rows = await this.deps.db.query<RunRow>('SELECT * FROM (SELECT DISTINCT ON (action, blueprint) * FROM action_runs ORDER BY action, blueprint, created_at DESC) newest ORDER BY created_at DESC')
     const out = new Map<string, NonNullable<ActionView['lastRun']>>()
-    for (const run of view.runs(rows.rows.map(toRun))) if (!out.has(run.action)) out.set(run.action, { id: run.id, state: run.state, at: run.createdAt })
+    for (const run of view.runs(rows.rows.map((r) => this.toRun(r)))) if (!out.has(run.action)) out.set(run.action, { id: run.id, state: run.state, at: run.createdAt })
     return out
   }
 
@@ -955,7 +955,7 @@ export class Actions {
     params.push(limit + 1)
     const rows = await this.deps.db.query<RunRow>(`SELECT * FROM action_runs ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC LIMIT $${params.length}`, params)
     // A list shows what each run was, not what it carries: an attachment is read on the run's own page.
-    const runs = rows.rows.slice(0, limit).map(toRun).map((r) => ({ ...r, inputs: withoutAttached(this.get(r.action)?.inputs, r.inputs) }))
+    const runs = rows.rows.slice(0, limit).map((r) => this.toRun(r)).map((r) => ({ ...r, inputs: withoutAttached(this.get(r.action)?.inputs, r.inputs) }))
     return { runs, more: rows.rows.length > limit }
   }
 
@@ -1000,7 +1000,7 @@ export class Actions {
     if (before) where.push(`created_at < ${p(new Date(before))}`)
     for (const c of clauses) where.push(this.runTest(c, p))
     const rows = await this.deps.db.query<RunRow>(`SELECT * FROM action_runs WHERE ${where.join(' AND ')} ORDER BY created_at DESC LIMIT ${p(limit)}`, params)
-    return rows.rows.map(toRun).map((r) => ({ ...r, inputs: withoutAttached(this.get(r.action)?.inputs, r.inputs) }))
+    return rows.rows.map((r) => this.toRun(r)).map((r) => ({ ...r, inputs: withoutAttached(this.get(r.action)?.inputs, r.inputs) }))
   }
 
   /** One condition on a run column as an SQL test, its value given to `p` as a parameter. A condition turned round holds wherever the test does not, a null included. */
@@ -1085,14 +1085,14 @@ export class Actions {
 
   async getRun(id: string): Promise<ActionRun | null> {
     const rows = await this.deps.db.query<RunRow>('SELECT * FROM action_runs WHERE id = $1', [id])
-    return rows.rows[0] ? toRun(rows.rows[0]) : null
+    return rows.rows[0] ? this.toRun(rows.rows[0]) : null
   }
 
   /** Every run of the change sets named, each set's in its order. */
   async runsOfSets(ids: string[]): Promise<ActionRun[]> {
     if (!ids.length) return []
     const rows = await this.deps.db.query<RunRow>('SELECT * FROM action_runs WHERE change_set = ANY($1) ORDER BY change_set, set_index', [ids])
-    return rows.rows.map(toRun)
+    return rows.rows.map((r) => this.toRun(r))
   }
 
   async requireRun(id: string): Promise<ActionRun> {
@@ -1124,7 +1124,7 @@ export class Actions {
     for (let i = 0; i < MAX_ROUNDS; i++) {
       const next = await this.deps.db.query<RunRow>('SELECT * FROM action_runs WHERE revises = $1 ORDER BY created_at DESC LIMIT 1', [latest.id])
       if (!next.rows[0]) break
-      latest = toRun(next.rows[0])
+      latest = this.toRun(next.rows[0])
       ids.push(latest.id)
     }
     return { first: ids[0]!, latest, ids }
@@ -1577,7 +1577,7 @@ export class Actions {
   async cancelBatch(batch: string, why: string, actor: string): Promise<number> {
     const at = new Date()
     const done = await this.deps.db.query<RunRow>(`UPDATE action_runs SET state = 'cancelled', finished_at = $2, retry_at = NULL, behalf_grant = NULL, log = log || $3::jsonb WHERE batch = $1 AND state IN ('awaiting', 'queued') RETURNING *`, [batch, at, JSON.stringify([{ at: at.toISOString(), message: why }])])
-    for (const row of done.rows) await record(this.deps.db, 'action.cancelled', toRun(row).entity, null, actor, { action: row.action, run: row.id, requestedBy: row.actor, reason: why, batch })
+    for (const row of done.rows) await record(this.deps.db, 'action.cancelled', this.toRun(row).entity, null, actor, { action: row.action, run: row.id, requestedBy: row.actor, reason: why, batch })
     if (done.rowCount) this.deps.events.emit({ type: 'action_run', id: batch })
     return done.rowCount ?? 0
   }
@@ -1733,9 +1733,19 @@ export class Actions {
     return this.titled(runs, view)
   }
 
+  /** A run's row as the hub answers it, with where a person opens it: whoever reads a run is told its page and never works it out. */
+  private toRun(row: RunRow): ActionRun {
+    return { ...runOf(row), url: this.runUrl(row.id) }
+  }
+
   /** Where a person opens one run, to read it or decide it. */
   runUrl(id: string): string {
     return `${this.deps.publicUrl.replace(/\/+$/, '')}/actions/runs/${encodeURIComponent(id)}`
+  }
+
+  /** Where a person opens one batch. */
+  batchUrl(id: string): string {
+    return `${this.deps.publicUrl.replace(/\/+$/, '')}/actions/batches/${encodeURIComponent(id)}`
   }
 
   /** Where a person opens one change set, to read it or decide it. */
@@ -1828,7 +1838,7 @@ export class Actions {
     if (!action.serial) return []
     const rows = await this.deps.db.query<RunRow>('SELECT * FROM action_runs WHERE action = $1 AND blueprint IS NOT DISTINCT FROM $2 AND key IS NOT DISTINCT FROM $3 AND state = ANY($4) ORDER BY created_at', [action.id, entity?.blueprint ?? null, entity?.key ?? null, states])
     const line = lineOf(action.serial, inputs)
-    return rows.rows.map(toRun).filter((r) => lineOf(action.serial!, r.inputs) === line)
+    return rows.rows.map((r) => this.toRun(r)).filter((r) => lineOf(action.serial!, r.inputs) === line)
   }
 
   /**
@@ -1865,7 +1875,7 @@ export class Actions {
       if (line) {
         await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [line])
         const running = await client.query<RunRow>(`SELECT * FROM action_runs WHERE action = $1 AND blueprint IS NOT DISTINCT FROM $2 AND key IS NOT DISTINCT FROM $3 AND state = 'running' AND id <> $4`, [run.action, run.entity?.blueprint ?? null, run.entity?.key ?? null, run.id])
-        const busy = running.rows.map(toRun).find((r) => lineOf(action!.serial!, r.inputs) === lineOf(action!.serial!, run.inputs))
+        const busy = running.rows.map((r) => this.toRun(r)).find((r) => lineOf(action!.serial!, r.inputs) === lineOf(action!.serial!, run.inputs))
         if (busy) return { waits: `run "${busy.id}" of the same line is running` }
       }
       if (action?.concurrency) {
@@ -1924,7 +1934,7 @@ export class Actions {
       [run.changeSet, run.id],
     )
     if (!after.rows.length) return
-    for (const row of after.rows) await this.cancel(toRun(row), neverStarted({ run: run.id, state: ended }), null)
+    for (const row of after.rows) await this.cancel(this.toRun(row), neverStarted({ run: run.id, state: ended }), null)
     this.deps.log.info('ordered change set stopped: a run of it did not succeed, so none after it starts', { set: run.changeSet, run: run.id, state: ended, stopped: after.rows.length })
   }
 
@@ -1941,7 +1951,7 @@ export class Actions {
       [set],
     )).rows[0]
     if (!row || row.state !== 'queued' || row.retry_at) return
-    const run = toRun(row)
+    const run = this.toRun(row)
     const backend = this.get(run.action)?.backend
     if (!backend || backend.type === 'runner' || backend.type === 'caller' || backend.type === 'job') return void this.deps.events.emit({ type: 'action_run', id: run.id })
     let scope: Scope
@@ -2157,7 +2167,7 @@ export class Actions {
   /** The runs that have awaited approval for longer than `hours` and whose deciders were never told again. A change set's runs are told again as their set. */
   async overdue(hours: number): Promise<ActionRun[]> {
     const rows = await this.deps.db.query<RunRow>(`SELECT * FROM action_runs WHERE state = 'awaiting' AND reminded_at IS NULL AND change_set IS NULL AND created_at < now() - make_interval(hours => $1) ORDER BY created_at LIMIT 100`, [hours])
-    return rows.rows.map(toRun)
+    return rows.rows.map((r) => this.toRun(r))
   }
 
   /** Keeps that a run's deciders were told again, so they are told once. */
@@ -2243,7 +2253,7 @@ export class Actions {
       const held = (await client.query<RunRow>('SELECT * FROM action_runs WHERE id = $1 FOR UPDATE', [id])).rows[0]
       if (!held || held.state !== 'awaiting') return { gone: held?.state ?? 'gone' }
       const names = [...(held.approved_by ?? [])]
-      const now = toRun(held)
+      const now = this.toRun(held)
       if (names.some((n) => n.by === identity.name)) return { again: owedOf(now) }
       // What this yes counts for, of what is still owed now that the row is held: another yes may have closed a part since it was judged.
       const before = owedOf(now)
@@ -2761,7 +2771,7 @@ export class Actions {
   async askedRun(by: string, id: string): Promise<ActionRun | null> {
     const row = (await this.deps.db.query<RunRow>('SELECT * FROM action_runs WHERE id = $1 AND asked_by_run = $2', [id, by])).rows[0]
     if (!row) return null
-    const run = toRun(row)
+    const run = this.toRun(row)
     return { ...run, inputs: withoutAttached(this.get(run.action)?.inputs, run.inputs) }
   }
 
@@ -2818,7 +2828,7 @@ export class Actions {
     const { run, again, listed } = await this.deps.db.tx(async (client) => {
       const held = (await client.query<RunRow>('SELECT * FROM action_runs WHERE id = $1 FOR UPDATE', [id])).rows[0]
       if (!held) throw new ActionError(`Unknown run "${id}"`, 404)
-      const run = toRun(held)
+      const run = this.toRun(held)
       // A run whose outcome the hub does not know is still its backend's to settle.
       if (isFinished(run.state) && run.state !== 'unknown') throw new ActionError(`Run "${id}" is already ${run.state}`, 409)
       const at = new Date()
@@ -2920,7 +2930,7 @@ export class Actions {
     const jobs: StarterJob[] = []
     for (const row of rows.rows) {
       if (jobs.length >= max) break
-      const run = toRun(row)
+      const run = this.toRun(row)
       const action = this.get(run.action)
       if (!action || action.backend.type !== 'job') continue
       const backend = action.backend
@@ -2991,7 +3001,7 @@ export class Actions {
     const jobs: RunnerJob[] = []
     for (const row of rows.rows) {
       if (jobs.length >= max) break
-      const run = toRun(row)
+      const run = this.toRun(row)
       const action = this.get(run.action)
       if (!action || action.backend.type !== 'runner') continue
       let scope: Scope
@@ -3060,7 +3070,7 @@ export class Actions {
       const taken = await this.deps.db.query(`UPDATE action_runs SET carried_by = NULL WHERE id = $1 AND state = 'running' AND carried_by = $2 AND attempt = $3`, [row.id, row.carried_by, row.attempt])
       if (!taken.rowCount) continue
       settled++
-      const run = toRun(row)
+      const run = this.toRun(row)
       const action = this.get(run.action)
       const gone = `the hub carrying it stopped before it ended`
       if (this.carriesAgain(action) && run.attempt < CARRY_TRIES) {
@@ -3105,7 +3115,7 @@ export class Actions {
       late++
       // Past its ceiling is said first: it is so however often the run was heard from.
       const why = over ? `no result after ${spoken(life.ceilingMs!)}; given up` : `not heard from for ${spoken(life.silenceMs)}; given up`
-      await this.unknown(toRun(row), `${why}. ${HANDED}`, { timedOut: true, ...(over ? {} : { silent: true }) })
+      await this.unknown(this.toRun(row), `${why}. ${HANDED}`, { timedOut: true, ...(over ? {} : { silent: true }) })
       this.deps.log.warn(over ? 'action run passed its ceiling' : 'action run went silent', { run: row.id, action: row.action, startedAt: row.started_at, heardAt: row.heard_at, ceilingMs: life.ceilingMs, silenceMs: life.silenceMs })
     }
     if (!late) this.deps.log.debug('every action run under way is within its ceiling and heard from', { running: running.rows.length })
@@ -3116,7 +3126,7 @@ export class Actions {
     const queued = callers.length ? await this.deps.db.query<RunRow>(`SELECT * FROM action_runs WHERE state = 'queued' AND action = ANY($1) AND greatest(coalesce(decided_at, created_at), coalesce((routed->'route'->>'start')::timestamptz, '-infinity')) < $2`, [callers, cutoff]) : { rows: [] }
     let given = 0
     for (const row of queued.rows) {
-      const run = toRun(row)
+      const run = this.toRun(row)
       const freed = await this.lineFreed(run)
       if (freed === 'busy' || (freed && freed > cutoff)) {
         this.deps.log.info('approved run kept: it waits its turn behind others of its action', { run: run.id, action: run.action, lineFreed: freed === 'busy' ? null : freed.toISOString() })
@@ -3191,12 +3201,12 @@ export class Actions {
       }
       const ended = `workflow run ended ${gh.conclusion ?? 'with no conclusion'} without reporting`
       // A workflow someone cancelled was stopped on purpose: that is not a failure to try again.
-      if (state === 'failed' && (await this.failOrRetry(toRun(row), ended, reasons, gh.conclusion === 'cancelled' || row.final))) {
+      if (state === 'failed' && (await this.failOrRetry(this.toRun(row), ended, reasons, gh.conclusion === 'cancelled' || row.final))) {
         finished++
         continue
       }
       await this.update(row.id, { state, finishedAt: new Date() }, ended, ...reasons)
-      await this.finished(toRun(row), null, null, { action: row.action, run: row.id, state, conclusion: gh.conclusion, watched: true }, state === 'failed' ? 'failed' : 'ok')
+      await this.finished(this.toRun(row), null, null, { action: row.action, run: row.id, state, conclusion: gh.conclusion, watched: true }, state === 'failed' ? 'failed' : 'ok')
       this.deps.log.warn('action run finished by its workflow run on GitHub', { run: row.id, action: row.action, state, conclusion: gh.conclusion, reasons: reasons.length })
       finished++
     }
@@ -3968,7 +3978,7 @@ export class Actions {
   async retryDue(): Promise<number> {
     const due = await this.deps.db.query<RunRow>(`UPDATE action_runs SET retry_at = NULL WHERE state = 'queued' AND retry_at IS NOT NULL AND retry_at <= now() RETURNING *`)
     for (const row of due.rows) {
-      const run = toRun(row)
+      const run = this.toRun(row)
       const action = this.get(run.action)
       this.deps.log.info(run.attempt > 1 ? 'action run next try due' : 'action run due: the start its route names has come', { run: run.id, action: run.action, attempt: run.attempt })
       if (!action || action.backend.type === 'runner' || action.backend.type === 'job') {
@@ -4039,7 +4049,7 @@ export class Actions {
         for (;;) {
           const row = (await this.deps.db.query<RunRow>(`SELECT * FROM action_runs WHERE action = $1 AND state = 'queued' AND retry_at IS NULL ORDER BY ${TURN_ORDER} LIMIT 1`, [id])).rows[0]
           if (!row) break
-          const run = toRun(row)
+          const run = this.toRun(row)
           let scope: Scope
           try {
             scope = await this.scopeOf(run)
@@ -4233,7 +4243,7 @@ export class Actions {
       const name = changeInput(this.get(row.action)?.inputs ?? {})
       const statement = name ? (row.inputs[name] as ChangeStatement | null) : null
       if (!statement || !row.statement_digest || !row.routed) return
-      const run = toRun(row)
+      const run = this.toRun(row)
       await this.recordStated(client, run, { statement, digest: row.statement_digest, routing: row.routed }, new Date())
       for (const [i, n] of (row.approved_by ?? []).entries()) await this.recordDecided(client, run, row.statement_digest, new Date(n.at), i + 1, n.by, 'yes')
       this.deps.log.info('change stated as its run ended without the yes that gives its approver\'s values', { run: id, action: row.action, state: row.state })
@@ -4364,7 +4374,7 @@ function asText(value: unknown): string {
   return typeof value === 'object' ? JSON.stringify(value) : String(value)
 }
 
-function toRun(r: RunRow): ActionRun {
+function runOf(r: RunRow): ActionRun {
   return {
     id: r.id,
     action: r.action,

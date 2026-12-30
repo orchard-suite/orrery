@@ -277,7 +277,7 @@ func printRunEnd(out io.Writer, run actionRun) error {
 	for _, s := range run.Steps {
 		steps = append(steps, s.Name)
 	}
-	if err := printPairs(out, [][2]string{{"state", run.State}, {"summary", run.Summary}, {"note", run.Note}, {"steps", strings.Join(steps, ", ")}, {"link", run.Link}}); err != nil {
+	if err := printPairs(out, [][2]string{{"state", run.State}, {"summary", run.Summary}, {"note", run.Note}, {"steps", strings.Join(steps, ", ")}, {"link", run.Link}, {"page", run.URL}}); err != nil {
 		return err
 	}
 	if len(run.Outputs) == 0 {
