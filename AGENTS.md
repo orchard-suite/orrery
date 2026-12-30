@@ -201,7 +201,12 @@ never restate it.
     `DERIVE_EVERY_SECONDS`, queues the readers of whatever changed, emits a
     `derived` event per batch, and runs the rules pass after it. A
     derivation from older inputs never overwrites one from newer:
-    `derived_at` decides. A light field whose stored value moves from one
+    `derived_at` decides. A pass has Postgres measure `entities` and `derived`
+    again (`measure`) once a kind has grown to twice what it held, from a
+    thousand new rows on: until it is measured, Postgres expects one row of a
+    kind that just arrived and joins the two tables by reading the whole kind
+    for each entity, so never lean on its own measuring, or fence one join,
+    for a kind that is new. A light field whose stored value moves from one
     light to another writes an `entity.light` row in the same transaction
     (`lightsMoved`); one that comes or goes writes none. Each stored row keeps a fingerprint of all it
     holds (`fingerprint`, of this `WAY`): a row derived the same is told by

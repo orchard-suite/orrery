@@ -549,13 +549,25 @@ describe('an answer the database adds up', () => {
   it('counts every match and shows every group past the most rows an answer reads', async () => {
     await save('a_tick', { title: 'Tick', fields: { n: { type: 'number' } }, relations: { shop: { target: 'a_shop', many: false } } })
     const many = QUERY_ROWS_MAX + 1_000
-    await hub.db.pool.query(`INSERT INTO entities (blueprint, key, title, owner, scope, pushed, created_at, updated_at, last_seen_at) SELECT 'a_tick', 't' || i, 'Tick ' || i, 'k8s@home', 'ticks', jsonb_build_object('n', jsonb_build_object('value', i, 'source', 'k8s@home', 'at', '2026-01-01T00:00:00Z')), now(), now(), now() FROM generate_series(1, $1::int) i`, [many])
+    // Postgres last measured the tables before this kind arrived, and holds that it knows every kind (each has two rows or more
+    // as it looks), so it expects one row of a new one. Keys this long make the index on the whole key a level taller than the
+    // one on the kind alone, so a join that may choose reads the whole kind again for each row, and never ends.
+    const long = `tick/${'k'.repeat(100)}/`
+    await hub.db.tx(async (c) => {
+      await c.query(`SET LOCAL session_replication_role = replica`)
+      for (const table of ['entities', 'derived']) {
+        await c.query(`INSERT INTO ${table} SELECT (jsonb_populate_record(t, jsonb_build_object('key', t.key || '~twin'))).* FROM ${table} t`)
+        await c.query(`ANALYZE ${table}`)
+        await c.query(`DELETE FROM ${table} WHERE key LIKE '%~twin'`)
+      }
+    })
+    await hub.db.pool.query(`INSERT INTO entities (blueprint, key, title, owner, scope, pushed, created_at, updated_at, last_seen_at) SELECT 'a_tick', $2 || i, 'Tick ' || i, 'k8s@home', 'ticks', jsonb_build_object('n', jsonb_build_object('value', i, 'source', 'k8s@home', 'at', '2026-01-01T00:00:00Z')), now(), now(), now() FROM generate_series(1, $1::int) i`, [many, long])
     await hub.deriver.backfill()
     await derived()
     const res = await admin('/v1/query?shaped=true&limit=2', { method: 'POST', ...body({ sources: [{ blueprint: 'a_tick', clauses: [] }], columns: ['title', 'n'], view: { group: ['n'], totals: { n: 'max' }, sort: [{ column: 'n', desc: true }] } }) })
     const out = await json<QueryAnswer>(res)
     expect({ kept: out.kept, truncated: out.truncated, groups: out.groups!.length, counted: out.groups!.reduce((s, g) => s + g.count, 0), first: out.groups![0]!.value, max: out.totals }).toEqual({ kept: many, truncated: false, groups: many, counted: many, first: String(many), max: { n: many } })
-    expect(out.rows.map((r) => r.key)).toEqual([`t${many}`, `t${many - 1}`])
+    expect(out.rows.map((r) => r.key)).toEqual([`${long}${many}`, `${long}${many - 1}`])
   }, 120_000)
 })
 

@@ -281,6 +281,12 @@ async function queueing(client: Runner, select: string, params: unknown[]): Prom
   return added
 }
 
+/** How many new rows of a kind have Postgres measure the tables again; after that, as many as the kind held when it was last measured. */
+const MEASURE_FROM = 1_000
+
+/** How long measuring waits for work on the tables that holds it off, such as a vacuum, before it is left for later. */
+const MEASURE_WAIT = '5s'
+
 /** How long a hub holds the entities it took from the queue. One that stops mid-pass leaves them to be taken again after this. */
 const TAKEN_SECONDS = 120
 
@@ -323,6 +329,8 @@ export class Deriver implements Queue {
   private readonly own = new Map<string, string>()
   /** Per blueprint, the `staleBefore` a list's whole read was last made for (`ensure`): while it stands, the queue holds what is left. */
   private readonly swept = new Map<string, number | null>()
+  /** Per blueprint, the rows this hub stored new since it had Postgres measure the tables, and how many it had stored by then. */
+  private readonly arrived = new Map<string, { since: number; held: number }>()
   /** One drain at a time; a tick that lands while one runs joins it. */
   private draining: Promise<number> | null = null
   /** The rows an earlier way derived that this hub queued as it took the lead, while some are left; `checked` is when it last looked. */
@@ -496,6 +504,7 @@ export class Deriver implements Queue {
       )
       const printed = new Map(prior.rows.map((p) => [`${p.blueprint}:${p.key}`, p.fingerprint]))
       const derived = rowsOf({ entities, reads, expires, pointed })
+      const arrived = tally(derived.filter((d) => !printed.has(d.e.id)).map((d) => d.e.blueprint))
       const other = derived.filter((d) => printed.get(d.e.id) !== d.print)
       // A row that is new moves nothing: whoever read this entity before computed it from the same rows. Only a stored
       // row that now reads differently sends readers back to the queue, and only those that read a part that moved.
@@ -522,8 +531,41 @@ export class Deriver implements Queue {
       }
       // Only the taken rows go: an entity queued again while it was being derived has a waiting row too, which stays.
       if (opts.consume) await client.query('DELETE FROM derive_queue WHERE (blueprint, key) IN (SELECT * FROM unnest($1::text[], $2::text[])) AND taken_until IS NOT NULL', [refs.map((r) => r.blueprint), refs.map((r) => r.key)])
-      return { changed, started, weight }
+      return { changed, started, weight, arrived }
+    }).then(({ arrived, ...out }) => {
+      for (const [blueprint, n] of arrived) {
+        const a = this.arrived.get(blueprint)
+        this.arrived.set(blueprint, { since: (a?.since ?? 0) + n, held: a?.held ?? 0 })
+      }
+      return out
     })
+  }
+
+  /**
+   * Has Postgres measure the entities and their stored rows once a kind has
+   * grown to twice what it was. Until it does, Postgres expects about one row
+   * of a kind that just arrived, and joins the two tables by reading every
+   * stored row of the kind for each entity, which for some ten thousand never
+   * ends. Its own measuring comes minutes later, and in a large estate not
+   * until a tenth of the table is new. Counted by doubling, so a load of a
+   * million has it measure some ten times.
+   */
+  private async measure(): Promise<void> {
+    const grown = [...this.arrived].filter(([, a]) => a.since >= Math.max(MEASURE_FROM, a.held)).map(([blueprint]) => blueprint)
+    if (!grown.length) return
+    const began = Date.now()
+    const measured = await this.db
+      .tx(async (client) => {
+        await client.query(`SET LOCAL lock_timeout = '${MEASURE_WAIT}'`)
+        await client.query('ANALYZE entities (blueprint, key), derived (blueprint, key)')
+        return true
+      })
+      .catch((error: unknown) => {
+        this.log.warn('tables not measured: tried again as more rows arrive', { blueprints: grown, error })
+        return false
+      })
+    for (const [blueprint, a] of this.arrived) if (measured || grown.includes(blueprint)) this.arrived.set(blueprint, { since: 0, held: measured ? a.held + a.since : a.held })
+    if (measured) this.log.info('tables measured: a kind grew', { blueprints: grown, ms: Date.now() - began })
   }
 
   /**
@@ -636,6 +678,7 @@ export class Deriver implements Queue {
         throw error
       })
       derived += taken.rows.length
+      await this.measure()
       if (changed.length) {
         // Only readers derived before this read need deriving again; one derived since has seen the inputs as they are.
         // Queued a blueprint at a time, so the readers are counted under the blueprint whose rows sent them back.
