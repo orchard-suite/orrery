@@ -1065,7 +1065,19 @@ never restate it.
     groups, the totals) is read by `src/shared/answer.ts` alone: the page
     shapes the answer with it, and the hub with the same code wherever it
     hands an answer on, so an export, a schedule, and an agent take the rows
-    the person saw (`kept`). A saved query is its
+    the person saw (`kept`). An answer whose view groups or adds up is added
+    up in Postgres (`answer` and `added`, over `parts`, `distinct`, and
+    `leading` in `query.ts`), so its groups and totals count every match,
+    past the `QUERY_ROWS_MAX` rows an answer reads. Postgres groups rows by
+    their cells as stored and never says what a cell means: the hub reads
+    what links reach once for each different target, through the reader's
+    view, and puts the parts into groups with `gather` and `groupsOf`, by the
+    order `shape` uses. `queries.test.ts` holds the two to one answer over
+    made-up views, so a change to how `answer.ts` reads a cell, a total, or
+    an order is made in `query.ts` too. What Postgres cannot add up
+    (`added` says what) is shaped from the rows read. The page asks the hub
+    for such an answer (`shapedAsk` in `src/web/query.ts`) until it has read
+    every match itself. A saved query is its
     owner's, and shared with everyone, with one audience of the access
     policy the owner is in, or with the people who own its home. Who is in
     an audience is worked out on each ask through `grantsLetIn`, never kept,
@@ -2664,10 +2676,12 @@ pass reads, on both sides of the change. It clones the copy to
 (`BENCH_RECORDS`), each linked five ways and kept by `lifecycle.expire` on a
 date field, with three targets that hold a hundred thousand each and a plain
 count of who points in on two kinds. It times the grid of one target's
-records, the page of the largest target, one expiry pass, one findings pass,
-and one new record written and derived until the queue is empty. Run it when
-you change what expiry, findings, a relation filter, or a count reads. It
-uses `orrery_bench_history`, with parallel plans off.
+records, the page of the largest target, one expiry pass, the records grouped
+by what they point at (a month of them, then all), one findings pass, and one
+new record written and derived until the queue is empty. It fails when a
+grouped answer differs from the tables or takes over five seconds. Run it
+when you change what expiry, findings, a relation filter, a count, or a
+grouped answer reads. It uses `orrery_bench_history`, with parallel plans off.
 
 `bench/front.ts` reads the calls a person's front page makes, as people
 who are not admins, while a source commits moves, a long read holds a

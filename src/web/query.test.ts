@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { RUNS_SOURCE, type GridClause, type QueryColumn, type QueryRow, type SavedQuery } from '../shared/api.ts'
 import type { ColumnKind } from '../shared/answer.ts'
 import type { Blueprint } from '../shared/model.ts'
-import { addable, BY_BLUEPRINT, changesColumns, chartBars, chartPlan, seenSources, between, choicesIn, columnFor, editable, hueOf, joined, left, library, numeric, picks, pickValue, removeQuestion, rowsBeside, RUNS, sharingOf, START_COLUMNS, withoutColumn } from './query.ts'
+import { addable, BY_BLUEPRINT, changesColumns, chartBars, chartPlan, seenSources, between, choicesIn, columnFor, editable, hueOf, joined, left, library, numeric, picks, pickValue, removeQuestion, rowsBeside, RUNS, sharingOf, START_COLUMNS, withoutColumn, shapedAsk } from './query.ts'
 
 const bp = (id: string, fields: Record<string, { type: string; title?: string }>, relations: Record<string, { target: string; title?: string }> = {}): Blueprint =>
   ({ id, title: id, fields: Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, { ...v }])), relations: Object.fromEntries(Object.entries(relations).map(([k, v]) => [k, { many: false, ...v }])) }) as unknown as Blueprint
@@ -16,6 +16,15 @@ describe('the columns a page edits', () => {
       { id: 'title', title: 'Title', from: { service: 'title', repository: 'title' } },
       { id: 'dependabot_high', title: 'Dependabot high', from: { service: 'dependabot_high', repository: 'dependabot_high' } },
       { id: 'r:team', title: 'Owned by', from: { service: 'r:team' } },
+    ])
+  })
+
+  it('keeps a plain id that is a path of relations, titled by each step, and drops one that reaches nothing', () => {
+    const team = bp('team', { cost: { type: 'number', title: 'Cost' } })
+    expect(editable(['r:team@$key', 'r:team@cost', 'r:<-service:team', 'r:team@nothing', 'r:nothing@cost'], [service, team], [service, repo, team])).toEqual([
+      { id: 'r:team@$key', title: 'Owned by › Key', from: { service: 'r:team@$key' } },
+      { id: 'r:team@cost', title: 'Owned by › Cost', from: { service: 'r:team@cost' } },
+      { id: 'r:<-service:team', title: 'service', from: { team: 'r:<-service:team' } },
     ])
   })
 
@@ -251,5 +260,18 @@ describe('a query as one reader is shown it', () => {
     const { shown, back } = seenSources(draft, sees)
     expect(back({ sources: [...shown.sources, { blueprint: 'db', clauses: [] }] }).sources.map((s) => s.blueprint)).toEqual(['app', '$runs', 'db', 'vault'])
     expect(back({ sources: [] }).sources.map((s) => s.blueprint)).toEqual(['vault'])
+  })
+})
+
+describe('what the page asks the hub to shape', () => {
+  const ran = JSON.stringify({ sources: [{ blueprint: 'service', clauses: [] }], columns: ['team'] })
+  const view = { group: ['team'] }
+
+  it('asks for groups and totals until the page has read every match, and for nothing else', () => {
+    expect(shapedAsk(ran, view, null)).toBe(JSON.stringify({ ...JSON.parse(ran), view }))
+    expect(shapedAsk(ran, { totals: { team: 'count' } }, { truncated: true })).not.toBeNull()
+    expect(shapedAsk(ran, view, { truncated: false })).toBeNull()
+    expect(shapedAsk(ran, { sort: [{ column: 'team' }] }, { truncated: true })).toBeNull()
+    expect(shapedAsk(null, view, null)).toBeNull()
   })
 })

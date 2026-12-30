@@ -6,7 +6,7 @@
 import { QueryGrid as Grid, type QueryAnswer, type QueryAnswerGroup, type QueryRow as GridRow } from '@orchard-suite/ui'
 import type { ReactNode } from 'react'
 import { RUNS_SOURCE, type QueryColumn, type QueryResult, type QueryRow, type QueryView } from '../../shared/api.ts'
-import { cells, type AnswerGroup, type ColumnKind, type Shaped } from '../../shared/answer.ts'
+import { cells, groupId, keyOf, type AnswerGroup, type ColumnKind, type Shaped } from '../../shared/answer.ts'
 import { STATUS_LEVELS, datasetOf, type FieldFormat, type StatusLevel } from '../../shared/model.ts'
 import { href, type Route } from '../../shared/routes.ts'
 import { useBlueprints, useEntity } from '../api.ts'
@@ -18,12 +18,9 @@ import { Lamp, Link } from './ui.tsx'
 const LEVELS: ReadonlySet<string> = new Set(STATUS_LEVELS)
 
 export interface GridProps {
-  result: QueryResult
-  shaped: Shaped
+  /** What it draws: the page's own shaped answer (`answerOf`), or the hub's. */
+  answer: QueryAnswer
   view: QueryView | undefined
-  kinds: readonly ColumnKind[]
-  /** How each column's numbers are shown, such as money (`columnFormat`). */
-  formats: readonly (FieldFormat | undefined)[]
   hues: ReadonlyMap<string, string>
   /** What each blueprint fills a column with, in words, when the query reads several. */
   fromWords: (column: QueryColumn) => string | undefined
@@ -50,14 +47,35 @@ export function answerOf(result: QueryResult, shaped: Shaped, kinds: readonly Co
   }
 }
 
+/**
+ * The hub's answer with the page's own rows under it: the hub's groups and
+ * totals, which count every match, each innermost group naming the rows the
+ * page read of it, which are more than the hub sends beside its groups.
+ */
+export function withRows(whole: QueryAnswer, own: QueryAnswer): QueryAnswer {
+  const at = new Map<string, number[]>()
+  const note = (list: readonly QueryAnswerGroup[], path: readonly (string | null)[]): void => {
+    for (const g of list) {
+      const here = [...path, keyOf(g.value)]
+      if (g.groups) note(g.groups, here)
+      else at.set(groupId(here), g.rows ?? [])
+    }
+  }
+  note(own.groups ?? [], [])
+  const under = (g: QueryAnswerGroup, path: readonly (string | null)[]): QueryAnswerGroup => {
+    const here = [...path, keyOf(g.value)]
+    return g.groups ? { ...g, groups: g.groups.map((inner) => under(inner, here)) } : { ...g, rows: at.get(groupId(here)) ?? [] }
+  }
+  return { ...whole, rows: own.rows, ...(whole.groups ? { groups: whole.groups.map((g) => under(g, [])) } : {}) }
+}
+
 /** A row's page: a run's, or an entity's. A dataset's row has none. */
 function routeOf(row: Pick<QueryRow, 'blueprint' | 'key'>): Route | null {
   if (datasetOf(row.blueprint) !== null) return null
   return row.blueprint === RUNS_SOURCE ? { page: 'action-run', id: row.key } : { page: 'entity', blueprint: row.blueprint, key: row.key }
 }
 
-export function QueryGrid({ result, shaped, view, kinds, formats, hues, fromWords, onView, onNarrow, onRemove, onMove, onEditColumn }: GridProps) {
-  const answer = answerOf(result, shaped, kinds, formats)
+export function QueryGrid({ answer, view, hues, fromWords, onView, onNarrow, onRemove, onMove, onEditColumn }: GridProps) {
   return (
     <Grid
       answer={answer}
@@ -65,13 +83,13 @@ export function QueryGrid({ result, shaped, view, kinds, formats, hues, fromWord
       onView={onView}
       className="max-md:h-[70dvh] max-md:flex-none"
       hues={Object.fromEntries(hues)}
-      fromWords={(c) => fromWords(result.columns.find((x) => x.id === c.id) ?? c)}
+      fromWords={fromWords}
       rowHref={(row) => {
         const route = routeOf(row)
         return route ? href(route) : undefined
       }}
       onOpenRow={(_row, event) => onLinkClick(event)}
-      renderDetail={(row, room) => <Detail row={row} room={room} columns={result.columns} kinds={kinds} />}
+      renderDetail={(row, room) => <Detail row={row} room={room} columns={answer.columns} />}
       renderCell={(value, _row, column, fallback) => (column.id === '$status' && typeof value === 'string' && LEVELS.has(value) ? <StatusCell level={value as StatusLevel} /> : fallback())}
       {...(onNarrow ? { onNarrow } : {})}
       {...(onRemove ? { onRemove } : {})}
@@ -91,7 +109,7 @@ function StatusCell({ level }: { level: StatusLevel }) {
 }
 
 /** A row opened in place: everything its entity holds that the reader may see, and where to go from it. */
-function Detail({ row, room, columns, kinds }: { row: GridRow; room: number; columns: readonly QueryColumn[]; kinds: readonly ColumnKind[] }) {
+function Detail({ row, room, columns }: { row: GridRow; room: number; columns: QueryAnswer['columns'] }) {
   if (row.blueprint === RUNS_SOURCE)
     return (
       <p className="text-[13px] text-ink-300">
@@ -99,7 +117,7 @@ function Detail({ row, room, columns, kinds }: { row: GridRow; room: number; col
       </p>
     )
   // A dataset's row has no page: opened, it says each of its values whole, which its cells may cut short.
-  if (datasetOf(row.blueprint) !== null) return <Values rows={columns.map((c, i) => ({ name: c.title, text: kinds[i] === 'datetime' && typeof row.values[i] === 'string' ? when(row.values[i] as string) : cellText(row.values[i]) }))} room={room} />
+  if (datasetOf(row.blueprint) !== null) return <Values rows={columns.map((c, i) => ({ name: c.title, text: c.kind === 'datetime' && typeof row.values[i] === 'string' ? when(row.values[i] as string) : cellText(row.values[i]) }))} room={room} />
   return <EntityDetail blueprint={row.blueprint} entityKey={row.key} room={room} />
 }
 

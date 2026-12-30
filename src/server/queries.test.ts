@@ -2,13 +2,14 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { inflateRawSync } from 'node:zlib'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { BlueprintsResponse, EntitiesResponse, QueryAnswer, QueryAudiencesResponse, QueryResult, QuerySpec, SavedQueriesResponse, SavedQuery } from '../shared/api.ts'
 import type { Blueprint, Permission } from '../shared/model.ts'
 import { dayOf } from '../shared/day.ts'
 import { loadConfig } from './config.ts'
 import { loadFixtureCatalog } from './fixtures/load.ts'
 import { createHub, type Hub } from './hub.ts'
+import { QUERY_ROWS_MAX } from './queries.ts'
 
 const DATABASE_URL = process.env.DATABASE_URL ?? 'postgres://orrery:orrery@localhost:5433/orrery'
 
@@ -427,6 +428,135 @@ describe('a query read through relations', () => {
     expect(out.columns.map((c) => c.title)).toEqual(['Title', 'Rack', 'Rack › Server › Title'])
     expect(out.rows[0]!.values).toEqual(['dallas', ['r1'], ['srv1']])
   })
+})
+
+describe('an answer the database adds up', () => {
+  const rae = as('rae@example.org', 'User')
+  const save = async (id: string, spec: Record<string, unknown>) => expect((await admin(`/v1/blueprints/${id}`, { method: 'PUT', ...body({ id, ...spec }) })).status).toBe(200)
+  // The same picks each run: a small generator with a fixed seed.
+  let seed = 7
+  const pick = <T,>(from: readonly T[]): T => {
+    seed = (seed * 1103515245 + 12345) % 2147483648
+    return from[Math.floor((seed / 2147483648) * from.length)]!
+  }
+  const some = <T,>(from: readonly T[], most: number): T[] => from.filter(() => pick([true, false])).slice(0, most)
+
+  const derived = async () => {
+    await hub.rules.settled()
+    while (await hub.deriver.depth()) await hub.deriver.drain({ budgetMs: Infinity })
+  }
+
+  beforeAll(async () => {
+    await save('a_region', { title: 'Region', fields: {}, relations: {} })
+    await save('a_person', { title: 'Person', fields: {}, relations: { region: { target: 'a_region', many: false } } })
+    expect((await admin('/v1/access/person', { method: 'PUT', ...body({ blueprint: 'a_person' }) })).status).toBe(200)
+    await save('a_region', { title: 'Region', fields: { zone: { type: 'string' }, budget: { type: 'number', access: { grants: [{ path: 'region', values: ['r1'] }] } } }, relations: {} })
+    await save('a_shop', { title: 'Shop', fields: { size: { type: 'number' } }, relations: { region: { target: 'a_region', many: false } } })
+    await save('a_vault', { title: 'Vault', fields: {}, relations: {}, access: { grants: [{ path: 'region', values: ['r1'] }] } })
+    const fields = { amount: { type: 'number' }, kind: { type: 'enum', values: ['new', 'used', 'Used 10', 'Used 9'] }, open: { type: 'boolean' }, tags: { type: 'array' }, at: { type: 'datetime' }, extra: { type: 'object' }, note: { type: 'string' }, twice: { type: 'number', calculation: 'amount * 2' }, cost: { type: 'number', access: { grants: [{ path: 'region', values: ['r1'] }] } } }
+    const relations = { shop: { target: 'a_shop', many: false }, shops: { target: 'a_shop', many: true }, vault: { target: 'a_vault', many: false } }
+    await save('a_sale', { title: 'Sale', fields, relations })
+    await save('a_order', { title: 'Order', fields: { amount: { type: 'number' }, note: { type: 'string' }, tags: { type: 'array' } }, relations: { shop: { target: 'a_shop', many: false } } })
+    const put = async (blueprint: string, entities: Record<string, unknown>[]) => {
+      const run = await json<{ id: string }>(await machine('/v1/ingest/runs', { method: 'POST', ...body({ mode: 'snapshot', scope: blueprint }) }))
+      const res = await machine(`/v1/ingest/runs/${run.id}/entities`, { method: 'PUT', ...body({ entities: entities.map((e) => ({ blueprint, ...e })) }) })
+      expect(res.status).toBeLessThan(300)
+      expect((await json<{ rejected?: unknown[] }>(res)).rejected ?? []).toEqual([])
+      expect((await machine(`/v1/ingest/runs/${run.id}/commit`, { method: 'POST', ...body({}) })).status).toBeLessThan(300)
+    }
+    await put('a_region', [1, 2, 3].map((n) => ({ key: `r${n}`, title: `Region ${n}`, fields: { zone: n === 3 ? 'west' : 'east', budget: n * 100 } })))
+    await put('a_person', [{ key: 'rae@example.org', title: 'Rae', relations: { region: 'r2' } }])
+    // Two shops share a title, and one names no region.
+    await put('a_shop', [1, 2, 3, 4, 5, 10].map((n) => ({ key: `s${n}`, title: n === 5 ? 'Shop 4' : `Shop ${n}`, fields: { size: n }, relations: n === 2 ? {} : { region: `r${(n % 3) + 1}` } })))
+    await put('a_vault', [1, 2].map((n) => ({ key: `v${n}`, title: `Vault ${n}` })))
+    const shops = ['s1', 's2', 's3', 's4', 's5', 's10']
+    const values = () => ({
+      amount: pick([null, 0, 3, 3, 12.5, 40, -7]),
+      note: pick([null, '', 'item 9', 'item 10', 'Item 9', 'été', '12']),
+      tags: pick([null, [], ['core'], ['edge', 'core'], ['core', 'edge'], ['core', 'core'], [9, 'x'], ['', 'late']]),
+    })
+    await put('a_sale', Array.from({ length: 90 }, (_, n) => ({
+      key: `sale-${n}`,
+      title: `Sale ${n % 80}`,
+      fields: { ...values(), kind: pick([null, 'new', 'used', 'Used 10', 'Used 9']), open: pick([null, true, false]), at: pick([null, '2026-01-02T00:00:00Z', '2026-03-01T10:00:00Z', '2026-03-01T10:00:00+02:00']), extra: pick([null, { a: 1, b: 2 }, { b: 2, a: 1 }, {}]), cost: pick([null, 1, 2]) },
+      relations: { shop: pick([null, ...shops]), shops: some(shops, 3), vault: pick([null, 'v1', 'v2']) },
+    })))
+    await put('a_order', Array.from({ length: 25 }, (_, n) => ({ key: `order-${n}`, title: `Order ${n}`, fields: values(), relations: { shop: pick([null, ...shops]) } })))
+    await derived()
+    await rae('/v1/whoami')
+  })
+
+  const columns = ['title', '$type', '$key', '$state', '$created', '$status', 'amount', 'kind', 'open', 'tags', 'at', 'extra', 'note', 'twice', 'cost', 'r:shop', 'r:shops', 'r:vault', 'r:shop@$key', 'r:shop@size', 'r:shops@size', 'r:shop.region', 'r:shop.region@zone', 'r:shop.region@budget', { id: 'mix', title: 'Mix', from: { a_sale: 'kind', a_order: 'r:shop' } }, { id: 'none', title: 'None', from: {} }]
+  const names = columns.map((c) => (typeof c === 'string' ? c : c.id))
+
+  /** What the rows themselves say, and what the database adds up to, for one question as one reader. */
+  const both = async (spec: QuerySpec, person: string, limit = 7) => {
+    const identity = hub.people().find((p) => p.name === person)!
+    const view = await hub.visibility.view(identity)
+    const rows = vi.spyOn(hub.queries, 'run')
+    try {
+      const sources = hub.queries.sources(spec, view)
+      const added = await hub.queries.answer({ sources, columns: spec.columns, view, identity, shown: spec.view, limit })
+      const whole = !rows.mock.calls.length
+      return { added, whole, read: hub.queries.shown(await hub.queries.run(sources, spec.columns, view, identity), spec.view, limit) }
+    } finally {
+      rows.mockRestore()
+    }
+  }
+  const same = ({ added, read }: Awaited<ReturnType<typeof both>>, about: unknown) => {
+    const { ms: _a, ...mine } = added as QueryAnswer & { ms?: number }
+    const { ms: _b, ...theirs } = read as QueryAnswer & { ms?: number }
+    expect(mine, JSON.stringify(about)).toEqual(theirs)
+  }
+
+  it('says what the rows say, whatever it groups, adds up, keeps, and orders by', async () => {
+    const tests: [string, string, string][] = [['amount', 'gt', '2'], ['note', 'contains', 'item'], ['tags', 'contains', 'core'], ['tags', 'eq', 'edge'], ['open', 'eq', 'true'], ['kind', 'neq', 'new'], ['kind', 'in', 'used, new'], ['at', 'gte', '2026-02-01'], ['r:shop', 'contains', '4'], ['r:shop@size', 'lt', '5'], ['r:shops', 'eq', 'Shop 3'], ['r:shop.region@zone', 'eq', 'east'], ['amount', 'exists', ''], ['r:shop', 'exists', ''], ['twice', 'lte', '24'], ['mix', 'neq', 'Shop 1'], ['$type', 'eq', 'Sale'], ['title', 'contains', '1']]
+    const totals = ['count', 'distinct', 'filled', 'sum', 'avg', 'min', 'max'] as const
+    for (let n = 0; n < 250; n++) {
+      const depth = pick([0, 1, 1, 1, 2, 3])
+      const group = [...new Set(Array.from({ length: depth }, () => pick(names)))]
+      const view = {
+        ...(group.length ? { group } : {}),
+        totals: Object.fromEntries(Array.from({ length: pick([1, 2, 4]) }, () => [pick(names), pick(totals)])),
+        sort: Array.from({ length: pick([0, 1, 2]) }, () => ({ column: pick(names), ...(pick([true, false]) ? { desc: true } : {}) })),
+        where: Array.from({ length: pick([0, 0, 1, 2]) }, () => pick(tests)).map(([field, op, value]) => ({ field, op, value, ...(pick([true, false, false]) ? { not: true } : {}) })),
+      }
+      const spec = { sources: pick([[{ blueprint: 'a_sale', clauses: [] }], [{ blueprint: 'a_sale', clauses: [{ field: 'amount', op: 'gt', value: '0' }] }], [{ blueprint: 'a_sale', clauses: [] }, { blueprint: 'a_order', clauses: [] }]]), columns, view } as QuerySpec
+      const out = await both(spec, pick(['ops@example.org', 'rae@example.org']), pick([0, 3, 500]))
+      expect(out.whole, JSON.stringify(view)).toBe(true)
+      same(out, view)
+    }
+  }, 120_000)
+
+  it('reads the rows where the database cannot add them up: what points at a row', async () => {
+    const out = await both({ sources: [{ blueprint: 'a_shop', clauses: [] }], columns: ['title', 'r:<-a_sale:shop'], view: { group: ['r:<-a_sale:shop'] } }, 'ops@example.org')
+    expect(out.whole).toBe(false)
+    same(out, 'a hop in')
+  })
+
+  it('reads rows that wait to be derived, and adds them up once they are', async () => {
+    await save('a_late', { title: 'Late', fields: { n: { type: 'number' }, odd: { type: 'boolean', calculation: 'n % 2 == 1' } }, relations: {} })
+    await hub.db.pool.query(`INSERT INTO entities (blueprint, key, title, owner, scope, pushed, created_at, updated_at, last_seen_at) SELECT 'a_late', 'l' || i, 'Late ' || i, 'k8s@home', 'late', jsonb_build_object('n', jsonb_build_object('value', i, 'source', 'k8s@home', 'at', '2026-01-01T00:00:00Z')), now(), now(), now() FROM generate_series(1, 70) i`)
+    const spec = { sources: [{ blueprint: 'a_late', clauses: [] }], columns: ['odd'], view: { group: ['odd'] } }
+    const counts = (a: QueryAnswer) => a.groups?.map((g) => [g.value, g.count])
+    const before = await both(spec, 'ops@example.org')
+    expect([before.whole, counts(before.added)]).toEqual([false, [['No', 35], ['Yes', 35]]])
+    await derived()
+    const after = await both(spec, 'ops@example.org')
+    expect([after.whole, counts(after.added)]).toEqual([true, [['No', 35], ['Yes', 35]]])
+  })
+
+  it('counts every match and shows every group past the most rows an answer reads', async () => {
+    await save('a_tick', { title: 'Tick', fields: { n: { type: 'number' } }, relations: { shop: { target: 'a_shop', many: false } } })
+    const many = QUERY_ROWS_MAX + 1_000
+    await hub.db.pool.query(`INSERT INTO entities (blueprint, key, title, owner, scope, pushed, created_at, updated_at, last_seen_at) SELECT 'a_tick', 't' || i, 'Tick ' || i, 'k8s@home', 'ticks', jsonb_build_object('n', jsonb_build_object('value', i, 'source', 'k8s@home', 'at', '2026-01-01T00:00:00Z')), now(), now(), now() FROM generate_series(1, $1::int) i`, [many])
+    await hub.deriver.backfill()
+    await derived()
+    const res = await admin('/v1/query?shaped=true&limit=2', { method: 'POST', ...body({ sources: [{ blueprint: 'a_tick', clauses: [] }], columns: ['title', 'n'], view: { group: ['n'], totals: { n: 'max' }, sort: [{ column: 'n', desc: true }] } }) })
+    const out = await json<QueryAnswer>(res)
+    expect({ kept: out.kept, truncated: out.truncated, groups: out.groups!.length, counted: out.groups!.reduce((s, g) => s + g.count, 0), first: out.groups![0]!.value, max: out.totals }).toEqual({ kept: many, truncated: false, groups: many, counted: many, first: String(many), max: { n: many } })
+    expect(out.rows.map((r) => r.key)).toEqual([`t${many}`, `t${many - 1}`])
+  }, 120_000)
 })
 
 describe('a query’s view', () => {

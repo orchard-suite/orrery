@@ -142,7 +142,7 @@ export class Lists {
   /** The listings given while a newer one built. */
   private readonly behindOf = new WeakSet<Listing>()
   /** The pass deriving what is stale of each blueprint a listing is being built for, while it runs. */
-  private readonly ensuring = new Map<string, Promise<void>>()
+  private readonly ensuring = new Map<string, Promise<unknown>>()
   private readonly kept = new Map<string, KeptListing>()
   private readonly memos = new Map<string, Memo>()
   /** Counts every change, so a listing built later always carries a higher version than one dropped before it. */
@@ -481,7 +481,7 @@ export class Lists {
   }
 
   /** Derives what is stale of a blueprint before it is listed: once at a time, so a block read beside the listing waits for the same pass. */
-  private ensure(blueprint: string): Promise<void> {
+  private ensure(blueprint: string): Promise<unknown> {
     let pass = this.ensuring.get(blueprint)
     if (!pass) {
       pass = this.reader.ensureDerived(blueprint, this.reader.staleBefore(blueprint)).finally(() => this.ensuring.delete(blueprint))

@@ -65,6 +65,42 @@ export const CLOSENESS = (words: string) => `(CASE WHEN lower(e.title) = ${words
 /** Whether `person` starred the row. */
 const STARRED = (person: string) => `EXISTS (SELECT 1 FROM stars s WHERE s.person = ${person} AND s.blueprint = e.blueprint AND s.key = e.key)`
 
+/** What fills one column of an answer on a row: what the hub keeps about every entity, by its name, a field, or the links of a relation, as their stored list. */
+export type AnswerCell = { own: string } | { field: string } | { links: string }
+
+/** A condition on one cell of an answer, by its place among the cells, its value read as the column's kind. */
+export interface CellTest {
+  cell: number
+  op: string
+  value: unknown
+  not?: boolean
+}
+
+/** What to add up over the rows of each part of an answer, for one cell. `lead` is which end of its first values leads. */
+export interface CellTally {
+  cell: number
+  filled?: boolean
+  sum?: boolean
+  low?: boolean
+  high?: boolean
+  lead?: 'min' | 'max'
+}
+
+/** How the rows of an answer are added up: the cells it reads, the ones it is grouped by, what is tallied of the rest, and the conditions a row meets to count. */
+export interface PartsAsk {
+  cells: AnswerCell[]
+  keys: number[]
+  tallies: CellTally[]
+  where: CellTest[]
+}
+
+/** The rows that hold the same key cells, added up: each key cell as the text of its JSON, how many rows, and each tally. */
+export interface AnswerPart {
+  keys: (string | null)[]
+  rows: number
+  tallies: { filled: number; sum: number; numbers: number; low: number | string | null; high: number | string | null; lead: number | string | null }[]
+}
+
 /** One part of a list's order: what it orders by, and which way. */
 interface OrderPart {
   expr: string
@@ -98,6 +134,24 @@ const ORDERABLE = (x: string) => `(${x} IS NOT NULL AND jsonb_typeof(${x}) IN ('
 /** An ISO timestamp the way `toISOString` prints one, for the time columns a filter may read by their bare name. */
 /** When an entity was last seen, as `seenAt` in `runs.ts` says it: an active one at the later of its own row and its scope's last snapshot. */
 const SEEN = `CASE WHEN e.state = 'active' THEN GREATEST(e.last_seen_at, (SELECT s.seen_at FROM scope_seen s WHERE s.source = e.owner AND s.scope = e.scope)) ELSE e.last_seen_at END`
+
+/** Whether one value of a cell counts: null and an empty text do not, as `cells` in `src/shared/answer.ts` says. */
+const FILLED = (x: string) => `(${x} IS NOT NULL AND ${x} <> 'null'::jsonb AND ${x} <> '""'::jsonb)`
+
+/** What the numbers of one cell come to: the number it holds (or `single`), or `over` those of its list; NULL where it holds none. */
+const OVER_NUMBERS = (x: string, over: (v: string) => string, single = `${x}::numeric`) => `(CASE jsonb_typeof(${x}) WHEN 'number' THEN ${single} WHEN 'array' THEN (SELECT ${over('a.v::numeric')} FROM jsonb_array_elements(${x}) AS a(v) WHERE jsonb_typeof(a.v) = 'number') END)`
+
+/** The first or last of the texts of one cell, in the order a person reads: the one it holds, or the `end` of those of its list; NULL where it holds none. */
+const OVER_TEXTS = (x: string, end: 'min' | 'max') => `((CASE WHEN jsonb_typeof(${x}) IN ('string', 'boolean') THEN nullif(${x} #>> '{}', '') WHEN jsonb_typeof(${x}) = 'array' THEN (SELECT ${end}((a.v #>> '{}') COLLATE orrery_natural) FROM jsonb_array_elements(${x}) AS a(v) WHERE jsonb_typeof(a.v) IN ('string', 'boolean') AND a.v <> '""'::jsonb) END) COLLATE orrery_natural)`
+
+/** The text a row's key cells are found by: each cell's own text, an unset one empty. `leafOf` writes the same. */
+const LEAF = (cells: readonly number[]) => (cells.length ? `(${cells.map((c) => `coalesce(s.c${c}::text, '')`).join(` || E'\\x1f' || `)})` : `''`)
+
+/** The text one part's keys are found by among an answer's groups, as `parts` gave them. */
+export const leafOf = (keys: readonly (string | null)[]): string => keys.map((k) => k ?? '').join('\u001f')
+
+/** Order parts as SQL says them. */
+const inOrder = (parts: readonly OrderPart[]): string => parts.map((o) => (o.desc ? `${o.expr} DESC` : o.expr)).join(', ')
 
 const ISO = (col: string) => `to_char(${col} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`
 
@@ -165,7 +219,7 @@ export class Query {
     const q = new Params()
     const where = this.where(p, view, q)
     const parts = this.orderParts(p, view, q)
-    const order = parts.map((o) => (o.desc ? `${o.expr} DESC` : o.expr)).join(', ')
+    const order = inOrder(parts)
     const after = page.after ? ` AND ${this.after(parts, page.after, q)}` : ''
     // One row past the page says whether more follow; it is never given.
     const finite = Number.isFinite(page.limit)
@@ -175,7 +229,8 @@ export class Query {
     const values = `jsonb_build_array(${parts.map((o) => (o.numeric ? `(${o.expr})::text` : o.expr)).join(', ')}) AS order_values`
     // The page is found from the keys alone, then read whole: built for every row the question matches, the stored
     // values (a kilobyte a row) are what the sort carries and spills to disk, and all but the page are thrown away.
-    const found = `SELECT e.blueprint, e.key, ${values}, row_number() OVER (ORDER BY ${order}) AS place ${JOIN} WHERE ${where}${after} ORDER BY ${order}${limit}${offset}`
+    // They are numbered once they are found: a number worked out beside the limit makes Postgres sort every row, not keep the first few.
+    const found = `SELECT f.*, row_number() OVER () AS place FROM (SELECT e.blueprint, e.key, ${values} ${JOIN} WHERE ${where}${after} ORDER BY ${order}${limit}${offset}) f`
     const listing = q.finish(`SELECT ${headedOnly(page.only, (v) => q.add(v))}, p.order_values FROM (${found}) p JOIN entities e ON e.blueprint = p.blueprint AND e.key = p.key LEFT JOIN derived d ON d.blueprint = e.blueprint AND d.key = e.key ORDER BY p.place`)
     const listed = await this.db.query<HeadedRow & { order_values?: OrderValues }>(listing.sql, listing.values)
     const more = finite && listed.rows.length > page.limit
@@ -205,13 +260,151 @@ export class Query {
     return q.finish(`SELECT e.blueprint, e.key ${JOIN} WHERE ${this.where({ blueprint, states: ['active', 'missing'], includeHidden: true, filter }, ALL, q)}`)
   }
 
-  /** The references the question matches, in its order: what a bulk change reaches. */
-  async refs(p: ListParams, view: Sight): Promise<{ blueprint: string; key: string; owner: string; hidden: boolean }[]> {
+  /** The references the question matches, in its order: what a bulk change reaches, or, from `after` and up to `limit`, the rest of a long read, found in one statement. */
+  async refs(p: ListParams, view: Sight, page: { after?: OrderValues | null; limit?: number } = {}): Promise<{ blueprint: string; key: string; owner: string; hidden: boolean }[]> {
     const q = new Params()
     const where = this.where(p, view, q)
-    const order = this.orderBy(p, view, q)
-    const { sql, values } = q.finish(`SELECT e.blueprint, e.key, e.owner, e.hidden ${JOIN} WHERE ${where} ORDER BY ${order}`)
+    const parts = this.orderParts(p, view, q)
+    const after = page.after ? ` AND ${this.after(parts, page.after, q)}` : ''
+    const limit = page.limit !== undefined ? ` LIMIT ${q.add(page.limit)}` : ''
+    const { sql, values } = q.finish(`SELECT e.blueprint, e.key, e.owner, e.hidden ${JOIN} WHERE ${where}${after} ORDER BY ${inOrder(parts)}${limit}`)
     return (await this.db.query<{ blueprint: string; key: string; owner: string; hidden: boolean }>(sql, values)).rows
+  }
+
+  /** How many rows a question matches. */
+  async count(p: ListParams, view: Sight): Promise<number> {
+    const q = new Params()
+    const { sql, values } = q.finish(`SELECT count(*)::text AS n ${JOIN} WHERE ${this.where(p, view, q)}`)
+    return Number((await this.db.query<{ n: string }>(sql, values)).rows[0]!.n)
+  }
+
+  // Answers ----------------------------------------------------------------------
+
+  /**
+   * The rows a question matches, added up by the cells they are grouped by:
+   * one part for each different set of `keys` cells, with how many rows hold
+   * it and what each tallied cell adds up to over them. Every matching row is
+   * counted, however many there are; what comes back is one row a part. Null
+   * when there are more parts than `most`. A cell means what `cells` in
+   * `src/shared/answer.ts` says, and a tally what `totalOf` and `lead` there
+   * read; `queries.test.ts` holds the two equal.
+   */
+  async parts(p: ListParams, view: Sight, ask: PartsAsk, most: number): Promise<AnswerPart[] | null> {
+    const q = new Params()
+    const from = this.answerRows(p, view, ask.cells, q)
+    const where = this.answerWhere(ask.where, q)
+    const picked = [...ask.keys.map((c, i) => `s.c${c}::text AS k${i}`), 'count(*)::text AS n']
+    ask.tallies.forEach((t, i) => {
+      const x = `s.c${t.cell}`
+      const first = `s.f${t.cell}`
+      if (t.filled) picked.push(`(count(*) FILTER (WHERE ${first} IS NOT NULL))::text AS t${i}_filled`)
+      if (t.sum) picked.push(`sum(${OVER_NUMBERS(x, (v) => `sum(${v})`)})::text AS t${i}_sum`, `sum(${OVER_NUMBERS(x, (v) => `count(${v})`, '1')})::text AS t${i}_numbers`)
+      // Numbers come before text, so the lowest of a mix is its lowest number and the highest its highest text: both are asked, and the caller takes the one that counts.
+      if (t.low) picked.push(`min(${OVER_NUMBERS(x, (v) => `min(${v})`)})::text AS t${i}_low_number`, `min(${OVER_TEXTS(x, 'min')}) AS t${i}_low_text`)
+      if (t.high) picked.push(`max(${OVER_NUMBERS(x, (v) => `max(${v})`)})::text AS t${i}_high_number`, `max(${OVER_TEXTS(x, 'max')}) AS t${i}_high_text`)
+      if (t.lead) picked.push(`${t.lead}(CASE WHEN jsonb_typeof(${first}) = 'number' THEN ${first}::numeric END)::text AS t${i}_lead_number`, `${t.lead}((CASE WHEN jsonb_typeof(${first}) IN ('string', 'boolean') THEN ${first} #>> '{}' END) COLLATE orrery_natural) AS t${i}_lead_text`)
+    })
+    const group = ask.keys.length ? ` GROUP BY ${ask.keys.map((c) => `s.c${c}`).join(', ')} LIMIT ${q.add(most + 1)}` : ''
+    const { sql, values } = q.finish(`SELECT ${picked.join(', ')} FROM ${from} WHERE ${where}${group}`)
+    const { rows } = await this.db.query<Record<string, string | null>>(sql, values)
+    if (rows.length > most) return null
+    const number = (v: string | null | undefined) => (v === null || v === undefined ? null : Number(v))
+    return rows.map((r) => ({
+      keys: ask.keys.map((_, i) => r[`k${i}`] ?? null),
+      rows: Number(r.n),
+      tallies: ask.tallies.map((t, i) => ({
+        filled: number(r[`t${i}_filled`]) ?? 0,
+        sum: number(r[`t${i}_sum`]) ?? 0,
+        numbers: number(r[`t${i}_numbers`]) ?? 0,
+        low: number(r[`t${i}_low_number`]) ?? r[`t${i}_low_text`] ?? null,
+        high: r[`t${i}_high_text`] ?? number(r[`t${i}_high_number`]),
+        lead: t.lead === 'max' ? (r[`t${i}_lead_text`] ?? number(r[`t${i}_lead_number`])) : (number(r[`t${i}_lead_number`]) ?? r[`t${i}_lead_text`] ?? null),
+      })),
+    }))
+  }
+
+  /**
+   * How many different values one column holds in each group of an answer and
+   * in each group round it, over every row of every source. A row finds its
+   * innermost group by the texts of its key cells (`leaves`); `rounds` gives,
+   * for each depth, the group round each innermost one. Values the caller
+   * already holds, of a column a source reads through links, are counted
+   * among the rest (`held`). By depth, then by group; depth 0 is the answer
+   * whole.
+   */
+  async distinct(sources: { p: ListParams; ask: Pick<PartsAsk, 'cells' | 'keys' | 'where'>; cell: number; leaves: Readonly<Record<string, number>> }[], view: Sight, held: { leaf: number; value: unknown }[], rounds: readonly (readonly number[])[]): Promise<Map<number, number>[]> {
+    const q = new Params()
+    const reads = sources.map(({ p, ask, cell, leaves }) => {
+      const x = `s.c${cell}`
+      const each = `jsonb_array_elements(CASE WHEN jsonb_typeof(${x}) = 'array' THEN ${x} ELSE jsonb_build_array(${x}) END) AS a(v)`
+      const from = this.answerRows(p, view, ask.cells, q)
+      return `SELECT l.leaf, a.v FROM ${from} CROSS JOIN LATERAL (SELECT (${q.add(JSON.stringify(leaves))}::jsonb->>${LEAF(ask.keys)})::int AS leaf) l CROSS JOIN LATERAL ${each} WHERE ${this.answerWhere(ask.where, q)} AND l.leaf IS NOT NULL AND ${FILLED('a.v')}`
+    })
+    if (held.length) reads.push(`SELECT * FROM unnest(${q.add(held.map((h) => h.leaf))}::int[], ${q.add(held.map((h) => JSON.stringify(h.value)))}::jsonb[]) AS h(leaf, v)`)
+    const depths = [`SELECT 0 AS depth, 0 AS id, count(DISTINCT v)::text AS n FROM r`, ...rounds.map((ids, i) => `SELECT ${i + 1}, (${q.add(ids)}::int[])[leaf + 1], count(DISTINCT v)::text FROM r GROUP BY 2`)]
+    // Written with UNION, so a value two rows or two sources hold in one group is kept once.
+    const { sql, values } = q.finish(`WITH r AS MATERIALIZED (${reads.length > 1 ? reads.join(' UNION ') : `SELECT DISTINCT * FROM (${reads[0]}) one`}) ${depths.join(' UNION ALL ')}`)
+    const out = [0, ...rounds].map(() => new Map<number, number>())
+    for (const r of (await this.db.query<{ depth: number; id: number; n: string }>(sql, values)).rows) out[r.depth]!.set(r.id, Number(r.n))
+    return out
+  }
+
+  /**
+   * The keys of the first `limit` rows an answer keeps, in its order: each
+   * column in turn as `sortRows` in `src/shared/answer.ts` orders cells, then
+   * by title. What a column reads through links is the caller's to judge: it
+   * gives each list of links its place in the column's order (`places`), and
+   * a row whose links have no place in one of them is not kept.
+   */
+  async leading(p: ListParams, view: Sight, ask: { cells: AnswerCell[]; where: CellTest[]; sort: ({ cell: number; desc: boolean } | { place: number })[]; places: { cell: number; of: Readonly<Record<string, number>> }[] }, limit: number): Promise<string[]> {
+    const q = new Params()
+    const from = this.answerRows(p, view, ask.cells, q)
+    const places = ask.places.map((l) => `(${q.add(JSON.stringify(l.of))}::jsonb->>${LEAF([l.cell])})::int`)
+    const where = [this.answerWhere(ask.where, q), ...places.map((x) => `${x} IS NOT NULL`)].join(' AND ')
+    const order = ask.sort.flatMap((by): OrderPart[] => {
+      if ('place' in by) return [{ expr: places[by.place]! }]
+      const { cell, desc } = by
+      const f = `s.f${cell}`
+      return [
+        { expr: `(${f} IS NULL)` },
+        { expr: `(NOT ${ORDERABLE(f)})`, desc },
+        { expr: `(jsonb_typeof(${f}) <> 'number')`, desc },
+        { expr: `(CASE WHEN jsonb_typeof(${f}) = 'number' THEN ${f}::numeric END)`, desc },
+        { expr: `(CASE WHEN jsonb_typeof(${f}) IN ('string', 'boolean') THEN ${f} #>> '{}' END) COLLATE orrery_natural`, desc },
+        { expr: `(CASE WHEN ${f} IS NOT NULL AND jsonb_typeof(s.c${cell}) = 'array' THEN (SELECT count(*) FROM jsonb_array_elements(s.c${cell}) AS a(v) WHERE ${FILLED('a.v')}) ELSE 1 END)`, desc },
+      ]
+    })
+    const { sql, values } = q.finish(`SELECT s.key FROM ${from} WHERE ${where} ORDER BY ${inOrder([...order, { expr: 's.title COLLATE orrery_natural' }, { expr: 's.key' }])} LIMIT ${q.add(limit)}`)
+    return (await this.db.query<{ key: string }>(sql, values)).rows.map((r) => r.key)
+  }
+
+  /** The rows a question matches as an answer reads them, named `s`: the key, the title, each cell as `c0`, `c1`, …, and the first value each holds as `f0`, `f1`, …, or NULL for an empty one. */
+  private answerRows(p: ListParams, view: Sight, cells: readonly AnswerCell[], q: Params): string {
+    const bp = p.blueprint ? this.blueprints.get(p.blueprint) : undefined
+    const raw = cells.map((c) => {
+      if ('links' in c) return `(d.relations->${q.add(c.links)}::text)`
+      if ('field' in c) return (bp && this.fieldValue(c.field, bp, view, q)) ?? 'NULL::jsonb'
+      return this.meta(c.own, bp, view, q) ?? 'NULL::jsonb'
+    })
+    const held = raw.map((x, i) => `, ${x} AS c${i}`).join('')
+    const firsts = raw.map((_, i) => `, (CASE WHEN jsonb_typeof(r.c${i}) = 'array' THEN (SELECT a.v FROM jsonb_array_elements(r.c${i}) WITH ORDINALITY AS a(v, o) WHERE ${FILLED('a.v')} ORDER BY a.o LIMIT 1) WHEN ${FILLED(`r.c${i}`)} THEN r.c${i} END) AS f${i}`).join('')
+    // Each cell is worked out once a row, in a step the planner does not fold into every place that reads it.
+    return `(SELECT r.*${firsts} FROM (SELECT e.key, e.title${held} ${JOIN} WHERE ${this.where(p, view, q)} OFFSET 0) r) s`
+  }
+
+  /** Conditions on an answer's cells, each as `cellMeets` in `src/shared/answer.ts` judges it. */
+  private answerWhere(where: readonly CellTest[], q: Params): string {
+    const tests = where.map((c) => {
+      const x = `s.c${c.cell}`
+      if (c.op === 'exists') return `(s.f${c.cell} IS ${c.not ? '' : 'NOT '}NULL)`
+      const op = c.op === 'neq' ? 'eq' : c.op
+      const one = (v: string) => this.test(v, 'TRUE', op, c.value, q)
+      // Among several values, one that is the word asked for counts, as one that holds it does.
+      const among = (v: string) => (op === 'contains' ? `(${this.test(v, 'TRUE', 'eq', c.value, q)} OR ${one(v)})` : one(v))
+      const any = `coalesce(CASE WHEN jsonb_typeof(${x}) = 'array' THEN EXISTS (SELECT 1 FROM jsonb_array_elements(${x}) AS a(v) WHERE ${FILLED('a.v')} AND ${among('a.v')}) ELSE ${FILLED(x)} AND ${one(x)} END, FALSE)`
+      return (c.op === 'neq') !== !!c.not ? `(NOT ${any})` : any
+    })
+    return tests.length ? tests.join(' AND ') : 'TRUE'
   }
 
   /** Every group among the rows the question matches, in order, where each starts and how many it holds. The rows themselves order by group first when `p.group` is set. */
@@ -366,10 +559,6 @@ export class Query {
   /** The blueprints the reader may see, as ids. */
   private seen(view: Sight): string[] {
     return this.blueprints.list().filter((bp) => view.seesBlueprint(bp.id)).map((bp) => bp.id)
-  }
-
-  private orderBy(p: ListParams, view: Sight, q: Params): string {
-    return this.orderParts(p, view, q).map((o) => (o.desc ? `${o.expr} DESC` : o.expr)).join(', ')
   }
 
   /** The parts rows are ordered by, first to last. The key comes last, so no two rows tie on all of them. */
@@ -661,12 +850,15 @@ export class Query {
 
   /** One field against a value, op by op as `matches` reads them. */
   private field(name: string, op: string, value: unknown, bp: Blueprint | undefined, view: Sight, q: Params): string {
-    const v = this.valueOf(name, bp, view, q)
+    // A name the row has at all: a field its blueprint defines, or something the hub keeps. `fieldOf` gives undefined otherwise, which equals nothing but undefined.
+    return this.test(this.valueOf(name, bp, view, q), this.known(name, bp, view, q), op, value, q)
+  }
+
+  /** One value, given as an expression, against another: `holds` in filter.ts, op by op. `known` says whether the row has the value's name at all. */
+  private test(v: string, known: string, op: string, value: unknown, q: Params): string {
     const set = `(${v} IS NOT NULL AND jsonb_typeof(${v}) <> 'null')`
     const given = value !== null && value !== undefined
     const json = () => `${q.add(JSON.stringify(value ?? null))}::jsonb`
-    // A name the row has at all: a field its blueprint defines, or something the hub keeps. `fieldOf` gives undefined otherwise, which equals nothing but undefined.
-    const known = this.known(name, bp, view, q)
     switch (op) {
       case 'exists':
         return set
@@ -713,7 +905,8 @@ export class Query {
         }
         const t = `orrery_ts(${v} #>> '{}')`
         const edge = `(now() - make_interval(secs => ${q.add(span / 1000)}))`
-        return op === 'within' ? `(jsonb_typeof(${v}) = 'string' AND ${t} IS NOT NULL AND ${t} <= now() AND ${t} >= ${edge})` : `(jsonb_typeof(${v}) = 'string' AND ${t} IS NOT NULL AND ${t} < ${edge})`
+// Reading a text as a time is the costly part, so each row's is read once. One that is no time meets neither.
+        return `(jsonb_typeof(${v}) = 'string' AND coalesce(${op === 'within' ? `tstzrange(${edge}, now(), '[]') @> ${t}` : `${t} < ${edge}`}, FALSE))`
       }
       default:
         return 'FALSE'

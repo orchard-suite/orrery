@@ -4,7 +4,7 @@
 // column may read, and how the library is laid out. Pure, and tested alone.
 
 import { CHANGE_COLUMNS, isChangeColumn, RUN_COLUMNS, RUNS_SOURCE, type QuerySource, type ChartTotal, type GridClause, type QueryColumn, type QueryColumnSpec, type QueryRow, type QuerySpec, type QueryView, type SavedQuery } from '../shared/api.ts'
-import { cells, keyOf, labelOf, META_COLUMNS, metaIn, rowMeets, spread, totalOf, type ColumnKind } from '../shared/answer.ts'
+import { cells, hopsOf, keyOf, labelOf, META_COLUMNS, metaIn, pathColumn, rowMeets, spread, titleOf, totalOf, type ColumnKind } from '../shared/answer.ts'
 import { opposite, sameClause, withShare } from '../shared/clauses.ts'
 import type { Blueprint, ValueColor } from '../shared/model.ts'
 
@@ -55,6 +55,13 @@ export function has(bp: Readable, id: string): boolean {
   return id.startsWith('r:') ? !!bp.relations[id.slice(2)] : !!bp.fields[id]
 }
 
+/** Whether a column id is a path of relations from a blueprint that reaches something, and a field or a column every entity has there where it names one. */
+function walks(bp: Readable, id: string, blueprints: readonly Readable[]): boolean {
+  const path = pathColumn(id)
+  const end = path && hopsOf(bp, path.path, blueprints)?.at(-1)?.bp
+  return !!end && (path.field === null || !!metaIn(end, path.field) || !!end.fields[path.field])
+}
+
 /** What a blueprint calls a column id. */
 export function titleIn(bp: Readable, id: string): string {
   const meta = metaIn(bp, id) ?? (bp.id === RUNS_SOURCE ? RUN_COLUMNS.find((c) => c.id === id) : bp.changes ? CHANGE_COLUMNS.find((c) => c.id === id) : undefined)
@@ -65,10 +72,11 @@ export function titleIn(bp: Readable, id: string): string {
 /**
  * The columns as the page edits them: each names what fills it in each
  * blueprint read. A plain id is the field of that id in every blueprint that
- * has it, titled by the first; one none of them has is dropped, unless every
- * entity has it.
+ * has it, or the path of relations it names among every blueprint there is,
+ * titled by the first; one none of them has is dropped, unless every entity
+ * has it.
  */
-export function editable(columns: QuerySpec['columns'], read: readonly Readable[]): QueryColumnSpec[] {
+export function editable(columns: QuerySpec['columns'], read: readonly Readable[], blueprints: readonly Readable[] = []): QueryColumnSpec[] {
   const out: QueryColumnSpec[] = []
   for (const c of columns) {
     if (typeof c !== 'string') {
@@ -76,8 +84,8 @@ export function editable(columns: QuerySpec['columns'], read: readonly Readable[
       continue
     }
     const meta = META_COLUMNS.find((m) => m.id === c)
-    const having = read.filter((bp) => has(bp, c))
-    if (meta || having.length) out.push({ id: c, title: meta?.title ?? titleIn(having[0]!, c), from: Object.fromEntries(having.map((bp) => [bp.id, c])) })
+    const having = read.filter((bp) => has(bp, c) || walks(bp, c, blueprints))
+    if (meta || having.length) out.push({ id: c, title: meta?.title ?? (has(having[0]!, c) ? titleIn(having[0]!, c) : titleOf(having[0]!, c, blueprints)), from: Object.fromEntries(having.map((bp) => [bp.id, c])) })
   }
   return dedupe(out)
 }
@@ -301,6 +309,16 @@ export function withoutColumn(view: QueryView | undefined, column: string): Quer
   if (Object.keys(widths).length) out.widths = widths
   return Object.keys(out).length ? out : undefined
 }
+
+/** Whether a view groups the answer or adds its columns up. */
+export const addsUp = (view: QueryView | undefined): boolean => !!view?.group?.length || Object.keys(view?.totals ?? {}).length > 0
+
+/**
+ * What the page asks the hub to shape: the query it reads, with its view,
+ * while the view groups or adds up and the page has not read every match
+ * itself. Null when the page can shape the answer from its own rows.
+ */
+export const shapedAsk = (ran: string | null, view: QueryView | undefined, read: { truncated: boolean } | null): string | null => (ran !== null && addsUp(view) && (!read || read.truncated) ? JSON.stringify({ ...(JSON.parse(ran) as object), view }) : null)
 
 /** Splitting the chart's bars by this column splits them by the blueprint each row came from, whether or not the answer shows it. */
 export const BY_BLUEPRINT = '$type'

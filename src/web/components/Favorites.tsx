@@ -12,7 +12,7 @@ import { askedView, columnFormat, columnKind, shape, type ColumnKind } from '../
 import { useQueryKinds, useStarsTable } from '../api.ts'
 import { hueOf } from '../query.ts'
 import { useVisit } from '../trail.ts'
-import { QueryGrid } from './QueryGrid.tsx'
+import { answerOf, QueryGrid } from './QueryGrid.tsx'
 import { Empty, ErrorNote, swatch } from './ui.tsx'
 
 export function FavoritesPage() {
@@ -47,7 +47,7 @@ export function FavoritesPage() {
         </Empty>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col">
-          <QueryGrid result={result} shaped={shaped} view={view} kinds={kinds} formats={formats} hues={hues} fromWords={() => undefined} onView={setView} />
+          <QueryGrid answer={answerOf(result, shaped, kinds, formats)} view={view} hues={hues} fromWords={() => undefined} onView={setView} />
         </div>
       )}
     </div>

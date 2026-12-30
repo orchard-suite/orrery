@@ -769,8 +769,7 @@ export class Reports {
         const spec = period ? withPeriod(saved.spec, period) : saved.spec
         const live = !period || namesPeriod(saved.spec) || !closed(period, new Date())
         const at = { ...(moment ?? (period ? { period, ...(live ? {} : { asOf: new Date(period.end.getTime() - 1), carry }) } : {})), ...(zone ? { zone } : {}) }
-        const result = await this.deps.queries.run(this.deps.queries.sources(spec, view), spec.columns, view, owner, at)
-        return dataOfAnswer(this.deps.queries.shown(result, spec.view, DATA_ROWS_MAX), spec.view)
+        return dataOfAnswer(await this.deps.queries.answer({ sources: this.deps.queries.sources(spec, view), columns: spec.columns, view, identity: owner, at, shown: spec.view, limit: DATA_ROWS_MAX }), spec.view)
       }
       // A tool is told the period where it takes it: what it answers for the past is its own to read.
       const takes = this.deps.actions.get(def.tool)?.inputs ?? {}

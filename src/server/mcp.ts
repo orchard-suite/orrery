@@ -445,16 +445,13 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
           return text({ error: `the filter reads "${refused}", which you cannot see` })
         }
       }
-      let result
+      let shaped
       try {
-        result = await deps.queries.run(sources, columns, view, identity, asOf ? { asOf, carry, signal: extra.signal } : {})
+        shaped = await deps.queries.answer({ sources, columns, view, identity, at: asOf ? { asOf, carry, signal: extra.signal } : {}, shown, limit, check: true })
       } catch (error) {
         if (error instanceof QueryError || error instanceof PastBusy) return text({ error: error.message })
         throw error
       }
-      const problem = deps.queries.problem(result, shown)
-      if (problem) return text({ error: problem })
-      const shaped = deps.queries.shown(result, shown, limit)
       // An agent reads a group by its count and totals: where its rows stand is for a grid that draws them under it.
       const answer = shaped.groups ? { ...shaped, groups: shaped.groups.map(rowless) } : shaped
       // A source that matched nothing says why, so the agent mends its question.
@@ -860,8 +857,8 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
           }
           try {
             const saved = await deps.queries.get(route.id, identity)
-            const result = await deps.queries.run(deps.queries.sources(saved.spec, view), saved.spec.columns, view, identity)
-            return text({ ...page, query: { id: saved.id, title: saved.title, ...(saved.description ? { description: saved.description } : {}) }, ...deps.queries.shown(result, saved.spec.view, limit) })
+            const answer = await deps.queries.answer({ sources: deps.queries.sources(saved.spec, view), columns: saved.spec.columns, view, identity, shown: saved.spec.view, limit })
+            return text({ ...page, query: { id: saved.id, title: saved.title, ...(saved.description ? { description: saved.description } : {}) }, ...answer })
           } catch (error) {
             if (error instanceof QueryError) return text({ ...page, error: error.message })
             throw error
