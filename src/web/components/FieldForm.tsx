@@ -117,9 +117,9 @@ function withoutKey(def: FieldDef, key: 'access' | 'adminEdit' | 'summary'): Fie
 
 /** A field as another type. Only a number has a budget, so one does not follow the field to another type. */
 export function withType(def: FieldDef, type: FieldDef['type']): FieldDef {
-  const { budget, chip, spread, ...rest } = def
-  // A chip and a count go with a kind that may take them; any other kind does not keep the mark.
-  const kept = { ...rest, ...(chip && mayChip(type) ? { chip } : {}), ...(spread !== undefined && maySpread(type) ? { spread } : {}) }
+  const { budget, chip, spread, identifies, ...rest } = def
+  // A chip, a count, and an id the thing is known by go with a kind that may take them; any other kind does not keep the mark.
+  const kept = { ...rest, ...(chip && mayChip(type) ? { chip } : {}), ...(spread !== undefined && maySpread(type) ? { spread } : {}), ...(identifies && type === 'string' ? { identifies } : {}) }
   return type === 'number' && budget ? { ...kept, type, budget } : { ...kept, type }
 }
 
@@ -225,6 +225,12 @@ export function FieldForm({ def, onChange, className = '' }: { def: FieldDef; on
       {def.type === 'url' && (
         <label className="md:col-span-2 flex items-center gap-2 text-sm">
           <input type="checkbox" className="shrink-0" checked={!!def.many} onChange={(e) => onChange({ ...def, many: e.target.checked || undefined })} /> <span><span className="font-medium text-ink-100">List</span>: holds several links, each drawn as its own mark</span>
+        </label>
+      )}
+      {def.type === 'string' && (
+        <label className="md:col-span-2 flex items-start gap-2 text-sm">
+          <input type="checkbox" className="mt-1" checked={!!def.identifies} onChange={(e) => onChange({ ...def, identifies: e.target.checked || undefined })} />
+          <span><span className="font-medium text-ink-100">Known by</span>: holds an id the thing is known by elsewhere, so a plan that names it by that id alone shows its title</span>
         </label>
       )}
       {def.type === 'object' && (

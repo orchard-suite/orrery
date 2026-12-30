@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { INPUT_KINDS, withoutAttached } from './input-kinds.ts'
-import { inSentence, partWords, plannedAlike, plannedCounts, plannedGroups, plannedOrder, plannedText, plannedWho, readPlanned, underTitle, type Planned, type PlannedThing } from './planned.ts'
+import { inSentence, partWords, plannedAlike, plannedCounts, plannedGroups, plannedOrder, plannedText, plannedWho, readPlanned, underTitle, unnamedIds, withNames, type Planned, type PlannedThing } from './planned.ts'
 
 const plan: Planned = {
   items: [
@@ -85,6 +85,22 @@ describe('a plan said in plain words', () => {
     const twins: Planned = { items: [lets(app), lets({ ...app, id: '22222222-2222-2222-2222-222222222222' })] }
     expect(plannedWho(twins)).toBeUndefined()
     expect(plannedText(twins)).toBe('Takes 2 away.')
+  })
+
+  it('takes the catalog\'s name for what the backend could not name, and nothing else', () => {
+    const id = '11111111-1111-1111-1111-111111111111'
+    const lost = { title: id, id, unnamed: 'Name not found' }
+    const app = { title: 'reader-app', id: '22222222-2222-2222-2222-222222222222' }
+    const p: Planned = { items: [{ act: 'add', name: 'a', access: { who: lost, can: 'read', on: graph } }, { act: 'add', name: 'b', access: { who: app, can: 'read', on: graph } }, { act: 'add', name: 'c' }] }
+    expect(unnamedIds(p)).toEqual([id])
+    const names = { [id]: { title: 'job-starter', about: 'managed identity', entity: 'identity:job-starter' }, [app.id]: { title: 'other', entity: 'identity:other' } }
+    const named = withNames(p, names)
+    expect(named.items.map((i) => i.access?.who)).toEqual([{ title: 'job-starter', about: 'managed identity', id, entity: 'identity:job-starter' }, app, undefined])
+    expect(underTitle(named.items[0]!.access!.who)).toBe(id)
+    expect(withNames(p, undefined)).toBe(p)
+    // A backend's own word for which entity a thing is is not read: a link is the hub's to give.
+    expect(readPlanned({ items: [{ act: 'add', name: 'a', access: { who: { ...lost, entity: 'identity:x' }, can: 'read', on: graph } }] })).toMatchObject({ planned: { items: [{ access: { who: lost } }] } })
+    expect(JSON.stringify(readPlanned({ items: [{ act: 'add', name: 'a', access: { who: { ...lost, entity: 'identity:x' }, can: 'read', on: graph } }] }))).not.toContain('identity:x')
   })
 
   it('says any other plan by what it does, riskiest first', () => {

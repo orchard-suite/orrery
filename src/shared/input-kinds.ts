@@ -6,7 +6,7 @@
 // input types from it.
 
 import { readStatement, type ChangeStatement } from './change.ts'
-import { readPlanned, plannedText, type Planned } from './planned.ts'
+import { isPlanned, readPlanned, plannedText, withNames, type Planned, type PlannedName } from './planned.ts'
 
 /** An option of an input's definition that only some kinds take. */
 export type InputOption = 'many' | 'values' | 'display' | 'blueprint' | 'where' | 'sort' | 'current' | 'narrows' | 'unique' | 'show' | 'format'
@@ -475,6 +475,17 @@ export function withoutAttached(defs: Record<string, { type: InputKindName }> | 
     if (INPUT_KINDS[def.type]?.shows === 'planned' && value && typeof value === 'object') out[name] = INPUT_KINDS.planned.text(value)
   }
   return out
+}
+
+/** Every plan among these inputs. */
+export function plansIn(defs: Record<string, { type: InputKindName }> | undefined, inputs: Record<string, unknown>): Planned[] {
+  return Object.entries(defs ?? {}).flatMap(([name, def]) => (INPUT_KINDS[def.type]?.shows === 'planned' && isPlanned(inputs[name]) ? [inputs[name]] : []))
+}
+
+/** These inputs with each plan's things called what the catalog calls them (`withNames`). */
+export function namedPlans(defs: Record<string, { type: InputKindName }> | undefined, inputs: Record<string, unknown>, names: Readonly<Record<string, PlannedName>> | undefined): Record<string, unknown> {
+  if (!names) return inputs
+  return Object.fromEntries(Object.entries(inputs).map(([name, value]) => [name, INPUT_KINDS[defs?.[name]?.type ?? 'string']?.shows === 'planned' && isPlanned(value) ? withNames(value, names) : value]))
 }
 
 /** The one input that carries a plan, by name, or null: the run's page counts and draws the first. */

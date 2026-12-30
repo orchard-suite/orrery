@@ -718,7 +718,7 @@ export class Queries {
     const rows: QueryRow[] = []
     let before: string | null = null
     for (;;) {
-      const page: ActionRun[] = await this.deps.actions.runsMatching(clauses, RUN_PAGE, before)
+      const page: ActionRun[] = await this.deps.actions.runsMatching(view, clauses, RUN_PAGE, before)
       const seen = await this.deps.actions.runsFor(identity, view, page)
       for (const r of seen) {
         if (rows.length >= room) return { rows, truncated: true }

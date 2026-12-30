@@ -375,3 +375,30 @@ describe("a run's page", () => {
     expect(heading(html, 'Apply')).toContain('1 line')
   })
 })
+
+describe('a plan that gave only an id for a thing', () => {
+  const id = '11111111-1111-1111-1111-111111111111'
+  const planned = { items: [{ act: 'add', name: 'grant', access: { who: { title: id, id, unnamed: 'Name not found' }, can: 'read', on: { title: 'reports' } } }] }
+  const page = (extra: Partial<ActionRun>): string => {
+    const run = { ...awaiting('r1', 'apply'), inputs: { planned }, ...extra }
+    const client = new QueryClient()
+    client.setQueryData(keys.whoami, { identity: { kind: 'user', name: ME, admin: false, roles: [], permissions: [] }, version: '0.0.0', telemetry: false } satisfies WhoAmIResponse)
+    client.setQueryData(keys.actions, { actions: [view('apply', { inputs: { planned: { type: 'planned' } } })] } satisfies ActionsResponse)
+    client.setQueryData(keys.actionRun('r1'), run)
+    return renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(ActionRunPage, { id: 'r1' })))
+  }
+
+  it("shows the catalog's name, which opens the thing's page, with the id under it", () => {
+    const html = page({ plannedNames: { [id]: { title: 'job-starter', entity: `identity:${id}` } } })
+    expect(html).toContain('job-starter gets 1 permission on reports.')
+    expect(html).toMatch(new RegExp(`<a href="/entities/identity/${id}"[^>]*>job-starter</a>`))
+    expect(html).toContain(`>${id}</span>`)
+    expect(html).not.toContain('Name not found')
+  })
+
+  it('says why it has no name where the catalog holds nothing', () => {
+    const html = page({})
+    expect(html).toContain('Name not found')
+    expect(html).not.toContain('/entities/')
+  })
+})

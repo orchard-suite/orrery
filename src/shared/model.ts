@@ -5,6 +5,7 @@
 import type { RunWork } from './run-work.ts'
 import { lightCalculation, type FieldBudget as Budget } from './budget.ts'
 import { INPUT_KINDS, kindOf, type InputKindName, type InputRules } from './input-kinds.ts'
+import type { PlannedName } from './planned.ts'
 import type { ChangeRouting } from './change.ts'
 import type { OutputValue, RunLine, RunStep } from './run-marks.ts'
 
@@ -237,6 +238,12 @@ export interface FieldDef {
    * and `key`; an enum as its value's place in `values`.
    */
   metric?: boolean
+  /**
+   * On a `string`: its value is an id the thing is known by outside the
+   * catalog, beside its key. Where a run's plan names something by such an id
+   * alone, the hub finds the thing by it and says its title.
+   */
+  identifies?: boolean
   /**
    * For an `object`: give each of its properties a field of its own, so a
    * tag or a label can be a column, a filter, and what a relation rule
@@ -2106,6 +2113,8 @@ export interface ActionRun {
   inputs: Record<string, unknown>
   /** The titles of the entities its inputs name, by entity id, as the reader may read them now. One the reader may not see, or that is gone, is absent. */
   inputTitles?: Record<string, string>
+  /** What the catalog calls the things its plan could give only an id for, by that id, those the reader may see. */
+  plannedNames?: Record<string, PlannedName>
   /**
    * For each input that edits a list the entity holds (`current` on a list),
    * that list as the hub rendered it when the run was asked for, by input

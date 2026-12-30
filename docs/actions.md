@@ -261,7 +261,13 @@ the grant, and how far it reaches where that is wider than one thing). A
 thing's `id` is its id where it lives, shown under its title, and under the
 heading where the whole plan is about one `who`. Where the backend could read
 no name, the title is the id and `unnamed` says why in a few words, such as
-`Name not found`, shown in the id's place. A part may carry `title`, `was`,
+`Name not found`, shown in the id's place. The hub then looks for that id in the catalog, as
+whoever reads the plan: a thing whose key it is, or whose field marked
+`identifies` holds it (docs/modelling.md), gives its title, its picture, and a
+link to its page, on the run, in a list, to an agent, in a notice, and in the
+approvals record. The last two say only what whoever asked for the run may see. What
+the backend sent is kept as it came. An id that finds things of different
+titles stays an id. A part may carry `title`, `was`,
 and `now`. The plan may say where it lands as `where`: a `name`, and `live`
 when people use what it changes.
 

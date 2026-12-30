@@ -6,9 +6,11 @@
 
 import { useState } from 'react'
 import { PLANNED_HEADING, plannedCounts, plannedGroups, plannedText, plannedWho, underTitle, type PartHow, type Planned, type PlannedAct, type PlannedGroup, type PlannedItem, type PlannedThing } from '../../shared/planned.ts'
+import { parseEntityId } from '../../shared/model.ts'
 import { holdsDiff } from '../diff.ts'
 import { Icon } from '../icons.tsx'
 import { DiffView } from './Diff.tsx'
+import { Link } from './ui.tsx'
 
 /** Each act as a sign, a word, and its token colours: the text, the fill, a tinted ground, and a border. Whole class names, so the stylesheet keeps each one. */
 export const ACT: Record<PlannedAct, { sign: string; word: string; text: string; fill: string; ground: string; edge: string }> = {
@@ -176,14 +178,23 @@ function tagOf(i: PlannedItem): string | undefined {
 /** Whether the line's sentence already says every part with a value, so its parts need no fold of their own. */
 const said = (i: PlannedItem) => !!i.parts?.every((p) => p.was !== undefined || p.now !== undefined)
 
-/** A thing as a chip: its picture and its title, kept whole, and its id, or why it has no name, under the title. */
+/** A thing as a chip: its picture and its title, kept whole, and its id, or why it has no name, under the title. One the catalog holds opens its page. */
 function Thing({ thing }: { thing: PlannedThing }) {
   const under = underTitle(thing)
+  const entity = thing.entity ? parseEntityId(thing.entity) : null
   return (
     <span className={`my-0.5 inline-block max-w-full rounded-[7px] bg-ink-800 py-px pr-2 pl-1 leading-normal font-medium text-ink-50 ${under ? 'align-top' : 'align-middle'}`} title={thing.about}>
       <span className="grid grid-cols-[18px_minmax(0,1fr)] gap-x-1.5">
         <Icon name={thing.icon ?? 'box'} className="mt-[2px] size-[18px]" />
-        <span className="wrap-anywhere">{thing.title}</span>
+        <span className="wrap-anywhere">
+          {entity ? (
+            <Link to={{ page: 'entity', ...entity }} title={`Open ${thing.title} in the catalog`} className="underline decoration-ink-500 underline-offset-[3px] hover:decoration-ink-100">
+              {thing.title}
+            </Link>
+          ) : (
+            thing.title
+          )}
+        </span>
         {under && <span className="col-start-2 pb-0.5 font-mono text-[12px] leading-[17px] font-normal wrap-anywhere text-ink-400">{under}</span>}
       </span>
     </span>

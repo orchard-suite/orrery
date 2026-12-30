@@ -2279,7 +2279,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const group = entity ? undefined : q.group === 'batch' || q.group === 'origin' ? q.group : undefined
     const instant = (v: string | undefined) => (v && !Number.isNaN(Date.parse(v)) ? new Date(v) : undefined)
     const schedule = group && q.schedule ? { schedule: q.schedule, from: instant(q.from), to: instant(q.to) } : undefined
-    const { runs, more } = await actions.listRuns({ action: q.action, state: q.state, by: q.by, entity, limit: Number(q.limit) || undefined, tools: q.tools === 'true', byHand: q.scheduled === 'false', ...(group ? { alone: schedule ? 'batch' : group } : {}), ...(q.sets === 'apart' ? { sets: 'apart' as const } : {}), ...schedule })
+    const { runs, more } = await actions.listRuns(await viewOf(c), { action: q.action, state: q.state, by: q.by, entity, limit: Number(q.limit) || undefined, tools: q.tools === 'true', byHand: q.scheduled === 'false', ...(group ? { alone: schedule ? 'batch' : group } : {}), ...(q.sets === 'apart' ? { sets: 'apart' as const } : {}), ...schedule })
     const shown = await actions.runsFor(c.get('identity'), view, runs)
     if (!group) return c.json({ runs: shown, more } satisfies ActionRunsResponse)
     // The span ends where the page of runs does, so the next page of runs brings the batches beside it.

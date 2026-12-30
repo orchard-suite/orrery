@@ -46,7 +46,7 @@ import { isDuplicate, type Db } from './db.ts'
 import type { Entities } from './entities.ts'
 import type { Holds } from './holds.ts'
 import type { Logger } from './log.ts'
-import type { Planned } from '../shared/planned.ts'
+import { isPlanned, type Planned } from '../shared/planned.ts'
 import { ALL } from './query.ts'
 import type { Reader } from './read.ts'
 import type { Schedules } from './schedules.ts'
@@ -125,7 +125,6 @@ export interface ApprovalsDeps {
  */
 export type ReasonPart = string | { title: string; value: string } | { title: string; text: string } | { title: string; planned: Planned }
 
-const isPlanned = (v: unknown): v is Planned => !!v && typeof v === 'object' && Array.isArray((v as Planned).items)
 
 /**
  * What a run asks, a part an input, in the order its action declares them: each
@@ -400,7 +399,7 @@ export class Approvals {
     return {
       key: approvalKey('run', rounds.first),
       title: `${doing}${on ? ` on ${on}` : ''}${round > 1 ? ` (round ${round})` : ''}`,
-      reason: [...(await this.aboutParts(run, run.state === 'awaiting' ? approvers : run.decidedBy ? [run.decidedBy] : [])), ...reasonOf(action?.inputs, run)],
+      reason: [...(await this.aboutParts(run, run.state === 'awaiting' ? approvers : run.decidedBy ? [run.decidedBy] : [])), ...reasonOf(action?.inputs, { ...run, inputs: await this.deps.actions.toldInputs(run) })],
       requester: run.requestedFor ?? run.by,
       approvers,
       on: run.entity ?? null,

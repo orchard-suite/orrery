@@ -713,6 +713,14 @@ never restate it.
     seen by whoever sees its thing until an admin says otherwise. Removing a
     blueprint drops a hub blueprint's relation to it and is never refused for
     one.
+  - `plan-names.ts` names, from the catalog, what a run's plan could give only
+    an id for: by the entity's key, else by a field marked `identifies`, and
+    not at all where the things an id finds differ in title. It is read with
+    the plan, through the reader's `View`, and laid beside the run as
+    `plannedNames`: the stored inputs stay as the backend sent them. Whatever
+    says a plan in words lays them on first (`namedPlans` in
+    `src/shared/input-kinds.ts`), and what is told to several people says only
+    what whoever asked may see (`toldInputs` in `actions.ts`).
   - `holds.ts` keeps what is held (ORY-2005): the entities of held
     blueprints that wait to be vetted or were released to some audiences
     only, as one snapshot in memory, read again when another hub says

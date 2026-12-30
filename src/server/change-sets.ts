@@ -31,7 +31,7 @@ import { randomBytes } from 'node:crypto'
 import type { BatchCounts, ChangeSetApproval, ChangeSetDecision, ChangeSetItem, ChangeSetRefusal, ChangeSetRequest, ChangeSetResponse, ChangeSetSummary, JobAsk, JobAskResponse, JobSetRequest } from '../shared/api.ts'
 import { CHANGE_SET_MAX, entityId, type ActionRun, type ActionRunState, type Identity } from '../shared/model.ts'
 import { aboutFrom, aboutOfSet } from '../shared/run-work.ts'
-import { withoutAttached } from '../shared/input-kinds.ts'
+import { namedPlans, withoutAttached } from '../shared/input-kinds.ts'
 import { record } from './activity.ts'
 import { ActionError, NEVER_STARTED, madeAsPerson, type Actions, type JudgedRun } from './actions.ts'
 import { askingFor, needsOwnSignIn } from './behalf.ts'
@@ -167,7 +167,7 @@ export class ChangeSets {
       actionTitle: this.deps.actions.get(r.action)?.title ?? r.action,
       entity: r.entity,
       entityTitle: r.entityTitle ?? null,
-      inputs: withoutAttached(this.deps.actions.get(r.action)?.inputs, r.inputs),
+      inputs: withoutAttached(this.deps.actions.get(r.action)?.inputs, namedPlans(this.deps.actions.get(r.action)?.inputs, r.inputs, r.plannedNames)),
       ...(r.inputTitles ? { inputTitles: r.inputTitles } : {}),
       state: r.state,
       summary: r.summary,

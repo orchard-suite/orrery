@@ -10,7 +10,7 @@ import { ROUTE_WORDS } from '../shared/api.ts'
 import type { GridClause, ActionReport, EndRunRequest, JobAsk, JobAskResponse, ActionTargetsResponse, RunActionRequest, RunnerJob, ServerEvent, StarterJob, StarterRun, ToolCaller, ToolCallRequest, ToolSummary } from '../shared/api.ts'
 import { checkAction, jobTemplate, narrowedBy, narrowValue, templateReads, unbatchable, type ActionSpec } from '../shared/action-spec.ts'
 import { approverInputs, isAsked, workedOut } from '../shared/asked.ts'
-import { changeInput, countError, INPUT_KINDS, inputEmpty, listOf, twiceIn, withoutAttached } from '../shared/input-kinds.ts'
+import { changeInput, countError, INPUT_KINDS, inputEmpty, listOf, namedPlans, plansIn, twiceIn, withoutAttached } from '../shared/input-kinds.ts'
 import { CHANGE_SENDER, CHECK_OUTPUT, DIFFERS_OUTPUT, readStatement, STATEMENT_FIELDS, verdictText, type ChangeGrant, type ChangeReason, type ChangeRouting, type ChangeStatement } from '../shared/change.ts'
 import { changes, editsList, heldList, runChanges } from '../shared/list-change.ts'
 import { ACTION_ICON, HELD_MAX_MS, REVEAL_WAIT_MS, byHand, reservedForPeople, type ActionAccess, JOB_CEILING, RESERVED_PREFIX, SCHEDULE_BLUEPRINT, namesSelf, TOOL_TIERS, actionTargets, can, entityId, isFinished, narrowingInputs, parseDuration, retryWait, type BatchWidth, parseEntityId, entityIdFor, inputPicks, type Action, type ActionBackend, type Home, type ActionInputDef, type ActionRun, type ActionRunState, type HeldFor, type AccessGrant, type Approval, type ApprovalPart, type RouteAsks, owedOf, owedWords, type ActionOrigin, type ActionStats, type ActionRule, type ActionTool, type ActionTrigger, type ActionView, type Entity, type EntityRef, type Filter, type Identity, type InputUnique, type Outcome, type Source, type ToolTier, type WroteBack } from '../shared/model.ts'
@@ -37,6 +37,8 @@ import { aboutFrom, aboutOf, type RunAbout } from '../shared/run-work.ts'
 import type { ReportVerb } from '../shared/report.ts'
 import type { Sources } from './sources.ts'
 import { stable } from './values.ts'
+import { unnamedIds, type PlannedName } from '../shared/planned.ts'
+import type { PlanNames } from './plan-names.ts'
 import { heldBack, writeBack } from './write-back.ts'
 import { FilterError, forAsker, matches, namesAsker, usesIncoming, type Asker } from '../shared/filter.ts'
 
@@ -327,6 +329,8 @@ export interface ActionsDeps {
   identityFor: (email: string) => Identity | null
   blueprints: Blueprints
   reader: Reader
+  /** Names, from the catalog, what a plan could give only an id for. */
+  planNames: PlanNames
   sources: Sources
   checks: Checks
   events: Events
@@ -929,8 +933,8 @@ export class Actions {
 
   // Runs ---------------------------------------------------------------------------
 
-  /** The runs that match, newest first, up to `limit`, and whether older ones match too. */
-  async listRuns(q: { action?: string; state?: string; by?: string; entity?: EntityRef; limit?: number; tools?: boolean; byHand?: boolean; alone?: 'batch' | 'origin'; sets?: 'apart'; schedule?: string; from?: Date; to?: Date }): Promise<{ runs: ActionRun[]; more: boolean }> {
+  /** The runs that match, newest first, up to `limit`, and whether older ones match too, each plan said in a sentence with the names `view` may see. */
+  async listRuns(view: View, q: { action?: string; state?: string; by?: string; entity?: EntityRef; limit?: number; tools?: boolean; byHand?: boolean; alone?: 'batch' | 'origin'; sets?: 'apart'; schedule?: string; from?: Date; to?: Date }): Promise<{ runs: ActionRun[]; more: boolean }> {
     const params: unknown[] = []
     const where: string[] = []
     const add = (sql: string, value: unknown) => {
@@ -959,7 +963,7 @@ export class Actions {
     params.push(limit + 1)
     const rows = await this.deps.db.query<RunRow>(`SELECT * FROM action_runs ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC LIMIT $${params.length}`, params)
     // A list shows what each run was, not what it carries: an attachment is read on the run's own page.
-    const runs = rows.rows.slice(0, limit).map((r) => this.toRun(r)).map((r) => ({ ...r, inputs: withoutAttached(this.get(r.action)?.inputs, r.inputs) }))
+    const runs = await this.brief(rows.rows.slice(0, limit).map((r) => this.toRun(r)), view)
     return { runs, more: rows.rows.length > limit }
   }
 
@@ -997,14 +1001,41 @@ export class Actions {
    * one SQL test with its value as a parameter. The action is matched by its
    * id or its title. A tool's runs are left out, as the runs list leaves them.
    */
-  async runsMatching(clauses: readonly GridClause[], limit: number, before: string | null): Promise<ActionRun[]> {
+  async runsMatching(view: View, clauses: readonly GridClause[], limit: number, before: string | null): Promise<ActionRun[]> {
     const params: unknown[] = []
     const p = (v: unknown) => (params.push(v), `$${params.length}`)
     const where: string[] = [`NOT (action = ANY(${p(this.cache.filter((a) => a.tool).map((a) => a.id))}))`]
     if (before) where.push(`created_at < ${p(new Date(before))}`)
     for (const c of clauses) where.push(this.runTest(c, p))
     const rows = await this.deps.db.query<RunRow>(`SELECT * FROM action_runs WHERE ${where.join(' AND ')} ORDER BY created_at DESC LIMIT ${p(limit)}`, params)
-    return rows.rows.map((r) => this.toRun(r)).map((r) => ({ ...r, inputs: withoutAttached(this.get(r.action)?.inputs, r.inputs) }))
+    return this.brief(rows.rows.map((r) => this.toRun(r)), view)
+  }
+
+  /** Each run without what a list never carries: an attachment is its length, and a plan is its sentence, naming what `view` may see. */
+  private async brief(runs: ActionRun[], view: View): Promise<ActionRun[]> {
+    return (await this.namingPlans(runs, view)).map(({ plannedNames, ...r }) => {
+      const defs = this.get(r.action)?.inputs
+      return { ...r, inputs: withoutAttached(defs, namedPlans(defs, r.inputs, plannedNames)) }
+    })
+  }
+
+  /** Each run with what the catalog calls the things its plan could give only an id for, as `view` may see them. All are looked up once. */
+  private async namingPlans(runs: ActionRun[], view: View): Promise<ActionRun[]> {
+    const ids = new Map(runs.map((r) => [r.id, plansIn(this.get(r.action)?.inputs, r.inputs).flatMap(unnamedIds)]))
+    const names = await this.deps.planNames.of([...new Set([...ids.values()].flat())], view)
+    if (!names.size) return runs
+    return runs.map((run) => {
+      const mine = ids.get(run.id)!.flatMap((id): [string, PlannedName][] => (names.has(id) ? [[id, names.get(id)!]] : []))
+      return mine.length ? { ...run, plannedNames: Object.fromEntries(mine) } : run
+    })
+  }
+
+  /** A run's inputs as what is told of it to several people carries them: its plan names what the catalog holds, and only what whoever asked may see. */
+  async toldInputs(run: ActionRun): Promise<Record<string, unknown>> {
+    const defs = this.get(run.action)?.inputs
+    if (!plansIn(defs, run.inputs).some((p) => unnamedIds(p).length)) return run.inputs
+    const [named] = await this.namingPlans([run], await this.deps.viewOf(run.by))
+    return namedPlans(defs, run.inputs, named!.plannedNames)
   }
 
   /** One condition on a run column as an SQL test, its value given to `p` as a parameter. A condition turned round holds wherever the test does not, a null included. */
@@ -1055,12 +1086,14 @@ export class Actions {
 
   /**
    * Each run on an entity with that entity's title, or null when the entity is
-   * gone, and the titles of the entities its inputs picked, by id. All of them
+   * gone, the titles of the entities its inputs picked, by id, and the names of
+   * what its plan could give only an id for. All of them
    * are read once. Only for runs a reader was already let see: whoever sees a
    * blueprint sees the titles of its entities, and a title of a blueprint
    * `view` does not see is never read for them.
    */
-  private async titled(runs: ActionRun[], view: View): Promise<ActionRun[]> {
+  private async titled(asked: ActionRun[], view: View): Promise<ActionRun[]> {
+    const runs = await this.namingPlans(asked, view)
     const refs = new Map<string, EntityRef>()
     const picked = new Map<string, string[]>()
     for (const run of runs) {
