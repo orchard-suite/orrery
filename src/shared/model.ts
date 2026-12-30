@@ -2174,6 +2174,8 @@ export interface ActionRun {
   plan?: PlannedShort
   /** Why it was asked for, in its asker's words. Absent when they said nothing. */
   why?: string
+  /** On a run that failed, in a list ordered by end: the first run after it that asked for the same work and succeeded, among those the reader may see. Absent when none has. */
+  workedLater?: { run: string; at: string }
   /** On a run read alone: the work it names, as the catalog holds it now and the reader may see it. Absent on a hub whose admin has named no work blueprint. */
   workFound?: RunWork
   /** The change set it was asked in, which is decided as one; a hub one release back sends none. */

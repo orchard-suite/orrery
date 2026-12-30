@@ -74,7 +74,7 @@ export function ScheduleDayRow({ line, action, me, who }: { line: ScheduleDay; a
 }
 
 /** Every firing of a schedule's day, newest first: a batch as one line, a run asked alone as its row. */
-function Firings({ line, action, me, who }: { line: ScheduleDay; action: ActionView | undefined; me: string; who: boolean }) {
+export function Firings({ line, action, me, who }: { line: ScheduleDay; action: ActionView | undefined; me: string; who: boolean }) {
   const { from, to } = daySpan(line.day)
   const runs = useActionRuns(new URLSearchParams({ group: 'origin', schedule: line.schedule, from: from.toISOString(), to: to.toISOString(), limit: String(LISTED) }))
   if (!runs.data) return <p className="py-2 pl-10 text-[12px] text-ink-400">{runs.error ? 'Could not read its firings.' : 'Loading its firings…'}</p>

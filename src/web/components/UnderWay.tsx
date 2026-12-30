@@ -2,8 +2,9 @@
 // keeps its look once it has one, and how far it is stands where the buttons
 // were. Many runs asked as one count what ended in the same place.
 
-import { Check, CircleDot, Clock } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { Check, ChevronRight, CircleDot, Clock } from 'lucide-react'
+import type { CSSProperties, ReactNode } from 'react'
+import type { BatchCounts } from '../../shared/api.ts'
 import { plannedInput } from '../../shared/input-kinds.ts'
 import { ACTION_ICON, addressKey, type ActionRun, type ActionView, type PersonShown } from '../../shared/model.ts'
 import { iconOf, targetOf } from '../actions.ts'
@@ -36,23 +37,17 @@ export function useAsker(people: Record<string, PersonShown>, machines: Record<s
 
 /** One line of what is under way. `now` moves while anything is, so the times keep counting. */
 export function UnderWayRow({ line: l, actions, people, machines, now }: { line: Line; actions: ActionView[]; people: Record<string, PersonShown>; machines: Record<string, string>; now: number }) {
-  const name = useBlueprintName()
   const askerOf = useAsker(people, machines)
-  const of = (id: string) => actions.find((a) => a.id === id)
-  const icon = (id: string | undefined) => {
-    const a = id === undefined ? undefined : of(id)
-    return a ? iconOf(a) : ACTION_ICON
-  }
   if (l.kind === 'run') {
     const r = l.run
-    const action = of(r.action)
+    const action = actions.find((a) => a.id === r.action)
     const title = action?.title ?? r.action
     const on = targetOf(r)
     const planning = plannedInput(action?.inputs)
     const sentence = planning ? r.inputs[planning] : undefined
     return (
       <Row
-        icon={icon(r.action)}
+        icon={action ? iconOf(action) : ACTION_ICON}
         to={{ page: 'action-run', id: r.id }}
         title={on ?? title}
         where={<WhereChip where={r.plan?.where} small />}
@@ -64,6 +59,19 @@ export function UnderWayRow({ line: l, actions, people, machines, now }: { line:
       />
     )
   }
+  return <ManyRow line={l} actions={actions} people={people} machines={machines} far={(counts, at) => <Tally counts={counts} time={(t) => (t.failed ? `${t.failed.toLocaleString('en-US')} failed` : age(at, now))} />} />
+}
+
+/** Many runs asked as one, as a row: a batch, a change set, or a schedule's day. `far` draws how they stand, given their counts and when they began. */
+export function ManyRow({ line: l, actions, people, machines, far, below, toggle, width = 'under' }: { line: Exclude<Line, { kind: 'run' }>; actions: ActionView[]; people: Record<string, PersonShown>; machines: Record<string, string>; far: (counts: BatchCounts, at: string) => ReactNode; below?: ReactNode; toggle?: Toggle; width?: keyof typeof FAR }) {
+  const name = useBlueprintName()
+  const askerOf = useAsker(people, machines)
+  const of = (id: string) => actions.find((a) => a.id === id)
+  const icon = (id: string | undefined) => {
+    const a = id === undefined ? undefined : of(id)
+    return a ? iconOf(a) : ACTION_ICON
+  }
+  const more = { width, ...(below ? { below } : {}), ...(toggle ? { toggle } : {}) }
   if (l.kind === 'batch') {
     const b = l.batch
     const size = batchSize(b)
@@ -75,7 +83,8 @@ export function UnderWayRow({ line: l, actions, people, machines, now }: { line:
         under={[`${size.toLocaleString('en-US')} ${name(b.blueprint)}${size === 1 ? '' : 's'}`, batchAsked(b)]}
         by={{ ...askerOf(b.by), address: b.by, word: 'Asked' }}
         at={b.createdAt}
-        far={<Tally counts={b.counts} at={b.createdAt} now={now} />}
+        far={far(b.counts, b.createdAt)}
+        {...more}
       />
     )
   }
@@ -89,7 +98,8 @@ export function UnderWayRow({ line: l, actions, people, machines, now }: { line:
         under={[setSaid(s)]}
         by={{ ...askerOf(s.by), address: s.by, word: 'Asked' }}
         at={s.createdAt}
-        far={<Tally counts={s.counts} at={s.decidedAt ?? s.createdAt} now={now} />}
+        far={far(s.counts, s.decidedAt ?? s.createdAt)}
+        {...more}
       />
     )
   }
@@ -103,45 +113,77 @@ export function UnderWayRow({ line: l, actions, people, machines, now }: { line:
       under={[d.title && d.title !== action ? action : null, d.targetTitle, d.when ?? 'a removed schedule']}
       by={{ ...askerOf(d.owner), address: d.owner, word: 'Scheduled' }}
       at={d.lastAt}
-      far={<Tally counts={d.counts} at={d.lastAt} now={now} />}
+      far={far(d.counts, d.lastAt)}
+      {...more}
     />
   )
 }
 
-/** The row every line of what is under way is drawn as. It folds by the width of its list, as the row that waits does: what it changes goes under its name, then how far it is under both. */
-function Row({ icon, to, title, where, under, counts, by, at, far }: { icon: string; to: Route | null; title: string; where?: ReactNode; under: (string | null | undefined)[]; counts?: ReactNode; by: Asker & { address: string; word: string; through?: string | null }; at: string; far: ReactNode }) {
+/** A row that opens in place: whether it is open, and what its button is called. */
+export interface Toggle {
+  open: boolean
+  flip: () => void
+  label: string
+  /** The id of what it opens. */
+  controls: string
+}
+
+/** The width of the last column, wide and folded: `under` for what runs, `ended` for what finished. */
+const FAR = { under: { '--far': '210px', '--far-less': '190px' }, ended: { '--far': '172px', '--far-less': '168px' } } as const
+
+/**
+ * The row every line of what is under way, and of what finished, is drawn as.
+ * It folds by the width of its list, as the row that waits does: what it
+ * changes goes under its name, then how far it is under both. `below` stands
+ * in place of the words under the name. `toggle` opens it in place: the whole
+ * row where it leads nowhere, else a button beside its name.
+ */
+export function Row({ icon, to, title, where, under, below, counts, by, at, far, width = 'under', quiet = false, toggle }: { icon: string; to: Route | null; title: string; where?: ReactNode; under: (string | null | undefined)[]; below?: ReactNode; counts?: ReactNode; by: Asker & { address: string; word: string; through?: string | null }; at: string; far: ReactNode; width?: keyof typeof FAR; quiet?: boolean; toggle?: Toggle }) {
   const second = under.filter(Boolean).join(' · ')
   const said = `${by.word} by ${by.name}${by.name === by.address ? '' : ` (${by.address})`}${by.through ? `, through ${by.through}` : ''}, ${when(at)}`
-  const named = 'min-w-0 truncate text-sm font-semibold text-ink-50 @max-[561px]:[overflow-wrap:anywhere] @max-[561px]:whitespace-normal'
+  const named = `min-w-0 truncate text-left text-sm font-semibold ${quiet ? 'text-ink-400' : 'text-ink-50'} @max-[561px]:[overflow-wrap:anywhere] @max-[561px]:whitespace-normal`
+  const cover = "after:absolute after:inset-0 after:content-['']"
+  const chevron = toggle && <ChevronRight aria-hidden className={`size-3.5 shrink-0 text-ink-400 ${toggle.open ? 'rotate-90' : ''}`} />
   return (
-    <li className="relative grid grid-cols-[24px_minmax(0,1fr)_auto_22px_210px] items-center gap-x-3 py-2 focus-within:bg-ink-850 hover:bg-ink-850 @max-[861px]:grid-cols-[24px_minmax(0,1fr)_22px_190px] @max-[861px]:gap-y-[7px] @max-[561px]:grid-cols-[24px_minmax(0,1fr)_22px]">
+    <div style={FAR[width] as CSSProperties} className="relative grid grid-cols-[24px_minmax(0,1fr)_auto_22px_var(--far)] items-center gap-x-3 py-2 focus-within:bg-ink-850 hover:bg-ink-850 @max-[861px]:grid-cols-[24px_minmax(0,1fr)_22px_var(--far-less)] @max-[861px]:gap-y-[7px] @max-[561px]:grid-cols-[24px_minmax(0,1fr)_22px]">
       <span aria-hidden className="grid size-6 place-items-center text-ink-300 @max-[861px]:mt-1 @max-[861px]:self-start">
         <Icon name={icon} className="size-6" />
       </span>
       <div className={`min-w-0 ${counts ? '@max-[561px]:col-span-2' : ''}`}>
-        <div className="flex min-w-0 items-center gap-x-2 gap-y-0.5 @max-[561px]:flex-wrap">
+        <div className={`flex min-w-0 items-center gap-x-2 gap-y-0.5 ${toggle ? '' : '@max-[561px]:flex-wrap'}`}>
           {to ? (
-            <Link to={to} className={`${named} after:absolute after:inset-0 after:content-[''] hover:underline`}>
+            <Link to={to} className={`${named} ${cover} hover:underline`}>
               {title}
             </Link>
+          ) : toggle ? (
+            <button type="button" onClick={toggle.flip} aria-expanded={toggle.open} aria-controls={toggle.controls} className={`${named} ${cover}`}>
+              {title}
+            </button>
           ) : (
             <span className={named}>{title}</span>
           )}
+          {to && toggle ? (
+            <button type="button" onClick={toggle.flip} aria-expanded={toggle.open} aria-controls={toggle.controls} aria-label={toggle.label} className="relative z-10 -my-1 grid size-6 shrink-0 place-items-center">
+              {chevron}
+            </button>
+          ) : (
+            chevron
+          )}
           {where}
         </div>
-        {second && (
-          <p className="truncate text-[12px] text-ink-400 @max-[561px]:whitespace-normal" title={second}>
-            {second}
+        {(below ?? second) && (
+          <p className="truncate text-[12px] text-ink-400 @max-[561px]:whitespace-normal" title={below ? undefined : second}>
+            {below ?? second}
           </p>
         )}
       </div>
-      <div className="flex flex-wrap justify-end gap-1.5 @max-[861px]:col-start-2 @max-[861px]:row-start-2 @max-[861px]:justify-start @max-[861px]:empty:hidden">{counts}</div>
+      <div className="flex flex-wrap items-center justify-end gap-1.5 @max-[861px]:col-start-2 @max-[861px]:row-start-2 @max-[861px]:justify-start @max-[861px]:empty:hidden">{counts}</div>
       <span title={said} className={`relative z-10 @max-[861px]:col-start-3 @max-[861px]:row-start-1 ${counts ? '@max-[861px]:row-span-2 @max-[561px]:row-span-1 @max-[561px]:row-start-2' : ''}`}>
         <AskerMark name={by.name} face={by.face} logo={by.logo} />
         <span className="sr-only">{said}</span>
       </span>
       <div className={`min-w-0 @max-[861px]:col-start-4 @max-[861px]:row-start-1 @max-[561px]:col-span-2 @max-[561px]:col-start-2 ${counts ? '@max-[861px]:row-span-2 @max-[561px]:row-span-1 @max-[561px]:row-start-3' : '@max-[561px]:row-start-2'}`}>{far}</div>
-    </li>
+    </div>
   )
 }
 
@@ -161,29 +203,30 @@ function Far({ run, usual, now }: { run: ActionRun; usual: number | null | undef
 }
 
 /** How many runs asked as one have ended, of how many, with a bar that counts them. */
-function Tally({ counts, at, now }: { counts: Parameters<typeof tallyOf>[0]; at: string; now: number }) {
+export function Tally({ counts, word, time, mark = <Check className="size-3.5" />, loud = false }: { counts: BatchCounts; /** In place of how many ended. */ word?: string; time: string | ((t: ReturnType<typeof tallyOf>) => string); mark?: ReactNode; loud?: boolean }) {
   const t = tallyOf(counts)
-  const done = `${t.ended.toLocaleString('en-US')} of ${t.total.toLocaleString('en-US')} done`
+  const done = word ?? `${t.ended.toLocaleString('en-US')} of ${t.total.toLocaleString('en-US')} done`
   const each = Object.entries(counts).map(([s, n]) => `${n.toLocaleString('en-US')} ${STATE_WORD[s as keyof typeof STATE_WORD]}`)
   return (
     <Gauge
       said={`${done}: ${each.join(', ')}`}
-      mark={<Check className="size-3.5" />}
+      mark={mark}
       word={done}
-      time={t.failed ? `${t.failed.toLocaleString('en-US')} failed` : age(at, now)}
+      time={typeof time === 'string' ? time : time(t)}
+      red={loud}
       parts={t.parts.map((p) => ({ key: p.state, share: p.share, className: BAR[p.state] }))}
     />
   )
 }
 
 /** A word, a time, and a bar, read aloud as the one sentence that holds them. */
-function Gauge({ said, mark, word, time, loud = false, parts }: { said: string; mark: ReactNode; word: string; time: string; loud?: boolean; parts: { key: string; share: number; className: string }[] | null }) {
+export function Gauge({ said, mark, word, time, loud = false, red = false, quiet = false, parts }: { said: string; mark: ReactNode; word: string; time: string; loud?: boolean; /** What it says went wrong. */ red?: boolean; /** Nothing came of it. */ quiet?: boolean; parts: { key: string; share: number; className: string }[] | null }) {
   return (
     <div title={said}>
       <span className="sr-only">{said}</span>
       <div aria-hidden className="flex items-center gap-1.5 text-[12px] whitespace-nowrap text-ink-400">
         <span className="shrink-0">{mark}</span>
-        <span className="min-w-0 truncate text-[13px] font-semibold text-ink-100">{word}</span>
+        <span className={`min-w-0 truncate text-[13px] font-semibold ${red ? 'text-red' : quiet ? 'text-ink-400' : 'text-ink-100'}`}>{word}</span>
         <span className={`ml-auto shrink-0 tabular-nums ${loud ? 'font-semibold text-amber' : ''}`}>{time}</span>
       </div>
       {parts && (

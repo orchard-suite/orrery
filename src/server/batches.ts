@@ -56,6 +56,8 @@ export interface BatchListQuery {
   action?: string
   by?: string
   since?: Date
+  /** Only those that ended, the last to end first, and with `since`, at or after it. */
+  ended?: { since?: Date }
   /** Asked before this. */
   until?: Date
   states?: ActionRunState[]
@@ -457,8 +459,9 @@ export class Batches {
          AND ($4::text[] IS NULL OR EXISTS (SELECT 1 FROM action_runs r WHERE r.batch = b.id AND r.state = ANY($4)))
          AND ($6::timestamptz IS NULL OR created_at < $6)
          AND (NOT $7::boolean OR schedule IS NULL) AND ($8::text IS NULL OR schedule = $8)
-       ORDER BY created_at DESC LIMIT $5`,
-      [q.action ?? null, q.by ?? null, q.since ?? null, q.states ?? null, Math.min(q.limit ?? LIST_MAX, BATCHES_MOST), q.until ?? null, q.schedule === null, q.schedule ?? null],
+         AND (NOT $9::boolean OR (ended_at IS NOT NULL AND ($10::timestamptz IS NULL OR ended_at >= $10)))
+       ORDER BY CASE WHEN $9::boolean THEN ended_at ELSE created_at END DESC LIMIT $5`,
+      [q.action ?? null, q.by ?? null, q.since ?? null, q.states ?? null, Math.min(q.limit ?? LIST_MAX, BATCHES_MOST), q.until ?? null, q.schedule === null, q.schedule ?? null, !!q.ended, q.ended?.since ?? null],
     )
     const seen: BatchRow[] = []
     for (const r of rows.rows) if (await this.sees(r, identity, view)) seen.push(r)

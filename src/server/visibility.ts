@@ -97,7 +97,7 @@ export interface View {
   /** An action is seen when the reader may see every blueprint it runs on or picks from. */
   seesAction(a: Action): boolean
   /** A run is seen when the reader may see its action and the entity it ran on. */
-  runs(list: ActionRun[]): ActionRun[]
+  runs<T extends Pick<ActionRun, 'entity'>>(list: T[]): T[]
 }
 
 /**
@@ -2096,7 +2096,7 @@ class Everything implements View {
   seesAction(): boolean {
     return true
   }
-  runs(list: ActionRun[]): ActionRun[] {
+  runs<T extends Pick<ActionRun, 'entity'>>(list: T[]): T[] {
     return list
   }
 }
@@ -2601,7 +2601,7 @@ class Restricted implements View {
     return runsOn.every((b) => this.seesSome(b)) && actionBlueprints(a, this.v.personSetting()?.blueprint).every((b) => runsOn.includes(b) || this.seesBlueprint(b))
   }
 
-  runs(list: ActionRun[]): ActionRun[] {
+  runs<T extends Pick<ActionRun, 'entity'>>(list: T[]): T[] {
     return list.filter((r) => !r.entity || this.seesEntity(r.entity))
   }
 
