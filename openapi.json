@@ -3100,7 +3100,7 @@
     },
     "/v1/tokens": {
       "get": {
-        "summary": "Every token the hub issued, never its secret: {tokens: [{id, name, kind, role, source, owner, agent, createdAt, lastUsedAt}]} (needs tokens.manage)",
+        "summary": "Every token the hub issued, never its secret: {tokens: [{id, name, kind, role, source, owner, agent, icon, createdAt, lastUsedAt}]} (needs tokens.manage)",
         "security": [
           {
             "bearerAuth": []
@@ -3158,6 +3158,43 @@
           }
         ],
         "operationId": "deleteTokensById",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/tokens/{id}/picture": {
+      "put": {
+        "summary": "The logo a machine is drawn by where it asked for something: body {icon}, a name from the icon set or a custom icon, or null for its first letter. Kept by the token's name, so every token of that name shares it. Never on a personal token (422) (needs tokens.manage)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "operationId": "putTokensPictureById",
         "responses": {
           "default": {
             "$ref": "#/components/responses/Error"

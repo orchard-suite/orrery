@@ -2,10 +2,12 @@ import { KeyRound, LockKeyhole, Plus } from 'lucide-react'
 import { useState } from 'react'
 import type { TokenIssued, TokenSummary } from '../../shared/api.ts'
 import { ACTS_FOR, SOURCE_BLUEPRINT, SOURCE_CLASSES, TOOL_TIERS, parseEntityId, type Filter, type Run, type RunnerServes, type Source, type ToolTier } from '../../shared/model.ts'
-import { useCan, useIsAdmin, useDeleteSecret, useDeleteSource, useIssueToken, useRefreshSource, useRevokeToken, useRoles, useSaveSource, useSecrets, useSeesBlueprint, useSetSecret, useSource, useSources, useTokens } from '../api.ts'
+import { useCan, useIsAdmin, useDeleteSecret, useDeleteSource, useIssueToken, useRefreshSource, usePickLogo, useRevokeToken, useRoles, useSaveSource, useSecrets, useSeesBlueprint, useSetSecret, useSource, useSources, useTokens } from '../api.ts'
 import { ago, when } from '../format.ts'
 import { navigate } from '../router.ts'
 import { Badge, Button, CopyButton, Empty, ErrorNote, input, Kicker, Lamp, Link, Panel } from './ui.tsx'
+import { IconPicker } from './editors.tsx'
+import { AskerMark } from './Face.tsx'
 import { Drawer } from './Drawer.tsx'
 import { useChanged } from '../layers.ts'
 import { keysOf, looseKeys, needsKey, ownedByHub, shelves } from '../sources.ts'
@@ -536,11 +538,29 @@ function SourceForm({ existing, onDone }: { existing?: Source; onDone: (saved?: 
   )
 }
 
-/** One key: its name, when it was made and last used, and the one thing done to it here. */
+/** The logo a key's machine is drawn by where it asks for something, and the way to change it. Every key of the name shares it. */
+function KeyLogo({ token }: { token: TokenSummary }) {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null)
+  const pick = usePickLogo()
+  const close = () => setAnchor(null)
+  const choose = (icon: string | null) => (pick.mutate({ id: token.id, icon }), close())
+  return (
+    <>
+      <button type="button" className="-m-1 shrink-0 rounded-sm p-1 hover:bg-ink-700" aria-label={`Change the logo of ${token.name}`} title="Change the logo" onClick={(event) => setAnchor(event.currentTarget)}>
+        <AskerMark name={token.name} face={null} logo={token.icon ?? null} />
+      </button>
+      <ErrorNote error={pick.error} />
+      {anchor && <IconPicker anchor={anchor} value={token.icon} onPick={choose} resets={token.icon ? [{ label: 'Back to its first letter', run: () => choose(null) }] : []} onClose={close} />}
+    </>
+  )
+}
+
+/** One key: its logo, its name, when it was made and last used, and the one thing done to it here. */
 function KeyRow({ token, children }: { token: TokenSummary; children?: React.ReactNode }) {
   const revoke = useRevokeToken()
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-ink-800 px-4 py-2 last:border-b-0">
+      {token.kind !== 'personal' && <KeyLogo token={token} />}
       <div className="min-w-0 flex-1 basis-48">
         <div className="text-sm wrap-anywhere text-ink-100">{token.name}</div>
         <div className="font-mono text-[12px] text-ink-500">

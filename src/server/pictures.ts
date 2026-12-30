@@ -2,6 +2,8 @@
 // provider's profile photo), kept by the address they sign in with, and the
 // icon a person picks for themselves in its place. The person entity that
 // answers to the address shows the pick, else the photo, else its own icon.
+// A machine that asks the hub with a token has a logo here too, kept by the
+// token's name and set by whoever manages tokens.
 // Who may set what, and what each write moves, lives here.
 
 import { createHash } from 'node:crypto'
@@ -35,6 +37,9 @@ interface Kept {
 }
 
 const SET: ReadonlySet<string> = new Set(ICON_NAMES)
+
+/** What a machine's logo is kept under: its token's name, marked so it is never taken for a person's address. */
+const machineKey = (name: string) => `machine:${addressKey(name)}`
 
 /** The width and height a JPEG says it is, from its first frame header, or null for bytes that are no JPEG. */
 export function jpegSize(data: Uint8Array): { width: number; height: number } | null {
@@ -132,6 +137,14 @@ export class Pictures {
     return { photo: k?.sha256 ? photoName(k.sha256) : null, pick: k?.pick ?? null }
   }
 
+  /** The logo each of these machines is drawn by, by lowercase token name: only those that have one. */
+  machines(names: string[]): Record<string, string> {
+    return Object.fromEntries(names.flatMap((name) => {
+      const icon = this.kept.get(machineKey(name))?.pick
+      return icon ? [[addressKey(name), icon]] : []
+    }))
+  }
+
   /** The photos a source put, by address. */
   photosOf(source: string): { address: string; sha256: string }[] {
     return [...this.kept].flatMap(([address, k]) => (k.source === source && k.sha256 ? [{ address, sha256: k.sha256 }] : [])).sort((a, b) => a.address.localeCompare(b.address))
@@ -204,16 +217,28 @@ export class Pictures {
    */
   async pick(address: string, icon: string | null): Promise<boolean> {
     const key = addressKey(address)
+    return this.keep(key, icon, await this.peopleOf(key), {})
+  }
+
+  /**
+   * Sets the logo a machine is drawn by, or null for its first letter again.
+   * It is kept by the token's name, as a run names who asked, so a new token
+   * under the same name keeps it. Answers whether it changed.
+   */
+  async pickMachine(name: string, icon: string | null): Promise<boolean> {
+    return this.keep(machineKey(name), icon, [], { machine: name })
+  }
+
+  private async keep(key: string, icon: string | null, people: EntityRef[], about: { machine?: string }): Promise<boolean> {
     if (icon !== null && !(SET.has(icon) || (CUSTOM_ICON_NAME.test(icon) && this.custom(icon)))) throw new PictureError(422, `"${icon}" is no icon the hub holds`)
     const was = this.kept.get(key)
     if ((was?.pick ?? null) === icon) return false
-    const people = await this.peopleOf(key)
     const at = new Date()
     await this.db.tx(async (client) => {
       if (icon === null && !was?.sha256) await client.query('DELETE FROM pictures WHERE address = $1', [key])
       else await client.query(`INSERT INTO pictures (address, pick, picked_at) VALUES ($1, $2, $3) ON CONFLICT (address) DO UPDATE SET pick = EXCLUDED.pick, picked_at = EXCLUDED.picked_at`, [key, icon, at])
       await this.queue.enqueue(client, people)
-      await record(client, 'picture.picked', people[0] ?? null, null, null, { icon, ...(was?.pick ? { was: was.pick } : {}) }, at)
+      await record(client, 'picture.picked', people[0] ?? null, null, null, { ...about, icon, ...(was?.pick ? { was: was.pick } : {}) }, at)
     })
     if (icon === null && !was?.sha256) this.kept.delete(key)
     else this.kept.set(key, { sha256: was?.sha256 ?? null, source: was?.source ?? null, pick: icon })

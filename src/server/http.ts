@@ -16,7 +16,7 @@ import { OUTPUT_IMAGE_MAX, OUTPUT_NAME, OUTPUT_VALUE_MAX, STEP_NAME_MAX, isImage
 import { modellingGuide } from './guide.ts'
 import { importModel, listTemplates, readTemplate } from './catalog.ts'
 import { isHubBlueprint, setHubAccess } from './builtin.ts'
-import { ACTION_RUN_STATES, BATCH_MAX, HELD_MAX_MS, CHANGE_SET_MAX, ENTITY_STATES, FILTER_OPS, MOST_PINS, isFinished, PERMISSIONS, PIN_KINDS, RESERVED_PREFIX, SOURCE_BLUEPRINT, TITLE_FIELD, blueprintNamer, byHand, can, entityId, parseEntityId, type AccessGrant, type ActionRun, type AccessRule, type ActionOrigin, type ScorecardOrigin, type ActionRunState, type Blueprint, type BlueprintNamer, type BlueprintInput, type Entity, type EntityRef, type FieldDef, type Filter, type Finding, type Identity, type Permission, type Pin, type StatusLevel, type User } from '../shared/model.ts'
+import { ACTION_RUN_STATES, BATCH_MAX, HELD_MAX_MS, CHANGE_SET_MAX, ENTITY_STATES, FILTER_OPS, MOST_PINS, isFinished, PERMISSIONS, PIN_KINDS, RESERVED_PREFIX, SOURCE_BLUEPRINT, TITLE_FIELD, addressKey, blueprintNamer, byHand, can, entityId, parseEntityId, type AccessGrant, type ActionRun, type AccessRule, type ActionOrigin, type ScorecardOrigin, type ActionRunState, type Blueprint, type BlueprintNamer, type BlueprintInput, type Entity, type EntityRef, type FieldDef, type Filter, type Finding, type Identity, type Permission, type Pin, type StatusLevel, type User } from '../shared/model.ts'
 import { parsePeriod, PERIOD_EXAMPLES, type Period } from '../shared/period.ts'
 import { withoutAttached } from '../shared/input-kinds.ts'
 import { AccessError, type Access } from './access.ts'
@@ -2283,8 +2283,10 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const shown = await actions.runsFor(c.get('identity'), view, runs)
     // Who asked for what has not ended, under their title and picture: a list draws their face there, and nobody's beside what is over.
     const askers = async (open: ActionRun[], others: string[] = []) => {
-      const people = await visibility.peopleShown(view, [...open.filter((r) => !isFinished(r.state)).map((r) => r.by), ...others])
-      return Object.keys(people).length ? { people } : {}
+      const by = [...open.filter((r) => !isFinished(r.state)).map((r) => r.by), ...others]
+      const people = await visibility.peopleShown(view, by)
+      const machines = pictures.machines(by.filter((name) => !people[addressKey(name)]))
+      return { ...(Object.keys(people).length ? { people } : {}), ...(Object.keys(machines).length ? { machines } : {}) }
     }
     if (!group) {
       return c.json({ runs: shown, more, ...(await askers(shown)) } satisfies ActionRunsResponse)
@@ -2559,7 +2561,11 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   const noPersonalToken = (c: Context<AppEnv>) => {
     if (c.get('identity').token || c.get('identity').agentId) throw new AdminOnly('An agent cannot issue, rotate, or revoke tokens, or disconnect an agent; sign in to do that')
   }
-  app.get('/v1/tokens', allow('tokens.manage'), async (c) => c.json({ tokens: await sources.listTokens() }))
+  app.get('/v1/tokens', allow('tokens.manage'), async (c) => {
+    const tokens = await sources.listTokens()
+    const machines = pictures.machines(tokens.filter((t) => t.kind !== 'personal').map((t) => t.name))
+    return c.json({ tokens: tokens.map((t) => (t.kind === 'personal' ? t : { ...t, icon: machines[addressKey(t.name)] ?? null })) })
+  })
   app.post('/v1/tokens', allow('tokens.manage', 'token.issued'), async (c) => {
     noPersonalToken(c)
     const body = tokenSchema.parse(await c.req.json())
@@ -2577,6 +2583,16 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const revoked = await sources.revokeToken(c.req.param('id'))
     c.set('audit', { name: revoked.name, kind: revoked.kind })
     return c.json({ ok: true })
+  })
+
+  // The logo a machine is drawn by where it asked for something. It grants nothing, so an agent of someone who manages tokens may set it.
+  app.put('/v1/tokens/:id/picture', allow('tokens.manage'), async (c) => {
+    const { icon } = z.object({ icon: z.string().min(1).nullable() }).parse(await c.req.json())
+    const token = (await sources.listTokens()).find((t) => t.id === c.req.param('id'))
+    if (!token) return c.json({ error: `Unknown token "${c.req.param('id')}"` }, 404)
+    if (token.kind === 'personal') return c.json({ error: 'A personal token acts as its person, who is drawn by their own picture' }, 422)
+    await pictures.pickMachine(token.name, icon)
+    return c.json({ ...token, icon })
   })
 
   // A person's own tokens: each is made for an agent of theirs (ORY-2002, ORY-2003). It sees what they see, its activity names it, and it never decides a run.

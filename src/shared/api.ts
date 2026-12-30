@@ -699,6 +699,8 @@ export interface TokenSummary {
   owner: string | null
   /** For a personal token: the agent it belongs to (ORY-2003). */
   agent?: string | null
+  /** The logo its machine is drawn by, shared by every token of the name. A personal token has none: its person has a picture. */
+  icon?: string | null
   createdAt: string
   lastUsedAt: string | null
 }
@@ -1179,6 +1181,8 @@ export interface ActionRunsResponse {
   batches?: ActionBatchSummary[]
   /** Who asked for each run that awaits approval or is under way, and for each batch, change set, and schedule's day beside them that has not ended, under their title and picture, by lowercase address: only those the reader may see. A hub one release back sends none. */
   people?: Record<string, PersonShown>
+  /** The logo of each machine among those askers that has one, by the lowercase name of its token. A hub one release back sends none. */
+  machines?: Record<string, string>
   /**
    * With `group=batch` or `group=origin`: the change sets asked over the same
    * span as `runs`, each one line, and `runs` holds no run of one.

@@ -997,7 +997,8 @@ never restate it.
     from `icons/` beside its catalog files, and the files `/v1/icons`
     serves, built-in brand files included. A custom icon's name is never one
     of the set's. `read.ts` takes a custom icon's name as a picture.
-  - `pictures.ts` is people's pictures (ORY-5008), kept by the address a
+  - `pictures.ts` is people's pictures (ORY-5008) and machines' logos
+    (ORY-5030), kept by the address a
     person signs in with and never as an entity's value: the photo a source
     puts (`/v1/ingest/pictures`), two square JPEGs whose sizes and caps are
     `PHOTO_SIZES` in `src/shared/icons.ts`, named `photo:<sha256>` by their
@@ -1012,7 +1013,10 @@ never restate it.
     reader's own, on their own entity. `annotatePeople` and `peopleShown` in
     `visibility.ts` put each person's picture on what a reader is shown. A
     photo never enters `/v1/icons`. The web app draws a photo round, small
-    everywhere and large only where `Icon` is told `large`.
+    everywhere and large only where `Icon` is told `large`. A machine's logo
+    is a pick kept by its token's name (`/v1/tokens/{id}/picture`), set by
+    whoever manages tokens: a run list sends it as `machines`, and
+    `AskerMark` draws it whole, with no circle behind it.
   - `notices.ts` sends every self-service run to the notification desk at
     `DISPATCH_URL` as events, read from the activity log the way the Annals
     forwarder reads it. The hub names the people an event is for (`reaches`):

@@ -636,6 +636,17 @@ export function useIssueToken() {
   })
 }
 
+export function usePickLogo() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, icon }: { id: string; icon: string | null }) => call<TokenSummary>(`/v1/tokens/${enc(id)}/picture`, { method: 'PUT', body: JSON.stringify({ icon }) }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: keys.tokens })
+      void client.invalidateQueries({ queryKey: ['action-runs'] })
+    },
+  })
+}
+
 export function useRevokeToken() {
   const client = useQueryClient()
   return useMutation({ mutationFn: (id: string) => call(`/v1/tokens/${enc(id)}`, { method: 'DELETE' }), onSuccess: () => void client.invalidateQueries({ queryKey: keys.tokens }) })
@@ -1208,13 +1219,13 @@ export const useActionRuns = (params: URLSearchParams, enabled = true) => useQue
  * as someone. `settled` is false
  * until the hub has answered, so an empty list is not read as "nothing waits".
  */
-export function useApprovals(): { runs: ActionRun[]; people: Record<string, PersonShown>; settled: boolean } {
+export function useApprovals(): { runs: ActionRun[]; people: Record<string, PersonShown>; machines: Record<string, string>; settled: boolean } {
   const viewing = useViewingAs()
   const me = useWhoAmI().data?.identity.name
   // A run of a change set is decided with its set: it is never one of these.
   const runs = useActionRuns(new URLSearchParams({ state: 'awaiting', limit: '100', sets: 'apart' }), !!me && !viewing)
-  if (viewing) return { runs: [], people: {}, settled: true }
-  return { runs: (runs.data?.runs ?? []).filter(decidable), people: runs.data?.people ?? {}, settled: !runs.isPending }
+  if (viewing) return { runs: [], people: {}, machines: {}, settled: true }
+  return { runs: (runs.data?.runs ?? []).filter(decidable), people: runs.data?.people ?? {}, machines: runs.data?.machines ?? {}, settled: !runs.isPending }
 }
 /** The change sets that wait for this person's decision, each one approval. None while viewing as someone. */
 export function useSetApprovals(): ChangeSetSummary[] {

@@ -23,12 +23,12 @@ import { RunDrawer } from './ActionForm.tsx'
 import { DecideButtons, lineKey, LineRow, linesOf, RowDecide } from './ActionRun.tsx'
 import { ActionsBar } from './ActionsBar.tsx'
 import { SetDecide } from './ChangeSet.tsx'
-import { Face } from './Face.tsx'
+import { AskerMark } from './Face.tsx'
 import { HeldRow } from './Held.tsx'
 import { NeedRow } from './Now.tsx'
 import { PlanCounts, WhereChip } from './Planned.tsx'
 import { ErrorNote, Link, TabPanel, Tabs, useNow } from './ui.tsx'
-import { UnderWayRow, useAsker } from './UnderWay.tsx'
+import { UnderWayRow, useAsker, type Asker } from './UnderWay.tsx'
 
 /** How many of the reader's own things that need them the desk lists before it sends them to Now. */
 const OWN_FIRST = 3
@@ -115,7 +115,7 @@ function Part({ title, count, quiet, children, mark }: { title: string; count?: 
  * and their own things that are failing or firing, worst first.
  */
 function WaitingOnYou() {
-  const { runs, people, settled } = useApprovals()
+  const { runs, people, machines, settled } = useApprovals()
   const sets = useSetApprovals()
   const schedules = useScheduleApprovals()
   const held = useHeld()
@@ -123,7 +123,7 @@ function WaitingOnYou() {
   const alerts = useAlerts()
   const actions = useActions().data?.actions ?? []
   const name = useBlueprintName()
-  const askerOf = useAsker(people)
+  const askerOf = useAsker(people, machines)
   const zen = useZen()
   const titleOf = (action: string) => actions.find((a) => a.id === action)?.title ?? action
   const vetting = held.data?.waiting ?? []
@@ -163,7 +163,7 @@ function WaitingOnYou() {
               ))}
               {runs.map((r) => {
                 const asker = askerOf(r.by)
-                return <WaitingRun key={r.id} run={r} action={actions.find((a) => a.id === r.action)} asker={asker.name} face={asker.face} />
+                return <WaitingRun key={r.id} run={r} action={actions.find((a) => a.id === r.action)} asker={asker} />
               })}
               {schedules.map((s) => (
                 <li key={s.id} className={row}>
@@ -207,7 +207,8 @@ function WaitingOnYou() {
  * It folds by the width of its list, not the window's: what it will do goes
  * under its name, then the buttons under both. The page has the whole plan.
  */
-function WaitingRun({ run: r, action, asker, face }: { run: ActionRun; action: ActionView | undefined; /** Their name, or their address. */ asker: string; /** Their picture. */ face: string | null }) {
+function WaitingRun({ run: r, action, asker: who }: { run: ActionRun; action: ActionView | undefined; asker: Asker }) {
+  const asker = who.name
   const title = action?.title ?? r.action
   const on = targetOf(r)
   const under = [on ? title : null, r.why].filter(Boolean).join(' · ')
@@ -235,7 +236,7 @@ function WaitingRun({ run: r, action, asker, face }: { run: ActionRun; action: A
       <div className="flex flex-wrap justify-end gap-1.5 @max-[861px]:col-start-2 @max-[861px]:row-start-2 @max-[861px]:justify-start @max-[861px]:empty:hidden">{r.plan && <PlanCounts plan={r.plan} said={typeof sentence === 'string' ? sentence : undefined} />}</div>
       <div className={`flex min-w-13 items-center gap-1.5 text-[12px] text-ink-400 @max-[861px]:col-start-3 @max-[861px]:row-start-1 @max-[561px]:min-w-0 ${r.plan ? '@max-[861px]:row-span-2 @max-[561px]:row-span-1 @max-[561px]:row-start-2' : ''}`}>
         <span title={said}>
-          <Face email={asker} icon={face} className="size-[22px] text-[11px]" />
+          <AskerMark {...who} />
           <span className="sr-only">{said},</span>
         </span>
         <time dateTime={r.createdAt} title={when(r.createdAt)}>
@@ -313,7 +314,7 @@ function UnderWay() {
       <ErrorNote error={runs.error} />
       <ul className="@container divide-y divide-ink-800/70 border-b border-ink-800/70">
         {lines.map((l) => (
-          <UnderWayRow key={lineKey(l)} line={l} actions={actions} people={runs.data?.people ?? {}} now={now} />
+          <UnderWayRow key={lineKey(l)} line={l} actions={actions} people={runs.data?.people ?? {}} machines={runs.data?.machines ?? {}} now={now} />
         ))}
       </ul>
     </Part>
