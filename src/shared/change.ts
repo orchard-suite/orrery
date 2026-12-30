@@ -677,9 +677,12 @@ const asSentence = (s: string): string => `${s.charAt(0).toUpperCase()}${s.slice
  * Why a run came to people, as they read it: reasons that say one thing are
  * one sentence, with how many it speaks of. A reason that says only what
  * another already said, or nothing at all, is left out; every reason, whole,
- * is `reasonGroups`. `noun` is what the estate calls a kind of thing.
+ * is `reasonGroups`. `noun` is what the estate calls a kind of thing. `asks` is
+ * the writer's own word for why it leaves a part unnamed on purpose, said in
+ * place of the guess that it could not name it; a part it could not read is
+ * still said as that.
  */
-export function whyAsked(reasons: ChangeReason[], s: Stated, noun: (blueprint: string) => string): ReasonGroup[] {
+export function whyAsked(reasons: ChangeReason[], s: Stated, noun: (blueprint: string) => string, asks?: string): ReasonGroup[] {
   const groups = new Map<string, { group: ReasonGroup; say: (n: number) => string; things: Set<string> }>()
   const unnamed = reasons.some((r) => r.fence === 'unknown' && r.part !== undefined)
   for (const r of reasons) {
@@ -687,7 +690,10 @@ export function whyAsked(reasons: ChangeReason[], s: Stated, noun: (blueprint: s
     let key: string
     let thing: string | null = null
     let say: (n: number) => string
-    if (r.fence === 'unknown' && r.part !== undefined) {
+    if (asks && r.fence === 'unknown' && r.part !== undefined && s.unknown?.[r.part]?.why === 'unnamed') {
+      key = 'asks'
+      say = () => asSentence(asks)
+    } else if (r.fence === 'unknown' && r.part !== undefined) {
       key = 'unnamed'
       thing = String(r.part)
       say = (n) => `The writer could not name what ${counted(n, 'part')} ${n === 1 ? 'does' : 'do'}, so people look.`

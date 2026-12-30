@@ -333,7 +333,7 @@ export function ActionRunPage({ id }: { id: string }) {
       <Asks run={r} />
       {deciding ? (
         <>
-          {planned && r.routed?.reasons?.length ? <Why reasons={r.routed.reasons} statement={statement} /> : null}
+          {planned && r.routed?.reasons?.length ? <Why reasons={r.routed.reasons} statement={statement} asks={planned.asks} /> : null}
           {planned && changes}
           {!planned && stated && (
             <section aria-labelledby="asked-to-approve" className="space-y-4 rounded-xl border border-amber/35 bg-linear-to-b from-amber/6 to-ink-900 to-60% px-4 py-5 md:px-6">
@@ -411,9 +411,9 @@ function Approved({ approved, planned, holds, changes, plans, open: first }: { a
 }
 
 /** Why a run that states a change came to the reader, one plain sentence a reason. Reasons that say one thing are one sentence, with how many, that opens to what each is about. */
-function Why({ reasons, statement }: { reasons: ChangeReason[]; statement: ChangeStatement | null }) {
+function Why({ reasons, statement, asks }: { reasons: ChangeReason[]; statement: ChangeStatement | null; asks?: string }) {
   const blueprints = useBlueprints().data?.blueprints
-  const groups = whyAsked(reasons, statement ?? {}, (id) => inSentence(blueprints?.find((b) => b.id === id)?.title ?? id))
+  const groups = whyAsked(reasons, statement ?? {}, (id) => inSentence(blueprints?.find((b) => b.id === id)?.title ?? id), asks)
   if (!groups.length) return null
   return (
     <ul aria-label="Why it came to you" className="grid gap-1.5 border-l-[3px] border-amber py-1 pl-3.5">

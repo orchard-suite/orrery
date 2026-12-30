@@ -69,11 +69,11 @@ describe('what a plan gives only an id for', () => {
 
   it('is named in a list, a change set, and a notice', async () => {
     const r = await ask(admin, plan(BY_KEY))
-    const said = 'job-starter gets 1 permission on reports.'
+    const said = 'Lets job-starter read reports.'
     const { runs } = await json<{ runs: ActionRun[] }>(await admin('/v1/action-runs?action=apply'))
     expect(runs.find((x) => x.id === r.id)!.inputs.planned).toBe(said)
     const set = await json<{ id: string }>(await admin('/v1/change-sets', { method: 'POST', ...body({ title: 'Two', items: [{ action: 'apply', inputs: { planned: plan(BY_KEY) } }, { action: 'apply', inputs: { planned: plan(BY_FIELD) } }] }) }))
-    expect((await json<ChangeSetResponse>(await admin(`/v1/change-sets/${set.id}`))).items.map((i) => i.inputs.planned)).toEqual([said, 'reader-app gets 1 permission on reports.'])
+    expect((await json<ChangeSetResponse>(await admin(`/v1/change-sets/${set.id}`))).items.map((i) => i.inputs.planned)).toEqual([said, 'Lets reader-app read reports.'])
     const sent: NoticeEvent[] = []
     await new NoticeForwarder({ db: hub.db, actions: hub.actions, batches: hub.batches, sets: hub.changeSets, schedules: hub.schedules, people: () => hub.people(), reader: hub.reader, blueprints: hub.blueprints, log: createLogger('notices-test') }, { url: 'http://dispatch.test', token: 'tok', publicUrl: 'https://hub.example.com', remindHours: 0 }, async (url, init) => {
       if (String(url).endsWith('/v1/events')) sent.push(JSON.parse(String(init?.body)) as NoticeEvent)

@@ -1884,8 +1884,10 @@ never restate it.
   step under way and its lines; pressing a step opens its lines there. A
   `planned` input (`src/shared/planned.ts`: what a run will remove, replace,
   change, add, or take in, thing by thing) is drawn by
-  `components/Planned.tsx`: the sentence, the bar, and a card a thing while
-  it waits, its counts on the bar once decided. A list of runs carries it as
+  `components/Planned.tsx`: the sentence, why it was asked for, the bar, and
+  a card a thing while it waits, its counts on the bar once decided. The
+  edits that bring a plan about (`edits`) are its cause: drawn under its
+  groups and never counted, so nothing that counts a plan reads them. A list of runs carries it as
   its sentence, with its counts and its place beside (`plannedShort`, `plan`
   on the run), and whoever asked as `people`: the desk's waiting row draws
   from those alone (`WaitingRun` in `components/Desk.tsx`), and so does the

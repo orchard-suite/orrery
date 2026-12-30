@@ -5,7 +5,8 @@
 // and a word, never its colour alone.
 
 import { useState } from 'react'
-import { PLANNED_HEADING, plannedCounts, plannedGroups, plannedText, plannedWho, underTitle, type PartHow, type Planned, type PlannedAct, type PlannedGroup, type PlannedItem, type PlannedShort, type PlannedThing, type PlannedWhere } from '../../shared/planned.ts'
+import { ChevronRight } from 'lucide-react'
+import { behind, PLANNED_HEADING, plannedCounts, plannedGroups, plannedText, plannedWho, underTitle, type PartHow, type Planned, type PlannedAct, type PlannedEdit, type PlannedGroup, type PlannedItem, type PlannedShort, type PlannedThing, type PlannedWhere } from '../../shared/planned.ts'
 import { parseEntityId } from '../../shared/model.ts'
 import { holdsDiff } from '../diff.ts'
 import { Icon } from '../icons.tsx'
@@ -85,7 +86,7 @@ export function WhereChip({ where: w, small }: { where: PlannedWhere | undefined
   )
 }
 
-/** The sentence that says the plan, as the page's heading. A plan all about one person or thing shows its id under it. */
+/** The sentence that says the plan, as the page's heading, and why it was asked for. A plan all about one person or thing shows its id under it. */
 export function PlannedHeadline({ planned, as: Tag = 'p' }: { planned: Planned; as?: 'h1' | 'p' }) {
   const who = plannedWho(planned)
   const under = who && underTitle(who)
@@ -93,14 +94,15 @@ export function PlannedHeadline({ planned, as: Tag = 'p' }: { planned: Planned; 
     <div>
       <Tag className="font-serif text-[24px] leading-tight font-normal text-ink-50 md:text-[30px]">{plannedText(planned)}</Tag>
       {under && <p className="mt-1 font-mono text-[12px] leading-normal wrap-anywhere text-ink-400">{under}</p>}
+      {planned.why && <p className="mt-2 max-w-3xl text-[14px] wrap-anywhere text-ink-200 md:text-[15px]">Why: {planned.why}</p>}
     </div>
   )
 }
 
-/** How the plan splits, as a bar and its key: a sign, a count, and a word each. */
+/** How the plan splits, as a bar and its key: a sign, a count, and a word each. One change splits into nothing, so it has none. */
 export function PlannedBar({ planned }: { planned: Planned }) {
   const counts = plannedCounts(planned)
-  if (!counts.length) return null
+  if (planned.items.length < 2) return null
   return (
     <div className="max-w-[420px] space-y-1.5">
       <div aria-hidden className="flex h-2 gap-[3px] overflow-hidden rounded-full">
@@ -122,14 +124,61 @@ export function PlannedBar({ planned }: { planned: Planned }) {
 /** How many lines a group shows before the reader asks for the rest: a plan of hundreds stays light. */
 const FIRST = 25
 
-/** The plan's changes in their groups, riskiest first. */
+/** The plan's changes in their groups, riskiest first, then the edits that bring them about. */
 export function PlannedGroups({ planned }: { planned: Planned }) {
   return (
     <div className="space-y-5">
       {plannedGroups(planned).map(([g, items]) => (
         <Group key={g} group={g} items={items} />
       ))}
+      {planned.edits && <Behind edits={planned.edits} />}
     </div>
+  )
+}
+
+/** The edits that bring a plan about: its cause, apart from what it changes and never counted with it. Each folds open to its own text. */
+function Behind({ edits }: { edits: PlannedEdit[] }) {
+  return (
+    <section aria-labelledby="planned-behind">
+      <h2 id="planned-behind" className="mb-2 text-[13px] font-medium text-ink-300">
+        {behind(edits.length)}
+      </h2>
+      <ul className="divide-y divide-ink-800 overflow-hidden rounded-xl border border-ink-800 bg-ink-900">
+        {edits.map((e, i) => {
+          const line = (
+            <span className="min-w-0 text-[14px] wrap-anywhere text-ink-200">
+              <span className="font-medium text-ink-50">{e.title}</span>
+              {e.says && `: ${e.says}`}
+            </span>
+          )
+          return (
+            <li key={i}>
+              {e.code ? (
+                <details className="group">
+                  <summary className="flex cursor-pointer list-none items-start gap-2 px-3.5 py-3 hover:bg-ink-850 [&::-webkit-details-marker]:hidden">
+                    <ChevronRight aria-hidden className="mt-0.5 size-4 shrink-0 text-ink-400 transition-transform group-open:rotate-90" />
+                    {line}
+                  </summary>
+                  <DiffView text={e.code} className="mx-3.5 mb-3.5" />
+                </details>
+              ) : (
+                <div className="px-3.5 py-3">{line}</div>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+    </section>
+  )
+}
+
+/** The backend's own text of a change: a diff drawn as one, anything else as it was sent. */
+function Text({ code }: { code: string }) {
+  if (holdsDiff(code)) return <DiffView text={code} className="mx-3.5 mb-3.5" />
+  return (
+    <pre className="mx-3.5 mb-3.5 overflow-auto rounded-lg border border-ink-800 bg-ink-950 px-3.5 py-3 font-mono text-[12px] leading-relaxed text-ink-200">
+      <Code text={code} />
+    </pre>
   )
 }
 
@@ -170,6 +219,7 @@ function Line({ item }: { item: PlannedItem }) {
       </span>
       <span className="min-w-0 text-[14px] leading-[2.2] text-ink-200 md:text-[15px]">
         <Sentence item={item} />
+        {item.detail && <span className="block pb-1 text-[13px] leading-normal wrap-anywhere text-ink-300">{item.detail}</span>}
       </span>
       {tag && <span className="mt-2 hidden font-mono text-[12px] whitespace-nowrap text-ink-400 md:block">{tag}</span>}
     </>
@@ -179,12 +229,8 @@ function Line({ item }: { item: PlannedItem }) {
   return (
     <details className="group">
       <summary className={`${row} cursor-pointer list-none hover:bg-ink-850 [&::-webkit-details-marker]:hidden`}>{head}</summary>
-      {item.code && holdsDiff(item.code) ? (
-        <DiffView text={item.code} className="mx-3.5 mb-3.5" />
-      ) : item.code ? (
-        <pre className="mx-3.5 mb-3.5 overflow-auto rounded-lg border border-ink-800 bg-ink-950 px-3.5 py-3 font-mono text-[12px] leading-relaxed text-ink-200">
-          <Code text={item.code} />
-        </pre>
+      {item.code ? (
+        <Text code={item.code} />
       ) : (
         <ul aria-label="Parts that move" className="mx-3.5 mb-3.5 flex flex-wrap gap-1.5">
           {item.parts!.map((p, j) => (
@@ -246,6 +292,7 @@ function Sentence({ item }: { item: PlannedItem }) {
     return (
       <>
         <Thing thing={a.who} /> <span className={gone ? 'text-red' : 'text-ink-50'}>{gone ? 'can no longer' : 'can'} {a.can}</span> <Thing thing={a.on} />
+        {a.in && ` in ${a.in}`}
         {a.wide && <span className="ml-1.5 text-[12px] whitespace-nowrap text-amber">⚠ {a.wide}</span>}
       </>
     )

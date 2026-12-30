@@ -19,6 +19,11 @@ export interface ReleaseNote {
 /** Newest first. */
 export const NOTES: ReleaseNote[] = [
   {
+    after: '3.102.0',
+    title: 'An approval says who gets what, and why',
+    text: 'When a change gives one person access, its heading now says so outright: who, what they can use, and where. Under it is why the change was made. The file edit that brings a change about sits apart, under **The edit behind it**, and is no longer counted as a second change. The email and the Teams card say the same.',
+  },
+  {
     after: '3.101.0',
     title: 'Finished shows what changed and what broke',
     text: 'On Self-service, each day under **Finished** opens with how many runs it had, how many changed something, and how many failed, beside a chart of its hours. Press an hour to go to it. Three or more runs of one action in an hour fold into one line; press it to see each. A failure names the step it broke on, and says when the same work succeeded later. **Changes** lists only the runs that changed something.',

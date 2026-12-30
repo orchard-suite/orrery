@@ -103,6 +103,35 @@ describe('a plan said in plain words', () => {
     expect(JSON.stringify(readPlanned({ items: [{ act: 'add', name: 'a', access: { who: { ...lost, entity: 'identity:x' }, can: 'read', on: graph } }] }))).not.toContain('identity:x')
   })
 
+  it('says a plan of one access whole, and where it holds', () => {
+    const use = (act: 'add' | 'remove'): Planned => ({ items: [{ act, name: 'g', access: { who: reader, can: 'use', on: { title: 'Ledger' }, in: 'Chat' } }] })
+    expect(plannedText(use('add'))).toBe('Lets reader-app use Ledger in Chat.')
+    expect(plannedText(use('remove'))).toBe('reader-app can no longer use Ledger in Chat.')
+    expect(plannedText({ items: [grant('read every group in', 'r')] })).toBe('Lets reader-app read every group in Directory.')
+  })
+
+  it('counts by a kind of thing, never by a sentence the backend sent in its place', () => {
+    const made = (about: string, kind?: string): Planned['items'][number] => ({ act: 'add', name: 'x', about, ...(kind ? { kind } : {}) })
+    expect(plannedText({ items: [made('1 person gains it', 'Tool')] })).toBe('Makes 1 tool.')
+    expect(plannedText({ items: [made('Role added in the east cluster', 'role_binding')] })).toBe('Makes 1 thing.')
+    expect(plannedText({ items: [made('Managed identity', 'managed_identity'), made('Managed identity', 'managed_identity')] })).toBe('Makes 2 managed identities.')
+  })
+
+  it('keeps why it was asked for and the edits behind it, and counts neither', () => {
+    const p: Planned = {
+      items: [{ ...grant('use', 'g'), detail: 'Reads the whole directory.' }],
+      why: 'give the readers the directory',
+      asks: 'Who holds a tool is always a person\'s call',
+      edits: [{ title: 'tools.yaml', says: '1 tool added', code: '+  - tool: directory' }],
+    }
+    expect(readPlanned(JSON.stringify(p))).toEqual({ ok: true, planned: p })
+    expect(plannedCounts(p)).toEqual([['add', 1]])
+    expect(plannedText(p)).toBe('Lets reader-app use Directory.')
+    expect(readPlanned({ items: [], edits: [{ says: 'x' }] })).toMatchObject({ ok: false, error: expect.stringContaining('edit 1') })
+    expect(readPlanned({ items: [], why: 3 })).toMatchObject({ ok: false, error: expect.stringContaining('why') })
+    expect(readPlanned({ items: [{ act: 'add', name: 'a', detail: '' }] })).toMatchObject({ ok: false, error: expect.stringContaining('item 1: detail') })
+  })
+
   it('says any other plan by what it does, riskiest first', () => {
     expect(plannedText({ items: [{ act: 'add', name: 'id', title: 'reader-app', about: 'Managed identity' }, grant('read', 'a'), grant('sign in as', 'b'), { ...grant('read', 'c'), act: 'remove' }] })).toBe('Makes 1 managed identity, gives 2 accesses, and takes 1 away.')
     expect(plannedText({ items: [{ act: 'change', name: 'dns', title: 'dns' }, { act: 'remove', name: 'web', title: 'web' }, { act: 'replace', name: 'ins', title: 'ins' }] })).toBe('Replaces 1, removes 1, and changes 1.')
