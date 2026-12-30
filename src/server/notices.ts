@@ -39,7 +39,7 @@ import type { Reader } from './read.ts'
 import type { Blueprints } from './blueprints.ts'
 import { fetchTimed } from './metrics.ts'
 import { attachedInputs, changeInput, kindOf, plannedInput } from '../shared/input-kinds.ts'
-import { applierText, CHANGE_SENDER, routingLines, statementLines, type ChangeStatement } from '../shared/change.ts'
+import { applierText, CHANGE_SENDER, CHECK_OUTPUT, routingLines, statementLines, type ChangeStatement } from '../shared/change.ts'
 import { cutBytes, endedBrief, markdownLines, runBrief, type NoticeBrief } from './notice-brief.ts'
 import type { IconImage } from './icons.ts'
 import { markOf, moveMark, settledCeiling } from './log-mark.ts'
@@ -133,6 +133,25 @@ const FACT_VALUE_MAX = 500
 const TEXT_MAX = 4000
 /** A value that is a digest and nothing else. */
 const DIGEST = /^(sha256:)?[0-9a-f]{64}$/
+
+/**
+ * What a run reported, as facts beside the ones a notice already says: each
+ * name in plain words, and none that repeats an input the run handed back.
+ * The check of a change statement is said only where there was a statement
+ * to check and it did not match.
+ */
+export function outputFacts(outputs: ActionRun['outputs'], said: NoticeEvent['facts'], stated: boolean): NoticeEvent['facts'] {
+  const plain = (name: string): string => name.replace(/[_-]+/g, ' ').trim()
+  const sameAs = (name: string, value: string): string => `${plain(name).toLowerCase()}\n${value}`
+  const have = new Set(said.map((f) => sameAs(f.name, f.value)))
+  return Object.entries(outputs).flatMap(([name, value]) => {
+    const text = outputText(value).slice(0, 500)
+    if (name === CHECK_OUTPUT && (!stated || text === 'matched')) return []
+    if (have.has(sameAs(name, text))) return []
+    const words = plain(name) || name
+    return [{ name: words.charAt(0).toUpperCase() + words.slice(1), value: text }]
+  })
+}
 
 /** Facts as the desk takes them: each name and value cut to its limit, so one long input never has the desk refuse the whole event. */
 export function fitFacts(facts: NoticeEvent['facts']): NoticeEvent['facts'] {
@@ -384,7 +403,7 @@ export class NoticeForwarder {
       if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') labels[name] = String(value)
     }
     if (run.decidedBy && kind !== 'action.awaiting_approval' && kind !== 'action.requested') facts.push({ name: 'Decided by', value: run.decidedBy })
-    if (finished) for (const [name, value] of Object.entries(run.outputs)) facts.push({ name, value: outputText(value).slice(0, 500) })
+    if (finished) facts.push(...outputFacts(run.outputs, facts, !!statement))
     if (finished) for (const name of run.images) facts.push({ name, value: '(a picture; shown on the run page)' })
     const event: NoticeEvent = {
       kind,

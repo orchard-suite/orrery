@@ -1191,7 +1191,7 @@ describe('who may run an action on which entity', () => {
     expect(approval.facts).toContainEqual({ name: 'Decided by', value: 'ada@example.org' })
     // A run that ended with outputs tells them beside what was asked.
     const ended = sent.map((s) => s.body).find((e) => e.kind === 'action.succeeded' && e.text === 'orrery is at 0.9.15')!
-    expect(ended.facts).toEqual(expect.arrayContaining([{ name: 'commit', value: 'def456' }, { name: 'healthy', value: 'yes' }]))
+    expect(ended.facts).toEqual(expect.arrayContaining([{ name: 'Commit', value: 'def456' }, { name: 'Healthy', value: 'yes' }]))
     // A run nobody had to approve is told as asked for. The rows have not settled, so the mark stays below them,
     // yet a second pass tells none of them again; a hub that takes the lead tells them once more, as the same keys.
     expect(sent.some((s) => s.body.kind === 'action.requested' && s.body.title === 'bob@example.org ran Restart a service on ember-api-test')).toBe(true)

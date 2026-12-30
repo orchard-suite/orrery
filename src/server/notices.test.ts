@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fitFacts } from './notices.ts'
+import { fitFacts, outputFacts } from './notices.ts'
 
 describe('the facts of a notice', () => {
   it('are cut to what the desk takes, so one long value never has the whole event refused', () => {
@@ -19,5 +19,25 @@ describe('the facts of a notice', () => {
       expect(f.value).not.toMatch(/\uFFFD/)
     }
     expect(fit[1]!.value.slice(0, -1)).toBe('🚀'.repeat(124))
+  })
+})
+
+describe('what a run reported, in a notice', () => {
+  const said = [{ name: 'Commit', value: 'abc123' }, { name: 'Environment', value: 'prod' }]
+
+  it('repeats no input the run handed back, and says the rest in plain words', () => {
+    expect(outputFacts({ commit: 'abc123', environment: 'staging', image_tag: '1.4.0' }, said, false)).toEqual([
+      { name: 'Environment', value: 'staging' },
+      { name: 'Image tag', value: '1.4.0' },
+    ])
+  })
+
+  it('says the check of a statement only where one was made and did not match', () => {
+    expect(outputFacts({ statement_check: 'unchecked' }, said, false)).toEqual([])
+    expect(outputFacts({ statement_check: 'matched' }, said, true)).toEqual([])
+    expect(outputFacts({ statement_check: 'differed', statement_differs: 'artifact' }, said, true)).toEqual([
+      { name: 'Statement check', value: 'differed' },
+      { name: 'Statement differs', value: 'artifact' },
+    ])
   })
 })
