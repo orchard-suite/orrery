@@ -667,7 +667,7 @@ export function reasonGroups(reasons: ChangeReason[], s: ChangeStatement): Reaso
 type Stated = Pick<ChangeStatement, 'effects' | 'unknown'>
 
 /** What an effect may do to its thing, for a reader who has not met the kit's names. A kind the estate adds is said in the judge's words. */
-const MAY: Record<string, string> = { cuts: 'lose access', stops: 'stop or restart' }
+const MAY: Record<string, (things: string) => string> = { cuts: (things) => `Things that use ${things} may stop working`, stops: (things) => `${things} may stop or restart` }
 /** A fence with no words of the judge's, as a sentence. */
 const FENCE_SAYS: Record<ChangeFence, string> = { unknown: 'Nobody has proof of what it does, so people look.', asker: 'It is applied on the machine that asked, so no one may pass it alone.', judge_down: 'The judge did not answer, so people look.' }
 
@@ -694,9 +694,12 @@ export function whyAsked(reasons: ChangeReason[], s: Stated, noun: (blueprint: s
     } else if (r.rule === 'effect.disruption-unproven' && r.proof === 'claimed' && effect && MAY[effect.kind]) {
       key = `claimed\n${effect.kind}\n${effect.subject.blueprint}`
       thing = effect.subject.key
-      say = (n) => `${counted(n, noun(effect.subject.blueprint))} may ${MAY[effect.kind]}. The plan claims this, and nothing has proven it yet.`
+      say = (n) => `${MAY[effect.kind]!(counted(n, noun(effect.subject.blueprint)))}. The plan claims this, and nothing has proven it yet.`
     } else if (r.rule === 'change.passes-alone' && unnamed) continue
-    else if (r.says) {
+    else if (r.rule === 'change.passes-alone') {
+      key = 'alone'
+      say = () => 'This place does not let a change like this pass alone.'
+    } else if (r.says) {
       const words = asSentence(r.says)
       key = `says\n${words}`
       say = () => words
