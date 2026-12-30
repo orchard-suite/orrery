@@ -322,9 +322,9 @@ const NOUN_WORDS = 3
 /** Whether words name a kind of thing, so a number can stand before them: "managed identity" does; "1 person gains it" and a raw type such as `role_assignment` do not. */
 const isNoun = (s: string | undefined): s is string => !!s && !/[\d_.]/.test(s) && s.trim().split(/\s+/).length <= NOUN_WORDS
 
-/** What a count of these things calls them: the kind they share, in a person's words or else the backend's, or "thing". */
+/** What a count of these things calls them: the kind they share, in a person's words or else the backend's, or "access" where each is one, or "thing". */
 export function nounOf(items: PlannedItem[]): string {
-  const said = shared(items.map((i) => (isNoun(i.about) ? i.about : isNoun(i.kind) ? i.kind : undefined)?.toLowerCase()))
+  const said = shared(items.map((i) => (isNoun(i.about) ? i.about : isNoun(i.kind) ? i.kind : i.access ? 'access' : undefined)?.toLowerCase()))
   return said ?? 'thing'
 }
 
@@ -350,19 +350,18 @@ export function plannedText(p: Planned): string {
   }
   const things = p.items.filter((i) => !i.access)
   const of = (act: PlannedAct) => things.filter((i) => i.act === act)
-  const made = of('add')
   const gives = access.filter((i) => i.act === 'add').length
   const takes = access.filter((i) => i.act === 'remove').length
-  const changes = p.items.filter((i) => i.act === 'change').length
-  const replaces = p.items.filter((i) => i.act === 'replace').length
+  // A number stands only before the kind of thing it counts.
+  const counts = (verb: string, items: PlannedItem[]) => items.length && `${verb} ${counted(items.length, nounOf(items))}`
   const parts = [
-    replaces && `replaces ${num(replaces)}`,
-    of('remove').length && `removes ${num(of('remove').length)}`,
-    made.length && `makes ${counted(made.length, nounOf(made))}`,
+    counts('replaces', p.items.filter((i) => i.act === 'replace')),
+    counts('removes', of('remove')),
+    counts('makes', of('add')),
     gives && `gives ${counted(gives, 'access')}`,
     takes && `takes ${num(takes)} away`,
-    changes && `changes ${num(changes)}`,
-    of('import').length && `takes in ${num(of('import').length)}`,
+    counts('changes', p.items.filter((i) => i.act === 'change')),
+    counts('takes in', of('import')),
   ].filter((x): x is string => !!x)
   return sentence(listed(parts))
 }

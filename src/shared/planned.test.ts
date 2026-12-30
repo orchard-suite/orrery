@@ -134,7 +134,15 @@ describe('a plan said in plain words', () => {
 
   it('says any other plan by what it does, riskiest first', () => {
     expect(plannedText({ items: [{ act: 'add', name: 'id', title: 'reader-app', about: 'Managed identity' }, grant('read', 'a'), grant('sign in as', 'b'), { ...grant('read', 'c'), act: 'remove' }] })).toBe('Makes 1 managed identity, gives 2 accesses, and takes 1 away.')
-    expect(plannedText({ items: [{ act: 'change', name: 'dns', title: 'dns' }, { act: 'remove', name: 'web', title: 'web' }, { act: 'replace', name: 'ins', title: 'ins' }] })).toBe('Replaces 1, removes 1, and changes 1.')
+    expect(plannedText({ items: [{ act: 'change', name: 'dns', title: 'dns' }, { act: 'remove', name: 'web', title: 'web' }, { act: 'replace', name: 'ins', title: 'ins' }] })).toBe('Replaces 1 thing, removes 1 thing, and changes 1 thing.')
+  })
+
+  it('names what every number counts', () => {
+    const setting = (act: 'add' | 'remove' | 'replace' | 'change' | 'import', n: number, about = 'Tool setting') => Array.from({ length: n }, (_, i) => ({ act, name: `${act}-${i}`, about }))
+    expect(plannedText({ items: setting('change', 5) })).toBe('Changes 5 tool settings.')
+    expect(plannedText({ items: [...setting('replace', 1, 'database'), ...setting('remove', 2, 'secret'), ...setting('import', 3)] })).toBe('Replaces 1 database, removes 2 secrets, and takes in 3 tool settings.')
+    expect(plannedText({ items: [...setting('change', 1), ...setting('change', 1, 'secret')] })).toBe('Changes 2 things.')
+    expect(plannedText({ items: [{ ...grant('read', 'a'), act: 'replace' }, { ...grant('read', 'b'), act: 'replace' }] })).toBe('Replaces 2 accesses.')
   })
 
   it('groups a plan riskiest first, grants apart from things', () => {
