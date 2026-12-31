@@ -1,0 +1,510 @@
+{
+  "pages": [
+    {
+      "path": "/",
+      "view": "reports",
+      "for": "the reports",
+      "at": ".rl-body section",
+      "wide": {
+        "above": 2,
+        "starts": "weekly estate new"
+      },
+      "phone": {
+        "above": 3,
+        "starts": "weekly estate new"
+      }
+    },
+    {
+      "path": "/actions",
+      "view": "desk",
+      "for": "what waits on the reader, and the actions to run",
+      "at": "main section",
+      "wide": {
+        "above": 1,
+        "starts": "waiting on you"
+      },
+      "phone": {
+        "above": 2,
+        "starts": "waiting on you"
+      }
+    },
+    {
+      "path": "/now",
+      "view": "now",
+      "for": "the whole estate as one sky",
+      "at": "section:has(#sky)",
+      "wide": {
+        "above": 3,
+        "starts": "the whole estate"
+      },
+      "phone": {
+        "above": 5,
+        "starts": "the whole estate"
+      },
+      "owed": "ORCW-404"
+    },
+    {
+      "path": "/wall",
+      "view": "wall",
+      "for": "every system and how it stands",
+      "at": "main section",
+      "wide": {
+        "above": 1,
+        "starts": "system · system"
+      },
+      "phone": {
+        "above": 2,
+        "starts": "system · system"
+      }
+    },
+    {
+      "path": "/inventory/k8s_workload",
+      "view": "inventory",
+      "for": "the things of one kind",
+      "at": ".oui-grid",
+      "wide": {
+        "above": 4,
+        "starts": "title ↑ name"
+      },
+      "phone": {
+        "at": "[data-spot=\"catalog.grid\"] .overscroll-contain",
+        "above": 2,
+        "starts": "repo name repo"
+      },
+      "owed": "ORCW-404"
+    },
+    {
+      "path": "/entities/k8s_workload/c0%2Fsys-0-0%2Frepo-0-0",
+      "view": "entity",
+      "for": "one thing and what is linked to it",
+      "at": "main header ~ .grid section",
+      "wide": {
+        "above": 5,
+        "starts": "writes read from"
+      },
+      "phone": {
+        "above": 5,
+        "starts": "repo namespace ·"
+      },
+      "owed": "ORCW-404"
+    },
+    {
+      "path": "/activity",
+      "view": "activity",
+      "for": "what happened, newest first",
+      "at": "main section",
+      "wide": {
+        "above": 4,
+        "starts": "lead example org"
+      },
+      "phone": {
+        "above": 8,
+        "starts": "lead example org"
+      },
+      "owed": "ORCW-404"
+    },
+    {
+      "path": "/query",
+      "view": "query",
+      "for": "a new question of the estate",
+      "at": "main h2",
+      "wide": {
+        "above": 4,
+        "starts": "what do you"
+      },
+      "phone": {
+        "above": 5,
+        "starts": "what do you"
+      },
+      "owed": "ORCW-404"
+    },
+    {
+      "path": "/query/{query}",
+      "view": "query",
+      "for": "the rows a saved query reads",
+      "at": "[aria-label=Answer] .oui-grid",
+      "wide": {
+        "above": 5,
+        "starts": "title health desired"
+      },
+      "phone": {
+        "above": 10,
+        "starts": "title health desired"
+      },
+      "owed": "ORCW-404"
+    },
+    {
+      "path": "/load",
+      "view": "load",
+      "for": "how much work the hub does",
+      "at": "main section",
+      "wide": {
+        "above": 1,
+        "starts": "everything is inside"
+      },
+      "phone": {
+        "above": 1,
+        "starts": "everything is inside"
+      }
+    },
+    {
+      "path": "/access",
+      "view": "access",
+      "for": "the people, each under a role",
+      "at": "main section > div:last-child",
+      "wide": {
+        "above": 3,
+        "starts": "admin · from"
+      },
+      "phone": {
+        "above": 6,
+        "starts": "admin · from"
+      },
+      "owed": "ORCW-404"
+    },
+    {
+      "path": "/security",
+      "view": "security",
+      "for": "what each check of the estate's access found",
+      "at": "main section",
+      "wide": {
+        "above": 2,
+        "starts": "fields nobody decided"
+      },
+      "phone": {
+        "above": 2,
+        "starts": "fields nobody decided"
+      }
+    },
+    {
+      "path": "/sources",
+      "view": "sources",
+      "for": "the sources that write",
+      "at": "main aside nav",
+      "wide": {
+        "above": 2,
+        "starts": "access keys check"
+      },
+      "phone": {
+        "above": 2,
+        "starts": "access keys check"
+      }
+    },
+    {
+      "path": "/sources/estate",
+      "view": "sources",
+      "for": "one source, what it wrote and its runs",
+      "at": "main aside ~ div section",
+      "wide": {
+        "above": 3,
+        "starts": "keys · key"
+      },
+      "phone": {
+        "above": 4,
+        "starts": "keys · key"
+      },
+      "owed": "ORCW-404"
+    },
+    {
+      "path": "/model",
+      "view": "model",
+      "for": "the kinds of thing and how they link",
+      "at": ".react-flow",
+      "wide": {
+        "above": 0,
+        "starts": "api entities environment"
+      },
+      "phone": {
+        "at": "main ul",
+        "above": 4,
+        "starts": "catalog api entities"
+      },
+      "owed": "ORCW-404"
+    },
+    {
+      "path": "/model/k8s_workload",
+      "view": "model",
+      "for": "one kind of thing among the rest",
+      "at": "[role=dialog] .oui-grid",
+      "wide": {
+        "above": 4,
+        "starts": "title ↑ name"
+      },
+      "phone": {
+        "at": "main [role=group]",
+        "above": 1,
+        "starts": "kubernetes workload kubernetes"
+      },
+      "owed": "ORCW-404"
+    },
+    {
+      "path": "/scorecards",
+      "view": "scorecards",
+      "for": "the fix that lifts the most, then each scorecard",
+      "at": "[aria-label=Scorecards] header a",
+      "wide": {
+        "above": 2,
+        "starts": "production readiness"
+      },
+      "phone": {
+        "above": 2,
+        "starts": "production readiness"
+      }
+    },
+    {
+      "path": "/scorecards/service_maturity",
+      "view": "scorecards",
+      "for": "one scorecard and where the things it judges stand",
+      "at": "[aria-label=\"Where the entities stand\"]",
+      "wide": {
+        "above": 6,
+        "starts": "the biggest gap"
+      },
+      "phone": {
+        "above": 7,
+        "starts": "the biggest gap"
+      },
+      "owed": "ORCW-404"
+    },
+    {
+      "path": "/actions/restart",
+      "view": "actions",
+      "for": "the form that runs it, and its runs",
+      "at": "main section",
+      "wide": {
+        "above": 4,
+        "starts": "run it kubernetes"
+      },
+      "phone": {
+        "above": 6,
+        "starts": "run it kubernetes"
+      },
+      "owed": "ORCW-404"
+    },
+    {
+      "path": "/actions/batches/{batch}",
+      "view": "action-batch",
+      "for": "the runs of one batch",
+      "at": "main section",
+      "wide": {
+        "above": 3,
+        "starts": "of ended all"
+      },
+      "phone": {
+        "above": 4,
+        "starts": "of ended all"
+      },
+      "owed": "ORCW-404"
+    },
+    {
+      "path": "/actions/sets/{set}",
+      "view": "action-set",
+      "for": "the changes of one set",
+      "at": "[aria-labelledby^=\"set-\"]",
+      "wide": {
+        "above": 10,
+        "starts": "restart workload changes"
+      },
+      "phone": {
+        "above": 12,
+        "starts": "restart workload changes"
+      },
+      "owed": "ORCW-404"
+    },
+    {
+      "path": "/actions/schedules",
+      "view": "action-schedules",
+      "for": "every firing of the week",
+      "at": "main section",
+      "wide": {
+        "above": 5,
+        "starts": "every firing every"
+      },
+      "phone": {
+        "above": 5,
+        "starts": "every firing every"
+      },
+      "owed": "ORCW-404"
+    },
+    {
+      "path": "/actions/schedules/{schedule}",
+      "view": "action-schedules",
+      "for": "one schedule and its firings",
+      "at": "[role=dialog] dl",
+      "wide": {
+        "above": 6,
+        "starts": "next once approved"
+      },
+      "phone": {
+        "above": 6,
+        "starts": "next once approved"
+      },
+      "owed": "ORCW-404"
+    },
+    {
+      "path": "/actions/insights",
+      "view": "action-insights",
+      "for": "how the actions run",
+      "at": "main section",
+      "wide": {
+        "above": 1,
+        "starts": "runners hour by"
+      },
+      "phone": {
+        "above": 3,
+        "starts": "runners hour by"
+      }
+    },
+    {
+      "path": "/search",
+      "view": "search",
+      "for": "the kinds of thing to search",
+      "at": "main section",
+      "wide": {
+        "above": 2,
+        "starts": "catalog repository service"
+      },
+      "phone": {
+        "above": 2,
+        "starts": "catalog repository service"
+      }
+    },
+    {
+      "path": "/favorites",
+      "view": "favorites",
+      "for": "what the reader starred",
+      "at": ".oui-grid",
+      "wide": {
+        "above": 2,
+        "starts": "type title name"
+      },
+      "phone": {
+        "above": 2,
+        "starts": "type title name"
+      }
+    },
+    {
+      "path": "/ground",
+      "on": "gardener",
+      "view": "ground",
+      "for": "every program as one sky",
+      "at": "[data-coach=stage]",
+      "wide": {
+        "above": 1,
+        "starts": "clear few broken"
+      },
+      "phone": {
+        "above": 2,
+        "starts": "clear few broken"
+      }
+    },
+    {
+      "path": "/ground/app",
+      "on": "gardener",
+      "view": "ground",
+      "for": "the apps and the ground each stands on",
+      "at": "[data-coach=stage]",
+      "wide": {
+        "above": 1,
+        "starts": "the scattered isles"
+      },
+      "phone": {
+        "above": 2,
+        "starts": "the scattered isles"
+      }
+    },
+    {
+      "path": "/ground/app/till-1",
+      "on": "gardener",
+      "view": "ground",
+      "for": "one app and the ground it stands on",
+      "at": "main section",
+      "wide": {
+        "above": 4,
+        "starts": "numbers it holds"
+      },
+      "phone": {
+        "above": 4,
+        "starts": "numbers it holds"
+      },
+      "owed": "ORCW-404"
+    },
+    {
+      "path": "/map",
+      "on": "gardener",
+      "view": "map",
+      "for": "every program as one map",
+      "at": "[data-coach=stage]",
+      "wide": {
+        "above": 1,
+        "starts": "clear few broken"
+      },
+      "phone": {
+        "above": 2,
+        "starts": "clear few broken"
+      }
+    },
+    {
+      "path": "/map/program/till",
+      "on": "gardener",
+      "view": "map",
+      "for": "one program, its apps and where they run",
+      "at": "[data-coach=stage]",
+      "wide": {
+        "above": 1,
+        "starts": "dev the workshop"
+      },
+      "phone": {
+        "above": 2,
+        "starts": "dev the workshop"
+      }
+    },
+    {
+      "path": "/reports/{report}",
+      "view": "report",
+      "for": "the report",
+      "at": ".rr-doc",
+      "wide": {
+        "above": 4,
+        "starts": "workloads trend new"
+      },
+      "phone": {
+        "above": 4,
+        "starts": "workloads trend new"
+      },
+      "owed": "ORCW-404"
+    },
+    {
+      "path": "/reports/{report}?edit",
+      "view": "report-edit",
+      "for": "the report being written",
+      "at": ".re-grid",
+      "wide": {
+        "above": 3,
+        "starts": "each edition covers"
+      },
+      "phone": {
+        "above": 2,
+        "starts": "each edition covers"
+      }
+    },
+    {
+      "path": "/reports?new",
+      "view": "report-edit",
+      "for": "a new report",
+      "at": ".re-grid",
+      "wide": {
+        "above": 2,
+        "starts": "title home pick"
+      },
+      "phone": {
+        "above": 1,
+        "starts": "title home pick"
+      }
+    }
+  ],
+  "notPages": {
+    "action-run": "The approval page. Its top is one card with the yes on it, and its own design holds it.",
+    "unknown": "No such page: one line says so."
+  }
+}

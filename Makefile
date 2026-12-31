@@ -5,10 +5,11 @@
 land: ## land, running the check and signing its proof (from a worktree: make land BRANCH=<branch>)
 	release-damnit land $(BRANCH)
 
-check: deps db api ## typecheck, test, build web, vet and test Go, judge the API, time a read of the past
+check: deps db api ## typecheck, test, build web, vet and test Go, judge the API, time a read of the past, look at the top of every page
 	npm run check
 	go vet ./... && go test ./...
 	LOG_LEVEL=error node bench/asof.ts
+	LOG_LEVEL=error node scripts/page-tops.ts
 
 # The packages, installed when the checkout has none: land runs the check in
 # a fresh worktree when the lander's checkout is not the landing tree.
