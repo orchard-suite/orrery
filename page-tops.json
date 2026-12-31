@@ -201,7 +201,7 @@
       "path": "/model",
       "view": "model",
       "for": "the kinds of thing and how they link",
-      "at": ".react-flow",
+      "at": ".react-flow:has(.react-flow__node[style*=\"visibility: visible\"])",
       "wide": {
         "above": 0,
         "starts": "api entities environment"
@@ -365,6 +365,21 @@
       "phone": {
         "above": 2,
         "starts": "type title name"
+      }
+    },
+    {
+      "path": "/now",
+      "on": "owner",
+      "view": "now",
+      "for": "the whole estate as one sky",
+      "at": "section:has(#sky)",
+      "wide": {
+        "above": 3,
+        "starts": "the whole estate"
+      },
+      "phone": {
+        "above": 1,
+        "starts": "the whole estate"
       }
     },
     {

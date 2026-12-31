@@ -118,6 +118,15 @@ export function Now() {
       </button>
     </span>
   )
+  const needed = <NeedsList title={own ? 'Needs you' : 'Needs attention'} quiet={own ? 'Nothing of yours is failing or firing.' : 'Nothing is failing and nothing is firing.'} needs={needs} tally={tallyOf(subject, theirAlerts)} name={label} onLight={setLit} />
+  const othersList = elsewhere && <Elsewhere at={othersAt} shown={others} onShown={setOthers} seesAll={view.seesAll} needs={elsewhere.needs} tally={elsewhere.tally} name={label} onLight={setLit} />
+  const theirs = (
+    <>
+      {own && <Yours mine={mine.data} byId={byId} name={label} onLight={setLit} />}
+      {own && <ToFill name={label} />}
+      {!zen && othersList}
+    </>
+  )
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-x-10 gap-y-8 pt-6 pb-10 md:pt-8 xl:grid-cols-[minmax(0,1fr)_minmax(320px,380px)] xl:grid-rows-[auto_auto_1fr] 2xl:grid-cols-[minmax(0,1fr)_minmax(360px,420px)] desk:h-full desk:grid-rows-[auto_minmax(0,1fr)_auto] desk:gap-y-4 desk:pb-6">
       {narrow ? (
@@ -147,17 +156,15 @@ export function Now() {
       )}
       {/* What needs the reader stays in view beside the sky: it scrolls on its own where the page fills the window, and sticks as the page scrolls elsewhere. */}
       <div className="min-w-0 space-y-10 xl:sticky xl:top-8 xl:col-start-2 xl:row-span-3 xl:row-start-1 xl:self-start xl:pt-2 desk:static desk:min-h-0 desk:self-stretch desk:overflow-y-auto desk:pr-2 desk:pb-8 desk:[mask-image:linear-gradient(to_bottom,black_calc(100%-2rem),transparent)]">
-        {zen ? (
-          <Folded tally={tallyOf(subject, theirAlerts)} elsewhere={elsewhere?.tally ?? null}>
-            <NeedsList title={own ? 'Needs you' : 'Needs attention'} quiet={own ? 'Nothing of yours is failing or firing.' : 'Nothing is failing and nothing is firing.'} needs={needs} tally={tallyOf(subject, theirAlerts)} name={label} onLight={setLit} />
-            {elsewhere && <Elsewhere at={othersAt} shown={others} onShown={setOthers} seesAll={view.seesAll} needs={elsewhere.needs} tally={elsewhere.tally} name={label} onLight={setLit} />}
+        {zen || narrow ? (
+          <Folded calm={zen} tally={tallyOf(subject, theirAlerts)} elsewhere={zen ? (elsewhere?.tally ?? null) : null}>
+            {needed}
+            {zen && othersList}
           </Folded>
         ) : (
-          <NeedsList title={own ? 'Needs you' : 'Needs attention'} quiet={own ? 'Nothing of yours is failing or firing.' : 'Nothing is failing and nothing is firing.'} needs={needs} tally={tallyOf(subject, theirAlerts)} name={label} onLight={setLit} />
+          needed
         )}
-        {own && <Yours mine={mine.data} byId={byId} name={label} onLight={setLit} />}
-        {own && <ToFill name={label} />}
-        {elsewhere && !zen && <Elsewhere at={othersAt} shown={others} onShown={setOthers} seesAll={view.seesAll} needs={elsewhere.needs} tally={elsewhere.tally} name={label} onLight={setLit} />}
+        {!narrow && theirs}
       </div>
       <section aria-labelledby="sky" {...spot('now.sky')} className="relative min-w-0 xl:col-start-1 xl:row-start-2 desk:flex desk:min-h-[18rem] desk:flex-col">
         {/* The sky speaks for more than the verdict does, so it says so in its own heading: above it here, in its top corner where it fills the window. */}
@@ -189,6 +196,8 @@ export function Now() {
       </section>
       {/* The chosen area's kinds, right under the sector they explain, in a list that scrolls inside itself. */}
       {area && <AreaKinds area={area} marks={zen ? [] : marks} byId={byId} yours={own ? mine.data.blueprints : null} grounds={garden ? grounds : undefined} onLight={setLit} className="xl:col-start-1 xl:row-start-3 desk:h-[clamp(11rem,24vh,20rem)]" />}
+      {/* On a phone the sky comes first, and what is the reader's stands under it. */}
+      {narrow && (own || elsewhere) && <div className="min-w-0 space-y-10">{theirs}</div>}
     </div>
   )
 }
@@ -462,10 +471,10 @@ function AreaKinds({ area, marks, byId, yours, grounds, onLight, className = '' 
 }
 
 /**
- * What needs attention, in zen mode: one quiet line that says how much there
- * is, and opens to the lists Now shows outside zen.
+ * What needs attention, in zen mode and on a phone: one line that says how
+ * much there is, and opens to the lists.
  */
-function Folded({ tally, elsewhere, children }: { tally: Tally; elsewhere: Tally | null; children: ReactNode }) {
+function Folded({ calm, tally, elsewhere, children }: { calm: boolean; tally: Tally; elsewhere: Tally | null; children: ReactNode }) {
   const [open, setOpen] = useState(false)
   const n = tally.failing + tally.firing + tally.look + (elsewhere ? elsewhere.failing + elsewhere.firing + elsewhere.look : 0)
   if (!n) return <p className="text-[13px] text-ink-400">Nothing to look at.</p>
@@ -473,7 +482,7 @@ function Folded({ tally, elsewhere, children }: { tally: Tally; elsewhere: Tally
     <section aria-label="To look at" className="min-w-0">
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full items-center gap-2 rounded-lg border border-ink-800 px-3 py-2.5 text-left text-[13px] text-ink-300 hover:border-ink-700 hover:text-ink-100">
         {open ? <ChevronDown className="size-4 shrink-0" aria-hidden /> : <ChevronRight className="size-4 shrink-0" aria-hidden />}
-        <span className="flex-1">{plural(n, 'thing')} to look at, when you are ready</span>
+        <span className="flex-1">{plural(n, 'thing')} to look at{calm && ', when you are ready'}</span>
       </button>
       {open && <div className="mt-6 space-y-10">{children}</div>}
     </section>

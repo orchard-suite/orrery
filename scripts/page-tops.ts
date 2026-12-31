@@ -31,6 +31,8 @@ const LEAD = 'lead@example.org'
 const ASKER = 'ada@example.org'
 /** Who has the garden view open, which is closed to everyone else. */
 const GARDENER = 'gardener@example.org'
+/** Who owns some of the estate, whose pages say what is theirs. */
+const OWNER = 'bob@example.org'
 
 async function onServer(sql: string): Promise<void> {
   const admin = new pg.Client({ connectionString: BASE_URL })
@@ -115,15 +117,18 @@ async function seed(hub: Hub, hook: string): Promise<Made> {
   const relation = (target: string) => ({ [target]: { target } })
   const put = (id: string, title: string, spec: object) => call(`/v1/blueprints/${id}`, LEAD, 'PUT', { id, title, fields: {}, relations: {}, ...spec })
   await put('program', 'Program', {})
-  await put('app', 'App', { ground: { guards: ['has_tests'] }, fields: { has_tests: { type: 'boolean', title: 'Has tests' } }, relations: relation('program') })
+  await put('holder', 'Holder', {})
+  await put('app', 'App', { ground: { guards: ['has_tests'] }, fields: { has_tests: { type: 'boolean', title: 'Has tests' } }, relations: { ...relation('program'), owner: { target: 'holder' } } })
   await put('app_run', 'Running app', { relations: { ...relation('app'), ...relation('environment') } })
   await put('program', 'Program', { map: { places: 'environment', plots: { blueprint: 'app', holder: 'program', placedBy: { blueprint: 'app_run', plot: 'app', place: 'environment' } } } })
   const create = (blueprint: string, key: string, relations: object, fields: object = {}) => call('/v1/entities', LEAD, 'POST', { blueprint, key, title: key, fields, relations })
   const [place] = (await hub.db.query<{ key: string }>('SELECT key FROM entities WHERE blueprint = $1 ORDER BY key', ['environment'])).rows
+  await create('holder', OWNER, {})
+  await call('/v1/access/person', LEAD, 'PUT', { blueprint: 'holder', owns: [{ as: 'owner', path: '<-owner' }, { as: 'program', path: '<-owner.program' }, { as: 'runner', path: '<-owner.<-app' }] })
   for (const program of ['till', 'stock']) {
     await create('program', program, {})
     for (const n of [1, 2, 3]) {
-      await create('app', `${program}-${n}`, { program }, { has_tests: n < 3 })
+      await create('app', `${program}-${n}`, { program, owner: OWNER }, { has_tests: n < 3 })
       await create('app_run', `${program}-${n}@${place!.key}`, { app: `${program}-${n}`, environment: place!.key })
     }
   }
@@ -150,19 +155,25 @@ try {
   const made = await seed(hub, `http://127.0.0.1:${(hook.address() as AddressInfo).port}`)
   const web = serve({ fetch: (req) => hub.app.fetch(req, { surface: 'session' }), port: stay, hostname: '127.0.0.1' })
   if (!web.listening) await once(web, 'listening')
-  const garden = serve({ fetch: (req) => hub.app.fetch(new Request(req, { headers: { ...Object.fromEntries(req.headers), 'x-forwarded-email': GARDENER } }), { surface: 'session' }), port: stay && stay + 1, hostname: '127.0.0.1' })
-  if (!garden.listening) await once(garden, 'listening')
+  const as = async (who: string, port: number) => {
+    const server = serve({ fetch: (req) => hub.app.fetch(new Request(req, { headers: { ...Object.fromEntries(req.headers), 'x-forwarded-email': who } }), { surface: 'session' }), port, hostname: '127.0.0.1' })
+    if (!server.listening) await once(server, 'listening')
+    return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` }
+  }
+  const garden = await as(GARDENER, stay && stay + 1)
+  const owner = await as(OWNER, stay && stay + 2)
   const base = `http://127.0.0.1:${(web.address() as AddressInfo).port}`
   if (stay) {
     console.log(base, JSON.stringify(made))
     await once(process, 'SIGINT')
   } else {
     const names = Object.entries(made).flatMap(([name, value]) => ['-var', `${name}=${encodeURIComponent(String(value))}`])
-    const run = spawn('go', ['tool', 'pagetops', '-base', base, '-on', `gardener=http://127.0.0.1:${(garden.address() as AddressInfo).port}`, '-header', `X-Forwarded-Email=${LEAD}`, '-header', 'X-Forwarded-Groups=Admin', '-views', `src/shared/routes.ts=\\{ page: '([\\w-]+)'(?:;[^}]*)? \\}\\n`, ...names, ...args], { cwd: ROOT, stdio: 'inherit' })
+    const run = spawn('go', ['tool', 'pagetops', '-base', base, '-on', `gardener=${garden.url}`, '-on', `owner=${owner.url}`, '-header', `X-Forwarded-Email=${LEAD}`, '-header', 'X-Forwarded-Groups=Admin', '-views', `src/shared/routes.ts=\\{ page: '([\\w-]+)'(?:;[^}]*)? \\}\\n`, ...names, ...args], { cwd: ROOT, stdio: 'inherit' })
     ;[failed] = (await once(run, 'exit')) as [number]
   }
   web.close()
-  garden.close()
+  garden.server.close()
+  owner.server.close()
   await hub.close()
 } finally {
   hook.close()
