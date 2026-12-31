@@ -2325,6 +2325,17 @@ never restate it.
 
 ## Rules of the house
 
+- **What a page is for starts in its top third** (`ORC-4030`): under one
+  title, one line of facts, and one line of controls, at a computer's width
+  and a phone's. Put anything else below it, in a menu, or on a line that is
+  already there. `make check` opens every page of `page-tops.json` over a
+  small made-up estate and fails when a change adds a line above it, pushes
+  it down, or draws a page that is not listed. A new page gets an entry: its
+  `path`, its `view` in `src/shared/routes.ts`, what it is `for`, and the
+  selector `at` which that starts. Then `npm run build && node
+  scripts/page-tops.ts -write` counts its lines. `-write` never raises a
+  count: a page that must hold more takes a mockup and the owner's yes.
+  `owed` names the work item that will bring a page under the limit.
 - Two surfaces, two ports. The session port takes the person from the login
   proxy: from the signed ID token it passes on when `AUTH_ISSUER` is set, and
   then never from a header; from its identity headers only when no issuer is
@@ -2641,7 +2652,7 @@ Never edit the version in `package.json`, `package-lock.json`, the manifest, or
 ## Checks
 
 ```bash
-make check      # typecheck, tests, web build, go vet, go test, the API judge, the as-of bench
+make check      # typecheck, tests, web build, go vet, go test, the API judge, the as-of bench, page tops
 ```
 
 The server tests need a Postgres at `DATABASE_URL` (defaults to
