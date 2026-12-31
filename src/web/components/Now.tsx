@@ -155,7 +155,7 @@ export function Now() {
         </header>
       )}
       {/* What needs the reader stays in view beside the sky: it scrolls on its own where the page fills the window, and sticks as the page scrolls elsewhere. */}
-      <div className="min-w-0 space-y-10 xl:sticky xl:top-8 xl:col-start-2 xl:row-span-3 xl:row-start-1 xl:self-start xl:pt-2 desk:static desk:min-h-0 desk:self-stretch desk:overflow-y-auto desk:pr-2 desk:pb-8 desk:[mask-image:linear-gradient(to_bottom,black_calc(100%-2rem),transparent)]">
+      <div className="min-w-0 space-y-10 xl:sticky xl:top-8 xl:col-start-2 xl:row-span-3 xl:row-start-1 xl:self-start xl:pt-2 desk:static desk:min-h-0 desk:self-stretch desk:scroll-room desk:overflow-y-auto desk:pb-8 desk:[mask-image:linear-gradient(to_bottom,black_calc(100%-2rem),transparent)]">
         {zen || narrow ? (
           <Folded calm={zen} tally={tallyOf(subject, theirAlerts)} elsewhere={zen ? (elsewhere?.tally ?? null) : null}>
             {needed}
@@ -426,7 +426,7 @@ function AreaKinds({ area, marks, byId, yours, grounds, onLight, className = '' 
         </span>
         <span className="ml-auto hidden text-[12px] text-ink-400 md:inline">{marks.length ? 'Choose another area on the sky. Numbers match its marks.' : 'Choose another area on the sky.'}</span>
       </div>
-      <ul className="divide-y divide-ink-800/70 md:max-h-[28rem] md:overflow-y-auto md:[mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)] desk:max-h-none desk:min-h-0 desk:flex-1">
+      <ul className="divide-y divide-ink-800/70 md:max-h-[28rem] md:scroll-room md:overflow-y-auto md:[mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)] desk:max-h-none desk:min-h-0 desk:flex-1">
         {kinds.map((k) => (
           <li key={k.id} className="flex items-center gap-2" onMouseEnter={() => onLight(k.id)} onMouseLeave={() => onLight(null)}>
             <Link to={{ page: 'inventory', blueprint: k.id }} className="min-w-0 flex-1 grid grid-cols-[1.25rem_1.25rem_minmax(0,1fr)_4.5rem] items-center gap-x-3 px-1 py-2 hover:bg-ink-900 sm:grid-cols-[1.25rem_1.25rem_minmax(0,1fr)_minmax(4rem,30%)_4.5rem]" title={byId.get(k.id)?.description}>

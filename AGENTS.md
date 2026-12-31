@@ -2186,6 +2186,9 @@ never restate it.
   the name to the generated `src/shared/inked-icons.ts`, and `Icon` swaps it.
   The app reads as an app, not a terminal: labels and buttons are sentence
   case in the sans font, and the mono font is for ids, keys, paths, and code.
+  A column that scrolls inside a page takes `scroll-room` (`styles.css`), so
+  a floating scroll bar stands in the gap beside it and never over its rows;
+  a boxed list keeps its rows a padding from its edge.
   A button's look is the `btn` utility with `btn-ghost`, `btn-solid`, or
   `btn-danger` in `styles.css`, for a link or a label that acts as one too,
   and a small label is `label`. A field's kind is drawn by `TypePill` or

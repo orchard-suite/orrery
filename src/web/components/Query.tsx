@@ -415,7 +415,7 @@ function Workbench({ tab, slot }: { tab: Tab; /** The end of the tab line, which
       ) : (
         <div className="flex min-h-0 flex-1 gap-4 pt-3">
           {wide && (
-            <aside aria-label="Fields" className="w-60 shrink-0 overflow-y-auto pr-1">
+            <aside aria-label="Fields" className="w-64 shrink-0 scroll-room overflow-y-auto">
               <h2 className="label mb-2 px-1">Fields</h2>
               {fields}
             </aside>
@@ -461,7 +461,7 @@ function Workbench({ tab, slot }: { tab: Tab; /** The end of the tab line, which
             {result && shaped && <Foot result={result} kept={whole?.kept ?? shaped.rows.length} matched={whole ? Object.values(whole.counts).reduce((n, c) => n + c, 0) : result.rows.length} draft={seen.shown} hues={hues} sourceTitle={sourceTitle} kinds={kinds} exporting={exporting === true} onExport={doExport} saved={tab.id && saved.data && !dirty ? { id: tab.id, title: saved.data.title } : undefined} />}
           </section>
           {wider && (
-            <aside aria-label="Columns" className="w-80 shrink-0 overflow-y-auto pl-1">
+            <aside aria-label="Columns" className="w-84 shrink-0 scroll-room overflow-y-auto pl-1">
               <h2 className="label mb-2 px-1">Columns</h2>
               {columnsRail}
             </aside>
@@ -1098,7 +1098,7 @@ function ChangesPicker({ source, bp, range, onRange, onChange }: { source: Query
       </div>
       <fieldset className="space-y-1">
         <legend className="label">Watch {picked.length ? `${picked.length} of ${options.length}` : 'everything'}</legend>
-        <div className="flex max-h-40 flex-wrap gap-x-3 gap-y-1 overflow-y-auto">
+        <div className="flex max-h-40 flex-wrap gap-x-3 gap-y-1 overflow-y-auto pr-4">
           {options.map((o) => (
             <label key={o.id} className="flex items-center gap-1.5 text-[13px] text-ink-200">
               <input type="checkbox" checked={picked.includes(o.id)} onChange={(e) => toggle(o.id, e.target.checked)} />

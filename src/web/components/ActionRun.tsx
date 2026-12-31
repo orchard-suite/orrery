@@ -440,7 +440,7 @@ const reasonMark = (g: Reason) => (g.first.fence ? Hand : g.first.effect !== und
 function About({ of }: { of: Reason }) {
   if (of.about.length <= 1) return null
   return (
-    <ul aria-label="What each is about" className="mt-1 max-h-64 overflow-auto font-mono text-[12px] leading-relaxed text-ink-300">
+    <ul aria-label="What each is about" className="mt-1 max-h-64 overflow-auto pr-4 font-mono text-[12px] leading-relaxed text-ink-300">
       {of.about.map((a, j) => (
         <li key={j} className="wrap-anywhere">
           {a}
@@ -1111,7 +1111,7 @@ export function RunsPanel({ action, start }: { action?: string; start?: RunsTab 
           )}
         </div>
       )}
-      <TabPanel id={panelId} value={tab} className="mt-1 min-h-0 flex-1 overflow-y-auto pr-2 pb-8 [mask-image:linear-gradient(to_bottom,black_calc(100%-2rem),transparent)]">
+      <TabPanel id={panelId} value={tab} className="mt-1 min-h-0 flex-1 scroll-room overflow-y-auto pb-8 [mask-image:linear-gradient(to_bottom,black_calc(100%-2rem),transparent)]">
         {tab === 'approvals' && setsHere.length > 0 && (
           <div className="mt-3">
             <h3 id={`${panelId}-sets`} className="mb-1 text-[12px] font-medium text-ink-400">Change sets</h3>
