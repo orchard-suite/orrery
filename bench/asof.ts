@@ -15,8 +15,9 @@
 //
 //   LOG_LEVEL=error node bench/asof.ts
 //
-// `BENCH_SCALE` multiplies the estate. It uses its own database,
-// `orrery_bench_asof` beside DATABASE_URL's, and empties it.
+// `BENCH_SCALE` multiplies the estate. Each run makes a database of its own,
+// `orrery_bench_asof_<pid>` beside DATABASE_URL's, and drops it at the end, so
+// two checks on one server never touch each other's.
 
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -27,6 +28,7 @@ import { createHub } from '../src/server/hub.ts'
 import type { QuerySpec } from '../src/shared/api.ts'
 
 const BASE_URL = process.env.DATABASE_URL ?? 'postgres://orrery:orrery@localhost:5433/orrery'
+const DATABASE = `orrery_bench_asof_${process.pid}`
 const SCALE = Number(process.env.BENCH_SCALE ?? 1)
 const BUDGET_MS = Number(process.env.BENCH_ASOF_MS ?? 4_000)
 const KEY_BUDGET_MS = Number(process.env.BENCH_ASOF_KEY_MS ?? 1_000)
@@ -45,20 +47,22 @@ const PER_KIND = n(650)
 const WIDE = 12
 const DAY = 86_400_000
 
-async function freshDatabase(): Promise<string> {
+const databaseUrl = (name: string): string => {
   const url = new URL(BASE_URL)
-  url.pathname = '/postgres'
-  const admin = new pg.Client({ connectionString: url.toString() })
-  await admin.connect()
-  await admin.query('DROP DATABASE IF EXISTS orrery_bench_asof WITH (FORCE)')
-  await admin.query('CREATE DATABASE orrery_bench_asof')
-  await admin.end()
-  url.pathname = '/orrery_bench_asof'
+  url.pathname = `/${name}`
   return url.toString()
 }
 
-async function main(): Promise<void> {
-  const config = loadConfig({ DATABASE_URL: await freshDatabase(), DATA_DIR: mkdtempSync(join(tmpdir(), 'orrery-bench-')), AUTH_MODE: 'proxy' })
+async function onServer(sql: string): Promise<void> {
+  const admin = new pg.Client({ connectionString: databaseUrl('postgres') })
+  await admin.connect()
+  await admin.query(sql)
+  await admin.end()
+}
+
+/** Runs the reads, and answers with everything wrong with them. */
+async function main(): Promise<string[]> {
+  const config = loadConfig({ DATABASE_URL: databaseUrl(DATABASE), DATA_DIR: mkdtempSync(join(tmpdir(), 'orrery-bench-')), AUTH_MODE: 'proxy' })
   const hub = await createHub(config, 'bench', { reset: true })
   const call = async (path: string, init?: RequestInit): Promise<unknown> => {
     const res = await hub.app.request(path, { ...init, headers: { 'content-type': 'application/json', 'x-forwarded-email': 'admin@example.org', 'x-forwarded-groups': 'Admin' } }, { surface: 'session' })
@@ -197,8 +201,15 @@ async function main(): Promise<void> {
   if (one.ms > BUDGET_MS) problems.push(`the program's read took ${one.ms} ms, over its ${BUDGET_MS} ms budget`)
   if (single.ms > KEY_BUDGET_MS) problems.push(`the read by key took ${single.ms} ms, over its ${KEY_BUDGET_MS} ms budget`)
   if (reportMs > REPORT_BUDGET_MS) problems.push(`the report's reads took ${reportMs} ms, over their ${REPORT_BUDGET_MS} ms budget`)
-  for (const p of problems) process.stderr.write(`${p}\n`)
-  if (problems.length) process.exit(1)
+  return problems
 }
 
-await main()
+let problems: string[]
+await onServer(`CREATE DATABASE ${DATABASE}`)
+try {
+  problems = await main()
+} finally {
+  await onServer(`DROP DATABASE IF EXISTS ${DATABASE} WITH (FORCE)`)
+}
+for (const p of problems) process.stderr.write(`${p}\n`)
+if (problems.length) process.exit(1)
