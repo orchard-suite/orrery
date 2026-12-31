@@ -1144,7 +1144,11 @@ the platform's own metadata address, and an action may not set a header that a
 login proxy or the hub uses to say who is calling, such as `X-Forwarded-*`.
 
 Someone who may run an action but not define one reads what kind of backend it
-has, never its URL, its command, or the secret it names.
+has, never its URL or its command: an address may be a key of its own. Where a
+stored secret or the person's own sign-in proves the call, the address opens
+nothing by itself, so they read the backend whole and a caller can check the
+hub's copy of an action against its own. A webhook with `headers`, a `query`,
+or a `?` in its URL is never read whole, since each may hold a key.
 
 Without `body`, the payload is `{ run, action, entity, inputs, by }` in the
 shapes above; `run` holds `current` for a run that changes a list. A 2xx answer puts the run in `running`; anything else fails it

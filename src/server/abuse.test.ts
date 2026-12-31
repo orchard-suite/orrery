@@ -247,6 +247,15 @@ describe('where an action calls', () => {
     }
     expect(await (await admin('/v1/actions/quiet')).text()).toContain('hidden-key-in-the-path')
   })
+  it('is told whole where a stored key proves the call, so a caller can check the action against its own copy', async () => {
+    const backend = { type: 'webhook', url: `${here}/pipeline`, secretRef: 'ring_key', body: { ref: 'main', run: '{{ run.id }}' } }
+    await admin('/v1/actions/checked', put({ title: 'Checked', inputs: {}, backend, access: everyone }))
+    expect((await (await plain('/v1/actions/checked')).json()).backend).toEqual(backend)
+    for (const typed of [{ secretRef: undefined }, { url: `${here}/pipeline?sig=typed` }, { query: { sig: 'typed' } }, { headers: { 'x-key': 'typed' } }]) {
+      expect((await admin('/v1/actions/checked', put({ title: 'Checked', inputs: {}, backend: { ...backend, ...typed }, access: everyone }))).status).toBe(200)
+      expect((await (await plain('/v1/actions/checked')).json()).backend, JSON.stringify(typed)).toEqual({ type: 'webhook', url: '' })
+    }
+  })
 })
 
 describe('what one caller learns of another', () => {
