@@ -25,8 +25,8 @@ import { BatchCounts } from './BatchLine.tsx'
 import { Facts, PhoneTitle } from './PageTop.tsx'
 import { MenuItem, Popover } from './Popover.tsx'
 import { MenuButton } from './ReportParts.tsx'
-import { WorkCard } from './WorkCard.tsx'
-import { Button, Empty, ErrorNote, Link, Panel, input, useNarrow } from './ui.tsx'
+import { Button, Empty, ErrorNote, Link, Panel, SlimCard, input, useNarrow } from './ui.tsx'
+import { saysWhy, WhyLine } from './WhyLine.tsx'
 
 export function ChangeSetPage({ id }: { id: string }) {
   const set = useChangeSet(id)
@@ -44,6 +44,7 @@ export function ChangeSetPage({ id }: { id: string }) {
   const standing = s.decision === 'approved' ? (s.done ? 'ended' : 'running') : DECISION_WORD[s.decision]
   const quorum = Math.max(1, ...s.items.map((i) => i.approvalsNeeded))
   const given = [...new Set(s.items.flatMap((i) => i.approvedBy.map((g) => g.by)))]
+  const why = { about: s, found: s.workFound, owed: false }
   const told = (
     <>
       <Facts>
@@ -78,7 +79,6 @@ export function ChangeSetPage({ id }: { id: string }) {
   )
   return (
     <div className="space-y-6 py-6 max-md:pt-4">
-      <WorkCard about={s} found={s.workFound} owed={false} />
       {narrow ? (
         <>
           <PhoneTitle title={s.title} up={{ page: 'desk' }} />
@@ -96,6 +96,11 @@ export function ChangeSetPage({ id }: { id: string }) {
           </div>
           <Decide set={s} />
         </div>
+      )}
+      {saysWhy(why) && (
+        <SlimCard>
+          <WhyLine {...why} />
+        </SlimCard>
       )}
       {s.decision === 'approved' && (
         <div className="flex flex-wrap items-center gap-3">

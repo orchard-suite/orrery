@@ -395,8 +395,10 @@ describe('a plan of one access and the edit behind it', () => {
     client.setQueryData(keys.actionRun('r1'), run)
     const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(ActionRunPage, { id: 'r1' })))
     if (process.env.DUMP) writeFileSync(process.env.DUMP, html)
-    expect(html).toMatch(/<h1[^>]*>Lets reader-app use Ledger in Chat\.<\/h1><p[^>]*>Why: give the readers the ledger</)
-    expect(html).toMatch(/aria-label="Why it came to you".*Who holds a tool is always a person’s call\./s)
+    expect(html).toMatch(/<h1[^>]*>Lets reader-app use Ledger in Chat\.<\/h1>/)
+    // Why it was asked is said once, on the line under the title; why it came to the reader, beside their decision.
+    expect(html.match(/give the readers the ledger/g)).toHaveLength(1)
+    expect(html).toMatch(/Why<\/span>give the readers the ledger<.*Access given.*Your call<.*Who holds a tool is always a person’s call\./s)
     expect(html).not.toContain('could not name what 1 part does')
     expect(html).toMatch(/Access given <span[^>]*>1<.*Reads every account\. Comes with the readers pack\..*The edit behind it.*tools\.yaml<\/span>: 1 tool added to the readers shelf/s)
     // One change splits into nothing, so no bar counts it.

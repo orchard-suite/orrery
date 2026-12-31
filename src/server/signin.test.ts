@@ -8,6 +8,7 @@ import type { WhoAmIResponse } from '../shared/api.ts'
 import { loadConfig } from './config.ts'
 import { createHub, type Hub } from './hub.ts'
 import { authenticate } from './auth.ts'
+import { askingFor } from './behalf.ts'
 import type { AppEnv } from './auth.ts'
 import { createLogger } from './log.ts'
 import { idTokenVerifier } from './signin.ts'
@@ -149,5 +150,20 @@ describe('a front door that passes no ID token', () => {
     const viaApp = await app.request('/who', { headers: { authorization: `Bearer ${await sign({ email: 'dev@example.com', roles: ['User'], scp: SCOPE })}` } }, { surface: 'machine' })
     expect(viaApp.status).toBe(200)
     expect(await viaApp.json()).toMatchObject({ kind: 'user', name: 'dev@example.com' })
+  })
+
+  it('takes the access token the door passes beside its headers as the person\'s own sign-in, and never as who is calling', async () => {
+    const config = loadConfig({ DATABASE_URL, DATA_DIR: mkdtempSync(join(tmpdir(), 'orrery-')), AUTH_MODE: 'proxy', AUTH_ISSUER: ISSUER, AUTH_AUDIENCE: AUDIENCE, AUTH_API_SCOPE: SCOPE, AUTH_SESSION_HEADERS: 'true' })
+    const app = new Hono<AppEnv>()
+    app.use('*', authenticate(config, hub.sources, hub.access, createLogger('test'), idTokenVerifier(ISSUER, AUDIENCE, createLocalJWKSet({ keys: [jwk] }), SCOPE)))
+    app.get('/who', (c) => c.json({ name: c.get('identity').name, asksAs: askingFor() }))
+    const theirs = await sign({ email: 'dev@example.com', roles: ['Admin'], scp: SCOPE })
+    const other = await sign({ email: 'admin@example.com', roles: ['Admin'], scp: SCOPE })
+    const from = async (headers: Record<string, string>) => app.request('/who', { headers: { 'x-forwarded-groups': 'User', ...headers } }, { surface: 'session' })
+    expect(await (await from({ 'x-forwarded-email': 'dev@example.com', 'x-forwarded-access-token': theirs })).json()).toEqual({ name: 'dev@example.com', asksAs: 'dev@example.com' })
+    for (const token of [other, 'made-up', '']) {
+      expect(await (await from({ 'x-forwarded-email': 'dev@example.com', 'x-forwarded-access-token': token })).json()).toEqual({ name: 'dev@example.com', asksAs: null })
+    }
+    expect((await from({ 'x-forwarded-access-token': theirs })).status).toBe(401)
   })
 })

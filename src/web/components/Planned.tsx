@@ -86,38 +86,38 @@ export function WhereChip({ where: w, small }: { where: PlannedWhere | undefined
   )
 }
 
-/** The sentence that says the plan, as the page's heading, and why it was asked for. A plan all about one person or thing shows its id under it. */
-export function PlannedHeadline({ planned, as: Tag = 'p' }: { planned: Planned; as?: 'h1' | 'p' }) {
+/** The sentence that says the plan, as the page's heading. A plan all about one person or thing shows its id under it. Why it was asked for is the page's own line. */
+export function PlannedHeadline({ planned }: { planned: Planned }) {
   const who = plannedWho(planned)
   const under = who && underTitle(who)
   return (
     <div>
-      <Tag className="font-serif text-[24px] leading-tight font-normal text-ink-50 md:text-[30px]">{plannedText(planned)}</Tag>
+      <h1 className="font-serif text-[22px] leading-[1.2] font-normal text-pretty text-ink-50 md:text-[24px]">{plannedText(planned)}</h1>
       {under && <p className="mt-1 font-mono text-[12px] leading-normal wrap-anywhere text-ink-400">{under}</p>}
-      {planned.why && <p className="mt-2 max-w-3xl text-[14px] wrap-anywhere text-ink-200 md:text-[15px]">Why: {planned.why}</p>}
     </div>
   )
 }
 
-/** How the plan splits, as a bar and its key: a sign, a count, and a word each. One change splits into nothing, so it has none. */
+/** How the plan splits, as a small bar and its key on one line: a sign, a count, and a word each. One change splits into nothing, so it has none. */
 export function PlannedBar({ planned }: { planned: Planned }) {
   const counts = plannedCounts(planned)
   if (planned.items.length < 2) return null
   return (
-    <div className="max-w-[420px] space-y-1.5">
-      <div aria-hidden className="flex h-2 gap-[3px] overflow-hidden rounded-full">
+    <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-ink-300">
+      <span aria-hidden className="flex h-1.5 w-24 gap-0.5 overflow-hidden rounded-full">
         {counts.map(([act, n]) => (
-          <span key={act} className={ACT[act].fill} style={{ flexGrow: n, flexBasis: 0, minWidth: '0.5rem' }} />
+          <span key={act} className={ACT[act].fill} style={{ flexGrow: n, flexBasis: 0, minWidth: 6 }} />
         ))}
-      </div>
-      <div className="flex flex-wrap gap-x-3.5 text-[12px] text-ink-300">
-        {counts.map(([act, n]) => (
-          <span key={act}>
-            <span aria-hidden>{ACT[act].sign}</span> {n.toLocaleString('en-US')} {ACT[act].word}
-          </span>
-        ))}
-      </div>
-    </div>
+      </span>
+      {counts.map(([act, n]) => (
+        <span key={act} className="whitespace-nowrap">
+          <span aria-hidden className={ACT[act].text}>
+            {ACT[act].sign}
+          </span>{' '}
+          {n.toLocaleString('en-US')} {ACT[act].word}
+        </span>
+      ))}
+    </span>
   )
 }
 

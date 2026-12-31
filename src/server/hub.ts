@@ -11,6 +11,7 @@ import { Queries } from './queries.ts'
 import { Schedules } from './schedules.ts'
 import { Reports } from './reports.ts'
 import { Approvals } from './approvals.ts'
+import { Explains } from './explain.ts'
 import { Works } from './work.ts'
 import { ScheduleRecords } from './schedule-records.ts'
 import type { Identity } from '../shared/model.ts'
@@ -57,7 +58,7 @@ import { Runs } from './runs.ts'
 import { SecretBox } from './secrets.ts'
 import { Sources } from './sources.ts'
 import { idTokenVerifier, type IdTokenVerifier } from './signin.ts'
-import { Behalf, parseDelegates } from './behalf.ts'
+import { Behalf, parseDelegates, takesOwnSignIn } from './behalf.ts'
 import { identityFromEnv, type WorkloadIdentity } from './workload.ts'
 import { Holds } from './holds.ts'
 import { Vetting } from './vetting.ts'
@@ -255,15 +256,17 @@ export async function createHub(config: Config, version: string, opts: { reset?:
   }
   const delegates = parseDelegates(config.AUTH_DELEGATES)
   let behalfIdentity: WorkloadIdentity | null = null
-  if (Object.keys(delegates).length) {
+  // A delegate that takes the hub's own sign-in is handed it as it is; only one that needs its token traded needs the pod's identity.
+  const traded = Object.keys(delegates).filter((name) => !takesOwnSignIn(delegates[name]!, config.AUTH_AUDIENCE))
+  if (Object.keys(delegates).length) log.info('the hub may call other APIs as the person who asked', { delegates: Object.keys(delegates), traded })
+  if (traded.length) {
     try {
       behalfIdentity = identityFromEnv(process.env)
-      log.info('the hub may call other APIs as the person who asked', { delegates: Object.keys(delegates) })
     } catch (error) {
-      log.warn('delegates are set but the hub has no workload identity: a run that calls as a person will fail', { delegates: Object.keys(delegates), reason: error instanceof Error ? error.message : String(error) })
+      log.warn('delegates are set but the hub has no workload identity: a run that calls as a person will fail', { delegates: traded, reason: error instanceof Error ? error.message : String(error) })
     }
   }
-  const behalf = new Behalf(delegates, behalfIdentity, secrets)
+  const behalf = new Behalf(delegates, behalfIdentity, secrets, undefined, undefined, config.AUTH_AUDIENCE ?? null)
   // Everyone who signs in, as the hub judges each now. With no sign-in, every request is the local admin, so a run asked as them acts as them.
   const people = (): Identity[] => [...(config.AUTH_MODE === 'none' ? [LOCAL] : []), ...access.listUsers().map((u) => identityOf(u, access))]
   const planNames = new PlanNames({ db, blueprints, reader, log: createLogger('plan-names') })
@@ -281,6 +284,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
   const past = new Past({ db, blueprints, sources, icons, history: values, model: reader, most: config.PAST_ENTITIES_MAX, atOnce: config.PAST_READS_AT_ONCE, waiting: config.PAST_READS_WAITING, log: createLogger('past') })
   const queries = new Queries({ db, actions, reader, blueprints, datasets, visibility, askers, past, history: values, log: createLogger('queries') })
   const schedules = new Schedules({ db, actions, batches, queries, reader, blueprints, identityFor: (email) => people().find((p) => p.name === email) ?? null, viewOf: (identity) => visibility.view(identity), events, log: createLogger('schedules') })
+  const explains = new Explains({ behalf, actions, publicUrl: config.PUBLIC_URL, log: createLogger('explain') })
   const works = new Works({ db, blueprints, reader, log: createLogger('work') })
   const approvals = new Approvals({ works, db, blueprints, entities, reader, sources, actions, schedules, sets: changeSets, holds, held: (blueprint) => holdOn(visibility.accessPolicy(), blueprint), people, viewOf: (identity) => visibility.view(identity), person: () => visibility.personSetting(), personOf: (address) => visibility.personOf(address), publicUrl: config.PUBLIC_URL, log: createLogger('approvals') })
   actions.controlsSchedulesWith(schedules)
@@ -308,7 +312,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
   const oauth = new OAuth(db, createLogger('oauth'))
   const idTokens = opts.idTokens ?? (config.AUTH_MODE === 'proxy' && config.AUTH_ISSUER ? idTokenVerifier(config.AUTH_ISSUER, config.AUTH_AUDIENCE ?? '', undefined, config.AUTH_API_SCOPE) : undefined)
   let draining = false
-  const app = createApp({ draining: () => draining, idTokens, oauth, behalf, config, db, values, blueprints, standards, conventions, welcome, entities, reader, runs, rules, sources, writes, load, cardinality, budgets, previews, holds, vetting, access, findings, git, scorecards, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, works, verdicts, logWrites, triggers, events, visibility, lists, icons, pictures, presence, pins, stars, walks, preferences, askers, log: createLogger('http'), version, webDir: existsSync(webDir) ? webDir : null })
+  const app = createApp({ draining: () => draining, idTokens, oauth, behalf, config, db, values, blueprints, standards, conventions, welcome, entities, reader, runs, rules, sources, writes, load, cardinality, budgets, previews, holds, vetting, access, findings, git, scorecards, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, explains, works, verdicts, logWrites, triggers, events, visibility, lists, icons, pictures, presence, pins, stars, walks, preferences, askers, log: createLogger('http'), version, webDir: existsSync(webDir) ? webDir : null })
   const tick = () => timed('lifecycle.tick', async () => {
     await runs.tick(config.TOMBSTONE_DAYS, config.RUN_DAYS, config.RELINK_MINUTES)
     await scorecards.recordHistory()

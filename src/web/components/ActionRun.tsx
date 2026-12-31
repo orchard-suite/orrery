@@ -7,7 +7,7 @@ import { useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { changeInput, kindOf, plannedInput } from '../../shared/input-kinds.ts'
 import { inSentence, isPlanned, withNames, type Planned } from '../../shared/planned.ts'
 import { PlannedBar, PlannedChips, PlannedGroups, PlannedHeadline, WhereChip } from './Planned.tsx'
-import { whyAsked, type ChangeReason, type ChangeStatement } from '../../shared/change.ts'
+import { whyAsked, type ChangeStatement } from '../../shared/change.ts'
 import { ChangeStatementView, RouteView } from './ChangeStatement.tsx'
 import { runChanges } from '../../shared/list-change.ts'
 import { entityId, isFinished, owedOf, owedWords, type Action, type ActionView, type ActionInputDef, type ActionRun, type ActionRunState } from '../../shared/model.ts'
@@ -29,13 +29,14 @@ import { JsonView } from './JsonView.tsx'
 import { jsonOf } from '../json.ts'
 import { plain as plainText } from '../runlog.ts'
 import { onTold, toldOf, toldTable, toldText, waitingFor, type Told, type Waiting } from '../told.ts'
-import { Badge, Button, CopyButton, DownloadButton, Empty, ErrorNote, External, Kicker, Link, Panel, TabPanel, Tabs, input, useNow } from './ui.tsx'
+import { Badge, Button, CopyButton, DownloadButton, Empty, ErrorNote, External, Kicker, Link, Panel, SlimCard, TabPanel, Tabs, input, useNow } from './ui.tsx'
 import { BatchRunRow } from './BatchLine.tsx'
 import { ScheduleCard } from './Schedules.tsx'
 import { ScheduleDayRow } from './ScheduleLine.tsx'
 import type { ActionBatchSummary, ChangeSetSummary, ScheduleDay } from '../../shared/api.ts'
 import { SetRunRow } from './ChangeSet.tsx'
-import { WorkCard } from './WorkCard.tsx'
+import { Explain } from './Explain.tsx'
+import { saysWhy, WhyLine } from './WhyLine.tsx'
 import { useHere, useVisit } from '../trail.ts'
 
 /**
@@ -129,6 +130,7 @@ export function ActionRunPage({ id }: { id: string }) {
   const [reveal, setReveal] = useState<{ step: number; at: number }>()
   // One clock for the whole page while the run is under way, so every time on it moves together.
   const now = useNow(!!run.data && !isFinished(run.data.state))
+  const blueprints = useBlueprints().data?.blueprints
   const askerOf = useAsker(run.data?.people, run.data?.machines)
   useHere(run.data && named(actions.data?.actions.find((a) => a.id === run.data.action)?.title ?? run.data.action, run.data))
   if (run.isLoading) return <div className="py-12 text-sm text-ink-400">Loading…</div>
@@ -157,6 +159,8 @@ export function ActionRunPage({ id }: { id: string }) {
   const outputs = outputsOf(r)
   const wroteBack = wroteBackOf(r)
   const deciding = r.state === 'awaiting'
+  // Why a plan came to the reader, said beside the decision it bears on.
+  const reasons = planned && r.routed?.reasons?.length ? whyAsked(r.routed.reasons, statement ?? {}, (id) => inSentence(blueprints?.find((b) => b.id === id)?.title ?? id), planned.asks) : []
   const stated = !!planned || changed.length > 0 || !!statement || prose.length > 0
   const changes = (
     <>
@@ -218,7 +222,7 @@ export function ActionRunPage({ id }: { id: string }) {
     </span>
   )
   const controls = (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className={`flex flex-wrap items-center gap-2 ${planned ? 'shrink-0 max-w-full' : ''}`}>
       {r.state === 'running' && r.canStop && <Stop run={r} />}
       {action?.canRun && (
         <Button kind="ghost" onClick={() => setAgain(true)}>
@@ -234,133 +238,157 @@ export function ActionRunPage({ id }: { id: string }) {
       )}
     </div>
   )
-  return (
-    <div className={`space-y-6 py-6 ${planned ? 'max-w-[920px]' : ''}`}>
-      <nav aria-label="Breadcrumb">
-        <Kicker>
-          <Link to={{ page: 'desk' }} className="hover:text-ink-200">
-            Self-service
-          </Link>{' '}
-          /{' '}
+  // Why it was asked is said once, on this line: as its asker said it, or as its plan does.
+  const why = { about: { ...r, ...(r.why || !planned?.why ? {} : { why: planned.why }) }, found: r.workFound, owed: !!r.statementDigest || !!r.agent }
+  const slim = (saysWhy(why) || r.explains) && (
+    <SlimCard>
+      {saysWhy(why) && <WhyLine {...why} />}
+      {r.explains && <Explain run={r.id} moves={run.dataUpdatedAt} />}
+    </SlimCard>
+  )
+  const crumb = (
+    <nav aria-label="Breadcrumb" className={planned ? 'min-w-0 truncate [&_*]:whitespace-nowrap' : undefined}>
+      <Kicker>
+        <Link to={{ page: 'desk' }} className="hover:text-ink-200">
+          Self-service
+        </Link>{' '}
+        /{' '}
+        <span className={planned ? 'hidden sm:inline' : undefined}>
           <Link to={{ page: 'actions', id: r.action }} className="hover:text-ink-200">
             {title}
           </Link>{' '}
-          / run <span className="font-mono normal-case tracking-normal">{r.id}</span>
-        </Kicker>
-      </nav>
-      <WorkCard about={r} found={r.workFound} owed={!!r.statementDigest || !!r.agent} />
+          /{' '}
+        </span>
+        run <span className="font-mono normal-case tracking-normal">{r.id}</span>
+      </Kicker>
+    </nav>
+  )
+  const announced = (
+    <div className="sr-only" aria-live="polite">
+      {`Run ${STATE_WORD[r.state]}`}
+    </div>
+  )
+  return (
+    <div className={planned ? 'max-w-[920px] py-4' : 'space-y-6 py-6'}>
       {planned ? (
-        <header className="flex flex-wrap items-start gap-x-4 gap-y-3">
-          <div className="min-w-0 flex-1 basis-72 space-y-3">
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+            {crumb}
+            {controls}
+          </div>
+          <header className="mt-1.5 space-y-2">
+            <PlannedHeadline planned={planned} />
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px] text-ink-300">
               <WhereChip where={planned.where} />
-              <span>
+              {!deciding && <StatePill run={r} now={now} />}
+              {r.entity && (
+                <span className="hidden sm:inline">
+                  on{' '}
+                  <Link to={{ page: 'entity', ...r.entity }} className="text-ink-100 hover:underline">
+                    {targetOf(r)}
+                  </Link>
+                </span>
+              )}
+              {asked}
+              {r.label && <span className="font-mono text-[12px] wrap-anywhere text-ink-400">{r.label}</span>}
+              {deciding && (
+                <span className="sm:ml-auto">
+                  <PlannedBar planned={planned} />
+                </span>
+              )}
+            </div>
+            {announced}
+          </header>
+          {slim && <div className="mt-3.5">{slim}</div>}
+        </>
+      ) : (
+        <>
+          {crumb}
+          <header className="flex flex-wrap items-start gap-x-4 gap-y-3">
+            <span className="grid size-11 shrink-0 place-items-center rounded-xl border border-ink-800 bg-ink-850">
+              <Icon name={iconOf(action ?? {})} className="size-6" />
+            </span>
+            <div className="min-w-0 flex-1 basis-64">
+              <h1 className="page-title">
                 {title}
                 {r.entity && (
                   <>
-                    {' on '}
-                    <Link to={{ page: 'entity', ...r.entity }} className="text-ink-100 hover:underline">
+                    <span className="text-ink-400"> on </span>
+                    <Link to={{ page: 'entity', ...r.entity }} className="hover:underline">
                       {targetOf(r)}
                     </Link>
                   </>
                 )}
-              </span>
-              {asked}
-              {!deciding && <StatePill run={r} now={now} />}
-              {r.label && <span className="font-mono text-[12px] wrap-anywhere text-ink-400">{r.label}</span>}
+              </h1>
+              {r.entity && targetOf(r) !== r.entity.key && <p className="mt-1.5 font-mono text-[12px] wrap-anywhere text-ink-400">{r.entity.key}</p>}
+              <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[13px] text-ink-300">
+                <StatePill run={r} now={now} />
+                {asked}
+                {approver && (
+                  <span>
+                    Approved by <span className="text-ink-100">{approver.by}</span> <span title={when(approver.at)}>{ago(approver.at, now)}</span>
+                  </span>
+                )}
+                {pickedUp(r, action) && <span>{pickedUp(r, action)}</span>}
+                {r.label && <span className="font-mono text-[12px] wrap-anywhere text-ink-400">{r.label}</span>}
+              </div>
+              {announced}
             </div>
-            <PlannedHeadline planned={planned} as="h1" />
-            {deciding && <PlannedBar planned={planned} />}
-            <div className="sr-only" aria-live="polite">
-              {`Run ${STATE_WORD[r.state]}`}
-            </div>
-          </div>
-          {controls}
-        </header>
-      ) : (
-        <header className="flex flex-wrap items-start gap-x-4 gap-y-3">
-          <span className="grid size-11 shrink-0 place-items-center rounded-xl border border-ink-800 bg-ink-850">
-            <Icon name={iconOf(action ?? {})} className="size-6" />
-          </span>
-          <div className="min-w-0 flex-1 basis-64">
-            <h1 className="page-title">
-              {title}
-              {r.entity && (
-                <>
-                  <span className="text-ink-400"> on </span>
-                  <Link to={{ page: 'entity', ...r.entity }} className="hover:underline">
-                    {targetOf(r)}
-                  </Link>
-                </>
-              )}
-            </h1>
-            {r.entity && targetOf(r) !== r.entity.key && <p className="mt-1.5 font-mono text-[12px] wrap-anywhere text-ink-400">{r.entity.key}</p>}
-            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[13px] text-ink-300">
-              <StatePill run={r} now={now} />
-              {asked}
-              {approver && (
-                <span>
-                  Approved by <span className="text-ink-100">{approver.by}</span> <span title={when(approver.at)}>{ago(approver.at, now)}</span>
-                </span>
-              )}
-              {pickedUp(r, action) && <span>{pickedUp(r, action)}</span>}
-              {r.label && <span className="font-mono text-[12px] wrap-anywhere text-ink-400">{r.label}</span>}
-            </div>
-            {/* Announces each new state while the page is open. */}
-            <div className="sr-only" aria-live="polite">
-              {`Run ${STATE_WORD[r.state]}`}
-            </div>
-          </div>
-          {controls}
-        </header>
-      )}
-      {r.changeSet && (
-        <p className="text-sm text-ink-300">
-          This run is one of a change set, decided as one.{' '}
-          <Link to={{ page: 'action-set', id: r.changeSet }} className="text-ink-100 underline hover:text-ink-50">
-            {r.state === 'awaiting' ? 'Read and decide the whole set' : 'Open the change set'}
-          </Link>
-        </p>
-      )}
-      {r.summary && <p className="max-w-3xl whitespace-pre-line text-sm text-ink-200">{r.summary}</p>}
-      <Asks run={r} />
-      {deciding ? (
-        <>
-          {planned && r.routed?.reasons?.length ? <Why reasons={r.routed.reasons} statement={statement} asks={planned.asks} /> : null}
-          {planned && changes}
-          {!planned && stated && (
-            <section aria-labelledby="asked-to-approve" className="space-y-4 rounded-xl border border-amber/35 bg-linear-to-b from-amber/6 to-ink-900 to-60% px-4 py-5 md:px-6">
-              <h2 id="asked-to-approve">
-                <Kicker>What you are asked to approve</Kicker>
-              </h2>
-              {changes}
-            </section>
-          )}
-          {!planned && plans(false)}
-          {r.decidedBy && r.note && <DecisionNote run={r} />}
-          {!r.changeSet && (
-            <div className="md:sticky md:bottom-4 md:z-10">
-              <Decide run={r} action={action} />
-            </div>
-          )}
-          {record}
-        </>
-      ) : (
-        <>
-          {planned && <Folded planned={planned} approver={approver} changes={changes} open={!r.startedAt} />}
-          {!planned && (stated || attached.length > 0) && (
-            <Approved approved={!!approver} planned={planned} holds={holds} changes={stated ? changes : null} plans={attached.length > 0 ? plans(true) : null} open={!r.startedAt} />
-          )}
-          {r.decidedBy && (r.state === 'returned' || r.note) && <DecisionNote run={r} />}
-          {r.state === 'queued' && !r.changeSet && <Withdraw run={r} />}
-          <RunTrack parts={trackOf(happened(r, action, now))} now={now} onStep={(step) => setReveal({ step, at: Date.now() })} />
-          {told !== undefined ? <ToldAnswer told={told} /> : waiting && <AnswerComing waiting={waiting} />}
-          {(outputs.length > 0 || r.images.length > 0) && <Result run={r.id} outputs={outputs} images={r.images} />}
-          {wroteBack.length > 0 && <WroteBack fields={wroteBack} />}
-          <RunLog run={r} now={now} reveal={reveal} />
-          {record}
+            {controls}
+          </header>
+          {slim}
         </>
       )}
+      <div className={planned ? 'mt-4 space-y-5' : 'space-y-6'}>
+        {r.changeSet && (
+          <p className="text-sm text-ink-300">
+            This run is one of a change set, decided as one.{' '}
+            <Link to={{ page: 'action-set', id: r.changeSet }} className="text-ink-100 underline hover:text-ink-50">
+              {r.state === 'awaiting' ? 'Read and decide the whole set' : 'Open the change set'}
+            </Link>
+          </p>
+        )}
+        {r.summary && <p className="max-w-3xl whitespace-pre-line text-sm text-ink-200">{r.summary}</p>}
+        <Asks run={r} />
+        {deciding ? (
+          <>
+            {planned && changes}
+            {!planned && stated && (
+              <section aria-labelledby="asked-to-approve" className="space-y-4 rounded-xl border border-amber/35 bg-linear-to-b from-amber/6 to-ink-900 to-60% px-4 py-5 md:px-6">
+                <h2 id="asked-to-approve">
+                  <Kicker>What you are asked to approve</Kicker>
+                </h2>
+                {changes}
+              </section>
+            )}
+            {!planned && plans(false)}
+            {r.decidedBy && r.note && <DecisionNote run={r} />}
+            {/* A run of a change set is decided on the set's page, so what makes it worth a look is said here alone. */}
+            {r.changeSet && reasons.length > 0 && <Reasons groups={reasons} />}
+            {!r.changeSet && (
+              <div className="md:sticky md:bottom-4 md:z-10">
+                <Decide run={r} action={action} reasons={reasons} />
+              </div>
+            )}
+            {record && <div className={planned ? 'pt-1' : undefined}>{record}</div>}
+          </>
+        ) : (
+          <>
+            {planned && <Folded planned={planned} approver={approver} changes={changes} open={!r.startedAt} />}
+            {!planned && (stated || attached.length > 0) && (
+              <Approved approved={!!approver} planned={planned} holds={holds} changes={stated ? changes : null} plans={attached.length > 0 ? plans(true) : null} open={!r.startedAt} />
+            )}
+            {r.decidedBy && (r.state === 'returned' || r.note) && <DecisionNote run={r} />}
+            {r.state === 'queued' && !r.changeSet && <Withdraw run={r} />}
+            <RunTrack parts={trackOf(happened(r, action, now))} now={now} onStep={(step) => setReveal({ step, at: Date.now() })} />
+            {told !== undefined ? <ToldAnswer told={told} /> : waiting && <AnswerComing waiting={waiting} />}
+            {(outputs.length > 0 || r.images.length > 0) && <Result run={r.id} outputs={outputs} images={r.images} />}
+            {wroteBack.length > 0 && <WroteBack fields={wroteBack} />}
+            <RunLog run={r} now={now} reveal={reveal} />
+            {record}
+          </>
+        )}
+      </div>
       {again && action && <RunDrawer action={action} start={{ entity: r.entity ? entityId(r.entity) : null, inputs: r.inputs }} onClose={() => setAgain(false)} />}
     </div>
   )
@@ -403,36 +431,38 @@ function Approved({ approved, planned, holds, changes, plans, open: first }: { a
   )
 }
 
-/** Why a run that states a change came to the reader, one plain sentence a reason. Reasons that say one thing are one sentence, with how many, that opens to what each is about. */
-function Why({ reasons, statement, asks }: { reasons: ChangeReason[]; statement: ChangeStatement | null; asks?: string }) {
-  const blueprints = useBlueprints().data?.blueprints
-  const groups = whyAsked(reasons, statement ?? {}, (id) => inSentence(blueprints?.find((b) => b.id === id)?.title ?? id), asks)
-  if (!groups.length) return null
+/** One reason a plan came to the reader: the reasons that say one thing, with how many, and what each is about. */
+type Reason = ReturnType<typeof whyAsked>[number]
+
+const reasonMark = (g: Reason) => (g.first.fence ? Hand : g.first.effect !== undefined ? KeyRound : Flag)
+
+/** What each of the reasons that say one thing is about, where they are several. */
+function About({ of }: { of: Reason }) {
+  if (of.about.length <= 1) return null
   return (
-    <ul aria-label="Why it came to you" className="grid gap-1.5 border-l-[3px] border-amber py-1 pl-3.5">
+    <ul aria-label="What each is about" className="mt-1 max-h-64 overflow-auto font-mono text-[12px] leading-relaxed text-ink-300">
+      {of.about.map((a, j) => (
+        <li key={j} className="wrap-anywhere">
+          {a}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** Why a plan came to the reader, one plain sentence a reason, each with what it is about. */
+function Reasons({ groups, className = '' }: { groups: Reason[]; className?: string }) {
+  return (
+    <ul aria-label="Why it came to you" className={`grid gap-1.5 ${className}`}>
       {groups.map((g, i) => {
-        const Mark = g.first.fence ? Hand : g.first.effect !== undefined ? KeyRound : Flag
-        const line = (
-          <>
-            <Mark aria-hidden className="mt-0.5 size-4 shrink-0 text-amber" />
-            <span className="min-w-0">{g.says}</span>
-          </>
-        )
-        if (g.about.length <= 1) return <li key={i} className="flex items-start gap-2 text-[13px] text-ink-200">{line}</li>
+        const Mark = reasonMark(g)
         return (
-          <li key={i} className="text-[13px] text-ink-200">
-            <details className="group">
-              <summary className="flex cursor-pointer list-none items-start gap-2 [&::-webkit-details-marker]:hidden">
-                {line}
-                <span className="shrink-0 rounded-md border border-ink-700 px-1.5 text-[12px] text-ink-300">{g.about.length.toLocaleString('en-US')}</span>
-                <ChevronRight aria-hidden className="mt-0.5 size-4 shrink-0 text-ink-400 transition-transform group-open:rotate-90" />
-              </summary>
-              <ul aria-label="What each is about" className="mt-1.5 ml-6 max-h-64 overflow-auto font-mono text-[12px] leading-relaxed text-ink-300">
-                {g.about.map((a, j) => (
-                  <li key={j} className="wrap-anywhere">{a}</li>
-                ))}
-              </ul>
-            </details>
+          <li key={i} className="flex items-start gap-1.5 text-[13px] text-ink-100">
+            <Mark aria-hidden className="mt-0.5 size-4 shrink-0 text-amber" />
+            <div className="min-w-0">
+              {g.says}
+              <About of={g} />
+            </div>
           </li>
         )
       })}
@@ -775,7 +805,7 @@ function DecisionNote({ run }: { run: ActionRun }) {
 }
 
 /** Approve, send back, or decline, for whoever may. A run sent back says what to change; a declined one is over. */
-function Decide({ run, action }: { run: ActionRun; action: Action | undefined }) {
+function Decide({ run, action, reasons }: { run: ActionRun; action: Action | undefined; reasons: Reason[] }) {
   const viewing = useViewingAs()
   const me = useWhoAmI()
   const decide = useDecideRun(run.id, run.statementDigest)
@@ -792,12 +822,26 @@ function Decide({ run, action }: { run: ActionRun; action: Action | undefined })
   const route = run.routed?.route.to === 'people' ? run.routed.route : null
   // Who decides, in a few words: the people the route names and how many must agree, or the approvals the action asks.
   const who = route ? `${route.grants.flatMap((g) => g.values).join(', ')} · ${route.quorum} must agree` : need > 1 ? `${given.length} of ${need} approvals` : null
+  const [whole, setWhole] = useState(false)
+  const [first, ...others] = reasons
+  const Mark = first && reasonMark(first)
   const so = given.length > 0 && `Approved so far by ${given.map((g) => g.by).join(', ')}`
   return (
-    <section aria-label="Your decision" className="grid grid-cols-[minmax(0,1fr)] gap-2.5 rounded-xl border border-ink-700 bg-ink-850/95 px-4 py-3.5 shadow-[0_20px_40px_-20px_rgb(0_0_0/0.8)] backdrop-blur">
-      <p className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[13px] text-ink-300" aria-live="polite">
-        <b className="font-medium text-ink-50">{canApprove ? 'Your call' : waitsWords(run, own, canApprove)}</b>
-        <span>
+    <section aria-label="Your decision" className="grid grid-cols-[minmax(0,1fr)] gap-2.5 rounded-xl border border-ink-700 bg-ink-850/95 px-4 py-3 shadow-[0_20px_40px_-20px_rgb(0_0_0/0.8)] backdrop-blur">
+      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[13px] text-ink-300" aria-live="polite">
+        <b className="basis-full font-medium text-ink-50 sm:basis-auto">{canApprove ? 'Your call' : waitsWords(run, own, canApprove)}</b>
+        {first && Mark && (
+          <span className={`flex min-w-0 flex-wrap items-center gap-x-1.5 ${canApprove ? 'sm:-ml-1.5' : ''}`}>
+            <Mark aria-hidden className="size-4 shrink-0 text-amber" />
+            <span className="min-w-0 text-ink-100">{first.says}</span>
+            {!whole && (others.length > 0 || first.about.length > 1) && (
+              <button type="button" onClick={() => setWhole(true)} className="whitespace-nowrap underline underline-offset-3 hover:text-ink-50">
+                {others.length === 0 ? `All ${first.about.length.toLocaleString('en-US')}` : others.length === 1 ? '1 more reason' : `${others.length} more reasons`}
+              </button>
+            )}
+          </span>
+        )}
+        <span className={reasons.length ? 'sm:ml-auto' : undefined}>
           {who ? `${who} · ` : ''}a decline from anyone ends it
         </span>
         {route?.by && (
@@ -808,7 +852,13 @@ function Decide({ run, action }: { run: ActionRun; action: Action | undefined })
         {run.routeAsks && <span>{`It waits for ${owedWords(owedOf(run))}`}</span>}
         {so && <span>{so}</span>}
         {!canApprove && gives.length > 0 && <span>{`Whoever approves gives ${gives.map((n) => `${action!.inputs[n]!.title ?? n}${action!.inputs[n]!.required ? ' (required)' : ''}`).join(', ')}`}</span>}
-      </p>
+      </div>
+      {whole && first && (
+        <div className={`-mt-1 grid gap-1.5 ${canApprove ? 'sm:pl-[64px]' : ''}`}>
+          <About of={first} />
+          {others.length > 0 && <Reasons groups={others} />}
+        </div>
+      )}
       {canApprove && action && gives.length > 0 && <ApproverFields action={action} run={run} names={gives} values={given_} onChange={(name, value) => setGiven((prev) => ({ ...prev, [name]: value }))} refused={refused} />}
       {canApprove && (
         <div className="flex min-w-0 flex-col gap-2 md:flex-row md:flex-wrap md:items-center">
