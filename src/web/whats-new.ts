@@ -19,6 +19,11 @@ export interface ReleaseNote {
 /** Newest first. */
 export const NOTES: ReleaseNote[] = [
   {
+    after: '3.107.0',
+    title: 'See what asked when nobody pressed anything',
+    text: 'A plain face now means one thing: that person asked, by hand. A small mark on the corner says what else did: an agent’s logo, a clock for a schedule, a bolt for an event, a product’s logo, or a prompt for a program that gave no name. A question mark is an older run, from before Orrery kept this. Point at it to read it in words.',
+  },
+  {
     after: '3.106.0',
     title: 'A slow answer shown once can take ten minutes',
     text: 'Some actions show their answer once and never keep it. Such an answer may now take up to ten minutes. The run’s page opens at once, says what the work is doing, and shows the answer when it comes. You can read other pages meanwhile, but keep the tab open.',

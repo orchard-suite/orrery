@@ -547,7 +547,7 @@ function KeyLogo({ token }: { token: TokenSummary }) {
   return (
     <>
       <button type="button" className="-m-1 shrink-0 rounded-sm p-1 hover:bg-ink-700" aria-label={`Change the logo of ${token.name}`} title="Change the logo" onClick={(event) => setAnchor(event.currentTarget)}>
-        <AskerMark name={token.name} face={null} logo={token.icon ?? null} size={22} />
+        <AskerMark who={{ name: token.name, face: null, logo: token.icon ?? null }} size={22} />
       </button>
       <ErrorNote error={pick.error} />
       {anchor && <IconPicker anchor={anchor} value={token.icon} onPick={choose} resets={token.icon ? [{ label: 'Back to its first letter', run: () => choose(null) }] : []} onClose={close} />}

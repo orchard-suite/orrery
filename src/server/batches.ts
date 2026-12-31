@@ -254,7 +254,7 @@ export class Batches {
    * each whose newest run ended in one of the states given. One whose newest
    * run has not ended is left to end. Each new run is judged as one alone.
    */
-  async again(id: string, req: BatchAgainRequest, identity: Identity, view: View): Promise<{ asked: number; refused: BatchRefusal[] }> {
+  async again(id: string, req: BatchAgainRequest, identity: Identity, view: View, how: { hand?: boolean } = {}): Promise<{ asked: number; refused: BatchRefusal[] }> {
     const row = await this.mine(id, identity)
     const action = this.deps.actions.require(row.action)
     await this.open(action, identity)
@@ -266,7 +266,7 @@ export class Batches {
     const plan = await this.plan(action, pick.map((i) => ({ blueprint: i.blueprint, key: i.key })), identity, view)
     if (!plan.take.length) return { asked: 0, refused: plan.refused }
     await this.deps.db.query('UPDATE action_batches SET stopped_at = NULL, stopped_by = NULL, ended_at = NULL WHERE id = $1', [id])
-    const asked = await this.deps.actions.askMany(action, plan.take, row.inputs, identity, view, id)
+    const asked = await this.deps.actions.askMany(action, plan.take, row.inputs, identity, view, id, how.hand)
     await this.deps.db.query('UPDATE action_batches SET asked = asked + $2 WHERE id = $1', [id, asked.runs])
     await record(this.deps.db, 'action.batched', { blueprint: row.blueprint }, null, identity.name, { action: row.action, batch: id, again: true, runs: asked.runs, refused: plan.refused.length + asked.refused.length })
     this.deps.log.info('batch asked again', { batch: id, action: row.action, by: identity.name, runs: asked.runs })
@@ -376,6 +376,7 @@ export class Batches {
       // Its runs are asked together, so what they say of who asked is the batch's.
       agent: st?.agent ?? null,
       byHand: st?.hand ?? null,
+      schedule: row.schedule,
       asked: row.asked,
       refused: row.refused.length,
       counts: c,
@@ -509,10 +510,10 @@ export class Batches {
   }
 
   /** What a batch holds, for its notice: the action, who asked, and how its runs stand. */
-  async told(id: string): Promise<{ row: BatchRow; counts: BatchCounts; asker: Pick<ActionBatchSummary, 'agent' | 'byHand'> } | null> {
+  async told(id: string): Promise<{ row: BatchRow; counts: BatchCounts; asker: Pick<ActionBatchSummary, 'agent' | 'byHand' | 'schedule'> } | null> {
     const row = await this.row(id)
     if (!row) return null
     const standing = (await this.standings([id])).get(id)
-    return { row, counts: standing?.counts ?? {}, asker: { agent: standing?.agent ?? null, byHand: standing?.hand ?? null } }
+    return { row, counts: standing?.counts ?? {}, asker: { agent: standing?.agent ?? null, byHand: standing?.hand ?? null, schedule: row.schedule } }
   }
 }

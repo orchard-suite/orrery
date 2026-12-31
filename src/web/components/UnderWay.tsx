@@ -96,7 +96,7 @@ export function ManyRow({ line: l, actions, people, machines, far, below, toggle
       to={d.title ? { page: 'action-schedules', id: d.schedule } : null}
       title={d.title ?? action}
       under={[d.title && d.title !== action ? action : null, d.targetTitle, d.when ?? 'a removed schedule']}
-      by={{ ...askerOf({ by: d.owner }), word: 'Scheduled' }}
+      by={{ ...askerOf({ by: d.owner, schedule: d.schedule }), word: 'Scheduled' }}
       at={d.lastAt}
       far={far(d.counts, d.lastAt)}
       {...more}
@@ -164,7 +164,7 @@ export function Row({ icon, to, title, where, under, below, counts, by, at, far,
       </div>
       <div className="flex flex-wrap items-center justify-end gap-1.5 @max-[861px]:col-start-2 @max-[861px]:row-start-2 @max-[861px]:justify-start @max-[861px]:empty:hidden">{counts}</div>
       <span title={said} className={`relative z-10 @max-[861px]:col-start-3 @max-[861px]:row-start-1 ${counts ? '@max-[861px]:row-span-2 @max-[561px]:row-span-1 @max-[561px]:row-start-2' : ''}`}>
-        <AskerMark name={by.name} face={by.face} logo={by.logo} agent={by.agent} />
+        <AskerMark who={by} />
         <span className="sr-only">{said}</span>
       </span>
       <div className={`min-w-0 @max-[861px]:col-start-4 @max-[861px]:row-start-1 @max-[561px]:col-span-2 @max-[561px]:col-start-2 ${counts ? '@max-[861px]:row-span-2 @max-[561px]:row-span-1 @max-[561px]:row-start-3' : '@max-[561px]:row-start-2'}`}>{far}</div>

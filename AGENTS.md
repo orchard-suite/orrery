@@ -1036,7 +1036,11 @@ never restate it.
     one place, `askWords` in `src/shared/asker.ts`, for a page, a notice, and
     an approvals record alike, and drawn by one, `AskerMark` in
     `components/Asker.tsx`: a machine's logo whole, with no circle behind it,
-    and the logo of the agent that asked on the corner.
+    and on the corner the mark of what really asked. What that is, is
+    `askedVia` alone: an agent, a schedule, an event, a product
+    (`asked_through` on the run), a program that gave no name, or `unknown`.
+    A plain face is a person by hand and nothing else, so a new way to ask in
+    a person's name is a kind there, kept on the run as it is asked.
   - `notices.ts` sends every self-service run to the notification desk at
     `DISPATCH_URL` as events, read from the activity log the way the Annals
     forwarder reads it. The hub names the people an event is for (`reaches`):
@@ -2356,7 +2360,9 @@ never restate it.
   port alone, beside a person's token or a machine's: a label, marked
   `agentNamed`, that never replaces a known agent's and only ever takes away.
   A run keeps `by_hand` where a person asked on the session port with no
-  agent; a batch and a change set read both from their runs. A person lists
+  agent; a batch and a change set read both from their runs, and a schedule
+  keeps both for its own ask. A route a person presses in the browser says so
+  (`hand`), or what they pressed reads as a program's. A person lists
   and disconnects their agents under `/v1/me/agents`, and nothing else ends
   one. It never decides a run or a schedule (`counts` in `actions.ts`,
   `decide` in `schedules.ts`), and never runs an action `reservedForPeople`

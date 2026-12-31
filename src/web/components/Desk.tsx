@@ -132,7 +132,7 @@ function WaitingOnYou() {
   const row = 'flex flex-wrap items-center gap-x-4 gap-y-1.5 py-2.5'
   const asked = (who: Asker, at: string) => (
     <span className="flex items-center gap-3 self-center text-[12px] text-ink-400">
-      <AskerMark name={who.name} face={who.face} logo={who.logo} agent={who.agent} />
+      <AskerMark who={who} />
       <span>
         asked by {who.said} ·{' '}
         <time dateTime={at} title={when(at)}>
@@ -175,7 +175,7 @@ function WaitingOnYou() {
                       {titleOf(s.action)}
                       {s.targetTitle ? ` on ${s.targetTitle}` : ''} · {s.when}
                     </span>
-                    {asked(askerOf({ by: s.owner }), s.createdAt)}
+                    {asked(askerOf({ by: s.owner, agent: s.agent, byHand: s.byHand }), s.createdAt)}
                   </div>
                   <ScheduleDecide schedule={s} what={`schedule ${s.title}, asked by ${s.owner}`} />
                 </li>
@@ -235,7 +235,7 @@ function WaitingRun({ run: r, action, asker: who }: { run: ActionRun; action: Ac
       <div className="flex flex-wrap justify-end gap-1.5 @max-[861px]:col-start-2 @max-[861px]:row-start-2 @max-[861px]:justify-start @max-[861px]:empty:hidden">{r.plan && <PlanCounts plan={r.plan} said={typeof sentence === 'string' ? sentence : undefined} />}</div>
       <div className={`flex min-w-[66px] items-center gap-3 text-[12px] text-ink-400 @max-[861px]:col-start-3 @max-[861px]:row-start-1 @max-[561px]:min-w-0 ${r.plan ? '@max-[861px]:row-span-2 @max-[561px]:row-span-1 @max-[561px]:row-start-2' : ''}`}>
         <span title={said}>
-          <AskerMark name={who.name} face={who.face} logo={who.logo} agent={who.agent} />
+          <AskerMark who={who} />
           <span className="sr-only">{said},</span>
         </span>
         <time dateTime={r.createdAt} title={when(r.createdAt)}>

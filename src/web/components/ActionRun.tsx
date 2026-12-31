@@ -209,8 +209,8 @@ export function ActionRunPage({ id }: { id: string }) {
   const approver = r.decidedBy && r.decidedAt && !['awaiting', 'declined', 'returned'].includes(r.state) ? { by: r.decidedBy, at: r.decidedAt } : null
   const who = askerOf(r)
   const asked = (
-    <span className="flex items-center gap-3" title={[r.agent, r.by, r.requestedFor].filter(Boolean).join(', for ')}>
-      <AskerMark name={who.name} face={who.face} logo={who.logo} agent={who.agent} />
+    <span className="flex items-center gap-3" title={[r.agent ?? r.event ?? r.through, r.by, r.requestedFor].filter(Boolean).join(', for ')}>
+      <AskerMark who={who} />
       <span>
         Asked by <span className="text-ink-100">{who.said}</span>
         {r.requestedFor && r.requesterDecides && ' · whoever it is for may decide it'} · <span title={when(r.createdAt)}>{ago(r.createdAt, now)}</span>

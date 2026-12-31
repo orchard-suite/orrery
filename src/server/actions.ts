@@ -10,6 +10,7 @@ import { ROUTE_WORDS } from '../shared/api.ts'
 import type { GridClause, ActionReport, EndRunRequest, JobAsk, JobAskResponse, ActionTargetsResponse, RunActionRequest, RunnerJob, RunsDay, RunsHour, ServerEvent, StarterJob, StarterRun, ToolCaller, ToolCallRequest, ToolSummary } from '../shared/api.ts'
 import { checkAction, jobTemplate, narrowedBy, narrowValue, templateReads, unbatchable, type ActionSpec } from '../shared/action-spec.ts'
 import { approverInputs, isAsked, workedOut } from '../shared/asked.ts'
+import { HUB_ASKS } from '../shared/asker.ts'
 import { changeInput, countError, INPUT_KINDS, inputEmpty, listOf, namedPlans, plannedInput, plansIn, twiceIn, withoutAttached } from '../shared/input-kinds.ts'
 import { askOf, carriedInputs } from '../shared/same-ask.ts'
 import { CHANGE_SENDER, CHECK_OUTPUT, DIFFERS_OUTPUT, readStatement, STATEMENT_FIELDS, verdictText, type ChangeGrant, type ChangeReason, type ChangeRouting, type ChangeStatement } from '../shared/change.ts'
@@ -269,6 +270,10 @@ interface RunRow {
   agent: string | null
   agent_named: boolean
   by_hand: boolean | null
+  /** The product that asked in the person's name, or sent the event that started it. */
+  asked_through: string | null
+  /** The type of the event that started it. */
+  event: string | null
   by_address: string | null
   current: Record<string, unknown[]> | null
   batch: string | null
@@ -1332,15 +1337,16 @@ export class Actions {
   /**
    * `how.via` says whether a form or a tool asked; `how.through` names the
    * product that asked in the person's name; `how.address` is where the
-   * person called from, given only when they asked for themselves, signed in.
+   * person called from, given only when they asked for themselves, signed in;
+   * `how.event` is the type of the event that started it.
    */
   /** `how.hand` says a person asked in their own browser, where an action only an agent runs is refused (`refuseByHand`). `how.listener` is the request held open for a revealed answer. */
-  async request(id: string, body: RunActionRequest, identity: Identity, view?: View, how: { via?: 'form' | 'tool'; through?: string; address?: string; hand?: boolean; askedBy?: string; listener?: Listener } = {}): Promise<ActionRun> {
+  async request(id: string, body: RunActionRequest, identity: Identity, view?: View, how: { via?: 'form' | 'tool'; through?: string; address?: string; hand?: boolean; askedBy?: string; event?: string; listener?: Listener } = {}): Promise<ActionRun> {
     const { via = 'form', through, address } = how
     const action = this.require(id)
     if (how.hand) await this.refuseByHand(action, identity)
     await this.admit(action, identity, via, through)
-    return this.ask(action, body, identity, view, { through, ...(address && !through ? { address } : {}), ...(how.askedBy ? { askedBy: how.askedBy } : {}), ...(how.hand ? { hand: true } : {}), ...(how.listener ? { listener: how.listener } : {}) })
+    return this.ask(action, body, identity, view, { through, ...(address && !through ? { address } : {}), ...(how.askedBy ? { askedBy: how.askedBy } : {}), ...(how.hand ? { hand: true } : {}), ...(how.event ? { event: how.event } : {}), ...(how.listener ? { listener: how.listener } : {}) })
   }
 
   /**
@@ -1385,10 +1391,10 @@ export class Actions {
   /**
    * Writes the run an identity asked for, once something let them ask: an
    * action's access, or a tool's tier. `through` names the caller that asked
-   * in the person's name. A tool's run never waits, and is not held to the
+   * in the person's name, and `event` the type of the event that asked it. A tool's run never waits, and is not held to the
    * action's rules: its tier was the check.
    */
-  private async ask(action: Action, body: RunActionRequest, identity: Identity, view: View | undefined, how: { through?: string; tool?: boolean; address?: string; askedBy?: string; hand?: boolean; listener?: Listener }): Promise<ActionRun> {
+  private async ask(action: Action, body: RunActionRequest, identity: Identity, view: View | undefined, how: { through?: string; tool?: boolean; address?: string; askedBy?: string; hand?: boolean; event?: string; listener?: Listener }): Promise<ActionRun> {
     const { entity, inputs, kept, listed, differs, tiers, requestedFor, requesterDecides, approvers, revisedRun, runId, requestedAt, scope, waits, selfHeld, needed: asks, judged } = await this.judge(action, body, identity, view, how)
     const revises = revisedRun?.id ?? null
     const about = aboutOf(aboutFrom(body, revisedRun))
@@ -1434,7 +1440,7 @@ export class Actions {
     if (judged && stated) noted.push({ at: requestedAt.toISOString(), message: verdictText(judged.answer, judged.fences, judged.own, stated.statement) })
     // The run, the row that says it was asked, and its change events are written together: what was stated is never lost to a run that failed to be written, nor the run to its events.
     await this.deps.db.tx(async (client) => {
-      await client.query('INSERT INTO action_runs (id, action, blueprint, key, inputs, actor, state, log, created_at, tiers, revises, approvals_needed, held_for, approvers, requested_for, by_address, current, statement_digest, routed, route_asks, agent, requester_decides, change_later, asked_by_run, work, why, agent_named, by_hand) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)', [
+      await client.query('INSERT INTO action_runs (id, action, blueprint, key, inputs, actor, state, log, created_at, tiers, revises, approvals_needed, held_for, approvers, requested_for, by_address, current, statement_digest, routed, route_asks, agent, requester_decides, change_later, asked_by_run, work, why, agent_named, by_hand, asked_through, event) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30)', [
         runId,
         action.id,
         entity?.blueprint ?? null,
@@ -1463,6 +1469,9 @@ export class Actions {
         about.why,
         !!identity.agentNamed,
         !!how.hand && !identity.agent,
+        // A run a job asked for names that run instead.
+        how.askedBy ? null : (how.through ?? null),
+        how.event ?? null,
       ])
       // The row says who really called, the tier a tool reached with, and what the run asked to be granted, each only when there is one.
       const told = { ...(how.through ? { via: how.through } : {}), ...(requestedFor ? { requestedFor } : {}), ...(requesterDecides ? { requesterDecides } : {}), ...(action.tool ? { tool: action.tool.tier } : {}), ...(tiers.length ? { tiers } : {}), ...(revises ? { revises } : {}), ...(differs.length ? { differs: differs.map((d) => d.input) } : {}), ...(listed.length ? { current: kept } : {}) }
@@ -1902,7 +1911,7 @@ export class Actions {
       const noted = i.differs.map((d) => ({ at, message: `input "${d.input}" differs from what the hub filled in for whoever asked: ${asText(d.filled)} filled in, ${asText(d.sent)} sent` }))
       const ofRun = stated[index]
       if (i.judged && ofRun) noted.push({ at, message: verdictText(i.judged.answer, i.judged.fences, i.judged.own, ofRun.statement) })
-      await client.query('INSERT INTO action_runs (id, action, blueprint, key, inputs, actor, state, log, created_at, tiers, approvals_needed, held_for, current, change_set, set_index, statement_digest, routed, route_asks, agent, asked_by_run, work, why, agent_named, by_hand) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)', [
+      await client.query('INSERT INTO action_runs (id, action, blueprint, key, inputs, actor, state, log, created_at, tiers, approvals_needed, held_for, current, change_set, set_index, statement_digest, routed, route_asks, agent, asked_by_run, work, why, agent_named, by_hand, asked_through) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)', [
         i.runId,
         i.action.id,
         i.entity?.blueprint ?? null,
@@ -1927,6 +1936,7 @@ export class Actions {
         about.why,
         !!identity.agentNamed,
         hand && !identity.agent,
+        askedBy ? null : (through ?? null),
       ])
       const told = { ...(through ? { via: through } : {}), ...(i.differs.length ? { differs: i.differs.map((d) => d.input) } : {}), ...(i.listed.length ? { current: i.kept } : {}) }
       await record(client, 'action.requested', i.entity, null, identity.name, { action: i.action.id, run: i.runId, inputs: withoutAttached(i.action.inputs, i.inputs), state: 'awaiting', set, ...told })
@@ -2778,12 +2788,12 @@ export class Actions {
    * action: it is asked for as the person, by the action's own rules, and may
    * wait for approval like any other request of theirs.
    */
-  async call(id: string, body: ToolCallRequest, identity: Identity, view: View | undefined, lent?: Lent): Promise<ActionRun> {
+  async call(id: string, body: ToolCallRequest, identity: Identity, view: View | undefined, lent?: Lent, product?: string): Promise<ActionRun> {
     const action = this.require(id)
     const who = lent?.person ?? identity
     const seen = lent?.view ?? view
     // A call lent to the lender's own agent is the lender's, and names the agent; one lent to a person names its lender.
-    const through = lent && !lent.as.agent ? identity.name : undefined
+    const through = lent ? (lent.as.agent ? undefined : identity.name) : product
     const refuse = async (reason: string, message: string): Promise<never> => {
       await record(this.deps.db, 'access.refused', body.entity ?? firstTarget(action), null, who.name, { action: id, reason, ...(through ? { via: through } : {}) }, new Date(), 'refused')
       this.deps.log.warn('tool call refused', { action: id, by: who.name, through: through ?? null, entity: body.entity ? entityId(body.entity) : null, reason })
@@ -2851,7 +2861,7 @@ export class Actions {
     }
     const entity = this.datasetEntity(action)
     this.deps.log.debug('dataset read allowed', { action: id, by: identity.name })
-    return this.ask(action, { ...(entity ? { entity } : {}), inputs }, identity, view, { tool: true })
+    return this.ask(action, { ...(entity ? { entity } : {}), inputs }, identity, view, { tool: true, through: HUB_ASKS })
   }
 
   /**
@@ -4626,6 +4636,8 @@ function runOf(r: RunRow): ActionRun {
     agent: r.agent ?? null,
     agentNamed: r.agent_named ?? false,
     byHand: r.by_hand ?? null,
+    through: r.asked_through ?? null,
+    event: r.event ?? null,
     byAddress: r.by_address ?? null,
     ...(r.current ? { current: r.current } : {}),
     batch: r.batch ?? null,
@@ -4676,7 +4688,7 @@ function fitting(held: RunLine[], lines: RunLine[]): RunLine[] {
 }
 
 /** Every column of a run but its log, as `listEnded` reads them. A new column fails the build here until it is named. */
-const LISTED: Record<Exclude<keyof RunRow, 'log'>, true> = { id: true, action: true, blueprint: true, key: true, inputs: true, actor: true, state: true, label: true, link: true, summary: true, steps: true, outputs: true, claimed_by: true, carried_by: true, decided_by: true, decided_at: true, created_at: true, started_at: true, finished_at: true, heard_at: true, watch_url: true, tiers: true, revises: true, note: true, approvals_needed: true, approved_by: true, held_for: true, approvers: true, requested_for: true, requester_decides: true, agent: true, agent_named: true, by_hand: true, by_address: true, current: true, batch: true, change_set: true, set_index: true, asked_by_run: true, work: true, why: true, job_template: true, attempt: true, final: true, retry_at: true, schedule: true, images: true, refresh: true, wrote_back: true, statement_digest: true, change_ended_at: true, change_later: true, routed: true, route_asks: true, suspends: true, suspend: true }
+const LISTED: Record<Exclude<keyof RunRow, 'log'>, true> = { id: true, action: true, blueprint: true, key: true, inputs: true, actor: true, state: true, label: true, link: true, summary: true, steps: true, outputs: true, claimed_by: true, carried_by: true, decided_by: true, decided_at: true, created_at: true, started_at: true, finished_at: true, heard_at: true, watch_url: true, tiers: true, revises: true, note: true, approvals_needed: true, approved_by: true, held_for: true, approvers: true, requested_for: true, requester_decides: true, agent: true, agent_named: true, by_hand: true, asked_through: true, event: true, by_address: true, current: true, batch: true, change_set: true, set_index: true, asked_by_run: true, work: true, why: true, job_template: true, attempt: true, final: true, retry_at: true, schedule: true, images: true, refresh: true, wrote_back: true, statement_digest: true, change_ended_at: true, change_later: true, routed: true, route_asks: true, suspends: true, suspend: true }
 const LISTED_COLUMNS = Object.keys(LISTED).join(', ')
 /** The most runs one answer lists by end: a page is at most 500, and the hour it stops in is listed whole. */
 const ENDED_MOST = 2000

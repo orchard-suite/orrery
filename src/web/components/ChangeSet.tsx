@@ -66,10 +66,10 @@ export function ChangeSetPage({ id }: { id: string }) {
             )}
             {s.open && <span className="text-ink-100">Still being filled by the job that opened it</span>}
             <span className="flex items-center gap-3" title={[s.agent, s.by].filter(Boolean).join(', for ')}>
-              <AskerMark name={who.name} face={who.face} logo={who.logo} agent={who.agent} />
+              <AskerMark who={who} />
               <span>
                 Asked by <span className="text-ink-100">{who.said}</span>
-                {s.through && <> through <span className="text-ink-100">{s.through}</span></>} ·{' '}
+                {s.through && who.via !== 'app' && <> through <span className="text-ink-100">{s.through}</span></>} ·{' '}
                 <time dateTime={s.createdAt} title={when(s.createdAt)}>
                   {ago(s.createdAt)}
                 </time>

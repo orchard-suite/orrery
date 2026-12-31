@@ -133,7 +133,7 @@ export interface Happened {
  */
 export function happened(r: ActionRun, action: (Pick<Action, 'approval'> & Partial<Pick<Action, 'backend'>>) | undefined, now: number): Happened[] {
   const asked = Date.parse(r.createdAt)
-  const out: Happened[] = [{ label: 'Asked', status: 'done', at: r.createdAt, detail: `by ${askWords({ ...r, byHand: null })}`, part: 'asked' }]
+  const out: Happened[] = [{ label: 'Asked', status: 'done', at: r.createdAt, detail: `by ${askWords({ ...r, byHand: r.byHand === false ? false : undefined })}`, part: 'asked' }]
   const withdrawn = r.state === 'cancelled' ? { label: 'Cancelled', status: 'failed' as const, at: r.finishedAt, detail: cancelledWhy(r) } : null
   if (action?.approval || r.decidedAt || r.state === 'awaiting') {
     const waited = r.decidedAt ? duration(Date.parse(r.decidedAt) - asked) : null

@@ -258,7 +258,7 @@ function Header({ batch, action, title, icon }: { batch: ActionBatchResponse; ac
         </Kicker>
         <h1 className="page-title">{batchHeading(batch)}</h1>
         <p className="mt-1.5 flex items-center gap-3 text-[13px] text-ink-400" title={[batch.agent, batch.by].filter(Boolean).join(', for ')}>
-          <AskerMark name={who.name} face={who.face} logo={who.logo} agent={who.agent} />
+          <AskerMark who={who} />
           <span>
           Asked by {who.said} · {ago(batch.createdAt)}
           {batch.stoppedAt ? ` · stopped by ${batch.stoppedBy} ${ago(batch.stoppedAt)}` : batch.done ? ` · finished${batchTook(batch) ? ` in ${batchTook(batch)}` : ''}` : ' · running'}

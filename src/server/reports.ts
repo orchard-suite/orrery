@@ -31,6 +31,7 @@
 // opens for them: those keep the reader's own view.
 
 import { type ReportVerb, pastOf, SPARK_EDITIONS, type Past, buildContent, capped, columnIndex, DATA_ROWS_MAX, amountOf, gap, headlineOf, iconsOf, momentOf, parseLayout, sectionNames, sectionOf, tableOf, withTableSources, writerData, type Before, type DataSet, type EditionContent, type TableSheet, type EditionIcon, type LayoutIssue, type Prose, type ReportLayout } from '../shared/report.ts'
+import { HUB_ASKS } from '../shared/asker.ts'
 import { sheetMoney } from '../shared/currency.ts'
 import { drawEdition, drawMarkdown, type ExportOf } from '../shared/report-draw.ts'
 import { inOrder, placeOf, standing, standingOfPeriods } from '../shared/editions.ts'
@@ -811,7 +812,7 @@ export class Reports {
   private async callTool(id: string, entity: EntityRef | null, inputs: Record<string, unknown>, owner: Identity, view: View): Promise<{ text: string } | { gap: string }> {
     const action = this.deps.actions.get(id)
     if (!action?.tool) return { gap: `"${id}" is not a tool` }
-    const asked = await this.deps.actions.call(id, { ...(entity ? { entity } : {}), inputs }, owner, view)
+    const asked = await this.deps.actions.call(id, { ...(entity ? { entity } : {}), inputs }, owner, view, undefined, HUB_ASKS)
     const run = isFinished(asked.state) ? asked : await this.deps.actions.settled(asked.id, this.deps.actions.waitOf(action, TOOL_WAIT_MS))
     if (run.state !== 'succeeded') return { gap: `tool ${id} ${run.state === 'queued' || run.state === 'cancelled' ? 'was not taken by its runner in time' : run.state}${run.summary ? `: ${run.summary}` : ''}` }
     const said = this.deps.actions.said(run)
