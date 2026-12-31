@@ -1,16 +1,16 @@
 import { useMutation } from '@tanstack/react-query'
-import { Eye, Plus } from 'lucide-react'
-import { useState } from 'react'
+import { Eye, Plus, Search } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
 import { ADMIN_ROLE, PERMISSIONS, PERMISSION_FAMILIES, can, ownsPaths, type OwnsPath, type Permission, type PersonSetting, type PersonShown, type RoleDef, type User, type ValueColor } from '../../shared/model.ts'
 import { PREVIEWS, type PreviewName, type PreviewSetting } from '../../shared/api.ts'
 import { useAccessSettings, startViewingAs, useAddUser, useHeld, useBlueprintName, useBlueprints, useCan, useDeleteRole, useIsAdmin, usePreview, usePreviews, useRemoveUser, useRoles, useSavePreviews, useSaveRole, useSetPerson, useSetUserRoles, useTokens, useUsers, useViewingAs, useWhoAmI } from '../api.ts'
 import { ago, when } from '../format.ts'
 import { Drawer } from './Drawer.tsx'
-import { Icon } from '../icons.tsx'
 import { WelcomeSettings } from './WelcomeSettings.tsx'
 import { Face } from './Face.tsx'
 import { HeldKinds, Waiting } from './Held.tsx'
-import { Badge, Button, Empty, ErrorNote, Fold, input, Kicker, Panel, swatch } from './ui.tsx'
+import { BarButton, Explain, PhoneTitle } from './PageTop.tsx'
+import { Badge, Button, Empty, ErrorNote, Fold, input, Kicker, Panel, swatch, useNarrow } from './ui.tsx'
 import { useVisit } from '../trail.ts'
 
 /**
@@ -48,11 +48,24 @@ export function Access() {
   )
 }
 
-function Heading() {
+const ABOUT = 'Who is in, and what each may do. Sign-in decides who gets in and who is an admin; a role adds what its permissions allow. Every change takes effect at once.'
+
+function Heading({ children }: { children?: ReactNode }) {
+  if (useNarrow()) {
+    return (
+      <PhoneTitle title="Access">
+        <Explain about="Access" bar>
+          <p>{ABOUT}</p>
+          <RingKey />
+        </Explain>
+        {children}
+      </PhoneTitle>
+    )
+  }
   return (
     <div className="min-w-[min(100%,20rem)] flex-1">
       <h1 className="page-title">Access</h1>
-      <p className="max-w-3xl text-sm text-ink-400">Who is in, and what each may do. Sign-in decides who gets in and who is an admin; a role adds what its permissions allow. Every change takes effect at once.</p>
+      <p className="max-w-3xl text-sm text-ink-400">{ABOUT}</p>
     </div>
   )
 }
@@ -116,6 +129,8 @@ function People({ roles }: { roles: RoleDef[] }) {
   const users = useUsers()
   const add = useAddUser()
   const view = useMutation({ mutationFn: startViewingAs })
+  const narrow = useNarrow()
+  const [seeking, setSeeking] = useState(false)
   const [adding, setAdding] = useState<{ email: string; roles: string[] } | null>(null)
   const [open, setOpen] = useState<string | null>(null)
   const [find, setFind] = useVisit('access.find', '')
@@ -134,13 +149,21 @@ function People({ roles }: { roles: RoleDef[] }) {
   const viewAs = (email: string) => (admin && email !== me ? () => void view.mutateAsync(email) : undefined)
   return (
     <section className="space-y-5">
-      <div className="flex flex-wrap items-end gap-3">
-        <Heading />
-        <input className={`${input} w-full sm:w-64`} type="search" placeholder="Find a person" aria-label="Find a person" value={find} onChange={(e) => setFind(e.target.value)} />
-        <Button title="Add someone before they first sign in, with the roles they will have when they do. Sign-in still decides whether they get in" onClick={() => setAdding(adding ? null : { email: '', roles: [] })}>
-          {adding ? 'Close' : 'Add person'}
-        </Button>
-      </div>
+      {narrow ? (
+        <Heading>
+          <BarButton label="Find a person" icon={Search} aria-expanded={seeking || !!find} onClick={() => (setSeeking(!seeking && !find), setFind(''))} />
+          <BarButton label="Add person" icon={Plus} solid aria-expanded={!!adding} onClick={() => setAdding(adding ? null : { email: '', roles: [] })} />
+        </Heading>
+      ) : (
+        <div className="flex flex-wrap items-end gap-3">
+          <Heading />
+          <input className={`${input} w-full sm:w-64`} type="search" placeholder="Find a person" aria-label="Find a person" value={find} onChange={(e) => setFind(e.target.value)} />
+          <Button title="Add someone before they first sign in, with the roles they will have when they do. Sign-in still decides whether they get in" onClick={() => setAdding(adding ? null : { email: '', roles: [] })}>
+            {adding ? 'Close' : 'Add person'}
+          </Button>
+        </div>
+      )}
+      {narrow && (seeking || find) && <input className={`${input} w-full`} type="search" autoFocus={seeking} placeholder="Find a person" aria-label="Find a person" value={find} onChange={(e) => setFind(e.target.value)} />}
       {adding && (
         <form
           className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-ink-700 bg-ink-900/70 px-4 py-3"
@@ -207,18 +230,27 @@ function Mix({ lanes, total }: { lanes: Lane[]; total: number }) {
             {l.title} {l.people.length}
           </span>
         ))}
-        <span className="inline-flex items-center gap-4 sm:ml-auto">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="size-2.5 rounded-full border-2" style={{ borderColor: RING.today }} aria-hidden />
-            seen today
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="size-2.5 rounded-full border-2" style={{ borderColor: RING.week }} aria-hidden />
-            this week
-          </span>
+        <span className="max-md:hidden sm:ml-auto">
+          <RingKey />
         </span>
       </div>
     </div>
+  )
+}
+
+/** What the ring round a person's initial says. */
+function RingKey() {
+  return (
+    <span className="inline-flex items-center gap-4">
+      <span className="inline-flex items-center gap-1.5">
+        <span className="size-2.5 rounded-full border-2" style={{ borderColor: RING.today }} aria-hidden />
+        seen today
+      </span>
+      <span className="inline-flex items-center gap-1.5">
+        <span className="size-2.5 rounded-full border-2" style={{ borderColor: RING.week }} aria-hidden />
+        this week
+      </span>
+    </span>
   )
 }
 

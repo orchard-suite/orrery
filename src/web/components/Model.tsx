@@ -15,6 +15,7 @@ import { Grid } from './Inventory.tsx'
 import { TypePill } from './FieldType.tsx'
 import { Badge, ErrorNote, input, Kicker, Link, Panel, useNarrow } from './ui.tsx'
 import { ModelWalk } from './ModelWalk.tsx'
+import { Explain } from './PageTop.tsx'
 import { BlueprintEditor, ImportPanel, lockOf, ORIGIN_LABEL, RelationPopover, type EditorTab } from './BlueprintEditor.tsx'
 import { GroupHeading, SectionLine, useCatalogParts, useFolds } from './GroupHeading.tsx'
 import { useVisit } from '../trail.ts'
@@ -497,7 +498,7 @@ function Inner({ id, focus: arriveAt }: { id: string | null; focus: string | nul
         <ErrorNote error={saveLayout.error ?? saveBp.error} />
       </div>
       {browsing && (
-        <Drawer title={blueprintName(browsing)} subtitle={browsing.description} icon={<BlueprintIcon bp={browsing} className="size-5 text-ink-300" />} width={1200} onClose={() => navigate({ page: 'model', id: null, focus: browsing.id })}>
+        <Drawer title={blueprintName(browsing)} badge={browsing.description && <Explain about={blueprintName(browsing)}>{browsing.description}</Explain>} icon={<BlueprintIcon bp={browsing} className="size-5 text-ink-300" />} width={1200} onClose={() => navigate({ page: 'model', id: null, focus: browsing.id })}>
           <div className="h-full p-4">
             <Grid key={browsing.id} bp={browsing} embedded />
           </div>

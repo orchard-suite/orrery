@@ -1,6 +1,7 @@
 // One action's own page: its form, its runs, and its definition. The
 // actions are found and run from the desk's side bar.
 
+import { Ellipsis } from 'lucide-react'
 import { useState } from 'react'
 import { stringify as toYaml } from 'yaml'
 import { actionTargets, type ActionView } from '../../shared/model.ts'
@@ -12,7 +13,10 @@ import { ActionEditor } from './ActionEditor.tsx'
 import { ActionForm } from './ActionForm.tsx'
 import { RunsPanel } from './ActionRun.tsx'
 import { PinStar } from './Star.tsx'
-import { Button, Empty, ErrorNote, Kicker, Link, Panel } from './ui.tsx'
+import { MenuItem } from './Popover.tsx'
+import { MenuButton } from './ReportParts.tsx'
+import { BAR_ICON, Facts, PhoneTitle } from './PageTop.tsx'
+import { Button, Empty, ErrorNote, Link, Panel, useNarrow } from './ui.tsx'
 import { spot } from '../spots.ts'
 import { useHere } from '../trail.ts'
 
@@ -21,7 +25,7 @@ export function Actions({ id }: { id: string }) {
   const current = list.data?.actions.find((a) => a.id === id)
   if (!current) return <div className="py-6">{list.isLoading ? <p className="text-sm text-ink-400">Loading…</p> : <Empty>No action {id}.</Empty>}</div>
   return (
-    <div className="space-y-6 py-6">
+    <div className="space-y-6 py-6 max-md:pt-4">
       <Detail action={current} />
     </div>
   )
@@ -43,72 +47,104 @@ function Detail({ action }: { action: ActionView }) {
   const home = homeOf(action)
   // An action a source put is its own until it puts it again: a person may still change or remove it.
   const editable = canManage && origin.kind !== 'git'
+  const narrow = useNarrow()
+  const removeIt = () => confirm(`Remove action ${action.title}? Its runs stay.`) && remove.mutate(action.id, { onSuccess: () => navigate({ page: 'desk' }) })
+  // An action with no tile on the start page has nowhere a pin to it would show.
+  const star = (className: string) => pickedByHand(action) && <PinStar pin={{ kind: 'action', id: action.id }} name={action.title} className={className} />
+  const about = (
+    <ul className="flex items-center gap-2 text-[12px] whitespace-nowrap text-ink-300 *:shrink-0 max-md:overflow-x-auto max-md:[scrollbar-width:none] md:flex-wrap" aria-label="About this action">
+      <li className="rounded-sm border border-ink-700 px-2 py-0.5">
+        {actionTargets(action).length ? (
+          <>
+            On{' '}
+            {actionTargets(action).map((b, i) => (
+              <span key={b}>
+                {i > 0 && ', '}
+                <Link to={{ page: 'inventory', blueprint: b }} className="text-ink-100 hover:underline">
+                  {name(b)}
+                </Link>
+              </span>
+            ))}
+          </>
+        ) : (
+          'Runs anywhere'
+        )}
+      </li>
+      {home && (
+        <li className="flex items-center gap-1.5 rounded-sm border border-ink-700 px-2 py-0.5">
+          Home:
+          <Link to={{ page: 'entity', ...home.entity }} className="flex items-center gap-1 text-ink-100 hover:underline">
+            <Icon name={home.icon} className="size-3.5" />
+            {home.title}
+          </Link>
+        </li>
+      )}
+      {!!action.access?.home && <li className="rounded-sm border border-ink-700 px-2 py-0.5">Open to the people who own its home</li>}
+      {!!action.access?.rules?.length && <li className="rounded-sm border border-ink-700 px-2 py-0.5">Who runs it depends on what they are to each one</li>}
+      <li className="rounded-sm border border-ink-700 px-2 py-0.5">{BACKEND[action.backend.type]}</li>
+      <li className="rounded-sm border border-ink-700 px-2 py-0.5" title={origin.kind === 'git' ? 'Change it in the catalog file' : undefined}>
+        {origin.kind === 'git' ? <>Defined in git: <span className="font-mono">{origin.file}</span></> : origin.kind === 'source' ? <>Put by source <span className="font-mono">{origin.source}</span></> : origin.kind === 'hub' ? 'One of the hub\'s own' : 'Made in the web app'}
+      </li>
+      {action.approval && <li className="rounded-sm border border-amber/50 px-2 py-0.5 text-amber">Needs approval</li>}
+      {action.confirm && <li className="rounded-sm border border-ink-700 px-2 py-0.5">Asks for a check before it runs</li>}
+      {action.agents && <li className="rounded-sm border border-ink-700 px-2 py-0.5">Run by agents</li>}
+    </ul>
+  )
   return (
     <div {...spot('action.page')} className="space-y-6">
-      <nav aria-label="Breadcrumb">
-        <Kicker>
-          <Link to={{ page: 'desk' }} className="hover:text-ink-200">
-            Self-service
-          </Link>
-          {home ? ` / ${home.title}` : action.group ? ` / ${action.group}` : ''}
-        </Kicker>
-      </nav>
-      <div className="flex flex-wrap items-start gap-4">
-        <Icon name={iconOf(action)} className="mt-1 size-8" />
-        <div className="min-w-0 flex-1 basis-64">
-          <div className="flex items-center gap-1.5">
-            <h1 className="page-title min-w-0">{action.title}</h1>
-            {/* An action with no tile on the start page has nowhere a pin to it would show. */}
-            {pickedByHand(action) && <PinStar pin={{ kind: 'action', id: action.id }} name={action.title} />}
-          </div>
-          {action.description && <p className="mt-1 max-w-3xl text-sm text-ink-300">{action.description}</p>}
-          <ul className="mt-3 flex flex-wrap items-center gap-2 text-[12px] text-ink-300" aria-label="About this action">
-            <li className="rounded-sm border border-ink-700 px-2 py-0.5">
-              {actionTargets(action).length ? (
-                <>
-                  On{' '}
-                  {actionTargets(action).map((b, i) => (
-                    <span key={b}>
-                      {i > 0 && ', '}
-                      <Link to={{ page: 'inventory', blueprint: b }} className="text-ink-100 hover:underline">
-                        {name(b)}
-                      </Link>
-                    </span>
-                  ))}
-                </>
-              ) : (
-                'Runs anywhere'
-              )}
-            </li>
-            {home && (
-              <li className="flex items-center gap-1.5 rounded-sm border border-ink-700 px-2 py-0.5">
-                Home:
-                <Link to={{ page: 'entity', ...home.entity }} className="flex items-center gap-1 text-ink-100 hover:underline">
-                  <Icon name={home.icon} className="size-3.5" />
-                  {home.title}
-                </Link>
-              </li>
+      {narrow ? (
+        <div className="space-y-2">
+          <PhoneTitle title={action.title} up={{ page: 'desk' }}>
+            {star('size-9 rounded-full')}
+            {editable && (
+              <MenuButton
+                label={`More for ${action.title}`}
+                className={BAR_ICON}
+                items={(close) => (
+                  <>
+                    <MenuItem onClick={() => (setEditing(!editing), close())}>{editing ? 'Close editor' : 'Edit'}</MenuItem>
+                    <MenuItem danger onClick={() => (close(), removeIt())}>
+                      Remove
+                    </MenuItem>
+                  </>
+                )}
+              >
+                <Ellipsis className="size-5" aria-hidden />
+              </MenuButton>
             )}
-            {!!action.access?.home && <li className="rounded-sm border border-ink-700 px-2 py-0.5">Open to the people who own its home</li>}
-            {!!action.access?.rules?.length && <li className="rounded-sm border border-ink-700 px-2 py-0.5">Who runs it depends on what they are to each one</li>}
-            <li className="rounded-sm border border-ink-700 px-2 py-0.5">{BACKEND[action.backend.type]}</li>
-            <li className="rounded-sm border border-ink-700 px-2 py-0.5" title={origin.kind === 'git' ? 'Change it in the catalog file' : undefined}>
-              {origin.kind === 'git' ? <>Defined in git: <span className="font-mono">{origin.file}</span></> : origin.kind === 'source' ? <>Put by source <span className="font-mono">{origin.source}</span></> : origin.kind === 'hub' ? 'One of the hub\'s own' : 'Made in the web app'}
-            </li>
-            {action.approval && <li className="rounded-sm border border-amber/50 px-2 py-0.5 text-amber">Needs approval</li>}
-            {action.confirm && <li className="rounded-sm border border-ink-700 px-2 py-0.5">Asks for a check before it runs</li>}
-            {action.agents && <li className="rounded-sm border border-ink-700 px-2 py-0.5">Run by agents</li>}
-          </ul>
+          </PhoneTitle>
+          {action.description && <Facts>{action.description}</Facts>}
+          {about}
         </div>
-        <div className="flex flex-wrap gap-2">
-          {editable && <Button onClick={() => setEditing(!editing)}>{editing ? 'Close editor' : 'Edit'}</Button>}
-          {editable && (
-            <Button kind="danger" onClick={() => confirm(`Remove action ${action.title}? Its runs stay.`) && remove.mutate(action.id, { onSuccess: () => navigate({ page: 'desk' }) })}>
-              Remove
-            </Button>
-          )}
+      ) : (
+        <div>
+          <div className="flex items-start gap-4">
+            <Icon name={iconOf(action)} className="mt-1 size-8" />
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+              <h1 className="page-title min-w-0">{action.title}</h1>
+              {star('')}
+            </div>
+            {editable && (
+              <div className="flex shrink-0 gap-2">
+                <Button onClick={() => setEditing(!editing)}>{editing ? 'Close editor' : 'Edit'}</Button>
+                <Button kind="danger" onClick={removeIt}>
+                  Remove
+                </Button>
+              </div>
+            )}
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-x-3.5 gap-y-1 pl-12">
+            <p className="max-w-3xl text-sm text-ink-300">
+              <Link to={{ page: 'desk' }} className="hover:text-ink-100 hover:underline">
+                Self-service
+              </Link>
+              {!home && action.group ? ` / ${action.group}` : ''}
+              {action.description && ` · ${action.description}`}
+            </p>
+            {about}
+          </div>
         </div>
-      </div>
+      )}
       <ErrorNote error={remove.error} />
       <ErrorNote error={pinsError} />
       {editing ? (

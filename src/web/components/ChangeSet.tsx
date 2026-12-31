@@ -8,7 +8,7 @@
 // The runs list shows a set as one line, and the start page's band offers its
 // one decision.
 
-import { Check, Layers, ListOrdered, RotateCcw, Undo2, X } from 'lucide-react'
+import { Check, Ellipsis, Layers, RotateCcw, Undo2, X } from 'lucide-react'
 import { useId, useState } from 'react'
 import type { ChangeSetItem, ChangeSetResponse, ChangeSetSummary } from '../../shared/api.ts'
 import { askWords } from '../../shared/asker.ts'
@@ -20,13 +20,17 @@ import { ago, when } from '../format.ts'
 import { navigate } from '../router.ts'
 import { useHere } from '../trail.ts'
 import { RunMark, STATE_WORD } from './ActionRun.tsx'
-import { AskerMark, useAsker } from './Asker.tsx'
+import { useAsker } from './Asker.tsx'
 import { BatchCounts } from './BatchLine.tsx'
+import { Facts, PhoneTitle } from './PageTop.tsx'
+import { MenuItem, Popover } from './Popover.tsx'
+import { MenuButton } from './ReportParts.tsx'
 import { WorkCard } from './WorkCard.tsx'
-import { Button, Empty, ErrorNote, Kicker, Link, Panel, input } from './ui.tsx'
+import { Button, Empty, ErrorNote, Link, Panel, input, useNarrow } from './ui.tsx'
 
 export function ChangeSetPage({ id }: { id: string }) {
   const set = useChangeSet(id)
+  const narrow = useNarrow()
   const actions = useActions().data?.actions ?? []
   const askerOf = useAsker(set.data?.people, set.data?.machines)
   useHere(set.data?.title)
@@ -37,61 +41,62 @@ export function ChangeSetPage({ id }: { id: string }) {
   const defsOf = (action: string) => actions.find((a) => a.id === action)?.inputs ?? {}
   const groups = groupItems(s.items)
   const who = askerOf(s)
-  return (
-    <div className="space-y-6 py-6">
-      <nav aria-label="Breadcrumb">
-        <Kicker>
-          <Link to={{ page: 'desk' }} className="hover:text-ink-200">
-            Self-service
-          </Link>{' '}
-          / change set <span className="font-mono normal-case tracking-normal">{s.id}</span>
-        </Kicker>
-      </nav>
-      <WorkCard about={s} found={s.workFound} owed={false} />
-      <div className="flex flex-wrap items-start gap-4">
-        <Layers aria-hidden className="mt-1 size-7 text-ink-300" />
-        <div className="min-w-0 flex-1 basis-64">
-          <h1 className="page-title">{s.title}</h1>
-          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-ink-300">
-            <span className="flex items-center gap-1.5">
-              <RunMark state={setState(s)} />
-              <span className="text-ink-100">{s.decision === 'approved' ? (s.done ? 'ended' : 'running') : DECISION_WORD[s.decision]}</span>
-            </span>
-            <span>{setSaid(s)}</span>
-            {s.ordered && (
-              <span className="flex items-center gap-1.5">
-                <ListOrdered aria-hidden className="size-3.5" />
-                In order, each once the one before it succeeded
-              </span>
-            )}
-            {s.open && <span className="text-ink-100">Still being filled by the job that opened it</span>}
-            <span className="flex items-center gap-3" title={[s.agent, s.by].filter(Boolean).join(', for ')}>
-              <AskerMark who={who} />
-              <span>
-                Asked by <span className="text-ink-100">{who.said}</span>
-                {s.through && who.via !== 'app' && <> through <span className="text-ink-100">{s.through}</span></>} ·{' '}
-                <time dateTime={s.createdAt} title={when(s.createdAt)}>
-                  {ago(s.createdAt)}
-                </time>
-              </span>
-            </span>
-            {s.retries && (
-              <Link to={{ page: 'action-set', id: s.retries }} className="text-ink-100 underline hover:text-ink-50">
-                Asks again for what failed of an earlier set
-              </Link>
-            )}
-          </div>
-        </div>
-      </div>
+  const standing = s.decision === 'approved' ? (s.done ? 'ended' : 'running') : DECISION_WORD[s.decision]
+  const quorum = Math.max(1, ...s.items.map((i) => i.approvalsNeeded))
+  const given = [...new Set(s.items.flatMap((i) => i.approvedBy.map((g) => g.by)))]
+  const told = (
+    <>
+      <Facts>
+        <span className={s.decision === 'pending' ? 'text-amber' : 'text-ink-100'}>{standing.replace(/^./, (c) => c.toUpperCase())}</span> · <span title={setSaid(s)}>{s.size.toLocaleString('en-US')} {s.size === 1 ? 'change' : 'changes'}</span>
+        {s.decision === 'pending' && quorum > 1 && <span aria-live="polite">{` · ${given.length} of ${quorum} approvals${given.length ? `: ${given.join(', ')}` : ''}`}</span>}
+        {s.ordered && ' · in order, each once the one before it succeeded'}
+        {s.open && <span className="text-ink-100"> · still being filled by the job that opened it</span>}
+        <span title={[s.agent, s.by].filter(Boolean).join(', for ')}>
+          {' · '}asked by {who.said}
+          {s.through && who.via !== 'app' && ` through ${s.through}`},{' '}
+          <time dateTime={s.createdAt} title={when(s.createdAt)}>
+            {ago(s.createdAt)}
+          </time>
+        </span>
+        {s.retries && (
+          <>
+            {' · '}
+            <Link to={{ page: 'action-set', id: s.retries }} className="text-ink-100 underline hover:text-ink-50">
+              asks again for what failed of an earlier set
+            </Link>
+          </>
+        )}
+      </Facts>
       {s.note && (
-        <Panel>
-          <h2 className="border-b border-ink-800 px-4 py-2">
-            <Kicker>Why</Kicker>
-          </h2>
-          <p className="whitespace-pre-line px-4 py-3 text-sm text-ink-100">{s.note}</p>
-        </Panel>
+        <Facts lines={2}>
+          <span className="text-ink-400">Why</span> <span className="text-ink-100">{s.note}</span>
+        </Facts>
       )}
-      {s.decision === 'pending' ? <Decide set={s} /> : <Decided set={s} />}
+      {s.decision === 'pending' && !s.canDecide && <Facts>It waits for someone who may approve every change of it.{s.canWithdraw ? '' : ' You may read it, not decide it.'}</Facts>}
+      {s.decision !== 'pending' && <Decided set={s} />}
+    </>
+  )
+  return (
+    <div className="space-y-6 py-6 max-md:pt-4">
+      <WorkCard about={s} found={s.workFound} owed={false} />
+      {narrow ? (
+        <>
+          <PhoneTitle title={s.title} up={{ page: 'desk' }} />
+          <div className="space-y-3">
+            <div className="space-y-1">{told}</div>
+            <Decide set={s} />
+          </div>
+        </>
+      ) : (
+        <div className="flex items-start gap-4">
+          <Layers aria-hidden className="mt-1 size-7 shrink-0 text-ink-300" />
+          <div className="min-w-0 flex-1 space-y-1">
+            <h1 className="page-title">{s.title}</h1>
+            {told}
+          </div>
+          <Decide set={s} />
+        </div>
+      )}
       {s.decision === 'approved' && (
         <div className="flex flex-wrap items-center gap-3">
           <BatchCounts batch={s} />
@@ -204,58 +209,67 @@ function Group({ group, defs }: { group: InputGroup; defs: Record<string, Action
   )
 }
 
-/** The one decision of a set that waits: approve every run, or reject them all, with a note; or, for whoever asked, withdraw it. */
+/**
+ * What a person may do with a set, beside its title: approve every run, or
+ * reject them all, each with room for a note; and under More, withdraw it.
+ */
 function Decide({ set }: { set: ChangeSetResponse }) {
   const control = useChangeSetControl(set.id)
+  const [asking, setAsking] = useState<{ anchor: HTMLElement; approve: boolean } | null>(null)
   const [note, setNote] = useState('')
   const noteId = useId()
+  const pending = set.decision === 'pending'
   const waiting = set.counts.awaiting ?? 0
   const busy = control.approve.isPending || control.reject.isPending || control.withdraw.isPending
-  const quorum = Math.max(1, ...set.items.map((i) => i.approvalsNeeded))
-  const given = [...new Set(set.items.flatMap((i) => i.approvedBy.map((g) => g.by)))]
+  const act = (approve: boolean) => (
+    <>
+      {approve ? <Check aria-hidden className="size-3.5" /> : <X aria-hidden className="size-3.5" />}
+      {approve ? `Approve all ${waiting.toLocaleString('en-US')}` : 'Reject'}
+    </>
+  )
   return (
-    <Panel className="space-y-3 border-amber/40 px-4 py-3">
-      <p className="text-sm text-ink-100">
-        {set.canDecide
-          ? `One approval approves all ${waiting.toLocaleString('en-US')} of its changes, each as if you approved it alone.`
-          : set.canWithdraw
-            ? 'It waits for someone who may approve every change of it.'
-            : 'It waits for someone who may approve every change of it. You may read it, not decide it.'}
-      </p>
-      {quorum > 1 && (
-        <p className="text-sm text-ink-200" aria-live="polite">
-          {given.length} of {quorum} approvals{given.length ? `: ${given.join(', ')}` : ''}.
-        </p>
-      )}
-      {set.canDecide && (
-        <div className="space-y-2">
-          <label htmlFor={noteId} className="flex flex-col gap-1 text-[12px] text-ink-300">
+    <div className="shrink-0 space-y-2">
+      <div className="flex gap-2 md:justify-end">
+        {pending &&
+          set.canDecide &&
+          [true, false].map((approve) => (
+            <Button key={String(approve)} kind={approve ? 'solid' : 'danger'} opens="dialog" disabled={busy} onClick={(e) => setAsking({ anchor: e.currentTarget, approve })}>
+              {act(approve)}
+            </Button>
+          ))}
+        <MenuButton
+          label="More for this change set"
+          className="btn btn-ghost"
+          items={(close) => (
+            <>
+              <MenuItem onClick={() => (void navigator.clipboard.writeText(set.id), close())}>Copy its id, {set.id}</MenuItem>
+              {pending && set.canWithdraw && (
+                <MenuItem disabled={busy} onClick={() => (control.withdraw.mutate(), close())}>
+                  <Undo2 aria-hidden className="size-3.5" /> Withdraw it
+                </MenuItem>
+              )}
+            </>
+          )}
+        >
+          <Ellipsis aria-hidden className="size-4" />
+        </MenuButton>
+      </div>
+      {asking && (
+        <Popover anchor={asking.anchor} width={360} label={asking.approve ? 'Approve the change set' : 'Reject the change set'} unsaved={!!note.trim()} onClose={() => setAsking(null)} className="max-w-sm space-y-3 p-4">
+          <p className="text-sm text-ink-100">
+            {asking.approve ? `One approval approves all ${waiting.toLocaleString('en-US')} of its changes, each as if you approved it alone.` : 'Reject turns down every change of it.'}
+          </p>
+          <label htmlFor={noteId} className="block text-[12px] text-ink-300">
             A note on your decision, for whoever asked
           </label>
-          <textarea id={noteId} className={`${input} w-full max-w-xl`} rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
-          <div className="flex flex-wrap items-center gap-2">
-            <Button kind="solid" disabled={busy} onClick={() => control.approve.mutate(note.trim() || undefined)}>
-              <span className="flex items-center gap-1.5">
-                <Check className="size-3.5" /> Approve all {waiting.toLocaleString('en-US')}
-              </span>
-            </Button>
-            <Button kind="danger" disabled={busy} onClick={() => control.reject.mutate(note.trim() || undefined)}>
-              <span className="flex items-center gap-1.5">
-                <X className="size-3.5" /> Reject
-              </span>
-            </Button>
-          </div>
-        </div>
-      )}
-      {set.canWithdraw && (
-        <Button disabled={busy} onClick={() => control.withdraw.mutate()}>
-          <span className="flex items-center gap-1.5">
-            <Undo2 className="size-3.5" /> Withdraw it
-          </span>
-        </Button>
+          <textarea id={noteId} autoFocus className={`${input} w-full`} rows={3} value={note} onChange={(e) => setNote(e.target.value)} />
+          <Button kind={asking.approve ? 'solid' : 'danger'} disabled={busy} onClick={() => ((asking.approve ? control.approve : control.reject).mutate(note.trim() || undefined), setAsking(null))}>
+            {act(asking.approve)}
+          </Button>
+        </Popover>
       )}
       {[control.approve.error, control.reject.error, control.withdraw.error].map((e, i) => (e ? <ErrorNote key={i} error={e} /> : null))}
-    </Panel>
+    </div>
   )
 }
 

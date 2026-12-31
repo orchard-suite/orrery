@@ -25,8 +25,9 @@ import { AtlasSky } from './AtlasSky.tsx'
 import { BedArt, FenceGlyph } from './GroundArt.tsx'
 import { HandsTray, tickable, tickId, useTicks, type Tickable } from './Hands.tsx'
 import { Orbit } from './Orbit.tsx'
+import { PhoneTitle } from './PageTop.tsx'
 import { TrendChart } from './Trend.tsx'
-import { Badge, Empty, ErrorNote, Lamp, LEVEL_NAME, Link, Panel, useDesk } from './ui.tsx'
+import { Badge, Empty, ErrorNote, Lamp, LEVEL_NAME, Link, Panel, useDesk, useNarrow } from './ui.tsx'
 import { useHere } from '../trail.ts'
 
 const quiet = 'text-[13px] text-ink-400'
@@ -755,6 +756,7 @@ function Bed({ blueprint, entityKey }: { blueprint: string; entityKey: string })
   const bed = useGroundItem({ blueprint, key: entityKey })
   const blueprints = useBlueprints().data?.blueprints ?? []
   const namer = useBlueprintName()
+  const narrow = useNarrow()
   useHere(bed.data?.item.title)
   if (bed.isLoading) return <div className="py-12 text-sm text-ink-400">Loading…</div>
   const d = bed.data
@@ -777,30 +779,36 @@ function Bed({ blueprint, entityKey }: { blueprint: string; entityKey: string })
   const numbers = item.measures.filter((m) => !carded.has(m.field) && (m.value !== null || m.budget))
   const checks = d.guards.filter((g) => !carded.has(g.field))
   return (
-    <div className="space-y-10 py-6 md:py-10">
-      <header className="flex items-start gap-6">
+    <div className="space-y-5 py-6 max-md:pt-4">
+      {narrow && <PhoneTitle title={item.title} up={{ page: 'ground', blueprint }} lead={<Lamp level={item.level} className="mr-2.5" />} />}
+      <header className="flex items-start gap-6 max-md:pb-3">
         <div className="min-w-0 flex-1">
-          <Link to={{ page: 'ground', blueprint }} className={`${quiet} ${tap} hover:text-ink-100 hover:underline`}>
-            {d.title}
-          </Link>
-          <h1 className="page-title mt-1 flex items-center gap-3">
-            <Lamp level={item.level} size="lg" />
-            <NameText name={item.title} />
-          </h1>
-          {!fixes.length && <p className="mt-3 text-[15px] text-ink-200">{fixText(fixes)}</p>}
-          <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm">
+          {!narrow && (
+            <h1 className="page-title flex items-center gap-3">
+              <Lamp level={item.level} size="lg" />
+              <NameText name={item.title} />
+            </h1>
+          )}
+          <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[15px] text-ink-200 max-md:justify-between max-md:text-sm md:mt-1">
+            <span>
+              <Link to={{ page: 'ground', blueprint }} className="hover:text-ink-100 hover:underline">
+                {d.title}
+              </Link>
+              {!fixes.length && ` · ${fixText(fixes)}`}
+            </span>
             {item.trial && <Badge className="border-orbit/50 text-ink-100">{words.trial}</Badge>}
-            <Link to={{ page: 'entity', blueprint, key: entityKey }} className={`${tap} text-ink-100 underline underline-offset-4`}>
+            <Link to={{ page: 'entity', blueprint, key: entityKey }} className="text-[13px] text-ink-100 underline underline-offset-4 max-md:text-sm">
               Open in the catalog
             </Link>
             {item.links.map((l) => (
-              <a key={l.url} href={l.url} target="_blank" rel="noreferrer" className={`${tap} text-ink-100 underline underline-offset-4`}>
+              <a key={l.url} href={l.url} target="_blank" rel="noreferrer" className="text-[13px] text-ink-100 underline underline-offset-4 max-md:text-sm">
                 {l.title}
               </a>
             ))}
           </p>
         </div>
-        <figure className="hidden w-40 shrink-0 rounded-lg border border-ink-700 bg-ink-900/70 p-2 lg:block">
+        {/* The picture stands beside the head and never pushes the data down. */}
+        <figure className="-mb-15 hidden w-40 shrink-0 rounded-lg border border-ink-700 bg-ink-900/70 p-2 lg:block">
           <BedArt item={item} className="block w-full" />
           <figcaption className="sr-only">{itemText(item, LEVEL_NAME[item.level])}</figcaption>
         </figure>

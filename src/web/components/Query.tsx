@@ -11,8 +11,9 @@
 // only reads, so an admin viewing as someone runs it as them, and sees what
 // they would.
 
-import { BarChart3, BookMarked, Columns3, Copy, Download, FileChartColumn, Filter, Globe, History, House, Lock, Play, Plus, RotateCw, Save, Table2, Trash2, Users, X } from 'lucide-react'
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { BarChart3, BookMarked, ChevronDown, Columns3, Copy, Download, Ellipsis, FileChartColumn, Filter, Globe, History, House, Lock, Play, Plus, RotateCw, Save, Table2, Trash2, Users, X } from 'lucide-react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import type { ChartTotal, GridClause, QueryChart, QueryColumn, QueryResult, QuerySource, QuerySpec, QueryView, SavedQuery } from '../../shared/api.ts'
 import { RUN_COLUMNS, RUNS_SOURCE, STATE_CHANGE, type QueryRange } from '../../shared/api.ts'
 import { askedView, columnFormat, columnKind, keptRows, shape, spread, type ColumnKind } from '../../shared/answer.ts'
@@ -33,6 +34,8 @@ import { BatchDrawer, useBatchActions } from './Batch.tsx'
 import { Conditions, type Choice, type ConditionField } from './Clauses.tsx'
 import { Drawer } from './Drawer.tsx'
 import { HomePicker, HomeRef } from './HomePicker.tsx'
+import { BAR_ICON, BarButton, PhoneTitle } from './PageTop.tsx'
+import { PhoneBar } from './PhoneBar.tsx'
 import { Picker } from './Picker.tsx'
 import { MenuItem, Popover } from './Popover.tsx'
 import { QueryColumns } from './QueryColumns.tsx'
@@ -47,45 +50,127 @@ export function QueryPage({ id, period }: { id: string | null; period?: string }
   const { tabs, active } = useTabs()
   useEffect(() => openQuery(id, period ?? null), [id, period])
   const tab = tabs.find((t) => t.key === active) ?? null
+  const narrow = useNarrow()
+  const [slot, setSlot] = useState<HTMLElement | null>(null)
   return (
-    <div className="flex h-full min-h-0 flex-col pt-4 pb-3 max-md:h-auto">
-      <TabStrip tabs={tabs} active={active} />
-      {tab && <Workbench key={tab.key} tab={tab} />}
+    <div className="flex h-full min-h-0 flex-col pt-4 pb-3 max-md:h-auto max-md:pt-1.5">
+      {narrow ? <PhoneTabs tabs={tabs} active={active} /> : <TabStrip tabs={tabs} active={active} end={setSlot} />}
+      {tab && <Workbench key={tab.key} tab={tab} slot={slot} />}
     </div>
   )
 }
 
-/** The open queries, one tab each, and one more to open. */
-function TabStrip({ tabs, active }: { tabs: Tab[]; active: string | null }) {
-  const close = (t: Tab) => {
-    if (!sameDraft(t.draft, t.kept) && !confirm(`Close "${t.draft.title || 'A new query'}"? What changed since it was saved is lost.`)) return
-    const front = closeTab(t.key)
-    navigate({ page: 'query', id: front?.id ?? null })
-  }
+const nameOf = (t: Tab) => t.draft.title || (t.id ? '…' : 'A new query')
+
+function closeAsked(t: Tab) {
+  if (!sameDraft(t.draft, t.kept) && !confirm(`Close "${t.draft.title || 'A new query'}"? What changed since it was saved is lost.`)) return
+  const front = closeTab(t.key)
+  navigate({ page: 'query', id: front?.id ?? null })
+}
+
+function openNew() {
+  newTab()
+  navigate({ page: 'query', id: null })
+}
+
+/** The open queries on a phone: the one shown names the page in the top bar, and a press on it opens the rest, and its name to change. */
+function PhoneTabs({ tabs, active }: { tabs: Tab[]; active: string | null }) {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null)
+  const tab = tabs.find((t) => t.key === active)
+  return (
+    <>
+      <PhoneTitle
+        title={
+          <button type="button" className="flex max-w-full items-center gap-1.5" aria-haspopup="dialog" aria-expanded={!!anchor} onClick={(e) => setAnchor(anchor ? null : e.currentTarget)}>
+            <span className="truncate">{tab ? nameOf(tab) : 'Query'}</span>
+            <ChevronDown aria-hidden className="size-4 shrink-0 text-ink-300" />
+            <span className="sr-only">, open queries</span>
+          </button>
+        }
+      />
+      {anchor && (
+        <Popover anchor={anchor} label="Open queries" onClose={() => setAnchor(null)} className="space-y-3 p-4">
+          {tab && <Naming tab={tab} />}
+          <ul>
+            {tabs.map((t) => (
+              <li key={t.key} className="flex items-center">
+                <button
+                  type="button"
+                  aria-current={t.key === active || undefined}
+                  className={`min-w-0 flex-1 truncate py-3 text-left text-[15px] ${t.key === active ? 'font-medium text-ink-50' : 'text-ink-300'}`}
+                  onClick={() => {
+                    showTab(t.key)
+                    navigate({ page: 'query', id: t.id })
+                    setAnchor(null)
+                  }}
+                >
+                  {nameOf(t)}
+                  {!sameDraft(t.draft, t.kept) && t.loaded && <span className="ml-1.5 text-amber" aria-label="changed since it was saved">●</span>}
+                </button>
+                <button type="button" aria-label={`Close ${nameOf(t)}`} onClick={() => (closeAsked(t), setAnchor(null))} className="grid size-11 place-items-center text-ink-400">
+                  <X aria-hidden className="size-4" />
+                </button>
+              </li>
+            ))}
+          </ul>
+          <Button className="w-full justify-center" onClick={() => (openNew(), setAnchor(null))}>
+            <Plus aria-hidden className="size-4" /> Open a new query
+          </Button>
+        </Popover>
+      )}
+    </>
+  )
+}
+
+/** What a query is called, for whoever may change it, and whose it is. */
+function Naming({ tab }: { tab: Tab }) {
+  const saved = useSavedQuery(tab.id).data ?? null
+  const viewing = useViewingAs()
+  const me = useWhoAmI().data?.identity
+  const theirs = !!saved && !!me && saved.owner !== me.name
+  const changes = tab.loaded && !viewing && (!tab.id || !!saved?.mine)
+  return (
+    <div className="space-y-2">
+      {changes && (
+        <label className="block space-y-1">
+          <span className="label">Name</span>
+          <input className={`${input} w-full`} placeholder="A new query" value={tab.draft.title} onChange={(e) => updateTab(tab.key, { draft: { ...tab.draft, title: e.target.value } })} />
+        </label>
+      )}
+      <About saved={saved} theirs={theirs} viewing={viewing} dirty={changes && !sameDraft(tab.draft, tab.kept)} whole />
+    </div>
+  )
+}
+
+/** The open queries, one tab each, and one more to open. A press on the open one names it. `end` is where that query puts what it says of itself and its own buttons. */
+function TabStrip({ tabs, active, end }: { tabs: Tab[]; active: string | null; end: (el: HTMLElement | null) => void }) {
+  const [naming, setNaming] = useState<{ anchor: HTMLElement; key: string } | null>(null)
+  const named = tabs.find((t) => t.key === naming?.key)
   return (
     <div className="flex min-w-0 items-end gap-1 border-b border-ink-800">
       <div role="tablist" aria-label="Open queries" className="flex min-w-0 items-end gap-0.5 overflow-x-auto">
         {tabs.map((t) => {
           const on = t.key === active
           const changed = !sameDraft(t.draft, t.kept) && t.loaded
-          const name = t.draft.title || (t.id ? '…' : 'A new query')
+          const name = nameOf(t)
           return (
             <div key={t.key} className={`group flex shrink-0 items-center rounded-t-md border-b-2 ${on ? 'border-orbit bg-ink-900' : 'border-transparent hover:bg-ink-900/60'}`}>
               <button
                 type="button"
                 role="tab"
                 aria-selected={on}
-                onClick={() => {
+                onClick={(e) => {
+                  if (on) return setNaming({ anchor: e.currentTarget, key: t.key })
                   showTab(t.key)
                   navigate({ page: 'query', id: t.id })
                 }}
                 className={`max-w-[18rem] truncate py-2 pr-1 pl-3 text-[13px] ${on ? 'text-ink-50' : 'text-ink-300 hover:text-ink-100'}`}
-                title={name}
+                title={on ? `${name}: press to name it` : name}
               >
                 {name}
                 {changed && <span className="ml-1.5 text-amber" aria-label="changed since it was saved">●</span>}
               </button>
-              <button type="button" aria-label={`Close ${name}`} onClick={() => close(t)} className="mr-1 rounded p-1 text-ink-500 hover:text-ink-100 max-md:p-1.5">
+              <button type="button" aria-label={`Close ${name}`} onClick={() => closeAsked(t)} className="mr-1 rounded p-1 text-ink-500 hover:text-ink-100 max-md:p-1.5">
                 <X aria-hidden className="size-3.5" />
               </button>
             </div>
@@ -96,14 +181,17 @@ function TabStrip({ tabs, active }: { tabs: Tab[]; active: string | null }) {
         type="button"
         aria-label="Open a new query"
         title="Open a new query"
-        onClick={() => {
-          newTab()
-          navigate({ page: 'query', id: null })
-        }}
+        onClick={openNew}
         className="mb-1 shrink-0 rounded p-1.5 text-ink-400 hover:bg-ink-850 hover:text-ink-100"
       >
         <Plus aria-hidden className="size-4" />
       </button>
+      <div ref={end} className="ml-auto flex min-w-0 shrink-0 items-center gap-2 self-center pb-1.5 pl-4" />
+      {naming && named && (
+        <Popover anchor={naming.anchor} width={360} label="Name this query" onClose={() => setNaming(null)} className="p-4">
+          <Naming tab={named} />
+        </Popover>
+      )}
     </div>
   )
 }
@@ -112,7 +200,7 @@ function TabStrip({ tabs, active }: { tabs: Tab[]; active: string | null }) {
 type Side = 'fields' | 'columns' | 'library' | null
 
 /** One open query: its chips, the answer, and what stands beside it. */
-function Workbench({ tab }: { tab: Tab }) {
+function Workbench({ tab, slot }: { tab: Tab; /** The end of the tab line, which holds what the query says of itself and its buttons. */ slot: HTMLElement | null }) {
   const saved = useSavedQuery(tab.id)
   const list = useSavedQueries()
   const me = useWhoAmI().data?.identity
@@ -129,6 +217,7 @@ function Workbench({ tab }: { tab: Tab }) {
   const [side, setSide] = useState<Side>(null)
   const [focus, setFocus] = useState<{ where: 'fields' | 'columns'; column: string; n: number } | null>(null)
   const [keeping, setKeeping] = useState<{ anchor: HTMLElement; copy: boolean } | null>(null)
+  const [more, setMore] = useState<HTMLElement | null>(null)
   const [saveMenu, setSaveMenu] = useState<HTMLElement | null>(null)
   const [exporting, setExporting] = useState<unknown>(null)
   useHere(tab.id ? tab.kept.title || undefined : null)
@@ -159,6 +248,7 @@ function Workbench({ tab }: { tab: Tab }) {
   // An admin may change anyone's; nobody changes anything while viewing as someone.
   const changes = !viewing && (!tab.id || !!saved.data?.mine)
   const dirty = tab.loaded && !sameDraft(draft, tab.kept)
+  const keeps = changes && draft.sources.length > 0
   const result = answer.data ?? null
   const kinds = useMemo<ColumnKind[]>(() => (result ? result.columns.map((c) => columnKind(c, all ?? [])) : []), [result, all])
   const formats = useMemo(() => (result ? result.columns.map((c) => columnFormat(c, all ?? [])) : []), [result, all])
@@ -243,34 +333,59 @@ function Workbench({ tab }: { tab: Tab }) {
   }
   const shelf = <Library queries={list.data?.queries ?? null} me={me?.name ?? ''} current={tab.id} onRemove={viewing ? undefined : removeSaved} />
 
+  // What the answer says of the time it was read over, when that is not plain.
+  const notes = (
+    <>
+      {result && tab.ran !== reads && <span className="text-[13px] text-ink-400">Reading the change…</span>}
+      {result?.spans && <ChangeSpans spans={result.spans} />}
+      {result?.asOf?.partial && (
+        <span className="text-[13px] text-ink-400">
+          The hub keeps history from {new Date(result.asOf.wholeFrom).toLocaleDateString()}: {result.asOf.carried ? 'before then each thing shows the earliest the hub knew of it, marked ≈.' : 'an empty value before then is unknown.'}
+        </span>
+      )}
+    </>
+  )
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex flex-wrap items-start gap-x-4 gap-y-2 pt-3 pb-2">
-        <div className="min-w-0 flex-1 basis-80">
-          {changes && tab.loaded ? <NameField value={draft.title} onChange={(title) => setDraft({ ...draft, title })} /> : <h1 className="page-title">{draft.title || (tab.id ? '' : 'A new query')}</h1>}
-          <About saved={tab.id ? (saved.data ?? null) : null} theirs={theirs} viewing={viewing} dirty={dirty && changes} />
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button onClick={() => setSide('library')} opens="dialog">
-            <BookMarked aria-hidden className="size-3.5" /> Queries
-          </Button>
-          {changes && draft.sources.length > 0 && (
-            <Button kind={dirty || !tab.id ? 'solid' : 'ghost'} disabled={save.isPending || (!!tab.id && !draft.title.trim())} onClick={(e) => (tab.id ? setSaveMenu(e.currentTarget) : setKeeping({ anchor: e.currentTarget, copy: false }))} opens={tab.id ? undefined : 'dialog'}>
-              <Save aria-hidden className="size-3.5" /> {save.isPending ? 'Saving…' : 'Save'}
-            </Button>
+      {!narrow && <h1 className="sr-only">{draft.title || 'A new query'}</h1>}
+      {narrow ? (
+        <PhoneBar>
+          <BarButton label="Queries" icon={BookMarked} aria-haspopup="dialog" onClick={() => setSide('library')} />
+          {keeps && <BarButton label={dirty ? 'Save the changes' : 'Save'} icon={Save} disabled={save.isPending || (!!tab.id && !draft.title.trim())} onClick={(e) => (tab.id ? setSaveMenu(e.currentTarget) : setKeeping({ anchor: e.currentTarget, copy: false }))} />}
+          {tab.id && !viewing && (
+            <button type="button" className={BAR_ICON} aria-label="More for this query" title="More for this query" aria-haspopup="menu" aria-expanded={!!more} onClick={(e) => setMore(e.currentTarget)}>
+              <Ellipsis aria-hidden className="size-5" />
+            </button>
           )}
-          {changes && tab.id && (
-            <Button opens="dialog" onClick={(e) => setKeeping({ anchor: e.currentTarget, copy: false })}>
-              <SharingIcon sharing={sharingOf(draft)} /> Share
+        </PhoneBar>
+      ) : (
+        slot &&
+        createPortal(
+          <>
+            <About saved={tab.id ? (saved.data ?? null) : null} theirs={theirs} viewing={viewing} dirty={dirty && changes} />
+            <Button onClick={() => setSide('library')} opens="dialog">
+              <BookMarked aria-hidden className="size-3.5" /> Queries
             </Button>
-          )}
-          {!viewing && tab.id && !changes && (
-            <Button opens="dialog" onClick={(e) => setKeeping({ anchor: e.currentTarget, copy: true })}>
-              <Copy aria-hidden className="size-3.5" /> Copy to my library
-            </Button>
-          )}
-        </div>
-      </header>
+            {keeps && (
+              <Button kind={dirty || !tab.id ? 'solid' : 'ghost'} disabled={save.isPending || (!!tab.id && !draft.title.trim())} onClick={(e) => (tab.id ? setSaveMenu(e.currentTarget) : setKeeping({ anchor: e.currentTarget, copy: false }))} opens={tab.id ? undefined : 'dialog'}>
+                <Save aria-hidden className="size-3.5" /> {save.isPending ? 'Saving…' : 'Save'}
+              </Button>
+            )}
+            {changes && tab.id && (
+              <Button opens="dialog" onClick={(e) => setKeeping({ anchor: e.currentTarget, copy: false })}>
+                <SharingIcon sharing={sharingOf(draft)} /> Share
+              </Button>
+            )}
+            {!viewing && tab.id && !changes && (
+              <Button opens="dialog" onClick={(e) => setKeeping({ anchor: e.currentTarget, copy: true })}>
+                <Copy aria-hidden className="size-3.5" /> Copy to my library
+              </Button>
+            )}
+          </>,
+          slot,
+        )
+      )}
 
       <QueryBar
         draft={seen.shown}
@@ -289,6 +404,7 @@ function Workbench({ tab }: { tab: Tab }) {
         onSide={(s) => setSide(s)}
         wide={wide}
         wider={wider}
+        narrow={narrow}
       />
 
       <ErrorNote error={answer.error ?? save.error ?? remove.error} />
@@ -305,27 +421,26 @@ function Workbench({ tab }: { tab: Tab }) {
             </aside>
           )}
           <section aria-label="Answer" className="flex min-w-0 flex-1 flex-col gap-2">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <div className={`flex items-center gap-x-3 gap-y-1.5 ${narrow ? 'overflow-x-auto [scrollbar-width:none] *:shrink-0' : 'flex-wrap'}`}>
               <div role="tablist" aria-label="Show the answer as" className="inline-flex rounded-md border border-ink-700 p-0.5">
                 <ShowTab on={shown === 'table'} onClick={() => setShown('table')} icon={<Table2 aria-hidden className="size-3.5" />} label="Table" />
                 <ShowTab on={shown === 'chart'} onClick={() => setShown('chart')} icon={<BarChart3 aria-hidden className="size-3.5" />} label="Chart" />
               </div>
               {draft.view?.group?.length ? <GroupChips view={draft.view} columns={result?.columns ?? []} onView={setView} /> : null}
               {tab.period && <ForPeriod period={tab.period} onClear={() => updateTab(tab.key, { period: null })} />}
-              <AsOf value={tab.asOf} onChange={(asOf) => updateTab(tab.key, { asOf })} carry={tab.carry} onCarry={(carry) => updateTab(tab.key, { carry })} />
-              {result && tab.ran !== reads && <span className="text-[13px] text-ink-400">Reading the change…</span>}
-              {result?.spans && <ChangeSpans spans={result.spans} />}
-              {result?.asOf?.partial && (
-                <span className="text-[13px] text-ink-400">
-                  The hub keeps history from {new Date(result.asOf.wholeFrom).toLocaleDateString()}: {result.asOf.carried ? 'before then each thing shows the earliest the hub knew of it, marked ≈.' : 'an empty value before then is unknown.'}
-                </span>
+              {narrow ? (
+                <AsOfMenu value={tab.asOf} onChange={(asOf) => updateTab(tab.key, { asOf })} carry={tab.carry} onCarry={(carry) => updateTab(tab.key, { carry })} />
+              ) : (
+                <AsOf value={tab.asOf} onChange={(asOf) => updateTab(tab.key, { asOf })} carry={tab.carry} onCarry={(carry) => updateTab(tab.key, { carry })} />
               )}
+              {!narrow && notes}
               {!wider && shown === 'table' && (
                 <Button className="ml-auto" onClick={() => setSide('columns')} opens="dialog">
                   <Columns3 aria-hidden className="size-3.5" /> Columns {draft.columns.length}
                 </Button>
               )}
             </div>
+            {narrow && notes}
             {shown === 'table' && drawn ? (
               <QueryGrid
                 answer={drawn}
@@ -370,6 +485,13 @@ function Workbench({ tab }: { tab: Tab }) {
             {shelf}
           </div>
         </Drawer>
+      )}
+      {more && (
+        <Popover anchor={more} menu label="More for this query" onClose={() => setMore(null)} className="py-1">
+          <MenuItem autoFocus onClick={() => (setKeeping({ anchor: more, copy: !changes }), setMore(null))}>
+            {changes ? <SharingIcon sharing={sharingOf(draft)} /> : <Copy aria-hidden className="size-3.5" />} {changes ? 'Share' : 'Copy to my library'}
+          </MenuItem>
+        </Popover>
       )}
       {saveMenu && (
         <Popover anchor={saveMenu} menu label="Save" onClose={() => setSaveMenu(null)} className="w-60 py-1">
@@ -466,7 +588,7 @@ function fromWords(column: QueryColumn, sources: string[], read: Readable[], tit
 }
 
 /** The query as one line: its blueprints, each opening its own conditions, then the conditions on the answer's columns; or the same as text. */
-function QueryBar({ draft, read, all, hues, result, kinds, formats, mode, onMode, onDraft, onAdd, onRun, running, onSide, wide, wider }: { draft: Draft; read: Readable[]; all: readonly Blueprint[]; hues: ReadonlyMap<string, string>; result: QueryResult | null; kinds: readonly ColumnKind[]; formats: readonly (FieldFormat | undefined)[]; mode: 'simple' | 'text'; onMode: (m: 'simple' | 'text') => void; onDraft: (d: Draft) => void; onAdd: (bp: string) => void; onRun: () => void; running: boolean; onSide: (s: Side) => void; wide: boolean; wider: boolean }) {
+function QueryBar({ draft, read, all, hues, result, kinds, formats, mode, onMode, onDraft, onAdd, onRun, running, onSide, wide, wider, narrow }: { draft: Draft; read: Readable[]; all: readonly Blueprint[]; hues: ReadonlyMap<string, string>; result: QueryResult | null; kinds: readonly ColumnKind[]; formats: readonly (FieldFormat | undefined)[]; mode: 'simple' | 'text'; onMode: (m: 'simple' | 'text') => void; onDraft: (d: Draft) => void; onAdd: (bp: string) => void; onRun: () => void; running: boolean; onSide: (s: Side) => void; wide: boolean; wider: boolean; narrow: boolean }) {
   const name = useBlueprintName()
   const [editing, setEditing] = useState<{ blueprint: string; anchor: HTMLElement } | null>(null)
   const [adding, setAdding] = useState<HTMLElement | null>(null)
@@ -489,15 +611,16 @@ function QueryBar({ draft, read, all, hues, result, kinds, formats, mode, onMode
   }
   const names = useMemo(() => ({ blueprints: all.map((b) => ({ id: b.id, title: name(b) })) }), [all, name])
   return (
-    <div className="space-y-2 border-y border-ink-800 py-2.5">
-      <div className="flex flex-wrap items-center gap-2">
+    <div className="space-y-2 border-ink-800 py-2.5 max-md:border-b md:mt-3 md:border-y">
+      <div className={`flex items-center gap-2 ${narrow ? 'overflow-x-auto whitespace-nowrap [scrollbar-width:none] *:shrink-0' : 'flex-wrap'}`}>
+        {narrow && !draft.sources.length && <span className="flex-1 text-[13px] text-ink-300">Not saved</span>}
         <div role="tablist" aria-label="Write the query as" className="inline-flex rounded-md border border-ink-700 p-0.5">
           <ShowTab on={mode === 'simple'} onClick={() => onMode('simple')} icon={null} label="Simple" />
           <ShowTab on={mode === 'text'} onClick={() => onMode('text')} icon={null} label="Text" />
         </div>
         {mode === 'simple' && (
           <>
-            <ul aria-label="Blueprints read" className="flex flex-wrap items-center gap-1.5">
+            <ul aria-label="Blueprints read" className="flex items-center gap-1.5 md:flex-wrap">
               {draft.sources.map((s) => {
                 const bp = read.find((b) => b.id === s.blueprint)
                 const narrowed = s.clauses.filter((c) => c.field).length + (s.search?.trim() ? 1 : 0)
@@ -624,7 +747,7 @@ function ToReport({ query }: { query: { id: string; title: string } }) {
 /** A query with nothing read yet: what to start from. */
 function Start({ all, onAdd }: { all: readonly Blueprint[]; onAdd: (bp: string) => void }) {
   return (
-    <div className="mx-auto mt-10 w-full max-w-xl space-y-4 px-1">
+    <div className="mx-auto mt-4 w-full max-w-xl md:mt-7 space-y-4 px-1">
       <h2 className="text-[15px] font-medium text-ink-50">What do you want to read?</h2>
       <p className="text-[13px] text-ink-300">Pick a blueprint. Every row that matches is read at once. Narrow it by its own fields, read more blueprints beside it, then explore the answer: count its values, group it, add it up, and follow its relations.</p>
       <BlueprintPicker all={all} taken={[]} onPick={onAdd} />
@@ -1009,56 +1132,24 @@ function choicesOf(field: string, def: FieldDef | undefined): Choice[] | null {
   return values && values.map((value) => ({ value, label: value, color: valueColor(def, value) }))
 }
 
-/** The query's name, typed in place: it wraps as a heading would, and grows to hold it, so a long name is never cut. */
-function NameField({ value, onChange }: { value: string; onChange: (title: string) => void }) {
-  const ref = useRef<HTMLTextAreaElement>(null)
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const fit = () => {
-      el.style.height = '0px'
-      el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`
-    }
-    fit()
-    const watch = new ResizeObserver(fit)
-    watch.observe(el.parentElement ?? el)
-    void document.fonts?.ready.then(fit)
-    return () => watch.disconnect()
-  }, [value])
+/** Whose query it is, who may open it, and whether it changed since it was saved, on one line; `whole` says it in full. */
+function About({ saved, theirs, viewing, dirty, whole = false }: { saved: SavedQuery | null; theirs: boolean; viewing: string | null; dirty: boolean; whole?: boolean }) {
+  const whose = theirs && saved ? `By ${shortName(saved.owner)}` : 'In your library'
   return (
-    <textarea
-      ref={ref}
-      rows={1}
-      className="page-title -mx-1 block w-full resize-none overflow-hidden rounded-md border border-transparent bg-transparent px-1 hover:border-edge focus:border-ink-300"
-      aria-label="Query name"
-      placeholder="A new query"
-      value={value}
-      onChange={(e) => onChange(e.target.value.replace(/\s*\n\s*/g, ' '))}
-      onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()}
-    />
+    <p className={`min-w-0 text-[13px] text-ink-300 ${whole ? '' : 'max-w-xs truncate'}`} title={saved ? `${whose}. ${sharingWords(saved)}.` : undefined}>
+      {viewing && `What ${viewing} sees, read as them · `}
+      {saved?.home && (
+        <>
+          <Link to={{ page: 'entity', ...saved.home.entity }} className="text-ink-100 hover:underline">
+            {saved.home.title}
+          </Link>
+          {' · '}
+        </>
+      )}
+      {saved ? (whole ? `${whose}. ${sharingWords(saved)}.` : `${whose}, ${sharingShort(saved).replace(/^(Only|Everyone|People)/, (w) => w.toLowerCase())}`) : 'Not saved'}
+      {dirty && saved && <span className="text-amber"> · Changed since it was saved</span>}
+    </p>
   )
-}
-
-/** Whose query it is, who may open it, and whether it changed since it was saved. */
-function About({ saved, theirs, viewing, dirty }: { saved: SavedQuery | null; theirs: boolean; viewing: string | null; dirty: boolean }) {
-  const parts: ReactNode[] = []
-  if (viewing) parts.push(<span key="v">What {viewing} sees, read as them</span>)
-  if (saved) {
-    if (saved.home)
-      parts.push(
-        <Link key="h" to={{ page: 'entity', ...saved.home.entity }} className="inline-flex items-center gap-1 text-ink-200 hover:underline max-md:min-h-11">
-          <House aria-hidden className="size-3.5" /> {saved.home.title}
-        </Link>,
-      )
-    parts.push(<span key="o">{theirs ? `By ${shortName(saved.owner)}` : 'In your library'}</span>)
-    parts.push(
-      <span key="s" className="inline-flex items-center gap-1">
-        <SharingIcon sharing={sharingOf(saved)} /> {sharingWords(saved)}
-      </span>,
-    )
-  } else parts.push(<span key="n">Not saved</span>)
-  if (dirty && saved) parts.push(<span key="d" className="text-amber">Changed since it was saved</span>)
-  return <p className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-ink-400">{parts}</p>
 }
 
 const sharingWords = (q: Pick<SavedQuery, 'shared' | 'audience' | 'home' | 'homeShared'>) => (q.shared ? 'Everyone can open it' : q.audience ? `${q.audience.title} can open it` : q.homeShared ? `The people of ${q.home?.title ?? 'its home'} can open it` : 'Only you can open it')
@@ -1221,10 +1312,27 @@ function ForPeriod({ period, onClear }: { period: string; onClear: () => void })
   )
 }
 
+/** On a phone, when the answer reads the catalog, on one button; a press changes it. */
+function AsOfMenu(props: Parameters<typeof AsOf>[0]) {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null)
+  return (
+    <>
+      <button type="button" className="btn btn-ghost whitespace-nowrap" aria-haspopup="dialog" aria-expanded={!!anchor} onClick={(e) => setAnchor(anchor ? null : e.currentTarget)}>
+        As of {props.value ? new Date(props.value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'now'} <ChevronDown aria-hidden className="size-3.5" />
+      </button>
+      {anchor && (
+        <Popover anchor={anchor} label="When to read the catalog" onClose={() => setAnchor(null)} className="p-4">
+          <AsOf {...props} />
+        </Popover>
+      )}
+    </>
+  )
+}
+
 /** When the answer reads the catalog: now, or as it stood at a moment the person picks (ORY-3004), estimated from the earliest the hub knew where its history began later unless they say not (ORY-3005). */
 function AsOf({ value, onChange, carry, onCarry }: { value: string | null; onChange: (asOf: string | null) => void; carry: boolean; onCarry: (carry: boolean) => void }) {
   return (
-    <span className="flex items-center gap-3">
+    <span className="flex flex-wrap items-center gap-3">
       <label className="flex items-center gap-1.5 text-[13px] text-ink-300">
         As of
         <input

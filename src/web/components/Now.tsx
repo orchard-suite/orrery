@@ -20,6 +20,7 @@ import { navigate } from '../router.ts'
 import type { Route } from '../../shared/routes.ts'
 import { useCommand } from './Command.tsx'
 import { Sky } from './Sky.tsx'
+import { BarButton, Explain, PhoneTitle } from './PageTop.tsx'
 import { ErrorNote, Lamp, LEVEL_NAME, LEVEL_TEXT, Link, useDesk, useNarrow } from './ui.tsx'
 import { spot } from '../spots.ts'
 import { useZen } from '../zen.ts'
@@ -36,6 +37,7 @@ export function Now() {
   const name = useBlueprintName()
   const open = useCommand()
   const desk = useDesk()
+  const narrow = useNarrow()
   // The ground under the sky, for a reader the garden preview is open to: asked for, and drawn, for nobody else.
   const garden = usePreview('garden')
   const grounds = useGroundIndex(garden).data?.grounds
@@ -83,57 +85,66 @@ export function Now() {
   const links = blueprints.data.blueprints.flatMap((b) => Object.values(b.relations).filter((r) => inArea.has(b.id) || inArea.has(r.target)).map((r) => ({ from: b.id, to: r.target })))
   const label = (id: string) => name(byId.get(id) ?? id)
   const marks = area ? numbered(area) : []
+  const heard = own ? 'Now, for what you own' : view.seesAll ? 'Now, across the estate' : 'Now, across what is shared with you'
+  const verdictSaid = (
+    <>
+      {zen ? (own ? `${plural(mine.data.count, 'thing is', 'things are')} yours.` : `${plural(total, 'thing')} ${view.seesAll ? 'in the estate' : 'shared with you'}.`) : <>
+      {verdict.lead && (
+        <Link to={{ page: 'entity', ...verdict.lead.entity }} title={verdict.lead.title} className={`italic underline decoration-1 underline-offset-[6px] hover:decoration-2 ${LEVEL_TEXT.red}`}>
+          {middle(verdict.lead.title)}
+        </Link>
+      )}
+      {verdict.count && <span className={LEVEL_TEXT[verdict.level]}>{verdict.count}</span>}
+      {verdict.rest}
+      </>}
+    </>
+  )
+  const othersSaid = outside && !zen && (
+    <span className="inline-flex flex-wrap items-baseline gap-x-3">
+      <span className={`inline-flex items-baseline gap-2 ${LEVEL_TEXT[outside.level]}`}>
+        <Lamp level={outside.level} />
+        {outside.text}
+      </span>
+      <button
+        type="button"
+        aria-expanded={others}
+        onClick={() => {
+          setOthers(true)
+          othersAt.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        }}
+        className="font-medium text-ink-100 underline decoration-ink-600 underline-offset-4 hover:decoration-ink-300"
+      >
+        Show them
+      </button>
+    </span>
+  )
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-x-10 gap-y-8 pt-6 pb-10 md:pt-8 xl:grid-cols-[minmax(0,1fr)_minmax(320px,380px)] xl:grid-rows-[auto_auto_1fr] 2xl:grid-cols-[minmax(0,1fr)_minmax(360px,420px)] desk:h-full desk:grid-rows-[auto_minmax(0,1fr)_auto] desk:gap-y-4 desk:pb-6">
-      <header className="flex min-w-0 flex-wrap items-end justify-between gap-x-8 gap-y-4 xl:col-start-1 xl:row-start-1 xl:flex-nowrap">
-        <div {...spot('now.verdict')} className="min-w-0 flex-1">
-          <p className="label">{own ? 'Now, for what you own' : view.seesAll ? 'Now, across the estate' : 'Now, across what is shared with you'}</p>
-          <h1 className="mt-2 font-serif text-[32px] leading-[1.1] tracking-[-0.01em] text-ink-50 md:text-[40px] desk:text-[36px]">
-            {zen ? (own ? `${plural(mine.data.count, 'thing is', 'things are')} yours.` : `${plural(total, 'thing')} ${view.seesAll ? 'in the estate' : 'shared with you'}.`) : <>
-            {verdict.lead && (
-              <Link to={{ page: 'entity', ...verdict.lead.entity }} title={verdict.lead.title} className={`italic underline decoration-1 underline-offset-[6px] hover:decoration-2 ${LEVEL_TEXT.red}`}>
-                {middle(verdict.lead.title)}
-              </Link>
-            )}
-            {verdict.count && <span className={LEVEL_TEXT[verdict.level]}>{verdict.count}</span>}
-            {verdict.rest}
-            </>}
-          </h1>
-          <p className="mt-2 flex max-w-[80ch] flex-wrap items-baseline gap-x-4 gap-y-1 text-[14px]">
-            <Whose view={view} mine={mine.data} />
-            {outside && !zen && (
-              <span className="inline-flex flex-wrap items-baseline gap-x-3">
-                <span className={`inline-flex items-baseline gap-2 ${LEVEL_TEXT[outside.level]}`}>
-                  <Lamp level={outside.level} />
-                  {outside.text}
-                </span>
-                <button
-                  type="button"
-                  aria-expanded={others}
-                  onClick={() => {
-                    setOthers(true)
-                    othersAt.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-                  }}
-                  className="font-medium text-ink-100 underline decoration-ink-600 underline-offset-4 hover:decoration-ink-300"
-                >
-                  Show them
-                </button>
-              </span>
-            )}
-          </p>
-        </div>
-        {/* A desk finds from the strip above every page; a phone has no strip, so Now keeps its own box there. */}
-        <button type="button" {...spot('find')} onClick={() => open(true)} aria-haspopup="dialog" className="flex w-full shrink-0 items-center gap-3 rounded-2xl border border-ink-700 bg-ink-900 px-4 py-3 text-left text-[15px] text-ink-400 elevate-card transition-colors hover:border-ink-600 hover:text-ink-200 sm:w-[320px] md:hidden">
-          <Search className="size-5 shrink-0" aria-hidden />
-          <span className="min-w-0 flex-1">
-            <span className="sm:hidden">Find anything</span>
-            <span className="hidden sm:inline">
-              Find any of {total.toLocaleString('en-US')} things{view.seesAll ? '' : ' you can see'}
-            </span>
-          </span>
-          <kbd className="hidden rounded-md border border-ink-700 px-1.5 font-mono text-[12px] text-ink-400 sm:inline">⌘K</kbd>
-        </button>
-      </header>
+      {narrow ? (
+        <PhoneTitle title={<span {...spot('now.verdict')}>{verdictSaid}</span>}>
+          <Explain about="this page" bar>
+            <p>{heard}</p>
+            <p>
+              <Whose view={view} mine={mine.data} />
+            </p>
+            {othersSaid}
+          </Explain>
+          <BarButton label="Find anything" icon={Search} {...spot('find')} aria-haspopup="dialog" onClick={() => open(true)} />
+        </PhoneTitle>
+      ) : (
+        <header className="min-w-0 xl:col-start-1 xl:row-start-1">
+          <div {...spot('now.verdict')} className="min-w-0">
+            <p className="label">{heard}</p>
+            <h1 className="mt-2 font-serif text-[32px] leading-[1.1] tracking-[-0.01em] text-ink-50 md:text-[40px] desk:text-[36px]">
+              {verdictSaid}
+            </h1>
+            <p className="mt-2 flex max-w-[80ch] flex-wrap items-baseline gap-x-4 gap-y-1 text-[14px]">
+              <Whose view={view} mine={mine.data} />
+              {othersSaid}
+            </p>
+          </div>
+        </header>
+      )}
       {/* What needs the reader stays in view beside the sky: it scrolls on its own where the page fills the window, and sticks as the page scrolls elsewhere. */}
       <div className="min-w-0 space-y-10 xl:sticky xl:top-8 xl:col-start-2 xl:row-span-3 xl:row-start-1 xl:self-start xl:pt-2 desk:static desk:min-h-0 desk:self-stretch desk:overflow-y-auto desk:pr-2 desk:pb-8 desk:[mask-image:linear-gradient(to_bottom,black_calc(100%-2rem),transparent)]">
         {zen ? (

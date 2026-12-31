@@ -38,10 +38,9 @@
         "starts": "the whole estate"
       },
       "phone": {
-        "above": 5,
+        "above": 1,
         "starts": "the whole estate"
-      },
-      "owed": "ORCW-404"
+      }
     },
     {
       "path": "/wall",
@@ -63,15 +62,14 @@
       "for": "the things of one kind",
       "at": ".oui-grid",
       "wide": {
-        "above": 4,
+        "above": 3,
         "starts": "title ↑ name"
       },
       "phone": {
         "at": "[data-spot=\"catalog.grid\"] .overscroll-contain",
         "above": 2,
         "starts": "repo name repo"
-      },
-      "owed": "ORCW-404"
+      }
     },
     {
       "path": "/entities/k8s_workload/c0%2Fsys-0-0%2Frepo-0-0",
@@ -79,14 +77,13 @@
       "for": "one thing and what is linked to it",
       "at": "main header ~ .grid section",
       "wide": {
-        "above": 5,
+        "above": 2,
         "starts": "writes read from"
       },
       "phone": {
-        "above": 5,
+        "above": 2,
         "starts": "repo namespace ·"
-      },
-      "owed": "ORCW-404"
+      }
     },
     {
       "path": "/activity",
@@ -94,14 +91,13 @@
       "for": "what happened, newest first",
       "at": "main section",
       "wide": {
-        "above": 4,
+        "above": 2,
         "starts": "lead example org"
       },
       "phone": {
-        "above": 8,
+        "above": 1,
         "starts": "lead example org"
-      },
-      "owed": "ORCW-404"
+      }
     },
     {
       "path": "/query",
@@ -109,14 +105,13 @@
       "for": "a new question of the estate",
       "at": "main h2",
       "wide": {
-        "above": 4,
+        "above": 2,
         "starts": "what do you"
       },
       "phone": {
-        "above": 5,
+        "above": 1,
         "starts": "what do you"
-      },
-      "owed": "ORCW-404"
+      }
     },
     {
       "path": "/query/{query}",
@@ -124,14 +119,13 @@
       "for": "the rows a saved query reads",
       "at": "[aria-label=Answer] .oui-grid",
       "wide": {
-        "above": 5,
+        "above": 3,
         "starts": "title health desired"
       },
       "phone": {
-        "above": 10,
+        "above": 2,
         "starts": "title health desired"
-      },
-      "owed": "ORCW-404"
+      }
     },
     {
       "path": "/load",
@@ -157,10 +151,9 @@
         "starts": "admin · from"
       },
       "phone": {
-        "above": 6,
+        "above": 1,
         "starts": "admin · from"
-      },
-      "owed": "ORCW-404"
+      }
     },
     {
       "path": "/security",
@@ -200,10 +193,9 @@
         "starts": "keys · key"
       },
       "phone": {
-        "above": 4,
+        "above": 2,
         "starts": "keys · key"
-      },
-      "owed": "ORCW-404"
+      }
     },
     {
       "path": "/model",
@@ -216,10 +208,9 @@
       },
       "phone": {
         "at": "main ul",
-        "above": 4,
+        "above": 0,
         "starts": "catalog api entities"
-      },
-      "owed": "ORCW-404"
+      }
     },
     {
       "path": "/model/k8s_workload",
@@ -227,15 +218,14 @@
       "for": "one kind of thing among the rest",
       "at": "[role=dialog] .oui-grid",
       "wide": {
-        "above": 4,
+        "above": 2,
         "starts": "title ↑ name"
       },
       "phone": {
         "at": "main [role=group]",
         "above": 1,
         "starts": "kubernetes workload kubernetes"
-      },
-      "owed": "ORCW-404"
+      }
     },
     {
       "path": "/scorecards",
@@ -257,14 +247,13 @@
       "for": "one scorecard and where the things it judges stand",
       "at": "[aria-label=\"Where the entities stand\"]",
       "wide": {
-        "above": 6,
+        "above": 3,
         "starts": "the biggest gap"
       },
       "phone": {
-        "above": 7,
+        "above": 3,
         "starts": "the biggest gap"
-      },
-      "owed": "ORCW-404"
+      }
     },
     {
       "path": "/actions/restart",
@@ -272,14 +261,13 @@
       "for": "the form that runs it, and its runs",
       "at": "main section",
       "wide": {
-        "above": 4,
+        "above": 2,
         "starts": "run it kubernetes"
       },
       "phone": {
-        "above": 6,
+        "above": 2,
         "starts": "run it kubernetes"
-      },
-      "owed": "ORCW-404"
+      }
     },
     {
       "path": "/actions/batches/{batch}",
@@ -291,10 +279,9 @@
         "starts": "of ended all"
       },
       "phone": {
-        "above": 4,
+        "above": 2,
         "starts": "of ended all"
-      },
-      "owed": "ORCW-404"
+      }
     },
     {
       "path": "/actions/sets/{set}",
@@ -302,14 +289,13 @@
       "for": "the changes of one set",
       "at": "[aria-labelledby^=\"set-\"]",
       "wide": {
-        "above": 10,
+        "above": 3,
         "starts": "restart workload changes"
       },
       "phone": {
-        "above": 12,
+        "above": 3,
         "starts": "restart workload changes"
-      },
-      "owed": "ORCW-404"
+      }
     },
     {
       "path": "/actions/schedules",
@@ -317,14 +303,13 @@
       "for": "every firing of the week",
       "at": "main section",
       "wide": {
-        "above": 5,
+        "above": 2,
         "starts": "every firing every"
       },
       "phone": {
-        "above": 5,
+        "above": 2,
         "starts": "every firing every"
-      },
-      "owed": "ORCW-404"
+      }
     },
     {
       "path": "/actions/schedules/{schedule}",
@@ -332,14 +317,13 @@
       "for": "one schedule and its firings",
       "at": "[role=dialog] dl",
       "wide": {
-        "above": 6,
+        "above": 3,
         "starts": "next once approved"
       },
       "phone": {
-        "above": 6,
+        "above": 3,
         "starts": "next once approved"
-      },
-      "owed": "ORCW-404"
+      }
     },
     {
       "path": "/actions/insights",
@@ -420,14 +404,13 @@
       "for": "one app and the ground it stands on",
       "at": "main section",
       "wide": {
-        "above": 4,
+        "above": 2,
         "starts": "numbers it holds"
       },
       "phone": {
-        "above": 4,
+        "above": 1,
         "starts": "numbers it holds"
-      },
-      "owed": "ORCW-404"
+      }
     },
     {
       "path": "/map",
@@ -465,14 +448,13 @@
       "for": "the report",
       "at": ".rr-doc",
       "wide": {
-        "above": 4,
+        "above": 3,
         "starts": "workloads trend new"
       },
       "phone": {
-        "above": 4,
+        "above": 2,
         "starts": "workloads trend new"
-      },
-      "owed": "ORCW-404"
+      }
     },
     {
       "path": "/reports/{report}?edit",

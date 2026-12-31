@@ -15,7 +15,8 @@ import { navigate } from '../router.ts'
 import { OUTCOME_WORD, howItWent, isBatch, standing, standingWords, whenOf, lanesOf, measuredByHour, minutesADay, outcomeOf, plannedDay, runnerTime, successRate, tally, totals, upcoming, type Outcome, type RunnerMinutes, type Tally } from '../schedules.ts'
 import { useWidth } from './Atlas.tsx'
 import { markPaint, ScheduleView, Swatch } from './ScheduleView.tsx'
-import { Empty, ErrorNote, Kicker, Link, Panel } from './ui.tsx'
+import { PhoneTitle } from './PageTop.tsx'
+import { Empty, ErrorNote, Link, Panel, useNarrow } from './ui.tsx'
 import { useVisit } from '../trail.ts'
 
 const HOUR = 3_600_000
@@ -62,17 +63,43 @@ export function SchedulesPage({ id }: { id: string | null }) {
   const shown = new Set(list.map((s) => s.id))
   const firings = (history.data?.firings ?? []).filter((f) => shown.has(f.schedule))
   const t = tally(list, firings)
+  const narrow = useNarrow()
   const opened = id ? all.find((s) => s.id === id) : undefined
+  const any = !!all.length
+  const choices = (
+    <>
+      <Choice label="Window" options={WINDOWS.map((w) => ({ value: w, label: w.label }))} value={window} onChange={setWindow} />
+      {others && (
+        <Choice
+          label="Whose"
+          options={[
+            { value: 'mine' as const, label: 'Yours' },
+            { value: 'all' as const, label: 'Everyone’s' },
+          ]}
+          value={scope}
+          onChange={setWhose}
+        />
+      )}
+    </>
+  )
+  const says = any && <Headline list={list} firings={firings} t={t} window={window} loaded={!!history.data} />
   return (
-    <div className="space-y-5 py-6">
-      <div className="space-y-1">
-        <Kicker>
-          <Link to={{ page: 'desk' }} className="hover:underline">
-            Self-service
-          </Link>
-        </Kicker>
-        <h1 className="page-title">Schedules</h1>
-      </div>
+    <div className="space-y-5 py-6 max-md:space-y-3 max-md:pt-4">
+      {narrow ? (
+        <>
+          <PhoneTitle title="Schedules" up={{ page: 'desk' }} />
+          {says}
+          {any && <div className="flex flex-wrap gap-2">{choices}</div>}
+        </>
+      ) : (
+        <div>
+          <div className="flex items-center justify-between gap-4">
+            <h1 className="page-title">Schedules</h1>
+            {any && <div className="flex gap-2">{choices}</div>}
+          </div>
+          {says}
+        </div>
+      )}
       <ErrorNote error={schedules.error ?? history.error} />
       {schedules.data && !all.length ? (
         <Empty>
@@ -80,21 +107,6 @@ export function SchedulesPage({ id }: { id: string | null }) {
         </Empty>
       ) : (
         <>
-          <Headline list={list} firings={firings} t={t} window={window} loaded={!!history.data} />
-          <div className="flex flex-wrap items-center gap-2">
-            <Choice label="Window" options={WINDOWS.map((w) => ({ value: w, label: w.label }))} value={window} onChange={setWindow} />
-            {others && (
-              <Choice
-                label="Whose"
-                options={[
-                  { value: 'mine' as const, label: 'Yours' },
-                  { value: 'all' as const, label: 'Everyone’s' },
-                ]}
-                value={scope}
-                onChange={setWhose}
-              />
-            )}
-          </div>
           <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_22rem]">
             <Lanes list={list} firings={firings} window={window} me={me} />
             <div className="grid gap-5 lg:grid-cols-2 xl:grid-cols-1">
@@ -122,25 +134,31 @@ function Choice<T>({ label, options, value, onChange }: { label: string; options
   )
 }
 
-/** How the schedules stand, in two sentences: by state, then what went wrong in the window and what fires next. */
+/** How the schedules stand, on one line: by state, then what went wrong in the window and what fires next. */
 function Headline({ list, firings, t, window, loaded }: { list: ActionSchedule[]; firings: ScheduleFiring[]; t: Tally; window: Window; loaded: boolean }) {
   const parts = standingWords(t.states)
   const went = howItWent(firings, window.word)
   const next = list.filter((s) => s.state === 'active' && s.nextAt).sort((a, b) => a.nextAt!.localeCompare(b.nextAt!))[0]
   return (
-    <div className="space-y-1">
-      <p className="font-serif text-[26px] leading-tight text-ink-100 md:text-[30px]">{parts.length ? `${parts.join(', ')}.` : 'None here.'}</p>
+    <p className="text-sm text-ink-200 md:mt-1 md:text-ink-300">
+      <span className="max-md:hidden">
+        <Link to={{ page: 'desk' }} className="hover:underline">
+          Self-service
+        </Link>
+        {' · '}
+      </span>
+      {parts.length ? `${parts.join(', ')}. ` : 'None here. '}
       {loaded && (
-        <p className="text-[14px] text-ink-300">
+        <>
           <span className={went.warn ? 'text-amber' : undefined}>{went.text} </span>
           {next && (
             <>
               Next: <span className="text-ink-100">{next.title}</span> at {clock(Date.parse(next.nextAt!))}.
             </>
           )}
-        </p>
+        </>
       )}
-    </div>
+    </p>
   )
 }
 

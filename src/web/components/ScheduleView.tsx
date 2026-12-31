@@ -17,7 +17,7 @@ import { HOLLOW, OUTCOME_FILL, OUTCOME_WORD, whenOf, isBatch, minutesADay, outco
 import { RunMark, StateBadge, STATE_WORD as RUN_WORD } from './ActionRun.tsx'
 import { Drawer } from './Drawer.tsx'
 import { ScheduleControls, STATE_TONE, STATE_WORD } from './Schedules.tsx'
-import { Badge, Empty, ErrorNote, Link } from './ui.tsx'
+import { Badge, Empty, ErrorNote, Link, useNarrow } from './ui.tsx'
 import { useHere, useVisit } from '../trail.ts'
 
 const WINDOWS = [7, 30, 90] as const
@@ -32,7 +32,7 @@ const keyOf = (f: ScheduleFiring) => `${f.at}|${f.batch ?? f.run ?? 'error'}`
 export function ScheduleView({ id, s, onClose }: { id: string; s: ActionSchedule | null; onClose: () => void }) {
   useHere(s?.title)
   return (
-    <Drawer title={s?.title ?? 'Schedule'} icon={<CalendarClock className="size-6" />} width={780} onClose={onClose} subtitle={s ? <Subtitle s={s} /> : undefined}>
+    <Drawer title={s?.title ?? 'Schedule'} badge={s && <Badge className={STATE_TONE[s.state]}>{STATE_WORD[s.state]}</Badge>} icon={<CalendarClock className="size-6" />} width={780} onClose={onClose} subtitle={s ? <Subtitle s={s} /> : undefined}>
       {s ? <Body s={s} onClose={onClose} /> : <div className="px-5 py-5"><Empty>No schedule "{id}" that you may see. It may have been removed.</Empty></div>}
     </Drawer>
   )
@@ -50,11 +50,6 @@ function shapeOf(s: ActionSchedule): string {
 function Subtitle({ s }: { s: ActionSchedule }) {
   const action = useActions().data?.actions.find((a) => a.id === s.action)
   return (
-    <div className="space-y-1">
-      <div className="flex flex-wrap items-center gap-2">
-        <Badge className={STATE_TONE[s.state]}>{STATE_WORD[s.state]}</Badge>
-        <span className="text-[13px] text-ink-300">{shapeOf(s)}</span>
-      </div>
       <p className="text-[13px] text-ink-300">
         {action ? (
           <Link to={{ page: 'actions', id: action.id }} className="text-ink-100 hover:underline">
@@ -70,7 +65,6 @@ function Subtitle({ s }: { s: ActionSchedule }) {
           </>
         ) : null}
       </p>
-    </div>
   )
 }
 
@@ -85,6 +79,7 @@ function Body({ s, onClose }: { s: ActionSchedule; onClose: () => void }) {
   const newest = [...firings].reverse()
   const first = open ?? (newest[0] ? keyOf(newest[0]) : null)
   const minutes = minutesADay(s)
+  const narrow = useNarrow()
   const facts: [string, string, string?][] = [
     ['Next', s.nextAt ? at(s.nextAt) : s.state === 'awaiting' ? 'once approved' : s.state === 'done' ? 'none: it fired once' : 'not while it is ' + STATE_WORD[s.state], s.nextAt ? ago(s.nextAt) : undefined],
     ['Last fired', s.lastAt ? ago(s.lastAt) : 'never'],
@@ -104,16 +99,9 @@ function Body({ s, onClose }: { s: ActionSchedule; onClose: () => void }) {
     <div className="divide-y divide-ink-800">
       <section className="space-y-3 px-5 py-4">
         {standing(s) && <p className="text-[13px] text-amber">{standing(s)}</p>}
-        <ScheduleControls s={s} onRemoved={onClose} />
-        <p className="text-[12px] text-ink-400">
-          {s.owner} set it up {ago(s.createdAt)}.{s.decidedBy ? ` ${s.state === 'declined' ? 'Declined' : 'Approved'} by ${s.decidedBy}${s.decidedAt ? ` ${ago(s.decidedAt)}` : ''}.` : ''}
-          {` It tells ${[s.owner, ...s.deliver].join(', ')} ${TELL_WORDS[s.tell].said}.`}
-        </p>
-      </section>
-      <section className="px-5 py-4">
-        <div className="flex flex-wrap items-center gap-2">
-          <h3 className="text-[13px] font-semibold text-ink-100">Over the last</h3>
-          <div role="group" aria-label="Window" className="flex rounded-md border border-ink-700 p-0.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {narrow ? <h3 className="text-[13px] font-semibold text-ink-100">Over the last</h3> : <ScheduleControls s={s} onRemoved={onClose} />}
+          <div role="group" aria-label="Window" className="flex rounded-md border border-ink-700 p-0.5 max-md:mr-auto">
             {WINDOWS.map((d) => (
               <button key={d} type="button" aria-pressed={d === days} onClick={() => setDays(d)} className={`min-h-6 rounded px-2 py-0.5 text-[12px] ${d === days ? 'bg-ink-700 text-ink-50' : 'text-ink-300 hover:text-ink-100'}`}>
                 {d} days
@@ -121,7 +109,7 @@ function Body({ s, onClose }: { s: ActionSchedule; onClose: () => void }) {
             ))}
           </div>
         </div>
-        <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3">
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3">
           {facts.map(([k, v, note]) => (
             <div key={k} className="min-w-0">
               <dt className="label">{k}</dt>
@@ -130,6 +118,10 @@ function Body({ s, onClose }: { s: ActionSchedule; onClose: () => void }) {
             </div>
           ))}
         </dl>
+        <p className="text-[12px] text-ink-400">
+          {shapeOf(s)}. {s.owner} set it up {ago(s.createdAt)}.{s.decidedBy ? ` ${s.state === 'declined' ? 'Declined' : 'Approved'} by ${s.decidedBy}${s.decidedAt ? ` ${ago(s.decidedAt)}` : ''}.` : ''}
+          {` It tells ${[s.owner, ...s.deliver].join(', ')} ${TELL_WORDS[s.tell].said}.`}
+        </p>
       </section>
       <section className="px-5 py-4">
         <ErrorNote error={history.error} />
@@ -151,6 +143,12 @@ function Body({ s, onClose }: { s: ActionSchedule; onClose: () => void }) {
             </button>
           )}
         </section>
+      )}
+      {/* On a phone what a person may do with it stays under the thumb. */}
+      {narrow && (
+        <div className="sticky bottom-0 bg-ink-900 px-5 py-3">
+          <ScheduleControls s={s} onRemoved={onClose} />
+        </div>
       )}
     </div>
   )
