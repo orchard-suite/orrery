@@ -576,7 +576,7 @@ function SpecForm({ raw, fixedId, blueprints, groups, admin, people, set, change
             </div>
             <Pick label="The run ends" value={str(backend.finish) || 'report'} onChange={(v) => set(['backend', 'finish'], v === 'answer' || v === 'reveal' ? v : undefined)} options={[{ value: 'report', label: 'When the backend reports' }, { value: 'answer', label: 'On the answer' }, { value: 'reveal', label: 'On the answer, shown once' }]} hint="On the answer: a 2xx succeeds the run, for an API that reports nothing after. Shown once: the answer is a secret, given to whoever asked and never kept." />
             <div className="flex flex-wrap gap-3">
-              <Text label="Wait for the answer" hint="Such as 15m. 15m when empty. A run with no answer by then ends with its outcome unknown." value={str(backend.timeout)} onChange={(v) => set(['backend', 'timeout'], v || undefined)} mono error={issueAt(['backend', 'timeout'])} />
+              <Text label="Wait for the answer" hint={`${backend.finish === 'reveal' ? 'Such as 2m, and 10m at most. 30s when empty.' : 'Such as 15m. 15m when empty.'} A run with no answer by then ends with its outcome unknown.`} value={str(backend.timeout)} onChange={(v) => set(['backend', 'timeout'], v || undefined)} mono error={issueAt(['backend', 'timeout'])} />
             </div>
             {(backend.headers !== undefined || backend.body !== undefined) && <YamlOnly what="Headers and a body" />}
           </>

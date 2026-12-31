@@ -503,8 +503,17 @@ never restate it.
     waited for behind it, up to the action's `timeout` (`WEBHOOK_TIMEOUT`
     when it names none): never hold a request for a backend. A revealed answer
     is the one exception: the request that asked holds it, for its `timeout`
-    (`REVEAL_WAIT_MS` when it names none), never past `HELD_MAX_MS`, the most
-    any request is held, which a tool call's wait shares. A call that gets
+    (`REVEAL_WAIT_MS` when it names none), never past `REVEAL_MAX_MS` (a tool
+    call's wait is held to `HELD_MAX_MS`). Such a wait is an event stream on
+    every hop, in the one form `src/shared/held.ts` reads and writes: the
+    backend's answer is read by `answerOf` in `held.ts`, and the asker's
+    request, at the run route and at `/mcp` alike, is answered by `held`
+    there, plainly when quick and as a stream that is never silent when not.
+    The answer and the backend's steps pass from one open connection to the
+    other and are written nowhere; a request that closes closes the backend's.
+    A new door that asks for a revealed answer goes through `held`. The web
+    app holds the request behind the run's page, and `src/web/told.ts` holds
+    what came of it, in that tab alone. A call that gets
     no answer in time, whose connection closes after it went out, or that a
     gateway answers 504 may have done its work (`mayHaveLanded`): the run
     ends `unknown`, which is no failure, is never tried again, and is still

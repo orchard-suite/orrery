@@ -1201,7 +1201,8 @@ printed.
 
 An action whose answer is revealed once (`finish: reveal`) writes it to the
 terminal itself and nowhere else: never to standard output, a pipe, a file,
-or `-o json`. With no terminal, such as inside an agent's shell, the run is
+or `-o json`. A slow one is waited for as long as the action's `timeout`
+allows, with each step its backend tells. With no terminal, such as inside an agent's shell, the run is
 not asked for.
 
 Which hub a command speaks to: `--hub`, else `ORRERY_MCP_URL`, else the first

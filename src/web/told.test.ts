@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { toldTable, toldText } from './told.ts'
+import { awaitTold, keepTold, onTold, stopAwaiting, toldOf, toldTable, toldText, waitingFor } from './told.ts'
 
 describe('an answer revealed to a person', () => {
   it('lays a JSON answer out, and leaves any other as it came', () => {
@@ -19,5 +19,27 @@ describe('an answer revealed to a person', () => {
 
   it('reads nothing else as a table', () => {
     for (const answer of ['not json', '[1,2]', '{"rows":[]}', '{"columns":[],"rows":[]}', '{"columns":[1],"rows":[]}', '{"columns":["a"],"rows":[3]}']) expect(toldTable(answer)).toBeNull()
+  })
+})
+
+describe('an answer still on its way', () => {
+  it('is waited for with the last step told, until it comes or is lost', () => {
+    let heard = 0
+    const stop = onTold(() => void heard++)
+    awaitTold('r1')
+    expect(waitingFor('r1')).toEqual({ step: null, lost: false })
+    awaitTold('r1', { message: 'Reading' })
+    expect(waitingFor('r1')).toEqual({ step: { message: 'Reading' }, lost: false })
+    keepTold('r1', '{"a":1}')
+    expect(waitingFor('r1')).toBeUndefined()
+    expect(toldOf('r1')).toEqual({ answer: '{"a":1}', cut: false })
+    awaitTold('r2')
+    stopAwaiting('r2', true)
+    expect(waitingFor('r2')).toEqual({ step: null, lost: true })
+    expect(toldOf('r2')).toBeUndefined()
+    expect(heard).toBe(5)
+    stop()
+    stopAwaiting('r2')
+    expect(heard).toBe(5)
   })
 })

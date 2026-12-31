@@ -543,7 +543,13 @@ func (c *cli) runAction(p *person, action, entity string, pairs []string, f foll
 		defer tty.Close()
 	}
 	var run actionRun
-	if err := p.call(ctx, http.MethodPost, path+"/run", nil, body, &run); err != nil {
+	if tty != nil {
+		// What the backend says of its work may name what the answer holds, so it goes where the answer goes.
+		run, err = p.askHeld(context.Background(), path+"/run", body, func(said string) { fmt.Fprintln(tty, said) })
+	} else {
+		err = p.call(ctx, http.MethodPost, path+"/run", nil, body, &run)
+	}
+	if err != nil {
 		return err
 	}
 	if run.Told != nil {

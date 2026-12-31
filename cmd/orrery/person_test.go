@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -416,6 +417,45 @@ func TestAnAnswerRevealedOnceGoesToTheTerminalAndNowhereElse(t *testing.T) {
 	err := b.run("run", "reveal-key")
 	if codeOf(err) != 1 || !strings.Contains(err.Error(), "terminal") || b.hub.times("POST /v1/actions/reveal-key/run") != 0 {
 		t.Fatalf("with no terminal it %v, and asked %v", err, b.hub.asked)
+	}
+}
+
+func TestASlowAnswerRevealedOnceIsWaitedForOnAStream(t *testing.T) {
+	stream := ""
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			fmt.Fprint(w, `{"id": "reveal-key", "backend": {"type": "webhook", "finish": "reveal"}}`)
+			return
+		}
+		if !strings.Contains(r.Header.Get("accept"), "text/event-stream") {
+			t.Errorf("asked with accept %q", r.Header.Get("accept"))
+		}
+		w.Header().Set("content-type", "text/event-stream")
+		fmt.Fprint(w, "event: run\ndata: {\"id\": \"r1\", \"state\": \"running\"}\n\n: waiting\n\nevent: progress\ndata: {\"message\": \"Reading\"}\n\n")
+		w.(http.Flusher).Flush()
+		// Longer than the client's own limit on any other call.
+		time.Sleep(300 * time.Millisecond)
+		fmt.Fprint(w, stream)
+	}))
+	defer server.Close()
+	ask := func() (*bench, error) {
+		b := signedInBench(t, nil)
+		b.cli.http = &http.Client{Timeout: 100 * time.Millisecond}
+		b.env["ORRERY_TOKEN"] = "key-of-ada"
+		return b, b.run("run", "reveal-key", "--hub", server.URL)
+	}
+	stream = "event: answer\ndata: {\"status\": 201, \"body\": {\"id\": \"r1\", \"action\": \"reveal-key\", \"state\": \"succeeded\", \"told\": \"s3cret\"}}\n\n"
+	b, err := ask()
+	if err != nil || b.tty.String() != "Reading\ns3cret\n" || strings.Contains(b.out.String()+b.err.String(), "s3cret") {
+		t.Fatalf("got %v, the terminal was shown %q and the output %q", err, b.tty.String(), b.out.String())
+	}
+	stream = "event: answer\ndata: {\"status\": 500, \"body\": {\"error\": \"it broke\"}}\n\n"
+	if _, err := ask(); err == nil || !strings.Contains(err.Error(), "it broke") {
+		t.Fatalf("a run that broke ended %v", err)
+	}
+	stream = ""
+	if _, err := ask(); err == nil || !strings.Contains(err.Error(), "before the answer came") {
+		t.Fatalf("a stream cut short ended %v", err)
 	}
 }
 

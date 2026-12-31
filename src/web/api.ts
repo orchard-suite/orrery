@@ -17,7 +17,8 @@ import { session, timeWait } from './telemetry.ts'
 import { SESSION_HEADER } from '../shared/usage.ts'
 import type { PreferenceName, PreferenceValues } from '../shared/preferences.ts'
 import type { WelcomeDef, WelcomeResponse } from '../shared/welcome.ts'
-import { keepTold } from './told.ts'
+import { awaitTold, keepTold, stopAwaiting } from './told.ts'
+import { EVENT_STREAM, framesOf, isEventStream, stepOf, type Frame } from '../shared/held.ts'
 
 /** Where the person an admin is viewing as is kept: for this tab only, so closing it ends the view. */
 const VIEW_AS_KEY = 'orrery.view-as'
@@ -64,7 +65,10 @@ export function call<T>(path: string, init?: RequestInit): Promise<T> {
 /** What a call that got no answer at all says: the browser's own words ("Load failed", "Failed to fetch") tell a person nothing. */
 export const UNANSWERED = 'Orrery did not answer. The connection may have dropped: try again.'
 
-async function callNow<T>(path: string, init?: RequestInit): Promise<T> {
+const callNow = async <T>(path: string, init?: RequestInit): Promise<T> => (await (await answered(path, init)).json()) as T
+
+/** Asks the hub, and answers with what it said once it said yes: a refusal and an ended sign-in are dealt with here. */
+async function answered(path: string, init?: RequestInit): Promise<Response> {
   const as = viewingAs()
   const response = await fetch(path, { ...init, redirect: 'manual', headers: { 'content-type': 'application/json', [SESSION_HEADER]: session, ...(as && path !== '/v1/view-as' ? { [VIEW_AS_HEADER]: as } : {}), ...init?.headers } }).catch((error: unknown) => {
     // A call its asker stopped is no failure to tell; any other that never got an answer is said in words a person reads.
@@ -84,7 +88,48 @@ async function callNow<T>(path: string, init?: RequestInit): Promise<T> {
     const extra = body?.offenders?.length ? ` ${body.offenders.map((o) => `${o.key}.${o.field}: ${o.reason}`).join('; ')}` : ''
     throw new CallError((body?.error ?? `${response.status} ${response.statusText}`) + extra, response.status, typeof body?.input === 'string' ? body.input : undefined)
   }
-  return (await response.json()) as T
+  return response
+}
+
+/**
+ * Asks for a run. A quick one is answered whole. One whose revealed answer is
+ * slow is answered as it starts, so the person reads its page meanwhile, and
+ * this tab keeps the request open behind it: the answer comes on it alone.
+ * `settled` is called once nothing more comes.
+ */
+async function askRun(path: string, body: unknown, settled: () => void): Promise<ActionRun> {
+  const response = await answered(path, { method: 'POST', body: JSON.stringify(body), headers: { accept: `application/json, ${EVENT_STREAM}` } })
+  if (!response.body || !isEventStream(response.headers.get('content-type'))) {
+    const run = (await response.json()) as ActionRun
+    if (run.told !== undefined) keepTold(run.id, run.told, run.toldCut === true)
+    return run
+  }
+  const frames = framesOf(response.body)
+  const first = await frames.next().catch(() => null)
+  if (!first || first.done || first.value.event !== 'run') throw new CallError(UNANSWERED, 0)
+  const run = JSON.parse(first.value.data) as ActionRun
+  awaitTold(run.id)
+  void hearOut(run.id, frames).finally(settled)
+  return run
+}
+
+/** Hears a run's stream to its answer. A stream that ends before it, however it ends, has lost the answer. */
+async function hearOut(run: string, frames: AsyncIterable<Frame>): Promise<void> {
+  try {
+    for await (const { event, data } of frames) {
+      const step = event === 'progress' ? stepOf(data) : null
+      if (step) awaitTold(run, step)
+      if (event !== 'answer') continue
+      const { status, body } = JSON.parse(data) as { status: number; body: ActionRun }
+      if (status >= 400) break
+      if (body.told === undefined) stopAwaiting(run)
+      else keepTold(run, body.told, body.toldCut === true)
+      return
+    }
+  } catch {
+    // A connection that drops is told as one that ends early.
+  }
+  stopAwaiting(run, true)
 }
 
 export const keys = {
@@ -1297,11 +1342,8 @@ export function useDeleteAction() {
 export function useRunAction() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: ({ id, entity, inputs }: { id: string; entity?: EntityRef; inputs: Record<string, unknown> }) => call<ActionRun>(`/v1/actions/${enc(id)}/run`, { method: 'POST', body: JSON.stringify({ entity, inputs }) }),
-    onSuccess: (run) => {
-      if (run.told !== undefined) keepTold(run.id, run.told, run.toldCut === true)
-      void client.invalidateQueries({ queryKey: ['action-runs'] })
-    },
+    mutationFn: ({ id, entity, inputs }: { id: string; entity?: EntityRef; inputs: Record<string, unknown> }) => timeWait(askRun(`/v1/actions/${enc(id)}/run`, { entity, inputs }, () => void client.invalidateQueries({ queryKey: ['action-run'] }))),
+    onSuccess: () => void client.invalidateQueries({ queryKey: ['action-runs'] }),
   })
 }
 /** What a batch would be asked for, and on what: every entity by title, and the ones it would not run on, with why. Nothing is asked. */
