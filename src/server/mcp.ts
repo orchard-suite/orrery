@@ -13,6 +13,7 @@ import { z } from 'zod'
 import { QUERY_GROUPS_MAX, QUERY_TOTALS, type Budgets as BudgetSet, type LoadResponse, type ChangesRead, type QueryAnswerGroup, type QueryRange, type ReportEditionRead, type SummaryResponse, type WriteLog } from '../shared/api.ts'
 import { attachedInputs, INPUT_KINDS, INPUT_RULES, namedPlans, withoutAttached } from '../shared/input-kinds.ts'
 import { runChanges } from '../shared/list-change.ts'
+import { conditionsFilter } from '../shared/clauses.ts'
 import { ENTITY_STATES, HELD_MAX_MS, datasetOf, FILTER_OPS, actionTargets, blueprintNamer, can, entityId, inputPicks, isFinished, parseEntityId, REPORT_BLUEPRINT, type Action, type ActionRun, type Entity, type EntityState, type Filter, type Identity, type Permission } from '../shared/model.ts'
 import { listActivity, record } from './activity.ts'
 import { MODEL_CHANGES, MODEL_KINDS, modelRefusal, type ModelEdits, type ModelKind } from './model-edit.ts'
@@ -858,7 +859,7 @@ function build(deps: McpDeps, identity: Identity, view: View, listener: Listener
       case 'wall':
         return { tool: 'get_status', args: {} }
       case 'inventory':
-        return route.blueprint ? { tool: 'search_entities', args: { blueprint: route.blueprint } } : { tool: 'describe_model', args: {} }
+        return route.blueprint ? { tool: 'search_entities', args: { blueprint: route.blueprint, ...(route.q ? { q: route.q } : {}), ...(route.filter ? { filter: conditionsFilter(route.filter) } : {}) } } : { tool: 'describe_model', args: {} }
       case 'model':
         return { tool: 'describe_model', args: route.id ? { blueprint: route.id } : {} }
       case 'activity':

@@ -55,7 +55,7 @@ export function Drawer({ title, badge, subtitle, icon, onClose, unsaved = false,
   }
 
   return createPortal(
-    <div className="fixed inset-0 z-40">
+    <div className="fixed inset-y-0 right-(--panel) left-0 z-47">
       <div className="absolute inset-0 bg-ink-950/60" aria-hidden />
       <div ref={ref} role="dialog" aria-modal="true" aria-labelledby={bare ? undefined : titleId} aria-label={bare ? title : undefined} tabIndex={-1} onKeyDown={keys} className={`absolute flex max-w-full flex-col bg-ink-900 elevate-pop outline-none ${sheet ? 'inset-x-0 rounded-t-2xl border-t border-ink-600 pb-[env(safe-area-inset-bottom)]' : 'inset-y-0 right-0 border-l border-ink-700'}`} style={sheet ? { bottom: lift, maxHeight: `calc(100dvh - ${lift}px - 32px)` } : { width }}>
         {sheet && <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-ink-600" aria-hidden />}

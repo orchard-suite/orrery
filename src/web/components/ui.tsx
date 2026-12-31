@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, 
 import { valueColor, type FieldDef, type Layer, type StatusLevel, type ValueColor } from '../../shared/model.ts'
 import { onLinkClick } from '../router.ts'
 import { href, type Route } from '../../shared/routes.ts'
+import { useTooNarrowFor } from '../sprout.ts'
 import { useZen } from '../zen.ts'
 
 export const LEVEL_TEXT: Record<StatusLevel, string> = { red: 'text-red', amber: 'text-amber', green: 'text-green', grey: 'text-ink-400' }
@@ -109,7 +110,7 @@ export function Panel({ children, className = '' }: { children: ReactNode; class
 /** A panel that starts closed and says in one line what it holds, for settings changed once in a while. */
 export function Fold({ title, summary, children }: { title: string; summary?: ReactNode; children: ReactNode }) {
   return (
-    <details className="group rounded-lg border border-ink-700 bg-ink-900/70">
+    <details data-sprout-panel={title} className="group rounded-lg border border-ink-700 bg-ink-900/70">
       <summary className="flex cursor-pointer list-none flex-wrap items-baseline gap-x-3 gap-y-0.5 px-4 py-3 [&::-webkit-details-marker]:hidden">
         <ChevronRight className="size-4 self-center text-ink-400 group-open:rotate-90" aria-hidden />
         <span className="font-semibold text-ink-100">{title}</span>
@@ -180,7 +181,7 @@ export function Tabs<T extends string>({ id, label, tabs, value, onChange }: { i
   return (
     <div role="tablist" aria-label={label} onKeyDown={keys} className="flex flex-wrap items-end gap-1">
       {tabs.map((t) => (
-        <button key={t.id} id={`${id}-${t.id}`} type="button" role="tab" aria-selected={t.id === value} aria-controls={`${id}-panel`} tabIndex={t.id === value ? 0 : -1} onClick={() => onChange(t.id)} className={`-mb-px border-b-2 px-2.5 py-2 text-[13px] font-medium transition-colors ${t.id === value ? 'border-ink-100 text-ink-100' : 'border-transparent text-ink-400 hover:text-ink-200'}`}>
+        <button key={t.id} id={`${id}-${t.id}`} type="button" role="tab" data-sprout-panel={typeof t.label === 'string' ? t.label : undefined} aria-selected={t.id === value} aria-controls={`${id}-panel`} tabIndex={t.id === value ? 0 : -1} onClick={() => onChange(t.id)} className={`-mb-px border-b-2 px-2.5 py-2 text-[13px] font-medium transition-colors ${t.id === value ? 'border-ink-100 text-ink-100' : 'border-transparent text-ink-400 hover:text-ink-200'}`}>
           {t.label}
         </button>
       ))}
@@ -232,9 +233,10 @@ const DESK = '(min-width: 80rem) and (min-height: 46rem)'
 const deskQuery = typeof matchMedia === 'function' ? matchMedia(DESK) : null
 const watchDesk = (fn: () => void) => (deskQuery?.addEventListener('change', fn), () => deskQuery?.removeEventListener('change', fn))
 
-/** True on a window the `desk` variant applies to. It changes when the window crosses either edge. */
+/** True on a page the `desk` variant applies to. It changes when the window crosses either edge, and when Sprout's panel takes the page's room. */
 export function useDesk(): boolean {
-  return useSyncExternalStore(watchDesk, () => deskQuery?.matches ?? false)
+  const crowded = useTooNarrowFor('desk')
+  return useSyncExternalStore(watchDesk, () => deskQuery?.matches ?? false) && !crowded
 }
 
 /**

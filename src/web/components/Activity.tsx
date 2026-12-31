@@ -175,19 +175,19 @@ export function Activity() {
 function Row({ c }: { c: Change }) {
   const who = c.actor ?? c.source ?? 'hub'
   return (
-    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-4 py-2 text-sm md:flex-nowrap">
-      <span className="shrink-0 text-[12px] text-ink-500 tabular-nums md:w-32" title={c.at}>
+    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-4 py-2 text-sm xl:flex-nowrap">
+      <span className="shrink-0 text-[12px] text-ink-500 tabular-nums xl:w-32" title={c.at}>
         {when(c.at)}
       </span>
-      <span className="flex max-w-full min-w-0 items-center md:w-52 md:shrink-0 gap-1.5 truncate text-[13px] text-ink-200" title={`${ACTORS[c.actorKind].label}: ${who}${c.actor && c.source && c.source !== 'ui' ? ` through source ${c.source}` : ''}`}>
+      <span className="flex max-w-full min-w-0 items-center xl:w-52 xl:shrink-0 gap-1.5 truncate text-[13px] text-ink-200" title={`${ACTORS[c.actorKind].label}: ${who}${c.actor && c.source && c.source !== 'ui' ? ` through source ${c.source}` : ''}`}>
         <span className="shrink-0 self-center text-ink-500">{ACTORS[c.actorKind].icon}</span>
         <span className="truncate">{who}</span>
       </span>
-      <span className="flex shrink-0 items-center gap-1.5 font-mono text-[12px] md:w-44 text-ink-300">
+      <span className="flex shrink-0 items-center gap-1.5 font-mono text-[12px] xl:w-44 text-ink-300">
         {c.kind}
         {c.outcome !== 'ok' && <Badge className={c.outcome === 'refused' ? 'border-amber/60 text-amber' : 'border-red-dim text-red'}>{c.outcome}</Badge>}
       </span>
-      <span className="basis-full truncate text-[13px] md:w-64 md:shrink-0 md:basis-auto">
+      <span className="basis-full truncate text-[13px] xl:w-64 xl:shrink-0 xl:basis-auto">
         {c.blueprint && c.key ? (
           <Link to={{ page: 'entity', blueprint: c.blueprint, key: c.key }} className="hover:underline">
             {c.blueprint}:{c.key}
@@ -196,7 +196,7 @@ function Row({ c }: { c: Change }) {
           <span className="text-ink-500">{c.blueprint ?? ''}</span>
         )}
       </span>
-      <span className="min-w-0 basis-full truncate text-[12px] text-ink-400 md:flex-1 md:basis-0" title={JSON.stringify(c.detail, null, 1)}>
+      <span className="min-w-0 basis-full truncate text-[12px] text-ink-400 xl:flex-1 xl:basis-0" title={JSON.stringify(c.detail, null, 1)}>
         {summary(c.detail)}
       </span>
     </div>
@@ -212,15 +212,15 @@ function BatchRow({ c, batch }: { c: Change; batch: ActionBatchSummary }) {
   const asked = batchAsked(batch)
   return (
     <div>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-sm md:flex-nowrap">
-        <span className="shrink-0 text-[12px] text-ink-500 tabular-nums md:w-32" title={c.at}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-sm xl:flex-nowrap">
+        <span className="shrink-0 text-[12px] text-ink-500 tabular-nums xl:w-32" title={c.at}>
           {when(c.at)}
         </span>
-        <span className="flex max-w-full min-w-0 items-center gap-1.5 truncate text-[13px] text-ink-200 md:w-52 md:shrink-0">
+        <span className="flex max-w-full min-w-0 items-center gap-1.5 truncate text-[13px] text-ink-200 xl:w-52 xl:shrink-0">
           <span className="shrink-0 text-ink-500">{ACTORS[c.actorKind].icon}</span>
           <span className="truncate">{c.actor ?? c.source ?? 'hub'}</span>
         </span>
-        <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex shrink-0 items-center gap-1 font-mono text-[12px] text-ink-300 hover:text-ink-100 md:w-44">
+        <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex shrink-0 items-center gap-1 font-mono text-[12px] text-ink-300 hover:text-ink-100 xl:w-44">
           {open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
           batch
         </button>

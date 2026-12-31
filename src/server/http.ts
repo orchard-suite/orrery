@@ -720,7 +720,8 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   })
   app.get('/v1/guide', async (c) => c.body(await modellingGuide(), 200, { 'content-type': 'text/markdown; charset=utf-8' }))
   const notifications = config.DISPATCH_PUBLIC_URL ? `${config.DISPATCH_PUBLIC_URL.replace(/\/+$/, '')}/me` : undefined
-  app.get('/v1/whoami', async (c) => c.json({ identity: c.get('identity'), ...(c.get('identity').kind === 'user' ? { person: await myPerson(c, c.get('identity').name) } : {}), ...(ownAddress(c) ? { address: ownAddress(c) } : {}), version: deps.version, web: config.PUBLIC_URL.replace(/\/+$/, ''), telemetry: telemetryOn(), previews: deps.previews.openTo(c.get('identity')), ...(notifications ? { notifications } : {}) } satisfies WhoAmIResponse))
+  const vantage = config.VANTAGE_URL?.replace(/\/+$/, '')
+  app.get('/v1/whoami', async (c) => c.json({ identity: c.get('identity'), ...(c.get('identity').kind === 'user' ? { person: await myPerson(c, c.get('identity').name) } : {}), ...(ownAddress(c) ? { address: ownAddress(c) } : {}), version: deps.version, web: config.PUBLIC_URL.replace(/\/+$/, ''), telemetry: telemetryOn(), previews: deps.previews.openTo(c.get('identity')), ...(notifications ? { notifications } : {}), ...(vantage ? { vantage } : {}) } satisfies WhoAmIResponse))
   // What a signed-in person's browser saw, relayed as theirs: the page never holds the telemetry key or says who it is.
   app.post('/v1/telemetry', async (c) => {
     const id = c.get('identity')
@@ -2370,12 +2371,16 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const others = [...[...listed, ...sets].filter((l) => !l.done), ...days.filter((d) => going(d.counts)).map((d) => ({ by: d.owner }))]
     return c.json({ runs: shown, more, batches: listed, sets, schedules: days, ...(await askers(shown, others)) } satisfies ActionRunsResponse)
   })
+  const calledBy = (run: ActionRun) => {
+    const title = actions.get(run.action)?.title
+    return title ? { actionTitle: title } : {}
+  }
   app.get('/v1/action-runs/:id', async (c) => {
     const person = c.req.query('for')?.trim()
     if (!person) {
       const run = await seenRun(c, c.req.param('id'))
       const view = await viewOf(c)
-      return c.json({ ...(await withWork(run, view)), ...(await drawn(view, [run])), ...(deps.explains.offered(run, c.get('identity').name) ? { explains: true as const } : {}) } satisfies ActionRunResponse)
+      return c.json({ ...(await withWork(run, view)), ...(await drawn(view, [run])), ...(deps.explains.offered(run, c.get('identity').name) ? { explains: true as const } : {}), ...calledBy(run) } satisfies ActionRunResponse)
     }
     // A product that tracks work waiting on a run reads it as the person it reads for (Orchard decision 1019), and changes nothing.
     await machineHolds(c, 'actions.list')
@@ -2387,7 +2392,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
       throw new Hidden(`Unknown run "${c.req.param('id')}"`)
     }
     log.debug('run read for a person', { actor: actor(c), run: shown.id, state: shown.state })
-    return c.json({ ...(await withWork(shown, them.view)), ...(await drawn(them.view, [shown])) } satisfies ActionRunResponse)
+    return c.json({ ...(await withWork(shown, them.view)), ...(await drawn(them.view, [shown])), ...calledBy(shown) } satisfies ActionRunResponse)
   })
   // Sprout's words on a run that waits, asked of the estate's Vantage as the person reading (ORC-4030). It changes nothing
   // here; only a press may have words written there, and they are told only what this person's own page shows them.

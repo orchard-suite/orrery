@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { ActionRunResponse, ActionSchedule, EventsTakenResponse, TokenIssued } from '../shared/api.ts'
+import type { ActionRunResponse, ActionSchedule, EventsTakenResponse, TokenIssued, WhoAmIResponse } from '../shared/api.ts'
 import { askedVia, askWords } from '../shared/asker.ts'
 import type { ActionRun } from '../shared/model.ts'
 import { loadConfig } from './config.ts'
@@ -30,7 +30,7 @@ const made = async <T>(r: Response | Promise<Response>): Promise<T> => {
 const runOf = (id: string) => made<ActionRunResponse>(ada(`/v1/action-runs/${id}`))
 
 beforeAll(async () => {
-  hub = await createHub(loadConfig({ DATABASE_URL, DATA_DIR: mkdtempSync(join(tmpdir(), 'orrery-')), AUTH_MODE: 'proxy' }), 'test', { reset: true })
+  hub = await createHub(loadConfig({ DATABASE_URL, DATA_DIR: mkdtempSync(join(tmpdir(), 'orrery-')), AUTH_MODE: 'proxy', VANTAGE_URL: 'https://vantage.example.org/' }), 'test', { reset: true })
   await ada('/v1/whoami')
   await made(ada('/v1/sources/broker', put({ title: 'Broker', class: 'event', blueprints: [], events: true })))
   broker = (await hub.sources.issueToken('source', 'broker', { source: 'broker' })).token
@@ -48,6 +48,14 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await hub.close()
+})
+
+describe('what the page beside Sprout reads', () => {
+  it("names the estate's Vantage, and each run by what its action is called", async () => {
+    expect((await made<WhoAmIResponse>(ada('/v1/whoami'))).vantage).toBe('https://vantage.example.org')
+    const { id } = await made<ActionRun>(ada('/v1/actions/restart/run', post({ inputs: {} })))
+    expect((await runOf(id)).actionTitle).toBe('Restart')
+  })
 })
 
 describe('what asked for a run in a person\'s name', () => {

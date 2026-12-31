@@ -1,4 +1,6 @@
 import { ChevronDown, ChevronLeft, ChevronRight, Ellipsis, Pencil, Undo2 } from 'lucide-react'
+import { AskSprout } from './Sprout.tsx'
+import { thingAddress } from '../sprout-page.ts'
 import { useState } from 'react'
 import { ENTITY_LINKS, type AssignedCheckView, type EntityPageResponse, type EntityPatch } from '../../shared/api.ts'
 import { currencyOf, formatCurrency } from '../../shared/currency.ts'
@@ -118,6 +120,7 @@ export function EntityPage({ blueprint, entityKey }: { blueprint: string; entity
       {blueprint === EDITION_BLUEPRINT && typeof e.fields.number === 'number' && <Link to={{ page: 'report', key: entityKey.slice(0, entityKey.lastIndexOf('/')), edition: e.fields.number }} className="btn btn-solid">Read this edition</Link>}
       {blueprint === REPORT_BLUEPRINT && (e.actions ?? []).includes('orrery_report_edit') && <Link to={{ page: 'report-edit', key: entityKey }} className="flex items-center gap-1.5 btn btn-ghost"><Pencil aria-hidden className="size-3.5" /> Edit</Link>}
       <EntityStar e={e} words />
+      <AskSprout about={thingAddress(blueprint, entityKey)} from="thing" />
       <EntityActions entity={e} except={blueprint === REPORT_BLUEPRINT ? ['orrery_report_edit', 'orrery_report_restore'] : []} />
       {links.map(({ url, icon, label }) => (
         <External key={url} href={url} title={url} className="flex items-center gap-1.5 btn btn-ghost">
@@ -368,7 +371,7 @@ function Fields({ e, bp, defs, canEdit, onEdit }: { e: EntityPageResponse; bp: B
           {empty.length > 0 && (
             <tr className="max-md:block">
               <td colSpan={3} className="max-md:block">
-                <button type="button" aria-expanded={blanks} onClick={() => setBlanks(!blanks)} className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-[13px] text-ink-400 hover:text-ink-200">
+                <button type="button" data-sprout-panel="Empty fields" aria-expanded={blanks} onClick={() => setBlanks(!blanks)} className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-[13px] text-ink-400 hover:text-ink-200">
                   {blanks ? <ChevronDown className="size-3.5" aria-hidden /> : <ChevronRight className="size-3.5" aria-hidden />}
                   {blanks ? 'Hide the empty fields' : `${empty.length} empty ${empty.length === 1 ? 'field' : 'fields'}`}
                 </button>
@@ -678,7 +681,7 @@ function Relations({ e, bp, canEdit, onEdit }: { e: EntityPageResponse; bp: Blue
           {unset > 0 && (
             <tr className="max-md:block">
               <td colSpan={3} className="max-md:block">
-                <button type="button" aria-expanded={blanks} onClick={() => setBlanks(!blanks)} className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-[13px] text-ink-400 hover:text-ink-200">
+                <button type="button" data-sprout-panel="Empty relations" aria-expanded={blanks} onClick={() => setBlanks(!blanks)} className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-[13px] text-ink-400 hover:text-ink-200">
                   {blanks ? <ChevronDown className="size-3.5" aria-hidden /> : <ChevronRight className="size-3.5" aria-hidden />}
                   {blanks ? 'Hide the empty relations' : `${unset} empty ${unset === 1 ? 'relation' : 'relations'}`}
                 </button>

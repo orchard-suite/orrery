@@ -19,6 +19,11 @@ export interface ReleaseNote {
 /** Newest first. */
 export const NOTES: ReleaseNote[] = [
   {
+    after: '3.110.3',
+    title: 'Sprout sits beside every page',
+    text: 'Press Sprout in the rail, or at the top of a phone, and your chats open beside the page. They are the same chats you have in Vantage. Sprout sees the page you are on: ask about it, or ask it to take you somewhere, narrow a list, or fill in a form. It never presses Run. That stays yours. Ask Sprout on a thing or a run opens the one chat you keep about it.',
+  },
+  {
     after: '3.107.0',
     title: 'See what asked when nobody pressed anything',
     text: 'A plain face now means one thing: that person asked, by hand. A small mark on the corner says what else did: an agent’s logo, a clock for a schedule, a bolt for an event, a product’s logo, or a prompt for a program that gave no name. A question mark is an older run, from before Orrery kept this. Point at it to read it in words.',

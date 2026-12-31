@@ -3041,6 +3041,29 @@ again`, and the run is read and decided as before.
   that still hold, and has none written.
 - `GET /v1/action-runs/{id}/explain/{ask}` answers how that write stands.
 
+### Sprout beside the page
+
+With `VANTAGE_URL` set, a person whom Vantage opens Sprout to has a Sprout
+button in the rail, and at the top of a phone. It opens Vantage's own chat in
+a panel beside the page, with the same conversations they have everywhere.
+Each page tells Sprout what it shows and which words are selected, and Sprout
+reads the rest as that person. `Ask Sprout` on a thing or a run, and `Ask
+Sprout more` under an explanation, open the one chat that person has on it.
+
+Sprout may take the person to a thing, a list with its conditions, or a form
+filled in. A form's address holds what it fills:
+
+```text
+/actions/<id>?entity=<blueprint>:<key>&input.<name>=<value>
+/inventory/<blueprint>?q=<words>&filter=[{"field":"team","op":"eq","value":"shop"}]
+```
+
+It fills a form in and stops. The person reads it and presses `Run`, and the
+run is theirs, judged as any run they ask for. Nothing the panel sends runs,
+approves, or changes anything. With Vantage down, the panel says so and every
+page works as before. The wall screen, a print, and a page seen as someone
+else have no Sprout.
+
 ### Approvals as records
 
 An estate that keeps one inbox of every approval its systems hold names the

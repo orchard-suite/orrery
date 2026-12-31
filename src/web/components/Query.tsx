@@ -28,6 +28,7 @@ import { BlueprintIcon } from '../icons.tsx'
 import { BY_BLUEPRINT, changesColumns, chartBars, chartPlan, choicesIn, seenSources, clauseText, editable, hueOf, joined, left, library, readableOf, readingOf, removeQuestion, RUNS, shapedAsk, sharingOf, shortName, withoutColumn, type Bar, type Readable, type Sharing } from '../query.ts'
 import { closeQuery, closeTab, newTab, openQuery, readOf, sameDraft, showTab, specOf, updateTab, useTabs, type Draft, type Tab } from '../query-tabs.ts'
 import { navigate } from '../router.ts'
+import { usePageWidth } from '../sprout.ts'
 import { useHere } from '../trail.ts'
 import { ago } from '../format.ts'
 import { BatchDrawer, useBatchActions } from './Batch.tsx'
@@ -320,7 +321,7 @@ function Workbench({ tab, slot }: { tab: Tab; /** The end of the tab line, which
   }
 
   // Which rails stand beside the answer: the fields from a laptop up, the columns too on a wide screen.
-  const width = useWidth()
+  const width = usePageWidth()
   const wide = !narrow && width >= 1180
   const wider = !narrow && width >= 1560
 
@@ -521,17 +522,6 @@ function Workbench({ tab, slot }: { tab: Tab; /** The end of the tab line, which
       )}
     </div>
   )
-}
-
-/** The window's width, as it changes. */
-function useWidth(): number {
-  const [w, setW] = useState(() => window.innerWidth)
-  useEffect(() => {
-    const on = () => setW(window.innerWidth)
-    window.addEventListener('resize', on)
-    return () => window.removeEventListener('resize', on)
-  }, [])
-  return w
 }
 
 function ShowTab({ on, onClick, icon, label, role = 'tab' }: { on: boolean; onClick: () => void; icon: ReactNode; label: string; role?: 'tab' | 'radio' }) {

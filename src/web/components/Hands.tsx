@@ -60,7 +60,7 @@ export function HandsTray({ chosen, noun, onClear }: { chosen: Tickable[]; noun:
     <>
       {/* On a desk the tray is the shell's last row, so the stage gives it room. On a phone it docks over the tab bar, and the page keeps room under its content for it. */}
       <div aria-hidden className="h-28 desk:hidden" />
-      <div role="region" aria-label="Ticked" className="fixed inset-x-0 bottom-[var(--tab-bar)] z-30 border-t border-ink-700 bg-ink-900 elevate-pop md:bottom-0 md:left-(--rail) desk:static desk:mt-3 desk:shrink-0 desk:rounded-xl desk:border">
+      <div role="region" aria-label="Ticked" className="fixed right-(--panel) left-0 bottom-[var(--tab-bar)] z-30 border-t border-ink-700 bg-ink-900 elevate-pop md:bottom-0 md:left-(--rail) desk:static desk:mt-3 desk:shrink-0 desk:rounded-xl desk:border">
         <div className="mx-auto flex max-w-[1600px] flex-wrap items-center gap-2 px-4 py-3 md:pr-8 md:pl-4 desk:max-w-none desk:px-4 desk:py-2">
           <span className="mr-1 text-sm font-medium text-ink-50">
             {counted(chosen.length, noun[0], noun[1])} ticked

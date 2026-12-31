@@ -6,8 +6,63 @@
 @import '@xyflow/react/dist/style.css';
 @import '@orchard-suite/ui/grid.css';
 
-/* A window wide and tall enough that a page may fill it and scroll its parts inside. `useDesk` in components/ui.tsx must match. */
-@custom-variant desk (@media (width >= 80rem) and (height >= 46rem));
+@import '@orchard-suite/ui/sprout.css';
+
+/* The layouts a page steps up to. Each needs a wide window, and a page with the room: `data-below` names the ones the page
+   has no room for while Sprout's panel stands beside it (`layoutsBelow` in sprout.ts), so a page lays itself out for its
+   own width. `desk` is a window tall enough as well, that a page may fill and scroll its parts inside; `useDesk` in
+   components/ui.tsx must match it. */
+@custom-variant lg {
+  @media (width >= 64rem) {
+    &:where(:not([data-below~='lg'] *)) {
+      @slot;
+    }
+  }
+}
+@custom-variant xl {
+  @media (width >= 80rem) {
+    &:where(:not([data-below~='xl'] *)) {
+      @slot;
+    }
+  }
+}
+@custom-variant desk {
+  @media (width >= 80rem) and (height >= 46rem) {
+    &:where(:not([data-below~='desk'] *)) {
+      @slot;
+    }
+  }
+}
+@custom-variant strip {
+  @media (width >= 87.5rem) {
+    &:where(:not([data-below~='strip'] *)) {
+      @slot;
+    }
+  }
+}
+@custom-variant 2xl {
+  @media (width >= 96rem) {
+    &:where(:not([data-below~='2xl'] *)) {
+      @slot;
+    }
+  }
+}
+@custom-variant max-lg {
+  @media (width < 64rem) {
+    @slot;
+  }
+  &:where([data-below~='lg'] *) {
+    @slot;
+  }
+}
+@custom-variant max-xl {
+  @media (width < 80rem) {
+    @slot;
+  }
+  &:where([data-below~='xl'] *) {
+    @slot;
+  }
+}
 
 @theme {
   --font-sans: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
@@ -46,6 +101,8 @@
   --color-orbit: #7c9cff;
   /* Sprout's own green, the same as in Vantage, in zen mode too: it says who speaks, never how a thing stands. */
   --color-leaf: #5fd08a;
+  --color-leaf-dim: #11301f;
+  --color-leaf-line: #2f7a4c;
   --color-edge: #5f6473;
   /* The ring on what is open in an editor. */
   --color-edit: #ff8f3a;
@@ -82,6 +139,8 @@
   }
   :root {
     color-scheme: dark;
+    /* The room Sprout's panel takes at the right (sprout.ts). */
+    --panel: 0px;
     --chip-ink: 72%;
     /* A phone's tab bar floats: its gap above the edge, or above the strip the system keeps there, and the room a page leaves for it. */
     --tab-gap: max(0.75rem, calc(env(safe-area-inset-bottom) - 0.25rem));
@@ -182,6 +241,8 @@
     --color-calm: #7682b0;
     --color-orbit: #475fce;
     --color-leaf: #2f8a55;
+    --color-leaf-dim: #e0f3e7;
+    --color-leaf-line: #8cc7a3;
     --color-edge: #8e95a3;
     --color-edit: #dc6a14;
     --color-ansi-magenta: #9c2f9c;
@@ -430,6 +491,24 @@ select:not([multiple]) {
 /* A tick and its words are one target: the row is at least as tall as the floor for a target, and on a phone as tall as a thumb. */
 label:has(> input[type='checkbox'], > input[type='radio']) {
   min-height: 1.5rem;
+}
+/* How Sprout's panel looks here. In no layer, or the shared sheet's own colours would win. */
+:root {
+  --oui-sprout-bg: var(--color-ink-900);
+  --oui-sprout-line: var(--color-ink-700);
+  --oui-sprout-ink: var(--color-ink-100);
+  --oui-sprout-muted: var(--color-ink-300);
+  --oui-sprout-hover: var(--color-ink-800);
+  --oui-sprout-accent: var(--color-orbit);
+  --oui-sprout-leaf: var(--color-leaf);
+  --oui-sprout-ok: var(--color-leaf);
+  --oui-sprout-bad: var(--color-red);
+}
+/* On a phone Sprout's sheet stands on the tab bar, which stays. */
+@media (max-width: 767px) {
+  :root {
+    --oui-sprout-foot: var(--tab-bar);
+  }
 }
 @media (max-width: 767px) {
   label:has(> input[type='checkbox'], > input[type='radio']) {

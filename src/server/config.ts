@@ -189,6 +189,8 @@ const schema = z.object({
   ENTITY_EVENTS_EVERY_SECONDS: z.coerce.number().positive().default(5),
   /** The dispatch desk's address for people. Set, the web app's profile menu links to the page where a person says how they are told. */
   DISPATCH_PUBLIC_URL: z.string().url().optional(),
+  /** The estate's Vantage, for people. Set, Sprout opens beside every page, drawn by Vantage's own chat. That Vantage must name this hub's address among those it lets show its panel. */
+  VANTAGE_URL: z.string().url().optional(),
   /**
    * The one header the hub takes a caller's address from: the proxy in front of it must write it over whatever the caller
    * sent. `none` trusts no header, and no request has an address. Read for telemetry and for an action's `by.address`.
