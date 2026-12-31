@@ -69,6 +69,15 @@ describe('an agent with its person\'s key, where the person decides what it asks
     expect(row.detail).toMatchObject({ agent: 'agent-laptop' })
   })
 
+  it('reads that a judge may hold a run of an action that asks for no approval itself', async () => {
+    const res = await h.agent('/mcp', { method: 'POST', headers: { accept: 'application/json, text/event-stream' }, ...body({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_actions', arguments: {} } }) })
+    const text = await res.text()
+    const line = text.split('\n').find((l) => l.startsWith('data:'))
+    const listed = JSON.parse((JSON.parse(line ? line.slice(5) : text) as { result: { content: { text: string }[] } }).result.content[0]!.text) as { id: string; approval: boolean; judge?: true }[]
+    expect(listed.find((a) => a.id === 'routed')).toMatchObject({ approval: false, judge: true })
+    expect(listed.find((a) => a.id === 'fixed')!.judge).toBeUndefined()
+  })
+
   it('never decides a run, and its person decides it signed in', async () => {
     const run = await h.ask('fixed')
     const refused = await h.approve(h.agent, run.id)

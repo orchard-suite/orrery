@@ -246,9 +246,9 @@ function SourceDetail({ source, keys, onIssue }: { source: Source; keys: TokenSu
       </Panel>
       <Written source={s} />
       <Panel>
-        <div className="border-b border-ink-800 px-4 py-2">
+        <h2 className="border-b border-ink-800 px-4 py-2">
           <Kicker>Runs</Kicker>
-        </div>
+        </h2>
         {(detail.data?.runs ?? []).length === 0 && <div className="px-4 py-3 text-sm text-ink-400">No runs yet.</div>}
         {detail.data?.runs.map((r) => (
           <RunRow key={r.id} run={r} />
@@ -282,9 +282,9 @@ function Written({ source }: { source: Source }) {
   ]
   return (
     <Panel>
-      <div className="border-b border-ink-800 px-4 py-2">
+      <h2 className="border-b border-ink-800 px-4 py-2">
         <Kicker>Written</Kicker>
-      </div>
+      </h2>
       {rows.length === 0 && <div className="px-4 py-3 text-sm text-ink-400">Nothing written yet.</div>}
       {rows.length > 0 && (
         <div className="overflow-x-auto">

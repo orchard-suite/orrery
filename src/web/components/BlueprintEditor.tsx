@@ -647,7 +647,9 @@ function HubAccess({ bp }: { bp: Blueprint }) {
   return (
     <Panel>
       <div className="flex items-center border-b border-ink-800 px-3 py-2">
-        <Kicker>Who sees it</Kicker>
+        <h2>
+          <Kicker>Who sees it</Kicker>
+        </h2>
         <span className="ml-auto" />
         <Button kind="solid" onClick={() => set.mutate({ id: bp.id, access: rule ?? null })} disabled={set.isPending || !dirty}>
           Save

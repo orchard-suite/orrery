@@ -238,9 +238,9 @@ export function EntityPage({ blueprint, entityKey }: { blueprint: string; entity
         <div className="space-y-6 xl:sticky xl:top-6 xl:self-start">
           {!narrow && <Neighbours e={e} bp={bp} />}
           {!bp?.noTimeline && <Panel>
-            <div className="border-b border-ink-800 px-4 py-2">
+            <h2 className="border-b border-ink-800 px-4 py-2">
               <Kicker>Timeline</Kicker>
-            </div>
+            </h2>
             <ul className="divide-y divide-ink-800">
               {e.changes.length === 0 && <li className="px-4 py-3 text-sm text-ink-400">No changes recorded.</li>}
               {e.changes.map((c) => (
@@ -338,7 +338,9 @@ function Fields({ e, bp, defs, canEdit, onEdit }: { e: EntityPageResponse; bp: B
   return (
     <Panel>
       <div className="flex items-center border-b border-ink-800 px-4 py-2">
-        <Kicker>Details</Kicker>
+        <h2>
+          <Kicker>Details</Kicker>
+        </h2>
         {canEdit ? <span className="ml-auto text-[12px] text-ink-400">{narrow ? 'Tap' : 'Click'} a value to change it</span> : anyOpened(e) && <span className="ml-auto text-[12px] text-ink-400">A pencil marks what is yours to change</span>}
       </div>
       <table className="w-full text-sm max-md:block md:table-fixed">
@@ -597,9 +599,9 @@ function Relations({ e, bp, canEdit, onEdit }: { e: EntityPageResponse; bp: Blue
   const unset = declared.filter(([name]) => !e.outgoing.some((o) => o.relation === name)).length
   return (
     <Panel>
-      <div className="border-b border-ink-800 px-4 py-2">
+      <h2 className="border-b border-ink-800 px-4 py-2">
         <Kicker>Connections</Kicker>
-      </div>
+      </h2>
       <table className="w-full text-sm max-md:block md:table-fixed">
         <tbody className="max-md:block">
           {(blanks ? declared : declared.filter(([name]) => e.outgoing.some((o) => o.relation === name) || (!canEdit && ruleOpens(e, 'relation', name)))).map(([name, def]) => {
@@ -709,9 +711,9 @@ function ChecksMatrix({ checks }: { checks: AssignedCheckView[] }) {
   const runners = [...new Set(checks.flatMap((c) => c.check.runners))]
   return (
     <Panel className="overflow-x-auto">
-      <div className="border-b border-ink-800 px-4 py-2">
+      <h2 className="border-b border-ink-800 px-4 py-2">
         <Kicker>Health checks</Kicker>
-      </div>
+      </h2>
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b border-ink-800 label">
@@ -765,9 +767,9 @@ function ChecksMatrix({ checks }: { checks: AssignedCheckView[] }) {
 function AlertsList({ e }: { e: EntityPageResponse }) {
   return (
     <Panel>
-      <div className="border-b border-ink-800 px-4 py-2">
+      <h2 className="border-b border-ink-800 px-4 py-2">
         <Kicker>Firing alerts · {e.alerts.length}</Kicker>
-      </div>
+      </h2>
       {e.alerts.map((a) => (
         <div key={a.fingerprint} className="flex items-start gap-3 border-b border-ink-800 px-4 py-2 last:border-0">
           <Lamp level={/^(critical|page|high)$/i.test(a.labels.severity ?? '') ? 'red' : 'amber'} className="mt-1.5" />

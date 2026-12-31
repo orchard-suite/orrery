@@ -23,11 +23,11 @@ export function SafePaths({ entity }: { entity: EntityDetail }) {
   if (!has || !paths.length) return null
   return (
     <Panel>
-      <div className="border-b border-ink-800 px-4 py-2">
+      <h2 className="border-b border-ink-800 px-4 py-2">
         <Kicker>
           <span id={id}>Safe paths</span>
         </Kicker>
-      </div>
+      </h2>
       <ul aria-labelledby={id} className="divide-y divide-ink-800">
         {paths.map((p) => {
           const proven = text(p.fields.proven_at)

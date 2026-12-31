@@ -651,9 +651,9 @@ function Reach({ who }: { who: { kind: 'person' | 'token'; name: string } }) {
 function Section({ title, children }: { title: string; children: React.ReactNode[] }) {
   return (
     <Panel>
-      <div className="border-b border-ink-800 px-4 py-2">
+      <h2 className="border-b border-ink-800 px-4 py-2">
         <Kicker>{title}</Kicker>
-      </div>
+      </h2>
       {children.length ? <ul className="divide-y divide-ink-800">{children}</ul> : <p className="px-4 py-3 text-sm text-ink-500">None.</p>}
     </Panel>
   )
