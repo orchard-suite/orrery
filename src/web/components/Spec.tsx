@@ -123,7 +123,9 @@ export function SpecPanel({ field, title, doc, previous, changedAt }: { field: s
   return (
     <Panel>
       <div className="flex items-center gap-2 border-b border-ink-800 px-4 py-2">
-        <Kicker>{title}</Kicker>
+        <h2>
+          <Kicker>{title}</Kicker>
+        </h2>
         <CopyButton label="Copy spec" what="spec" text={JSON.stringify(doc, null, 2)} copier={copier} className="ml-auto" />
         <button type="button" className="btn btn-ghost px-2 py-0.5" aria-pressed={raw} onClick={() => setRaw(!raw)}>
           {raw ? 'Show operations' : 'Show JSON'}

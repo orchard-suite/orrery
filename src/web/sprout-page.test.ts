@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync } from 'node:fs'
 import { PAGE_LIMITS } from '@orchard-suite/ui/sprout'
 import { describe, expect, it } from 'vitest'
 import { parseRoute } from '../shared/routes.ts'
@@ -30,5 +31,15 @@ describe('what a page tells Sprout', () => {
 
   it('keeps what it may open whole when a message carries it', () => {
     expect(OPENS.length).toBeLessThanOrEqual(PAGE_LIMITS.words)
+  })
+})
+
+describe('what Sprout can go to', () => {
+  it('finds the title of every box, because each is a heading', () => {
+    const dir = new URL('./components/', import.meta.url)
+    const bare = readdirSync(dir)
+      .filter((f) => f.endsWith('.tsx'))
+      .flatMap((f) => [...readFileSync(new URL(f, dir), 'utf8').matchAll(/<Panel[^>]*>\s*<div className="[^"]*border-b border-ink-800[^"]*">\s*<Kicker>/g)].map(() => f))
+    expect(bare).toEqual([])
   })
 })

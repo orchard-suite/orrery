@@ -12,9 +12,9 @@ export function RulesPanel({ canAuthor, blueprints }: { canAuthor: boolean; blue
   const target = bp?.relations[form.relation]?.target
   return (
     <Panel>
-      <div className="border-b border-ink-800 px-4 py-2">
+      <h2 className="border-b border-ink-800 px-4 py-2">
         <Kicker>Relation rules · {rules.length}</Kicker>
-      </div>
+      </h2>
       <div className="px-4 py-2 text-[12px] text-ink-400">Tagging-agnostic joins the hub evaluates continuously: link every entity of a blueprint to the target whose path equals its own. Changing a rule re-links the whole estate.</div>
       <ErrorNote error={save.error ?? remove.error} />
       <table className="w-full text-sm">
@@ -75,9 +75,9 @@ export function AlertRulesPanel({ canAuthor, blueprints }: { canAuthor: boolean;
   const [form, setForm] = useState({ blueprint: '', where: '' })
   return (
     <Panel>
-      <div className="border-b border-ink-800 px-4 py-2">
+      <h2 className="border-b border-ink-800 px-4 py-2">
         <Kicker>Alert rules · {rules.length}</Kicker>
-      </div>
+      </h2>
       <div className="px-4 py-2 text-[12px] text-ink-400">How Alertmanager alerts attach to entities: the entity whose path equals an alert label. Firing alerts turn the entity red (severity critical) or amber.</div>
       <ErrorNote error={save.error ?? remove.error} />
       <table className="w-full text-sm">
