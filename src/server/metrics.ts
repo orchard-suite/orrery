@@ -12,18 +12,23 @@ import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { metrics, type Counter, type Histogram } from '@opentelemetry/api'
 import type { ViewOptions } from '@opentelemetry/sdk-metrics'
 import type pg from 'pg'
-import { Agent, fetch as patientFetch } from 'undici'
+import { fetch as patientFetch } from 'undici'
+import { guardedAgent } from './outbound.ts'
 import type { BrowserMeasure, EventSource } from '../shared/usage.ts'
 import type { Logger } from './log.ts'
 import type { Surface } from './auth.ts'
 import { inSpan } from './spans.ts'
 
-/** How a request's sign-in ended: let in, refused as unknown, or a token whose person has gone. */
+/** How a request's sign-in ended: let in, refused as unknown, or a key that was taken away or whose person has gone. */
 export type AuthOutcome = 'ok' | 'refused' | 'revoked'
 
 /** Why the hub turned a request down on policy. A fixed list: the reason is a label. */
-export const REFUSALS = ['permission', 'view_as', 'action_rule', 'hidden_field', 'hand_edit', 'foreign_write', 'blueprint_not_offered', 'over_budget'] as const
+export const REFUSALS = ['permission', 'view_as', 'action_rule', 'hidden_field', 'hand_edit', 'foreign_write', 'blueprint_not_offered', 'over_budget', 'secret_destination', 'call_destination', 'cross_site', 'refresh_reused'] as const
 export type Refusal = (typeof REFUSALS)[number]
+
+/** What someone who keeps trying is suspected of (`watch.ts`): guessing keys, walking what they may not open, or using a key that was taken away. */
+export const SUSPICIONS = ['keys', 'doors', 'revoked'] as const
+export type Suspicion = (typeof SUSPICIONS)[number]
 
 /** Who the hub calls out to, as the label an outbound call is timed under: never a host, which a webhook or a check could make anything. */
 export type Peer = 'github' | 'webhook' | 'check' | 'issuer' | 'dispatch' | 'annals' | 'faro' | 'products' | 'vantage'
@@ -86,6 +91,7 @@ interface Instruments {
   events: Counter
   auth: Counter
   refusals: Counter
+  suspected: Counter
   usage: Counter
   agent: Counter
   answer: Histogram
@@ -126,8 +132,9 @@ function instruments(): Instruments {
     dispatchChanges: meter.createCounter('orrery.dispatch.change_events', { description: 'Change events sent to the dispatch desk, by what it answered: kept, duplicate, refused, or failed when the desk did not take the post.' }),
     events: meter.createCounter('orrery.ingest.events', { description: 'What the events posted to start actions did, by outcome: a run started, a run an earlier delivery started, a run an action refused, or an event no action names.' }),
     client: meter.createHistogram('http.client.request.duration', { unit: 's', description: 'How long a call the hub made took, by who it called and the status it answered.', advice: { explicitBucketBoundaries: SECONDS } }),
-    auth: meter.createCounter('orrery.auth', { description: 'How each request signed in, by surface and outcome: let in, refused as unknown or not signed in, or a token whose person is no longer here.' }),
+    auth: meter.createCounter('orrery.auth', { description: 'How each request signed in, by surface and outcome: let in, refused as unknown or not signed in, or a key that was taken away or whose person is no longer here.' }),
     refusals: meter.createCounter('orrery.refusals', { description: 'Requests the hub turned down on policy, by reason: a permission not held, a hidden field read, a hand edit of what access is decided from, a write a source does not own.' }),
+    suspected: meter.createCounter('orrery.abuse.suspected', { description: 'Times someone kept trying past what an accident explains, by kind: many keys nobody was given, one caller refused far and wide, or a key used after it was taken away.' }),
     usage: meter.createCounter('orrery.usage.events', { description: 'Usage events, by name and the side that sent them: what people and agents did on purpose.' }),
     agent: meter.createCounter('orrery.agent.calls', { description: 'MCP tool calls, by tool.' }),
     answer: meter.createHistogram('orrery.agent.answer.size', { unit: 'By', description: 'How big an MCP tool call\'s answer was, by tool: every answer an agent reads goes into its model.', advice: { explicitBucketBoundaries: ANSWER_BYTES } }),
@@ -271,12 +278,14 @@ export function recordRequest(seconds: number, attrs: { surface: string; route: 
 }
 
 /**
- * Starts every usage event's count, every refusal reason's, and every agent
- * tool's at zero, so what never happens is a series at zero on the board,
+ * Starts every usage event's count, every way a sign-in ends, every kind of
+ * suspicion, every refusal reason's, and every agent tool's at zero, so what never happens is a series at zero on the board,
  * not a name missing from it: that is how the board lists what nobody uses.
  */
 export function seedCounts(names: { event: string; source: EventSource }[], tools: readonly string[]): void {
   for (const n of names) instruments().usage.add(0, { 'orrery.event': n.event, 'orrery.source': n.source })
+  for (const surface of ['session', 'machine'] as const) for (const outcome of ['ok', 'refused', 'revoked'] as const) instruments().auth.add(0, { 'orrery.surface': surface, 'orrery.outcome': outcome })
+  for (const kind of SUSPICIONS) instruments().suspected.add(0, { 'orrery.kind': kind })
   for (const reason of REFUSALS) instruments().refusals.add(0, { 'orrery.reason': reason })
   for (const tool of tools) instruments().agent.add(0, { 'orrery.tool': tool })
 }
@@ -289,6 +298,11 @@ export function recordAuth(surface: Surface, outcome: AuthOutcome): void {
 /** Counts a request the hub turned down on policy. */
 export function recordRefusal(reason: Refusal): void {
   instruments().refusals.add(1, { 'orrery.reason': reason })
+}
+
+/** Counts one time someone kept trying. */
+export function recordSuspected(kind: Suspicion): void {
+  instruments().suspected.add(1, { 'orrery.kind': kind })
 }
 
 /** Counts a usage event by its name: the names are the fixed list in `src/shared/usage.ts`. */
@@ -333,9 +347,10 @@ export function recordMeasure(measure: BrowserMeasure, page: string, value: numb
  * ends the call, and it probes the connection while it waits, so nothing on
  * the way drops it as idle. Node's own fetch ends any answer after five
  * minutes whatever the signal says, and takes no client of another release
- * of undici, so such a call goes through this release's own fetch.
+ * of undici, so such a call goes through this release's own fetch. It is
+ * also what holds a call to where the hub may call (`outbound.ts`).
  */
-const PATIENT = new Agent({ headersTimeout: 0, bodyTimeout: 0, connect: { keepAlive: true, keepAliveInitialDelay: 30_000 } })
+const PATIENT = guardedAgent()
 
 /** What a patient call sends. */
 export interface PatientInit {
@@ -343,6 +358,7 @@ export interface PatientInit {
   headers: Record<string, string>
   body?: string
   signal: AbortSignal
+  redirect?: 'follow' | 'manual'
 }
 
 /** What a call is answered, read the same from either client. */

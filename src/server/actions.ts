@@ -8,7 +8,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import { ROUTE_WORDS } from '../shared/api.ts'
 import type { GridClause, ActionReport, EndRunRequest, JobAsk, JobAskResponse, ActionTargetsResponse, RunActionRequest, RunnerJob, RunsDay, RunsHour, ServerEvent, StarterJob, StarterRun, ToolCaller, ToolCallRequest, ToolSummary } from '../shared/api.ts'
-import { checkAction, jobTemplate, narrowedBy, narrowValue, templateReads, unbatchable, type ActionSpec } from '../shared/action-spec.ts'
+import { checkAction, jobTemplate, narrowedBy, narrowValue, templateReads, unbatchable, PROXY_HEADER, type ActionSpec } from '../shared/action-spec.ts'
 import { approverInputs, isAsked, workedOut } from '../shared/asked.ts'
 import { HUB_ASKS } from '../shared/asker.ts'
 import { changeInput, countError, INPUT_KINDS, inputEmpty, listOf, namedPlans, plannedInput, plansIn, twiceIn, withoutAttached } from '../shared/input-kinds.ts'
@@ -17,7 +17,7 @@ import { CHANGE_SENDER, CHECK_OUTPUT, DIFFERS_OUTPUT, readStatement, STATEMENT_F
 import { changes, editsList, heldList, runChanges } from '../shared/list-change.ts'
 import { ACTION_ICON, REVEAL_MAX_MS, REVEAL_WAIT_MS, byHand, reservedForPeople, type ActionAccess, JOB_CEILING, RESERVED_PREFIX, SCHEDULE_BLUEPRINT, namesSelf, TOOL_TIERS, actionTargets, can, entityId, isFinished, narrowingInputs, parseDuration, retryWait, type BatchWidth, parseEntityId, entityIdFor, inputPicks, type Action, type ActionBackend, type Home, type ActionInputDef, type ActionRun, type ActionRunState, type HeldFor, type AccessGrant, type Approval, type ApprovalPart, type RouteAsks, owedOf, owedWords, type ActionOrigin, type ActionStats, type ActionRule, type ActionTool, type ActionTrigger, type ActionView, type Entity, type EntityRef, type Filter, type Identity, type InputUnique, type Outcome, type Source, type ToolTier, type WroteBack } from '../shared/model.ts'
 import { OUTPUTS_MAX, isImageOutput, readLines, type OutputValue, type RunLine, type RunStep } from '../shared/run-marks.ts'
-import { pathsOf, render, scopeEntity, type Scope } from '../shared/template.ts'
+import { pathsOf, render, renderUrl, scopeEntity, UrlRefused, type Scope } from '../shared/template.ts'
 import { record } from './activity.ts'
 import { artifactOf, checkOf, decidedEvent, digestOf, endedEvent, outcomeOf, routedEvent, routingOf, stated, statedEvent, type ChangeAsker, type JudgedRoute } from './change-events.ts'
 import type { ChangeJudgeClient } from './judge.ts'
@@ -25,14 +25,15 @@ import { recordActionRun, type RunnerReading } from './metrics.ts'
 import { approvalOf } from './approvals.ts'
 import type { Blueprints } from './blueprints.ts'
 import { BehalfError, askingFor, needsOwnSignIn, type Behalf } from './behalf.ts'
-import type { Checks } from './checks.ts'
+import { SecretRefused, type Checks } from './checks.ts'
+import { originOf, refusedCall } from './outbound.ts'
 import type { Db, Queryable } from './db.ts'
 import type { Entities } from './entities.ts'
 import type { Events } from './events.ts'
 import type { Logger } from './log.ts'
 import { answerOf, EndedUnanswered, type Listener } from './held.ts'
 import { EVENT_STREAM } from '../shared/held.ts'
-import { fetchPatient, fetchTimed } from './metrics.ts'
+import { fetchPatient, fetchTimed, recordRefusal } from './metrics.ts'
 import { ALL } from './query.ts'
 import type { Reader } from './read.ts'
 import type { ActionGate, Owned, View } from './visibility.ts'
@@ -473,6 +474,41 @@ function withQuery(url: string, query: Record<string, unknown>): string {
   return text ? `${url}${url.includes('?') ? '&' : '?'}${text}` : url
 }
 
+/** Why a run that waited is called off when its action moved under it. */
+const CHANGED_SINCE = 'its action was changed after it was asked and does something else now, so a yes would be for what nobody asked: ask again'
+
+/** Whether a caller reads where an action calls and what it sends: whoever defines actions does. An address may be a key of its own. */
+const readsBackend = (identity: Pick<Identity, 'permissions' | 'admin'>): boolean => identity.admin || identity.permissions.includes('actions.manage')
+
+/** A backend as someone who only runs the action reads it: what kind it is and who carries the run, and nothing of where it calls, with what, or how. */
+export function backendShown(backend: ActionBackend): ActionBackend {
+  switch (backend.type) {
+    case 'webhook':
+      return { type: 'webhook', url: '', ...(backend.method ? { method: backend.method } : {}), ...(backend.finish ? { finish: backend.finish } : {}), ...(backend.timeout ? { timeout: backend.timeout } : {}) }
+    case 'github_workflow':
+      return { type: 'github_workflow', owner: '', repo: '', workflow: '', secretRef: '' }
+    case 'runner':
+      return { type: 'runner', runner: backend.runner, command: [], ...(backend.timeout ? { timeout: backend.timeout } : {}) }
+    case 'record':
+      return { type: 'record', source: backend.source, blueprint: backend.blueprint, key: '' }
+    case 'job':
+      return { type: 'job', starter: backend.starter, template: '', image: '' }
+    case 'decide':
+      return { type: 'decide', verdict: backend.verdict }
+    default:
+      return backend
+  }
+}
+
+/** The secret an action sends and the address it sends it to, where the action says both itself. An address made from what a run is given is judged as the run is made. */
+export function sendsSecret(action: Pick<ActionSpec, 'backend'>, githubApi: string): { secret: string; url: string } | null {
+  const backend = action.backend
+  if (backend.type === 'github_workflow') return { secret: backend.secretRef, url: githubApi }
+  if (backend.type !== 'webhook' || !backend.secretRef) return null
+  const at = originOf(backend.url.replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#]*).*$/is, '$1'))
+  return at ? { secret: backend.secretRef, url: at } : null
+}
+
 export class Actions {
   private cache: Action[] = []
 
@@ -512,7 +548,8 @@ export class Actions {
   async listFor(identity: Identity, view: View): Promise<ActionView[]> {
     const [offered, last, stats, pinned] = await Promise.all([this.offered(identity, view), this.lastRuns(view), this.stats(), this.deps.pinned(identity)])
     const homes = await this.homes(identity, view, offered.map((o) => o.action.home))
-    return offered.map(({ action: a, canRun }) => ({ ...this.placed(a, view, homes), canRun, lastRun: last.get(a.id) ?? null, stats: stats.get(a.id) ?? NO_STATS, ...(pinned ? { pinned: pinned.has(a.id) } : {}) }))
+    const whole = readsBackend(identity)
+    return offered.map(({ action: a, canRun }) => ({ ...this.placed(whole ? a : { ...a, backend: backendShown(a.backend) }, view, homes), canRun, lastRun: last.get(a.id) ?? null, stats: stats.get(a.id) ?? NO_STATS, ...(pinned ? { pinned: pinned.has(a.id) } : {}) }))
   }
 
   /**
@@ -621,7 +658,7 @@ export class Actions {
   /** One action as a reader gets it. `canRun` is the caller's to say: a list and a page ask it differently. */
   async shown(a: Action, identity: Identity, view: View, canRun: boolean): Promise<ActionView> {
     const [last, stats, pinned, homes] = await Promise.all([this.lastRuns(view), this.stats(a.id), this.deps.pinned(identity), this.homes(identity, view, [a.home])])
-    return { ...this.placed(a, view, homes), canRun, lastRun: last.get(a.id) ?? null, stats: stats.get(a.id) ?? NO_STATS, ...(pinned ? { pinned: pinned.has(a.id) } : {}) }
+    return { ...this.placed(readsBackend(identity) ? a : { ...a, backend: backendShown(a.backend) }, view, homes), canRun, lastRun: last.get(a.id) ?? null, stats: stats.get(a.id) ?? NO_STATS, ...(pinned ? { pinned: pinned.has(a.id) } : {}) }
   }
 
   /**
@@ -841,6 +878,16 @@ export class Actions {
       if (unserved) {
         this.deps.log.warn('tool refused: its runner does not serve it', { action: spec.id, runner: runner.id, origin: origin.kind, reason: unserved })
         throw new ActionError(`tool: ${unserved}`, 403)
+      }
+    }
+    if (origin.kind === 'ui' || origin.kind === 'source') {
+      // Whoever makes an action never decides where a stored secret goes: whoever manages secrets named that.
+      const sends = sendsSecret(spec, this.deps.githubApi)
+      const named = sends ? await this.deps.checks.secretOrigins(sends.secret) : null
+      if (sends && named && !named.includes(originOf(sends.url) ?? '')) {
+        recordRefusal('secret_destination')
+        this.deps.log.warn('action refused: it sends a secret where nobody named it may go', { action: spec.id, secret: sends.secret, to: originOf(sends.url), named })
+        throw new ActionError(`backend.secretRef: ${new SecretRefused(sends.secret, originOf(sends.url)).message}`, 403)
       }
     }
     if (spec.backend.type === 'job') {
@@ -1440,7 +1487,7 @@ export class Actions {
     if (judged && stated) noted.push({ at: requestedAt.toISOString(), message: verdictText(judged.answer, judged.fences, judged.own, stated.statement) })
     // The run, the row that says it was asked, and its change events are written together: what was stated is never lost to a run that failed to be written, nor the run to its events.
     await this.deps.db.tx(async (client) => {
-      await client.query('INSERT INTO action_runs (id, action, blueprint, key, inputs, actor, state, log, created_at, tiers, revises, approvals_needed, held_for, approvers, requested_for, by_address, current, statement_digest, routed, route_asks, agent, requester_decides, change_later, asked_by_run, work, why, agent_named, by_hand, asked_through, event) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30)', [
+      await client.query('INSERT INTO action_runs (id, action, blueprint, key, inputs, actor, state, log, created_at, tiers, revises, approvals_needed, held_for, approvers, requested_for, by_address, current, statement_digest, routed, route_asks, agent, requester_decides, change_later, asked_by_run, work, why, agent_named, by_hand, asked_through, event, asked_print) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31)', [
         runId,
         action.id,
         entity?.blueprint ?? null,
@@ -1472,6 +1519,7 @@ export class Actions {
         // A run a job asked for names that run instead.
         how.askedBy ? null : (how.through ?? null),
         how.event ?? null,
+        waits ? this.printOf(action) : null,
       ])
       // The row says who really called, the tier a tool reached with, and what the run asked to be granted, each only when there is one.
       const told = { ...(how.through ? { via: how.through } : {}), ...(requestedFor ? { requestedFor } : {}), ...(requesterDecides ? { requesterDecides } : {}), ...(action.tool ? { tool: action.tool.tier } : {}), ...(tiers.length ? { tiers } : {}), ...(revises ? { revises } : {}), ...(differs.length ? { differs: differs.map((d) => d.input) } : {}), ...(listed.length ? { current: kept } : {}) }
@@ -1769,9 +1817,9 @@ export class Actions {
     for (let i = 0; i < rows.length; i += 1000) {
       const part = rows.slice(i, i + 1000)
       await this.deps.db.query(
-        `INSERT INTO action_runs (id, action, blueprint, key, inputs, actor, state, log, created_at, tiers, batch, approvals_needed, held_for, agent, agent_named, by_hand)
-         SELECT id, $1, blueprint, key, inputs::jsonb, $2, state, log::jsonb, $3, '[]'::jsonb, $4, CASE WHEN state = 'awaiting' THEN $11::int ELSE 1 END, held, $13, $14, $15 FROM unnest($5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[], $12::text[]) AS t(id, blueprint, key, state, log, inputs, held)`,
-        [action.id, identity.name, at, batch, part.map((r) => r.id), part.map((r) => r.entity.blueprint), part.map((r) => r.entity.key), part.map((r) => r.state), part.map((r) => said(r.state)), part.map((r) => JSON.stringify(r.inputs)), needed(action), part.map((r) => r.held), identity.agent ?? null, !!identity.agentNamed, hand && !identity.agent],
+        `INSERT INTO action_runs (id, action, blueprint, key, inputs, actor, state, log, created_at, tiers, batch, approvals_needed, held_for, agent, agent_named, by_hand, asked_print)
+         SELECT id, $1, blueprint, key, inputs::jsonb, $2, state, log::jsonb, $3, '[]'::jsonb, $4, CASE WHEN state = 'awaiting' THEN $11::int ELSE 1 END, held, $13, $14, $15, CASE WHEN state = 'awaiting' THEN $16::text END FROM unnest($5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[], $12::text[]) AS t(id, blueprint, key, state, log, inputs, held)`,
+        [action.id, identity.name, at, batch, part.map((r) => r.id), part.map((r) => r.entity.blueprint), part.map((r) => r.entity.key), part.map((r) => r.state), part.map((r) => said(r.state)), part.map((r) => JSON.stringify(r.inputs)), needed(action), part.map((r) => r.held), identity.agent ?? null, !!identity.agentNamed, hand && !identity.agent, this.printOf(action)],
       )
     }
     // A run that waits is told to its deciders as any other is; a run that goes straight to its runner is the batch's to tell.
@@ -1911,7 +1959,7 @@ export class Actions {
       const noted = i.differs.map((d) => ({ at, message: `input "${d.input}" differs from what the hub filled in for whoever asked: ${asText(d.filled)} filled in, ${asText(d.sent)} sent` }))
       const ofRun = stated[index]
       if (i.judged && ofRun) noted.push({ at, message: verdictText(i.judged.answer, i.judged.fences, i.judged.own, ofRun.statement) })
-      await client.query('INSERT INTO action_runs (id, action, blueprint, key, inputs, actor, state, log, created_at, tiers, approvals_needed, held_for, current, change_set, set_index, statement_digest, routed, route_asks, agent, asked_by_run, work, why, agent_named, by_hand, asked_through) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)', [
+      await client.query('INSERT INTO action_runs (id, action, blueprint, key, inputs, actor, state, log, created_at, tiers, approvals_needed, held_for, current, change_set, set_index, statement_digest, routed, route_asks, agent, asked_by_run, work, why, agent_named, by_hand, asked_through, asked_print) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)', [
         i.runId,
         i.action.id,
         i.entity?.blueprint ?? null,
@@ -1937,6 +1985,7 @@ export class Actions {
         !!identity.agentNamed,
         hand && !identity.agent,
         askedBy ? null : (through ?? null),
+        this.printOf(i.action),
       ])
       const told = { ...(through ? { via: through } : {}), ...(i.differs.length ? { differs: i.differs.map((d) => d.input) } : {}), ...(i.listed.length ? { current: i.kept } : {}) }
       await record(client, 'action.requested', i.entity, null, identity.name, { action: i.action.id, run: i.runId, inputs: withoutAttached(i.action.inputs, i.inputs), state: 'awaiting', set, ...told })
@@ -2075,6 +2124,7 @@ export class Actions {
       this.deps.log.info('action run waits for the start its route names', { run: run.id, action: run.action, start: from })
       return { waits: `its route lets it start no earlier than ${from}` }
     }
+    if (!(await this.asAsked(run))) return { state: 'cancelled' }
     // A run of an ordered change set starts only once every run before it in the set succeeded (ORY-5029).
     if (run.changeSet) {
       const before = await this.before(run)
@@ -2436,6 +2486,7 @@ export class Actions {
    */
   async approve(id: string, identity: Identity, view?: View, note?: string, set?: string, digest?: string, given: Record<string, unknown> = {}): Promise<ActionRun> {
     const run = await this.decidable(id, identity, view, set)
+    if (!(await this.asAsked(run))) throw new ActionError(`Run "${id}" was called off: ${CHANGED_SINCE}`, 409)
     const action = this.get(run.action)
     const changeName = changeInput(action?.inputs ?? {})
     if (run.statementDigest) {
@@ -3397,9 +3448,12 @@ export class Actions {
         this.deps.log.debug('action run not watched: its action no longer starts a workflow', { run: row.id, action: row.action })
         continue
       }
-      const secret = await this.deps.checks.openSecret(backend.secretRef)
+      const secret = await this.deps.checks.openSecret(backend.secretRef, this.deps.githubApi).catch((error: unknown) => {
+        if (error instanceof SecretRefused) return undefined
+        throw error
+      })
       if (secret === undefined) {
-        this.deps.log.warn('action run not watched: secret missing', { run: row.id, action: row.action, secret: backend.secretRef })
+        this.deps.log.warn('action run not watched: its secret is missing, or may not be sent to GitHub', { run: row.id, action: row.action, secret: backend.secretRef })
         continue
       }
       const headers = { accept: 'application/vnd.github+json', authorization: `Bearer ${secret}`, 'user-agent': 'orrery-actions/1' }
@@ -3675,6 +3729,7 @@ export class Actions {
     try {
       req = await this.build(backend, scope, as, grant)
     } catch (error) {
+      if (error instanceof SecretRefused || error instanceof UrlRefused) return await this.neverCalled(run, action, error.message)
       if (!(error instanceof BehalfError)) throw error
       await this.update(run.id, { state: 'failed', finishedAt: new Date() }, error.message)
       await this.finished(run, null, null, { action: action.id, run: run.id, state: 'failed', reason: 'not as the person' }, 'failed')
@@ -3783,6 +3838,8 @@ export class Actions {
       this.deps.log.info('action run handed to its backend', { run: run.id, action: action.id, backend: backend.type, status: res.status, asPerson: backend.type === 'webhook' && Boolean(backend.onBehalf) })
     } catch (error) {
       if (!(await this.stillOpen(run))) return
+      const refused = refusedCall(error)
+      if (refused) return await this.neverCalled(run, action, refused.message)
       const reason = error instanceof Error ? error.message : String(error)
       if (left?.aborted) return await this.unknown(run, `the request that asked for it closed before ${req.what} answered, so the hub closed its own. ${HANDED}`, { reason: 'nobody left to reveal to', left: true }, false)
       if (error instanceof EndedUnanswered) return await this.unknown(run, `${req.what} ended its event stream before its answer. ${HANDED}`, { reason }, !ear)
@@ -3798,6 +3855,37 @@ export class Actions {
       await this.finished(run, null, null, { action: action.id, run: run.id, state: 'failed', reason }, 'failed')
       this.deps.log.warn('action run failed: backend unreachable', { run: run.id, action: action.id, backend: backend.type, error: reason, cause })
     }
+  }
+
+  /** Ends a run whose call the hub does not make: it would be refused the same way again, so it is not tried again. */
+  private async neverCalled(run: ActionRun, action: Action, why: string): Promise<void> {
+    await this.update(run.id, { state: 'failed', finishedAt: new Date() }, why)
+    await this.finished(run, null, null, { action: action.id, run: run.id, state: 'failed', reason: why }, 'failed')
+    this.deps.log.warn('action run failed: the hub does not make its call', { run: run.id, action: action.id, reason: why })
+  }
+
+  /**
+   * What an approval is given for, beside the run's inputs: what the action
+   * hands the run to and what it lets a run write back. Its words, its icon,
+   * and who may run it move nothing a run does.
+   */
+  private printOf(action: Action): string {
+    return createHash('sha256').update(stable({ backend: action.backend, refreshes: action.refreshes ?? null })).digest('hex')
+  }
+
+  /**
+   * Whether a run that needed a yes is still what was asked. One whose action
+   * does something else now is called off: a yes is for what the approver
+   * read, never for what it became. A run asked before the hub kept this, and
+   * one that never waited, has nothing to hold it to.
+   */
+  private async asAsked(run: ActionRun): Promise<boolean> {
+    const action = this.get(run.action)
+    const print = (await this.deps.db.query<{ asked_print: string | null }>('SELECT asked_print FROM action_runs WHERE id = $1', [run.id])).rows[0]?.asked_print
+    if (!action || !print || print === this.printOf(action)) return true
+    this.deps.log.warn('action run called off: its action does something else than when it was asked', { run: run.id, action: run.action, state: run.state })
+    await this.cancel(run, CHANGED_SINCE, null)
+    return false
   }
 
   /**
@@ -4035,7 +4123,9 @@ export class Actions {
 
   /** The request a webhook or workflow backend makes. Null when the secret it names is not in the hub. */
   private async build(backend: Exclude<ActionBackend, { type: 'runner' | 'job' | 'record' | 'caller' | 'decide' | 'schedule' | 'report' }>, scope: Scope, by: string, grant: string | null = null): Promise<{ url: string; method: string; headers: Record<string, string>; body: string; what: string; link?: string } | null> {
-    const secret = backend.secretRef ? await this.deps.checks.openSecret(backend.secretRef) : undefined
+    const to = backend.type === 'github_workflow' ? this.deps.githubApi : withQuery(renderUrl(backend.url, scope), render(backend.query ?? {}, scope) as Record<string, unknown>)
+    // The secret is opened for the address the run calls, once that address is worked out: a place nobody named for it is refused.
+    const secret = backend.secretRef ? await this.deps.checks.openSecret(backend.secretRef, to) : undefined
     if (backend.secretRef && secret === undefined) return null
     const headers: Record<string, string> = { 'content-type': 'application/json', 'user-agent': 'orrery-actions/1' }
     if (secret !== undefined) headers.authorization = `Bearer ${secret}`
@@ -4045,8 +4135,8 @@ export class Actions {
       const url = `${this.deps.githubApi}/repos/${encodeURIComponent(backend.owner)}/${encodeURIComponent(backend.repo)}/actions/workflows/${encodeURIComponent(backend.workflow)}/dispatches`
       return { url, method: 'POST', headers, body: JSON.stringify({ ref: backend.ref ?? 'main', inputs, return_run_details: true }), what: `workflow ${backend.workflow}`, link: `https://github.com/${backend.owner}/${backend.repo}/actions/workflows/${backend.workflow}` }
     }
-    for (const [k, v] of Object.entries(render(backend.headers ?? {}, scope) as Record<string, unknown>)) headers[k.toLowerCase()] = asText(v)
-    const url = withQuery(asText(render(backend.url, scope)), render(backend.query ?? {}, scope) as Record<string, unknown>)
+    for (const [k, v] of Object.entries(render(backend.headers ?? {}, scope) as Record<string, unknown>)) if (!PROXY_HEADER.test(k)) headers[k.toLowerCase()] = asText(v)
+    const url = to
     // Asked last, so no rendered header replaces the person's token, and only for the URL the delegate lists.
     if (backend.onBehalf) headers.authorization = `Bearer ${await this.deps.behalf.tokenFor(backend.onBehalf, by, url, grant)}`
     const payload = backend.body === undefined ? { run: scope.run, action: scope.action, entity: scope.entity, inputs: scope.inputs, by: scope.by } : render(backend.body, scope)

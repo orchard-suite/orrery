@@ -75,8 +75,9 @@ export const sourceSpecSchema = z.object({
     .nullish(),
   git: z
     .object({
-      url: z.string().min(1),
-      branch: z.string().min(1).default('main'),
+      // A repository over https or ssh, or a folder on the hub's own disk: nothing that starts a program, and nothing git takes for an option.
+      url: z.string().min(1).refine((u) => /^(https?|ssh|file):\/\/[^\s-]/i.test(u) || /^\/[^\s]*$/.test(u) || /^[\w.][\w.-]*@[\w.][\w.-]*:[^\s:-][^\s]*$/.test(u), 'a repository is named by an https or ssh address'),
+      branch: z.string().min(1).regex(/^[^\s-][^\s]*$/, 'a branch does not start with "-"').default('main'),
       glob: z.string().min(1).default('**/*.yaml'),
       webUrl: z.string().optional(),
       auth: z

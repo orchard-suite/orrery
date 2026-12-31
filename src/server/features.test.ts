@@ -131,7 +131,7 @@ describe('calculation fields', () => {
 
 describe('health checks and runners', () => {
   it('runs hub checks with a secret, and a LAN runner pulls its checks and pushes results into a reachability matrix', async () => {
-    await session('/v1/secrets/site-token', { method: 'PUT', ...body({ value: 's3cret' }) })
+    await session('/v1/secrets/site-token', { method: 'PUT', ...body({ value: 's3cret', origins: [`http://127.0.0.1:${webPort}`] }) })
     const check = { url: `http://127.0.0.1:${webPort}/healthz`, expectBody: 'orrery', auth: { type: 'bearer', secretRef: 'site-token' }, runners: ['hub', 'lan-runner'] }
     expect((await machine('/v1/ingest/entities/web_app/site', { method: 'PATCH', ...body({ fields: { health: check } }) })).status).toBe(200)
     await hub.checks.runHub()

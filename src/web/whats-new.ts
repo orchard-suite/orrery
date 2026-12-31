@@ -19,6 +19,11 @@ export interface ReleaseNote {
 /** Newest first. */
 export const NOTES: ReleaseNote[] = [
   {
+    after: '3.111.3',
+    title: 'Secrets go only where you say',
+    text: 'If you keep the hub’s secrets, each now lists the only places it may be sent. The places in use today are filled in for you. Find them on Sources, under **Check secrets**, and press **Places** to change them. A new secret goes nowhere until you name a place. Also, a run that waits for a yes is called off when its action is changed to do something else: ask for it again.',
+  },
+  {
     after: '3.110.3',
     title: 'Sprout sits beside every page',
     text: 'Press Sprout in the rail, or at the top of a phone, and your chats open beside the page. They are the same chats you have in Vantage. Sprout sees the page you are on: ask about it, or ask it to take you somewhere, narrow a list, or fill in a form. It never presses Run. That stays yours. Ask Sprout on a thing or a run opens the one chat you keep about it.',

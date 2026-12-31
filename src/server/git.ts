@@ -27,6 +27,9 @@ import type { Welcome } from './welcome.ts'
 import type { ColumnStandards } from './standard.ts'
 import type { Conventions } from './conventions.ts'
 
+/** What git takes from the hub's own environment: where it runs, how it reaches out, and nothing else the hub was told. */
+const GIT_ENV = ['PATH', 'HOME', 'TMPDIR', 'USER', 'LANG', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'GIT_SSL_CAINFO', 'GIT_SSH_COMMAND', 'SSH_AUTH_SOCK', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy']
+
 const execRaw = promisify(execFile)
 
 /** Runs git; an error carries stderr only, never the command line with its auth header. */
@@ -121,13 +124,16 @@ export class GitSources {
       token = await installationToken(git.auth.appId, git.auth.installationId, token)
       this.deps.log.info('github app installation token minted', { source: source.id, appId: git.auth.appId })
     }
-    const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' }
+    // Git is told what it needs to reach a repository and none of the hub's own settings, reads one only over a protocol that fetches, and writes a link as the text it holds.
+    const env: NodeJS.ProcessEnv = { GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: 'https:http:ssh:git:file' }
+    for (const name of GIT_ENV) if (process.env[name] !== undefined) env[name] = process.env[name]
+    const plain = ['-c', 'core.symlinks=false', '-c', 'core.hooksPath=/dev/null']
     // The token travels as a header on each command, never into the stored remote.
     const auth = token ? ['-c', `http.extraheader=Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`] : []
     if (existsSync(join(dir, '.git'))) {
       try {
-        await exec('git', [...auth, 'fetch', '--depth', '1', 'origin', git.branch], { cwd: dir, env, timeout: 120_000 })
-        await exec('git', ['reset', '--hard', 'FETCH_HEAD'], { cwd: dir, env })
+        await exec('git', [...auth, 'fetch', '--depth', '1', '--', 'origin', git.branch], { cwd: dir, env, timeout: 120_000 })
+        await exec('git', [...plain, 'reset', '--hard', 'FETCH_HEAD'], { cwd: dir, env })
         return dir
       } catch (error) {
         this.deps.log.warn('git fetch failed; cloning fresh', { source: source.id, error })
@@ -135,7 +141,7 @@ export class GitSources {
       }
     }
     await mkdir(join(this.dataDir, 'git'), { recursive: true })
-    await exec('git', [...auth, 'clone', '--depth', '1', '--branch', git.branch, git.url, dir], { env, timeout: 300_000 })
+    await exec('git', [...auth, ...plain, 'clone', '--depth', '1', '--branch', git.branch, '--', git.url, dir], { env, timeout: 300_000 })
     return dir
   }
 }

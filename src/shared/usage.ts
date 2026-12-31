@@ -59,6 +59,7 @@ export const CHANGE_EVENTS: Record<ChangeKind, string | null> = {
   'user.removed': 'Person Removed',
   'role.changed': 'Role Changed',
   'access.refused': null,
+  'abuse.suspected': null,
   'access.viewed': 'View As Started',
   'ingest.failed': null,
   'action.changed': 'Action Changed',

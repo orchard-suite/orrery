@@ -1542,6 +1542,14 @@ Sign-in decides who gets in. The hub decides what they may do.
   `sources.manage`, `secrets.manage`, `tokens.manage`, `budgets.set`,
   `users.manage`, `audit.view`, `posture.read`, `access.values`, and the
   ones for actions and tools (docs/actions.md).
+- A source that reads the catalog's files from git, runs commands, holds a
+  grant an admin gave it, or may write what access is decided from is an
+  admin's to register, change, or hand over, and so is its key. Whoever holds
+  `sources.manage` keeps the rest, and the words of any.
+- A stored secret names the only places it may be sent (`origins`). Whoever
+  holds `secrets.manage` names them; whoever defines an action or a health
+  check cannot send a secret anywhere else. A new secret goes nowhere until a
+  place is named.
 - A **role** is a named bundle of permissions that you define on the Access
   page and give to people. A hub starts with three you can change or remove:
   Viewer, Contributor, Architect. The Admin role is the hub's own.
@@ -1972,6 +1980,23 @@ keeps the whole statement. The watch's
 verdict on a change, `change.observed`, is kept with its run too, and is
 not forwarded: the watch sends it to Annals itself.
 
+### Someone who keeps trying
+
+Everything the hub answers needs a sign-in, but for a short list of doors in
+`src/server/doors.ts`: the health probes, the sign-in's own pages, and the
+page's files. A route that is not on it is refused to a visitor.
+
+What the hub refuses is watched. Ten different keys nobody was given from one
+address in ten minutes (or a hundred from everywhere), a hundred different
+things refused to one signed-in caller, or a key that was taken away and is
+used again writes one `abuse.suspected` row, moves `orrery.abuse.suspected`,
+and is told to the hub's admins by the notification desk. Nobody is blocked:
+many people can share an address. For the address to be the caller's own,
+`CLIENT_ADDRESS_HEADER` must name the header the ingress writes.
+
+A change sent to the session port by another site's page is refused, and only
+the hub itself and the Vantage at `VANTAGE_URL` may show the hub inside a page.
+
 ## Deploy
 
 Two hostnames, two ingress policies. The UI host sits behind an Entra login
@@ -2113,8 +2138,9 @@ which an architect turns on field by field.
 | `orrery.kept.lookups` | `orrery.kept`, `orrery.result` | Whether a grid's listing or a page's answer was already kept |
 | `orrery.queue.depth` | `orrery.queue` | Entities waiting to be derived |
 | `http.client.request.duration` | `orrery.peer`, `http.response.status_code` | Every call the hub makes out: GitHub, a webhook, a health check, the issuer, the incident desk, Annals, the Faro receiver |
-| `orrery.auth` | `orrery.surface`, `orrery.outcome` | How each request signed in: let in, refused, or a token whose person has gone |
+| `orrery.auth` | `orrery.surface`, `orrery.outcome` | How each request signed in: let in, refused, a key that was taken away (`revoked`), or a token whose person has gone |
 | `orrery.refusals` | `orrery.reason` | Requests turned down on policy: a permission not held, a view-as, an action's rules, a hidden field read, a hand edit of what access is decided from, a source's write it does not own, a blueprint a source did not offer |
+| `orrery.abuse.suspected` | `orrery.kind` | Callers who kept trying: `keys` nobody was given, `doors` they may not open, a `revoked` key still used. Each kind starts at zero, so any rise is news |
 | `orrery.usage.events` | `orrery.event`, `orrery.source` | Usage events by name (see Usage telemetry), from the hub or a page. Every name is a series from the start, at zero until it happens, so a board lists what nobody uses |
 | `orrery.agent.calls` | `orrery.tool` | MCP tool calls, by tool; a name the hub has no tool for counts as `unknown`. Every tool and every refusal reason starts at zero |
 | `orrery.agent.answer.size` | `orrery.tool` | How big the answer to one MCP tool call was, in bytes, by tool. A batch of calls is not measured |

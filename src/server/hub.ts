@@ -4,7 +4,8 @@ import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { Hono } from 'hono'
 import { Access, parseAliases } from './access.ts'
-import { Actions } from './actions.ts'
+import { Actions, sendsSecret } from './actions.ts'
+import { guardOwnPorts } from './outbound.ts'
 import { Batches } from './batches.ts'
 import { ChangeSets } from './change-sets.ts'
 import { Queries } from './queries.ts'
@@ -76,9 +77,11 @@ import { BROWSER_EVENTS, CHANGE_EVENTS, HUB_EVENTS } from '../shared/usage.ts'
 import { observeHub, observeRunners, seedCounts, timeQueries, timed } from './metrics.ts'
 import { changeJudge } from './judge.ts'
 import { OAuth } from './oauth.ts'
+import { Watch } from './watch.ts'
 
 export interface Hub {
   app: Hono<AppEnv>
+  watch: Watch
   db: Db
   /** The database as the walks of what people own reach it: connections of their own. */
   walks: Db
@@ -146,6 +149,7 @@ export interface Hub {
 
 export async function createHub(config: Config, version: string, opts: { reset?: boolean; idTokens?: IdTokenVerifier; judgeFetch?: typeof fetch } = {}): Promise<Hub> {
   const log = createLogger('orrery')
+  guardOwnPorts([config.PORT, config.INGEST_PORT])
   const dataDir = resolve(config.DATA_DIR)
   const dbLog = createLogger('db')
   const db = new Db(connectionOf(config), dbLog, { max: config.DATABASE_POOL_MAX, statementSeconds: config.DATABASE_STATEMENT_SECONDS })
@@ -273,6 +277,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
   const actions = new Actions({ planNames, identityFor: (email) => people().find((p) => p.name === email) ?? null, db, blueprints, reader, sources, checks, events, viewOf, person: () => visibility.personSetting()?.blueprint ?? null, mayRun: (identity, action) => visibility.mayRun(identity, action), grantsLetIn: (address, grants) => visibility.grantsLetIn(address, grants), gate: (identity, action) => visibility.gate(identity, action), owned: (who) => visibility.ownedKept(who), asker: (who) => askers.of(who), entities, decides: (blueprint, names) => visibility.refusesRecordWrite(blueprint, names), pinned: async (identity) => (identity.kind === 'user' ? new Set((await pins.of(identity.name)).flatMap((p) => (p.kind === 'action' ? [p.id] : []))) : null), people: () => access.listUsers().map((u) => { const judged = identityOf({ ...u, admin: false }, access); return { ...judged, permissions: judged.permissions.filter((p) => p !== 'actions.approve') } }), deciding: async () => [...people(), ...(await sources.listTokens()).filter((t) => t.kind === 'access').map((t) => accessTokenIdentity(t, access))], seenBy: (identity) => visibility.view(identity), log: createLogger('actions'), publicUrl: config.PUBLIC_URL, githubApi: config.GITHUB_API_URL, behalf, timeoutMinutes: config.ACTION_TIMEOUT_MINUTES, judge: changeJudge(config.JUDGE_URL, config.JUDGE_TOKEN, createLogger('judge'), opts.judgeFetch), agentPersonDecides: config.AGENT_PERSON_DECIDES, version })
   await actions.load()
   await actions.ensureBuiltins(HUB_ACTIONS)
+  await checks.nameOrigins(actions.list().flatMap((a) => sendsSecret(a, config.GITHUB_API_URL) ?? []))
   visibility.attach(actions)
   const batches = new Batches({ db, actions, reader, events, log: createLogger('batches') })
   const changeSets = new ChangeSets({ db, actions, events, people, viewOf: (identity) => visibility.view(identity), log: createLogger('change-sets') })
@@ -310,9 +315,10 @@ export async function createHub(config: Config, version: string, opts: { reset?:
   const triggers = new Triggers({ db, actions, identityFor: (email) => people().find((p) => p.name.toLowerCase() === email.toLowerCase()) ?? null, viewOf: (identity) => visibility.view(identity), log: createLogger('triggers') })
   const git = new GitSources({ db, blueprints, standards, conventions, welcome, entities, rules, runs, scorecards, alerts, actions, icons, sources, events, visibility, log: createLogger('git') }, dataDir)
   const oauth = new OAuth(db, createLogger('oauth'))
+  const watch = new Watch(db, createLogger('watch'))
   const idTokens = opts.idTokens ?? (config.AUTH_MODE === 'proxy' && config.AUTH_ISSUER ? idTokenVerifier(config.AUTH_ISSUER, config.AUTH_AUDIENCE ?? '', undefined, config.AUTH_API_SCOPE) : undefined)
   let draining = false
-  const app = createApp({ draining: () => draining, idTokens, oauth, behalf, config, db, values, blueprints, standards, conventions, welcome, entities, reader, runs, rules, sources, writes, load, cardinality, budgets, previews, holds, vetting, access, findings, git, scorecards, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, explains, works, verdicts, logWrites, triggers, events, visibility, lists, icons, pictures, presence, pins, stars, walks, preferences, askers, log: createLogger('http'), version, webDir: existsSync(webDir) ? webDir : null })
+  const app = createApp({ draining: () => draining, idTokens, oauth, watch, behalf, config, db, values, blueprints, standards, conventions, welcome, entities, reader, runs, rules, sources, writes, load, cardinality, budgets, previews, holds, vetting, access, findings, git, scorecards, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, explains, works, verdicts, logWrites, triggers, events, visibility, lists, icons, pictures, presence, pins, stars, walks, preferences, askers, log: createLogger('http'), version, webDir: existsSync(webDir) ? webDir : null })
   const tick = () => timed('lifecycle.tick', async () => {
     await runs.tick(config.TOMBSTONE_DAYS, config.RUN_DAYS, config.RELINK_MINUTES)
     await scorecards.recordHistory()
@@ -329,6 +335,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
     await pruneActivity(db, config.ACTIVITY_DAYS, log)
     await presence.prune()
     await oauth.prune()
+    await watch.prune()
     await load.prune(config.LOAD_DAYS)
     await cardinality.measure()
     await deriver.reconcile()
@@ -383,7 +390,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
       }),
     catchUp,
   })
-  return { people, app, db, works, walks: walking, blueprints, standards, conventions, welcome, preferences, entities, reader, rules, runs, sources, writes, load, cardinality, budgets, previews, holds, access, findings, git, scorecards, history, values, past, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, scheduleRecords, safePaths, events, visibility, lists, icons, pictures, log, webDir: existsSync(webDir) ? webDir : null, deriver, tick, catchUp, bridge,
+  return { people, app, watch, db, works, walks: walking, blueprints, standards, conventions, welcome, preferences, entities, reader, rules, runs, sources, writes, load, cardinality, budgets, previews, holds, access, findings, git, scorecards, history, values, past, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, scheduleRecords, safePaths, events, visibility, lists, icons, pictures, log, webDir: existsSync(webDir) ? webDir : null, deriver, tick, catchUp, bridge,
     drain: () => {
       draining = true
     },

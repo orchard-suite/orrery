@@ -4,7 +4,7 @@
 // runners on one check give a reachability matrix.
 
 import { z } from 'zod'
-import type { CheckResult, HealthCheck } from '../shared/api.ts'
+import type { CheckResult, HealthCheck, SecretSummary } from '../shared/api.ts'
 import type { EntityRef, StatusLevel } from '../shared/model.ts'
 import type { Blueprints } from './blueprints.ts'
 import type { Db } from './db.ts'
@@ -12,12 +12,25 @@ import type { EntityRow } from './entities.ts'
 import type { Events } from './events.ts'
 import { NO_QUEUE, type Queue } from './derive.ts'
 import type { Logger } from './log.ts'
-import { fetchTimed } from './metrics.ts'
+import { fetchPatient, recordRefusal } from './metrics.ts'
+import { originOf, refusedCall } from './outbound.ts'
 import { layersOf } from './read.ts'
 import type { SecretBox } from './secrets.ts'
+import { SourceError } from './sources.ts'
 import { resolve } from './values.ts'
 
 export const HUB_RUNNER = 'hub'
+
+/** A stored secret asked for a place nobody named for it. */
+export class SecretRefused extends Error {
+  constructor(secret: string, to: string | null) {
+    super(`secret "${secret}" may not be sent to ${to ?? 'that address'}: whoever manages secrets names where it may go, on the Sources page, under Check secrets`)
+  }
+}
+
+const bad = (text: string): never => {
+  throw new SourceError(`"${text}" is no place a secret can be sent: name an origin, such as https://api.example.com`)
+}
 
 export const healthcheckSchema = z.object({
   url: z.string().url(),
@@ -80,27 +93,70 @@ export class Checks {
 
   // Secrets -------------------------------------------------------------------
 
-  async setSecret(name: string, value: string): Promise<void> {
-    if (!/^[a-z0-9][a-z0-9_.-]*$/.test(name)) throw new Error('secret names are lowercase letters, digits, and _ . -')
-    await this.db.query('INSERT INTO secrets (name, sealed, updated_at) VALUES ($1, $2, now()) ON CONFLICT (name) DO UPDATE SET sealed = EXCLUDED.sealed, updated_at = now()', [name, this.secrets.seal(value)])
-    this.log.info('secret stored', { name })
+  /**
+   * Stores a secret, or where one may be sent, or both. A value alone keeps
+   * the places named before; a new one may be sent nowhere until a place is
+   * named, so whoever makes an action never decides where a secret goes.
+   */
+  async setSecret(name: string, set: { value?: string; origins?: string[] }): Promise<void> {
+    if (!/^[a-z0-9][a-z0-9_.-]*$/.test(name)) throw new SourceError('secret names are lowercase letters, digits, and _ . -')
+    const origins = set.origins && [...new Set(set.origins.map((text) => originOf(text) ?? bad(text)))].sort()
+    if (set.value !== undefined) {
+      await this.db.query(`INSERT INTO secrets (name, sealed, origins, updated_at) VALUES ($1, $2, coalesce($3::text[], '{}'), now()) ON CONFLICT (name) DO UPDATE SET sealed = EXCLUDED.sealed, origins = coalesce($3::text[], secrets.origins), updated_at = now()`, [name, this.secrets.seal(set.value), origins ?? null])
+    } else {
+      const moved = await this.db.query('UPDATE secrets SET origins = coalesce($2::text[], origins) WHERE name = $1', [name, origins ?? null])
+      if (!moved.rowCount) throw new SourceError(`No secret is named "${name}"`, 404)
+    }
+    this.log.info('secret stored', { name, value: set.value !== undefined, ...(origins ? { origins } : {}) })
   }
 
-  async listSecrets(): Promise<{ name: string; updatedAt: string }[]> {
-    const rows = await this.db.query<{ name: string; updated_at: Date }>('SELECT name, updated_at FROM secrets ORDER BY name')
-    return rows.rows.map((r) => ({ name: r.name, updatedAt: r.updated_at.toISOString() }))
+  async listSecrets(): Promise<SecretSummary[]> {
+    const rows = await this.db.query<{ name: string; origins: string[] | null; updated_at: Date }>('SELECT name, origins, updated_at FROM secrets ORDER BY name')
+    return rows.rows.map((r) => ({ name: r.name, origins: r.origins ?? [], updatedAt: r.updated_at.toISOString() }))
+  }
+
+  /** Where a secret may be sent, or null for one the hub does not hold. */
+  async secretOrigins(name: string): Promise<string[] | null> {
+    const row = (await this.db.query<{ origins: string[] | null }>('SELECT origins FROM secrets WHERE name = $1', [name])).rows[0]
+    return row ? (row.origins ?? []) : null
+  }
+
+  /**
+   * Names, once, where each secret stored before the hub kept it may be sent:
+   * the places `uses` and the health checks send it to today. One nothing
+   * uses may be sent nowhere until a place is named for it.
+   */
+  async nameOrigins(uses: { secret: string; url: string }[]): Promise<void> {
+    const unnamed = await this.db.query<{ name: string }>('SELECT name FROM secrets WHERE origins IS NULL')
+    if (!unnamed.rowCount) return
+    const all = [...uses, ...(await this.all()).flatMap((c) => (c.check.auth ? [{ secret: c.check.auth.secretRef, url: c.check.url }] : []))]
+    for (const { name } of unnamed.rows) {
+      const origins = [...new Set(all.filter((u) => u.secret === name).flatMap((u) => originOf(u.url) ?? []))].sort()
+      await this.db.query('UPDATE secrets SET origins = $2 WHERE name = $1 AND origins IS NULL', [name, origins])
+      this.log.info('where a stored secret may be sent was named from what sends it today', { secret: name, origins })
+    }
   }
 
   async deleteSecret(name: string): Promise<void> {
     await this.db.query('DELETE FROM secrets WHERE name = $1', [name])
   }
 
-  /** The value of a stored secret, for a runner or an action backend; never for the read API. */
-  async openSecret(name: string): Promise<string | undefined> {
-    const row = await this.db.query<{ sealed: string }>('SELECT sealed FROM secrets WHERE name = $1', [name])
+  /**
+   * The value of a stored secret, to be sent to `url`: for a runner or an
+   * action backend, never for the read API. Undefined when the hub does not
+   * hold it; a `SecretRefused` when nobody named that place for it.
+   */
+  async openSecret(name: string, url: string): Promise<string | undefined> {
+    const row = await this.db.query<{ sealed: string; origins: string[] | null }>('SELECT sealed, origins FROM secrets WHERE name = $1', [name])
     if (!row.rows[0]) {
-      this.log.warn('check references a secret that does not exist', { secret: name })
+      this.log.warn('a secret that does not exist was asked for', { secret: name })
       return undefined
+    }
+    const to = originOf(url)
+    if (!to || !row.rows[0].origins?.includes(to)) {
+      recordRefusal('secret_destination')
+      this.log.warn('secret not opened: nobody named this place for it', { secret: name, to, named: row.rows[0].origins ?? [] })
+      throw new SecretRefused(name, to)
     }
     try {
       return this.secrets.open(row.rows[0].sealed)
@@ -130,7 +186,13 @@ export class Checks {
           continue
         }
         const item: AssignedCheck = { entity: { blueprint: row.blueprint, key: row.key }, field: f.field, check: parsed.data }
-        if (withSecrets && parsed.data.auth) item.secret = await this.openSecret(parsed.data.auth.secretRef)
+        if (withSecrets && parsed.data.auth) {
+          const secret = await this.openSecret(parsed.data.auth.secretRef, parsed.data.url).catch((error: unknown) => {
+            if (error instanceof SecretRefused) return undefined
+            throw error
+          })
+          if (secret !== undefined) item.secret = secret
+        }
         out.push(item)
       }
     }
@@ -145,11 +207,15 @@ export class Checks {
    * Keeps each result as the latest for its check. An entity's status reads
    * whether a check passed and what it failed with, so only a result that is
    * new or says something else of those sends its entity to be derived: a
-   * check that passes again every half minute moves nothing.
+   * check that passes again every half minute moves nothing. A runner speaks
+   * only for the checks that name it: any other result is left out.
    */
   async record(runner: string, results: z.infer<typeof resultSchema>['results']): Promise<number> {
     const moved: EntityRef[] = []
-    for (const r of results) {
+    const asked = new Set((await this.all()).filter((c) => c.check.runners.includes(runner)).map((c) => `${c.entity.blueprint}|${c.entity.key}|${c.field}`))
+    const its = results.filter((r) => asked.has(`${r.blueprint}|${r.key}|${r.field}`))
+    if (its.length < results.length) this.log.warn('check results left out: the checks do not name this runner', { runner, left: results.length - its.length })
+    for (const r of its) {
       const kept = await this.db.query<{ had: boolean; was_ok: boolean | null; was_error: string | null }>(
         `WITH was AS (SELECT ok, error FROM check_results WHERE blueprint = $1 AND key = $2 AND field = $3 AND runner = $4)
          INSERT INTO check_results (blueprint, key, field, runner, ok, status, latency_ms, error, at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
@@ -164,7 +230,7 @@ export class Checks {
     }
     await this.queue.enqueue(this.db, moved)
     await this.queue.inline(moved)
-    return results.length
+    return its.length
   }
 
   /** Latest result per (entity, field, runner), keyed by entity id: of `refs` when given, else of every entity. */
@@ -214,7 +280,7 @@ export async function execute(c: AssignedCheck): Promise<{ ok: boolean; status: 
     else headers[c.check.auth.header ?? 'x-api-key'] = c.secret
   }
   try {
-    const res = await fetchTimed('check', c.check.url, { method: c.check.method, headers, signal: AbortSignal.timeout(c.check.timeoutMs), redirect: 'manual' })
+    const res = await fetchPatient('check', c.check.url, { method: c.check.method, headers, signal: AbortSignal.timeout(c.check.timeoutMs), redirect: 'manual' })
     const latencyMs = Date.now() - started
     const statusOk = typeof c.check.expectStatus === 'number' ? res.status === c.check.expectStatus : c.check.expectStatus === 'ok' ? res.status < 500 : String(res.status)[0] === c.check.expectStatus[0]
     let bodyOk = true
@@ -222,7 +288,7 @@ export async function execute(c: AssignedCheck): Promise<{ ok: boolean; status: 
     const ok = statusOk && bodyOk
     return { ok, status: res.status, latencyMs, error: ok ? null : !statusOk ? `expected ${c.check.expectStatus}, got ${res.status}` : 'body did not contain the expected text', checkedAt: new Date().toISOString() }
   } catch (error) {
-    return { ok: false, status: null, latencyMs: Date.now() - started, error: error instanceof Error ? error.message : String(error), checkedAt: new Date().toISOString() }
+    return { ok: false, status: null, latencyMs: Date.now() - started, error: refusedCall(error)?.message ?? (error instanceof Error ? error.message : String(error)), checkedAt: new Date().toISOString() }
   }
 }
 

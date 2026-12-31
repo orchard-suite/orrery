@@ -131,7 +131,7 @@ beforeAll(async () => {
   })
   await new Promise<void>((r) => hook.listen(0, '127.0.0.1', r))
   hookUrl = `http://127.0.0.1:${(hook.address() as { port: number }).port}`
-  await session('/v1/secrets/hook_token', { method: 'PUT', ...body({ value: 's3cret' }) })
+  await session('/v1/secrets/hook_token', { method: 'PUT', ...body({ value: 's3cret', origins: [hookUrl, githubUrl] }) })
 })
 
 afterAll(async () => {

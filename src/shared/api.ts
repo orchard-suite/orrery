@@ -825,6 +825,14 @@ export interface IconsResponse {
 
 // Health checks and runners ---------------------------------------------------
 
+/** A stored secret as the hub names it: never its value. */
+export interface SecretSummary {
+  name: string
+  /** The only places it may be sent, as origins. Empty: nowhere until one is named. */
+  origins: string[]
+  updatedAt: string
+}
+
 export interface HealthCheck {
   url: string
   method: 'GET' | 'HEAD' | 'POST'

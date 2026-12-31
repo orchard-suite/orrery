@@ -946,6 +946,17 @@ describe('the delegates a hub is set up with', () => {
     await expect(askingAs('a@example.org', 'tok-a', () => behalf.tokenFor('nope', 'a@example.org', url))).rejects.toThrow(/not set up/)
   })
 
+  it('calls a delegate at the places it lists and nowhere that only starts the same', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'orrery-'))
+    writeFileSync(join(dir, 'token'), 't')
+    const behalf = new Behalf({ ops: { scope: 's', urls: ['https://ops.example.org/api'] } }, { tenantId: 't', clientId: 'c', tokenFile: join(dir, 'token'), authorityHost: 'https://login.example.com/' }, boxIn(dir), async () => new Response(JSON.stringify({ access_token: 'theirs', expires_in: 3600 })))
+    const at = (url: string) => askingAs('a@example.org', 'tok-a', () => behalf.tokenFor('ops', 'a@example.org', url))
+    for (const url of ['https://ops.example.org/api', 'https://ops.example.org/api/x?y=1']) expect(await at(url)).toBe('theirs')
+    for (const url of ['https://ops.example.org/apis', 'https://ops.example.org/api/../admin', 'https://ops.example.org.example.net/api', 'https://a@ops.example.org/api/x']) await expect(at(url), url).rejects.toBeInstanceOf(BehalfError)
+    expect(behalf.place('ops', '/api/x')).toBe('https://ops.example.org/api/x')
+    expect(behalf.place('ops', '/apis')).toBeNull()
+  })
+
   it('keeps a grant from a signed-in approval, and asks with it outside any request, for that person alone', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'orrery-'))
     writeFileSync(join(dir, 'token'), 't')
