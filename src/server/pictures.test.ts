@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { ActionRunsResponse, ChangesResponse, EntitiesResponse, EntityPageResponse, PicturesResponse, TokenSummary, WhoAmIResponse } from '../shared/api.ts'
+import type { ActionRunsResponse, ChangeSetsResponse, ChangesResponse, EntitiesResponse, EntityPageResponse, PicturesResponse, SchedulesResponse, TokenSummary, WhoAmIResponse } from '../shared/api.ts'
 import { loadConfig } from './config.ts'
 import { createHub, type Hub } from './hub.ts'
 import { jpegSize, photoSha, refusedPhoto } from './pictures.ts'
@@ -135,6 +135,24 @@ describe('pictures', () => {
     expect((await admin(`/v1/action-runs/${waiting.runs[0]!.id}/approve`, post({}))).status).toBe(200)
     const going = await json<ActionRunsResponse>(await admin('/v1/action-runs?state=queued,running&group=origin&tz=UTC'))
     expect(going.people?.['ada@example.org']).toMatchObject({ title: 'Ada Lovelace', icon: `photo:${sha}` })
+  })
+
+  it('names who asked for a change set or a schedule that waits, with their picture, beside each list', async () => {
+    const sha = photoSha(photo(1).small, photo(1).large)
+    const shown = { title: 'Ada Lovelace', icon: `photo:${sha}` }
+    expect((await ada('/v1/change-sets', post({ title: 'Two restarts', items: [{ action: 'restart' }, { action: 'restart' }] }))).status).toBe(201)
+    const sets = await json<ChangeSetsResponse>(await admin('/v1/change-sets?waiting=true'))
+    expect(sets.sets.map((s) => s.title)).toEqual(['Two restarts'])
+    expect(sets.people?.['ada@example.org']).toMatchObject(shown)
+    const recheck = await admin('/v1/actions/recheck', put({ title: 'Recheck', blueprint: 'service', inputs: {}, backend: { type: 'webhook', url: 'https://hook.example.org' }, schedule: { min: '1d' }, access: { everyone: true } }))
+    expect(await recheck.text()).toContain('recheck')
+    expect(recheck.status).toBe(200)
+    const nightly = await ada('/v1/schedules', post({ action: 'recheck', title: 'Nightly recheck', target: { entity: { blueprint: 'service', key: 'web' } }, inputs: {}, cadence: { every: 'day', at: '06:00', tz: 'UTC' } }))
+    expect(await nightly.text()).toContain('Nightly recheck')
+    expect(nightly.status).toBe(201)
+    const schedules = await json<SchedulesResponse>(await admin('/v1/schedules/awaiting'))
+    expect(schedules.schedules.map((s) => s.title)).toEqual(['Nightly recheck'])
+    expect(schedules.people?.['ada@example.org']).toMatchObject(shown)
   })
 
   it('tells a person who they are, with their photo', async () => {

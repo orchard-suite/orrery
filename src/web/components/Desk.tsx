@@ -112,15 +112,16 @@ function Part({ title, count, quiet, children, mark }: { title: string; count?: 
  * and their own things that are failing or firing, worst first.
  */
 function WaitingOnYou() {
-  const { runs, people, machines, settled } = useApprovals()
-  const sets = useSetApprovals()
-  const schedules = useScheduleApprovals()
+  const { runs, settled, ...askedRuns } = useApprovals()
+  const { sets, ...askedSets } = useSetApprovals()
+  const { schedules, ...askedSchedules } = useScheduleApprovals()
   const held = useHeld()
   const mine = useMine()
   const alerts = useAlerts()
   const actions = useActions().data?.actions ?? []
   const name = useBlueprintName()
-  const askerOf = useAsker(people, machines)
+  // Each list brings the names and pictures of who asked for what is in it.
+  const askerOf = useAsker({ ...askedRuns.people, ...askedSets.people, ...askedSchedules.people }, { ...askedRuns.machines, ...askedSets.machines, ...askedSchedules.machines })
   const zen = useZen()
   const titleOf = (action: string) => actions.find((a) => a.id === action)?.title ?? action
   const vetting = held.data?.waiting ?? []
@@ -165,21 +166,24 @@ function WaitingOnYou() {
                 const asker = askerOf(r)
                 return <WaitingRun key={r.id} run={r} action={actions.find((a) => a.id === r.action)} asker={asker} />
               })}
-              {schedules.map((s) => (
-                <li key={s.id} className={row}>
-                  <div className="flex min-w-0 flex-1 basis-64 flex-wrap items-baseline gap-x-2.5">
-                    <Link to={{ page: 'action-schedules', id: s.id }} className="text-sm font-medium text-ink-50 hover:underline">
-                      {s.title}
-                    </Link>
-                    <span className="min-w-0 text-[13px] text-ink-300">
-                      {titleOf(s.action)}
-                      {s.targetTitle ? ` on ${s.targetTitle}` : ''} · {s.when}
-                    </span>
-                    {asked(askerOf({ by: s.owner, agent: s.agent, byHand: s.byHand }), s.createdAt)}
-                  </div>
-                  <ScheduleDecide schedule={s} what={`schedule ${s.title}, asked by ${s.owner}`} />
-                </li>
-              ))}
+              {schedules.map((s) => {
+                const asker = askerOf({ by: s.owner, agent: s.agent, byHand: s.byHand })
+                return (
+                  <li key={s.id} className={row}>
+                    <div className="flex min-w-0 flex-1 basis-64 flex-wrap items-baseline gap-x-2.5">
+                      <Link to={{ page: 'action-schedules', id: s.id }} className="text-sm font-medium text-ink-50 hover:underline">
+                        {s.title}
+                      </Link>
+                      <span className="min-w-0 text-[13px] text-ink-300">
+                        {titleOf(s.action)}
+                        {s.targetTitle ? ` on ${s.targetTitle}` : ''} · {s.when}
+                      </span>
+                      {asked(asker, s.createdAt)}
+                    </div>
+                    <ScheduleDecide schedule={s} what={`schedule ${s.title}, asked by ${asker.said}`} />
+                  </li>
+                )
+              })}
             </ul>
           </div>
         )}
