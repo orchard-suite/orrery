@@ -1998,12 +1998,13 @@ export class Actions {
   }
 
   /**
-   * Withdraws a run nobody has started: the person who asked, or an admin.
-   * It ends `cancelled` and never runs.
+   * Withdraws a run nobody has started: the person who asked, the product
+   * that asked in their name, or an admin. It ends `cancelled` and never runs.
    */
   async withdraw(id: string, identity: Identity, reason?: string, set?: string): Promise<ActionRun> {
     const run = await this.requireRun(id)
-    if (run.by !== identity.name && !identity.admin) throw new ActionError('Only the person who asked for a run, or an admin, withdraws it', 403)
+    const product = identity.kind === 'token' && !run.event && run.through === identity.name
+    if (run.by !== identity.name && !product && !identity.admin) throw new ActionError('Only the person who asked for a run, the product that asked in their name, or an admin, withdraws it', 403)
     if (run.state === 'running' && this.stoppable(run)) {
       if (!(await this.stop(run, `stopped by ${identity.name}${reason ? `: ${reason}` : ''}`, identity.name))) throw new ActionError(`Run "${id}" ended while it was stopped`, 409)
       return this.requireRun(id)

@@ -40,6 +40,7 @@ beforeAll(async () => {
   await made(ada(`/v1/tokens/${issued.id}/picture`, put({ icon: 'gitlab' })))
   const action = { title: 'Restart', inputs: {}, access: { everyone: true }, backend: { type: 'caller' }, on: [{ event: 'com.example.item.moved', as: ADA }] }
   await made(ada('/v1/actions/restart', put(action)))
+  await made(ada('/v1/actions/keyed', put({ title: 'Give a key', inputs: {}, access: { everyone: true }, approval: true, backend: { type: 'caller' } })))
   // Only an action something else carries may be scheduled.
   await made(ada('/v1/sources/lan-runner', put({ title: 'LAN runner', class: 'runner', blueprints: [] })))
   await made(ada('/v1/actions/tidy', put({ title: 'Tidy', inputs: {}, access: { everyone: true }, schedule: { min: '1h' }, backend: { type: 'runner', runner: 'lan-runner', command: ['tidy'] } })))
@@ -68,6 +69,16 @@ describe('what asked for a run in a person\'s name', () => {
     const run = await runOf(asked.id)
     expect(run).toMatchObject({ by: ADA, byHand: false, through: 'portal', event: null, machines: { portal: 'gitlab' } })
     expect(askWords(run)).toBe(`portal, for ${ADA}`)
+  })
+
+  it('lets the product that asked take the ask back, and no other product', async () => {
+    const [mine, other] = [machine(product), machine((await hub.sources.issueToken('access', 'desk', { role: 'product' })).token)]
+    const asked = await made<ActionRun>(mine('/v1/actions/keyed/run', post({ for: ADA, inputs: {} })))
+    expect(asked.state).toBe('awaiting')
+    expect((await other(`/v1/action-runs/${asked.id}/withdraw`, post({}))).status).toBe(403)
+    const gone = await made<ActionRun>(mine(`/v1/action-runs/${asked.id}/withdraw`, post({ reason: 'taken back' })))
+    expect(gone.state).toBe('cancelled')
+    expect(gone.log.at(-1)!.message).toBe('withdrawn by portal: taken back')
   })
 
   it('is the event, by its type, and not the source that sent it', async () => {
