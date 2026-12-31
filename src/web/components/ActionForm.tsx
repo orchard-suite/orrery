@@ -1106,7 +1106,7 @@ function CheckList({ id, items, picked, onToggle }: { id: string; items: { id: s
   return (
     <div className="space-y-2">
       {items.length > SEARCH_FROM && <input id={id} type="search" aria-label="Narrow the list" placeholder={`Search ${items.length}`} className={`${input} w-full`} value={query} onChange={(e) => setQuery(e.target.value)} />}
-      <div className="max-h-64 space-y-0.5 overflow-y-auto">
+      <div className="max-h-64 space-y-0.5 overflow-y-auto pr-4">
         {shown.map((item, i) => (
           <label key={item.id} className="flex min-h-7 cursor-pointer items-start gap-2 rounded-sm px-1 py-1 text-sm text-ink-200 hover:bg-ink-800">
             <input id={i === 0 && items.length <= SEARCH_FROM ? id : undefined} type="checkbox" className="mt-0.5 size-4 shrink-0" checked={picked.includes(item.id)} onChange={(e) => onToggle(item.id, e.target.checked)} />

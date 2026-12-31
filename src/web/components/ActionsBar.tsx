@@ -89,7 +89,7 @@ export function ActionsBar({ all, loading, onRun, onCreate }: { all: ActionView[
       <p className="sr-only" aria-live="polite">
         {q ? `${shown.length} of ${listed.length} actions match${missed ? `. ${alsoHidden(missed)}` : ''}` : ''}
       </p>
-      <div className="mt-2 min-h-0 flex-1 space-y-3 desk:overflow-y-auto desk:pr-1 desk:pb-8 desk:[mask-image:linear-gradient(to_bottom,black_calc(100%-2rem),transparent)]">
+      <div className="mt-2 min-h-0 flex-1 space-y-3 desk:scroll-room desk:overflow-y-auto desk:pb-8 desk:[mask-image:linear-gradient(to_bottom,black_calc(100%-2rem),transparent)]">
         <ErrorNote error={pinsError} />
         {!q && <Pinned actions={actions} onRun={onRun} />}
         {layout.data && <Sections actions={listed} shown={shown} filtering={!!q} layout={layout.data} organizing={organizing} onRun={onRun} />}

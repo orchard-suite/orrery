@@ -55,7 +55,7 @@ export function IconPicker({ anchor, value, onPick, resets = [], onClose, photo 
   return (
     <Popover anchor={anchor} onClose={onClose} label="Choose an icon" className="w-[26rem] p-2">
       <input className="w-full rounded-sm border border-edge bg-ink-900 px-2 py-1 text-sm text-ink-100 focus:border-ink-300" aria-label="Search icons" placeholder="Search icons" value={query} onChange={(e) => setQuery(e.target.value)} autoFocus />
-      <div className="mt-1 max-h-96 overflow-y-auto">
+      <div className="mt-1 max-h-96 overflow-y-auto pr-4">
         {groups.map(([label, names]) => {
           const shown = names.filter((n) => n === photo || n.includes(needle))
           if (!shown.length) return null

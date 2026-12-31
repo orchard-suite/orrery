@@ -495,7 +495,7 @@ function EstateBand({ cards, reader, className = '' }: { cards: Card[]; reader: 
                 {plural(moves.length, 'scorecard')} kept: {up} up, {down} down
               </span>
             </figcaption>
-            <ul className="mt-2 grid gap-x-6 gap-y-1 pr-1 sm:max-h-[11rem] sm:grid-cols-2 sm:overflow-y-auto sm:overscroll-contain">
+            <ul className="mt-2 grid gap-x-6 gap-y-1 sm:max-h-[11rem] sm:scroll-room sm:grid-cols-2 sm:overflow-y-auto sm:overscroll-contain">
               {moves.map((m) => {
                 const points = Math.round(m.to * 100) - Math.round(m.from * 100)
                 const tone = points > 0 ? 'var(--color-green)' : points < 0 ? 'var(--color-red)' : 'var(--color-ink-500)'

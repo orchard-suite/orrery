@@ -114,7 +114,7 @@ function Reasons({ reasons, statement }: { reasons: ChangeReason[]; statement: C
               <summary className="cursor-pointer">
                 {g.says} <span className="text-ink-300">({g.about.length.toLocaleString('en-US')})</span>
               </summary>
-              <ul className="mt-1 ml-4 max-h-64 overflow-auto font-mono text-[12px] leading-relaxed text-ink-300">
+              <ul className="mt-1 ml-4 max-h-64 overflow-auto pr-4 font-mono text-[12px] leading-relaxed text-ink-300">
                 {g.about.map((a, j) => (
                   <li key={j} className="wrap-anywhere">{a}</li>
                 ))}

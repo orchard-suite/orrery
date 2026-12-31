@@ -342,6 +342,14 @@
   @apply text-[12px] font-medium text-ink-400;
 }
 
+/* A column that scrolls with nothing round it: its bar stands in the gap beside it, never over what it holds, and
+   its content still ends where the column does. A floating bar takes no width of its own, so the room is kept here.
+   What stands beside it leaves 1rem. */
+@utility scroll-room {
+  margin-right: -1rem;
+  padding-right: 1rem;
+}
+
 @utility elevate-card {
   box-shadow: var(--elevation-card);
 }

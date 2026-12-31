@@ -41,7 +41,7 @@ export function Desk() {
   // The editor for a new action takes the desk's place, and scrolls inside the window where the desk fills it.
   if (creating)
     return (
-      <div className="py-6 desk:h-full desk:overflow-y-auto">
+      <div className="py-6 desk:h-full desk:scroll-room desk:overflow-y-auto">
         <ActionEditor onDone={() => setCreating(false)} />
       </div>
     )
@@ -57,7 +57,7 @@ export function Desk() {
         {seg('activity', 'Activity')}
         {seg('actions', 'Actions')}
       </div>
-      <div className={`min-w-0 space-y-8 desk:min-h-0 desk:overflow-y-auto desk:pr-2 desk:pb-10 ${side === 'actions' ? 'max-xl:hidden' : ''}`}>
+      <div className={`min-w-0 space-y-8 desk:min-h-0 desk:scroll-room desk:overflow-y-auto desk:pb-10 ${side === 'actions' ? 'max-xl:hidden' : ''}`}>
         <Head />
         <WaitingOnYou />
         <UnderWay />

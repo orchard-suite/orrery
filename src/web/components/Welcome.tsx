@@ -125,7 +125,7 @@ function Notes({ notes, fresh, onClose }: { notes: ReleaseNote[]; fresh: boolean
   const { open, folded } = laidOut(notes)
   return (
     <Overlay box={null} title="What’s new" onLeave={onClose}>
-      <div className="max-h-[60vh] space-y-4 overflow-y-auto pr-1">
+      <div className="max-h-[60vh] scroll-room space-y-4 overflow-y-auto">
         {folded.length > 0 && (
           <p className="text-[13px] text-ink-300">
             {fresh ? `${notes.length} changes since you were last here.` : `The last ${notes.length} changes.`} The newest come first.
