@@ -2308,7 +2308,8 @@ A job's run under way is stopped with the same call (How long it may run,
 and stopping it, below).
 The person who asked withdraws a run not started yet, waiting for approval
 or approved, with `POST /v1/action-runs/{id}/withdraw` (body `{reason?}`), or
-with Withdraw it on the run's page; so does an admin. It ends `cancelled` and
+with Withdraw it on the run's page; so does an admin, and so does the product
+that asked in their name, with its own access token. It ends `cancelled` and
 never runs. Their agent withdraws one with `withdraw_run`, and the run's log
 names the agent beside them.
 

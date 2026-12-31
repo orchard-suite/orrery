@@ -6334,7 +6334,7 @@
     },
     "/v1/action-runs/{id}/withdraw": {
       "post": {
-        "summary": "Withdraw a run not started yet, or stop a job's run under way (canStop on the run): body {reason?}. The person who asked, or an admin. It ends cancelled, and the starter of a job's run stops its job",
+        "summary": "Withdraw a run not started yet, or stop a job's run under way (canStop on the run): body {reason?}. The person who asked, the product whose access token asked in their name, or an admin. It ends cancelled, and the starter of a job's run stops its job",
         "security": [
           {
             "bearerAuth": []
