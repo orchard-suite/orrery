@@ -2212,6 +2212,20 @@ never restate it.
   model page brings its own blueprint list, so the rail folds each time a
   person arrives there, and opening it there lasts the visit. Its width is
   `--rail`, which whatever sits fixed beside it reads.
+  Sprout's panel (`sprout.ts`, `components/Sprout.tsx`, over
+  `@orchard-suite/ui/sprout`) stands at the right of every page when
+  `whoami` names a `vantage`, and that Vantage draws the chat. Its width is
+  `--panel`, which whatever sits fixed to the right edge reads. A page lays
+  itself out for its own width, never the window's: `data-below` on the shell
+  names the layouts it has no room for, the `lg`, `xl`, `desk`, `strip`,
+  `2xl`, `max-lg`, and `max-xl` variants in `styles.css` read it, and code
+  reads `usePageWidth` or `useTooNarrowFor`. Never test `innerWidth` for a
+  page's layout, and place a menu by hand against `pageRight()`.
+  `sprout-page.ts` holds what each page tells Sprout, one line a page, and a
+  new page does not compile without its line. A part of a page that folds or
+  a tab carries `data-sprout-panel` with its name, so Sprout can open it.
+  Sprout moves a page and fills a form in by its address; it never presses
+  anything.
   Zen mode (`zen.ts`) is the estate without the alarm, and how every
   browser starts; the switch in the rail is fire mode, its way out, kept
   per browser like the theme. `data-zen` on the root swaps red, amber, green, and the

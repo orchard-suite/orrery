@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { href, parseRoute } from './routes.ts'
+import { href, parseRoute, type Route } from './routes.ts'
 
 const at = (url: string) => parseRoute(new URL(url, 'http://hub'))
 
@@ -160,5 +160,16 @@ describe('the catalog route', () => {
     expect(at('/inventory/service?q=ada%20marsh')).toEqual({ page: 'inventory', blueprint: 'service', q: 'ada marsh' })
     expect(href({ page: 'inventory', blueprint: 'service', q: 'ada marsh' })).toBe('/inventory/service?q=ada%20marsh')
     expect(at('/inventory/service')).toEqual({ page: 'inventory', blueprint: 'service' })
+  })
+
+  it('opens a grid narrowed by the conditions its address carries', () => {
+    const route: Route = { page: 'inventory', blueprint: 'service', q: 'web', filter: [{ field: 'team', op: 'eq', value: 'platform & co', not: true }] }
+    expect(at(href(route))).toEqual(route)
+    expect(at(href({ page: 'inventory', blueprint: 'service', filter: [] }))).toEqual({ page: 'inventory', blueprint: 'service', filter: [] })
+  })
+
+  it('opens the grid as it is when what the address carries is no condition', () => {
+    for (const filter of ['nonsense', '{}', '[{"field":"team"}]', '[{"field":"team","op":"drop","value":"x"}]'])
+      expect(at(`/inventory/service?filter=${encodeURIComponent(filter)}`)).toEqual({ page: 'inventory', blueprint: 'service' })
   })
 })

@@ -2,6 +2,7 @@
 // ended with, and the log as it grows, and the list of runs the Self-service
 // pages show.
 
+import { AskAboutRun } from './Sprout.tsx'
 import { Check, ChevronRight, Flag, Hand, KeyRound, CircleDot, Circle, CircleHelp, Hourglass, Minus, RotateCcw, Square, Undo2, X } from 'lucide-react'
 import { useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { changeInput, kindOf, plannedInput } from '../../shared/input-kinds.ts'
@@ -224,6 +225,7 @@ export function ActionRunPage({ id }: { id: string }) {
   const controls = (
     <div className={`flex flex-wrap items-center gap-2 ${planned ? 'shrink-0 max-w-full' : ''}`}>
       {r.state === 'running' && r.canStop && <Stop run={r} />}
+      <AskAboutRun id={r.id} />
       {action?.canRun && (
         <Button kind="ghost" onClick={() => setAgain(true)}>
           <span className="flex items-center gap-1.5">
@@ -477,7 +479,7 @@ function Reasons({ groups, className = '' }: { groups: Reason[]; className?: str
  */
 function Folded({ planned, approver, changes, open }: { planned: Planned; approver: { by: string; at: string } | null; changes: ReactNode; open: boolean }) {
   return (
-    <details open={open} className="group rounded-xl border border-ink-700 bg-ink-900">
+    <details open={open} data-sprout-panel="What it changes" className="group rounded-xl border border-ink-700 bg-ink-900">
       <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-3.5 gap-y-2 px-3.5 py-3 text-[14px] text-ink-200 [&::-webkit-details-marker]:hidden">
         <h2 className="min-w-0">
           {approver ? (
@@ -503,7 +505,7 @@ function Folded({ planned, approver, changes, open }: { planned: Planned; approv
 /** What proves a plan, folded under it: its statement, its route, the whole plan, and its inputs. */
 function TheRecord({ children }: { children: ReactNode }) {
   return (
-    <details className="group border-t border-ink-800 pt-3.5">
+    <details data-sprout-panel="The record" className="group border-t border-ink-800 pt-3.5">
       <summary className="flex cursor-pointer list-none items-baseline gap-3 [&::-webkit-details-marker]:hidden">
         <ChevronRight aria-hidden className="size-3.5 self-center text-ink-300 group-open:rotate-90" />
         <h2>

@@ -364,7 +364,7 @@ describe("a run's page", () => {
   it('folds what an approved run changes to one bar under its sentence: who approved it, when, and its counts', () => {
     const html = page(mine('r2', { state: 'running', startedAt: '2026-01-05T15:01:00Z', finishedAt: null, decidedBy: 'approver@example.com', decidedAt: '2026-01-05T15:00:00Z', inputs: { things, whole: 'plan text' } }), planInputs)
     expect(html).toMatch(/<h1[^>]*>Removes 1, replaces 1, and adds 1\.<\/h1>/)
-    expect(html).toMatch(/<details class="group rounded-xl[^"]*">.*Approved<\/span> by approver@example\.com, Jan 5 at /s)
+    expect(html).toMatch(/<details [^>]*class="group rounded-xl[^"]*">.*Approved<\/span> by approver@example\.com, Jan 5 at /s)
     expect(html).toContain('aria-label="Removes 1, replaces 1, and adds 1."')
     expect(html).not.toContain('plan text')
   })

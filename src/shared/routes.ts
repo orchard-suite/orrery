@@ -1,3 +1,5 @@
+import type { GridClause } from './api.ts'
+import { readClauses } from './clauses.ts'
 import { periodKindOf } from './period.ts'
 
 /**
@@ -12,8 +14,8 @@ export type Route =
   /** The estate as it stands now: the verdict and the sky. */
   | { page: 'now' }
   | { page: 'wall' }
-  /** One blueprint's grid; `q` opens it searched for those words, as a search's mentions do. */
-  | { page: 'inventory'; blueprint: string | null; q?: string }
+  /** One blueprint's grid; `q` opens it searched for those words, as a search's mentions do, and `filter` narrowed by those conditions in place of the ones it opens with. */
+  | { page: 'inventory'; blueprint: string | null; q?: string; filter?: GridClause[] }
   | { page: 'entity'; blueprint: string; key: string }
   | { page: 'activity' }
   /** The Query page, on a saved query; `period` reads it for a report's period, as a report's Open query link opens it. */
@@ -61,8 +63,10 @@ export function parseRoute({ pathname, search }: { pathname: string; search: str
   const parts = pathname.split('/').filter(Boolean).map(decodeURIComponent)
   switch (parts[0]) {
     case 'inventory': {
-      const q = new URLSearchParams(search).get('q')
-      return { page: 'inventory', blueprint: parts[1] ?? null, ...(q && parts[1] ? { q } : {}) }
+      const asked = new URLSearchParams(search)
+      const q = asked.get('q')
+      const filter = readClauses(asked.get('filter'))
+      return { page: 'inventory', blueprint: parts[1] ?? null, ...(q && parts[1] ? { q } : {}), ...(filter && parts[1] ? { filter } : {}) }
     }
     case 'entities':
       if (parts[1] && parts[2] !== undefined) return { page: 'entity', blueprint: parts[1], key: parts.slice(2).join('/') }
@@ -152,8 +156,11 @@ export function href(route: Route): string {
       return '/now'
     case 'wall':
       return '/wall'
-    case 'inventory':
-      return route.blueprint ? `/inventory/${encodeURIComponent(route.blueprint)}${route.q ? `?q=${encodeURIComponent(route.q)}` : ''}` : '/inventory'
+    case 'inventory': {
+      if (!route.blueprint) return '/inventory'
+      const q = [...(route.q ? [`q=${encodeURIComponent(route.q)}`] : []), ...(route.filter ? [`filter=${encodeURIComponent(JSON.stringify(route.filter))}`] : [])]
+      return `/inventory/${encodeURIComponent(route.blueprint)}${q.length ? `?${q.join('&')}` : ''}`
+    }
     case 'entity':
       return `/entities/${encodeURIComponent(route.blueprint)}/${route.key.split('/').map(encodeURIComponent).join('/')}`
     case 'activity':

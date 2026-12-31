@@ -95,7 +95,7 @@ type OnEdit = (ref: EntityRef, patch: EntityPatch) => void
 
 /** The catalog: one table per blueprint, in the shape of a service catalog. */
 /** `search` opens the grid searched for those words, on a new visit. */
-export function Inventory({ blueprint, search }: { blueprint: string | null; search?: string | undefined }) {
+export function Inventory({ blueprint, search, filter }: { blueprint: string | null; search?: string | undefined; filter?: GridClause[] | undefined }) {
   const blueprints = useBlueprints()
   const list = blueprints.data?.blueprints ?? []
   const counts = blueprints.data?.counts ?? {}
@@ -127,17 +127,17 @@ export function Inventory({ blueprint, search }: { blueprint: string | null; sea
       )
     return (
       <div {...spot('catalog.grid')} className="h-full min-h-0 pt-2">
-        <Grid key={picked.id} bp={picked} search={search} />
+        <Grid key={picked.id} bp={picked} search={search} filter={filter} />
       </div>
     )
   }
   // On a desk the kinds are in the rail beside every page, so the grid has the width.
-  return <div {...spot('catalog.grid')} className="h-full py-3">{current ? <Grid key={current.id} bp={current} search={current.id === blueprint ? search : undefined} /> : <Empty>No blueprints yet. Build one on the Model page.</Empty>}</div>
+  return <div {...spot('catalog.grid')} className="h-full py-3">{current ? <Grid key={current.id} bp={current} search={current.id === blueprint ? search : undefined} filter={current.id === blueprint ? filter : undefined} /> : <Empty>No blueprints yet. Build one on the Model page.</Empty>}</div>
 }
 
 /** The data grid for one blueprint, edited in place: a click on a value changes it. The catalog page and the model page both show it. */
 /** `embedded` is a grid inside something that names the blueprint already, such as a drawer: it leaves out its own heading. */
-export function Grid({ bp, embedded = false, search: asked }: { bp: Blueprint; embedded?: boolean; search?: string | undefined }) {
+export function Grid({ bp, embedded = false, search: asked, filter: askedFilter }: { bp: Blueprint; embedded?: boolean; search?: string | undefined; /** The conditions the address asks for, in place of the ones the grid opens with. */ filter?: GridClause[] | undefined }) {
   const blueprintName = useBlueprintName()
   const bpName = blueprintName(bp)
   const allBlueprints = useBlueprints().data?.blueprints ?? []
@@ -160,7 +160,7 @@ export function Grid({ bp, embedded = false, search: asked }: { bp: Blueprint; e
   // The shared filter the grid opens with. A condition on a field or a relation that is gone is left out.
   const defaults = useMemo(() => (grid.data?.filter ?? []).filter((c) => c.field.startsWith('$') || c.field in bp.fields || (clauseRelation(c) ?? '') in bp.relations), [grid.data, bp])
   // What this person made of the filter: theirs until the page loads again, and null while they follow the shared one.
-  const [own, setClauses] = useVisit<Clause[] | null>(`grid.${bp.id}.filter`, null)
+  const [own, setClauses] = useVisit<Clause[] | null>(`grid.${bp.id}.filter`, askedFilter ?? null)
   const clauses = own ?? defaults
   const changed = own !== null && JSON.stringify(own) !== JSON.stringify(defaults)
   const [state, setState] = useVisit<'active,missing' | 'active' | 'missing' | 'deleted'>(`grid.${bp.id}.state`, 'active,missing')
@@ -1402,7 +1402,7 @@ function Peek({ entityRef, onClose }: { entityRef: EntityRef; onClose: () => voi
     return () => opener?.focus()
   }, [])
   return (
-    <aside ref={ref} tabIndex={-1} aria-label={entityRef.key} className="fixed top-0 right-0 z-40 h-dvh w-[480px] max-w-full overflow-y-auto border-l border-ink-600 bg-ink-900 outline-none elevate-drawer">
+    <aside ref={ref} tabIndex={-1} aria-label={entityRef.key} className="fixed top-0 right-(--panel) z-40 h-dvh w-[480px] max-w-full overflow-y-auto border-l border-ink-600 bg-ink-900 outline-none elevate-drawer">
       <EntityPanel entityRef={entityRef} onClose={onClose} />
     </aside>
   )

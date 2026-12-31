@@ -17,6 +17,7 @@ import { X } from 'lucide-react'
 import { useEscape } from '../layers.ts'
 import { navigate } from '../router.ts'
 import { href, type Route } from '../../shared/routes.ts'
+import { pageRight } from '../sprout.ts'
 import { useShownHref } from '../trail.ts'
 import { External, LEVEL_NAME, Link, useDesk } from './ui.tsx'
 
@@ -95,7 +96,7 @@ export function Tip({ tip }: { tip: TipAt | null }) {
     if (el) setSize([el.offsetWidth, el.offsetHeight])
   }, [tip?.body])
   if (!tip) return null
-  const x = tip.x + 16 + size[0] > innerWidth - 8 ? tip.x - size[0] - 16 : tip.x + 16
+  const x = tip.x + 16 + size[0] > pageRight() - 8 ? tip.x - size[0] - 16 : tip.x + 16
   const y = tip.y + 16 + size[1] > innerHeight - 8 ? tip.y - size[1] - 16 : tip.y + 16
   return (
     <div ref={ref} aria-hidden className="pointer-events-none fixed z-40 max-w-[340px] rounded-lg border border-ink-700 bg-ink-900 px-3 py-2 text-[13px] leading-snug text-ink-200 elevate-pop" style={{ left: Math.max(8, x), top: Math.max(8, y) }}>
@@ -417,8 +418,8 @@ function Coach({ steps, at, step, root }: { steps: readonly CoachStep[]; at: num
   }, [now.at, root])
   useEffect(() => card.current?.focus({ preventScroll: true }), [at])
   // Beside the part where the window has the room, inside it where it has not; never off the window.
-  const wide = Math.min(320, innerWidth - 24)
-  const left = box ? Math.min(innerWidth - wide - 12, Math.max(12, now.at === 'panel' ? box.left - wide - 12 : box.left + 16)) : 12
+  const wide = Math.min(320, pageRight() - 24)
+  const left = box ? Math.min(pageRight() - wide - 12, Math.max(12, now.at === 'panel' ? box.left - wide - 12 : box.left + 16)) : 12
   const top = box ? Math.min(innerHeight - 190, Math.max(12, now.at === 'over' ? box.bottom + 12 : box.top + Math.min(120, box.height / 3))) : 12
   return (
     <>
@@ -461,7 +462,7 @@ function StageKey({ legend, marks, onTour }: { legend: readonly KeyMark[]; marks
     <div className={`flex max-w-full flex-wrap items-center gap-x-3 gap-y-1 px-2 py-1 text-[12px] text-ink-200 ${FLOAT}`}>
       {marks && (
         // On a desk too narrow to spare the room, the strip steps back and the "?" alone holds the key.
-        <ul aria-label="Key" className="hidden flex-wrap items-center gap-x-3 gap-y-1 min-[1400px]:flex">
+        <ul aria-label="Key" className="hidden flex-wrap items-center gap-x-3 gap-y-1 strip:flex">
           {legend.map((k) => (
             <li key={k.word} className="inline-flex items-center gap-1.5 whitespace-nowrap">
               <span className="inline-flex min-w-[14px] justify-center">{k.mark}</span>

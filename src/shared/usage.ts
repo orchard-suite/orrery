@@ -140,8 +140,11 @@ export const TOUR_LEFT = 'Welcome Tour Left'
 /** A person was shown the notes on the releases since they last looked; `release` is the newest. */
 export const RELEASE_NOTES_VIEWED = 'Release Notes Viewed'
 
+/** A person opened Sprout beside a page: `page` names the page, and `from` what they pressed. What they say to it is never sent. */
+export const SPROUT_OPENED = 'Sprout Opened'
+
 /** The events only the web app sees, and so the only names it may send. */
-export const BROWSER_EVENTS = [PAGE_VIEWED, ACTION_FORM_OPENED, TOUR_STARTED, TOUR_FINISHED, TOUR_LEFT, RELEASE_NOTES_VIEWED] as const
+export const BROWSER_EVENTS = [PAGE_VIEWED, ACTION_FORM_OPENED, TOUR_STARTED, TOUR_FINISHED, TOUR_LEFT, RELEASE_NOTES_VIEWED, SPROUT_OPENED] as const
 export type BrowserEvent = (typeof BROWSER_EVENTS)[number]
 
 /** The header the web app sends its tab's visit in, so a person's requests and page views read as one session. */

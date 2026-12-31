@@ -153,7 +153,7 @@ function Detail({ action }: { action: ActionView }) {
         <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
           <Panel className="self-start px-5 py-4">
             <h2 className="mb-4 text-base font-semibold text-ink-100">Run it</h2>
-            {action.agents ? <ByAgents /> : action.canRun ? <ActionForm key={action.id} action={action} start={startFromSearch(window.location.search, action.inputs, action.blueprint, people)} /> : <WhoMay action={action} />}
+            {action.agents ? <ByAgents /> : action.canRun ? <ActionForm key={`${action.id}${window.location.search}`} action={action} start={startFromSearch(window.location.search, action.inputs, action.blueprint, people)} /> : <WhoMay action={action} />}
           </Panel>
           <RunsPanel action={action.id} />
         </div>

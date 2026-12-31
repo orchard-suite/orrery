@@ -3,7 +3,7 @@
 // and a saved query keep their conditions in this shape, and turn them into a
 // filter here, in the browser and on the hub alike.
 
-import { clauseRelation, type GridClause, type RelationMatch } from './api.ts'
+import { clauseRelation, RELATION_MATCHES, type GridClause, type RelationMatch } from './api.ts'
 import { parsePath, stable } from './filter.ts'
 import { FILTER_OPS, type Blueprint, type FieldDef, type FieldType, type Filter } from './model.ts'
 
@@ -247,4 +247,21 @@ export function withShare(clauses: readonly GridClause[], picked: GridClause): G
   const against = opposite(picked)
   const single = picked.op === 'eq' && clauseRelation(picked) === null
   return [...clauses.filter((c) => !sameClause(c, against) && !(single && c.field === picked.field && c.op === 'eq')), picked]
+}
+
+const isClause = (v: unknown): v is GridClause => {
+  if (typeof v !== 'object' || v === null) return false
+  const c = v as Partial<Record<keyof GridClause, unknown>>
+  return typeof c.field === 'string' && (FILTER_OPS as readonly unknown[]).includes(c.op) && typeof c.value === 'string' && (c.not === undefined || typeof c.not === 'boolean') && (c.match === undefined || (RELATION_MATCHES as readonly unknown[]).includes(c.match)) && (c.where === undefined || (Array.isArray(c.where) && c.where.every(isClause)))
+}
+
+/** The conditions an address carries, as JSON; null for none, and for anything that is not conditions. */
+export function readClauses(text: string | null): GridClause[] | null {
+  if (!text) return null
+  try {
+    const read: unknown = JSON.parse(text)
+    return Array.isArray(read) && read.every(isClause) ? read : null
+  } catch {
+    return null
+  }
 }

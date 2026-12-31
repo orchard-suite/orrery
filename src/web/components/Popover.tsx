@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as KeyEvent, type ReactNode, type SyntheticEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { useEscape } from '../layers.ts'
+import { pageRight } from '../sprout.ts'
 import { useNarrow } from './ui.tsx'
 
 const EDGE = 8
@@ -55,12 +56,12 @@ export function Popover({ anchor, place = 'below', width = 0, onClose, onOutside
       if (!anchor.isConnected) return handlers.current.onClose()
       const a = anchor.getBoundingClientRect()
       // No wider than the window, so a popover sized for a desk still fits a phone.
-      const minWidth = Math.min(Math.max(place === 'over' ? a.width : 0, width), innerWidth - 2 * EDGE)
+      const minWidth = Math.min(Math.max(place === 'over' ? a.width : 0, width), pageRight() - 2 * EDGE)
       const w = Math.max(el.offsetWidth, minWidth)
       const h = el.offsetHeight
       let top = place === 'over' ? a.top : a.bottom + 4
       if (top + h > innerHeight - EDGE) top = place === 'over' ? innerHeight - EDGE - h : a.top - 4 - h
-      setBox({ left: Math.max(EDGE, Math.min(a.left, innerWidth - EDGE - w)), top: Math.max(EDGE, top), minWidth })
+      setBox({ left: Math.max(EDGE, Math.min(a.left, pageRight() - EDGE - w)), top: Math.max(EDGE, top), minWidth })
     }
     fit()
     const grown = new ResizeObserver(fit)

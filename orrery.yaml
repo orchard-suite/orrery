@@ -272,6 +272,12 @@ features:
     commands: [orrery actions, orrery action, orrery run, orrery watch, orrery runs]
     jobs: [action watch, action retries, action turns, action retention]
     events: [Action Form Opened, Action Run Requested, Action Run Cancelled, Action Run Finished, Action Run Wrote Back]
+- id: sprout-panel
+  title: Sprout beside every page
+  domain: self-service
+  status: released
+  surfaces:
+    events: [Sprout Opened]
 - id: approvals
   title: Approvals
   domain: self-service

@@ -7,6 +7,7 @@ import { ChevronDown } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { ExplainResponse, SproutSaid } from '../../shared/api.ts'
 import { CallError, explainAgain, explainRun } from '../api.ts'
+import { SproutMark, useAskSprout, useRunAddress } from './Sprout.tsx'
 import { Button, External } from './ui.tsx'
 
 /** How often the panel asks whether the words are there, and how many times before it stops. */
@@ -34,16 +35,6 @@ export function dayWords(iso: string, now = new Date()): string {
 
 const plain = (said: SproutSaid) => said.map((x) => (typeof x === 'string' ? x : x.title)).join('')
 
-/** Sprout's face, as Vantage draws it small. */
-const Sprout = () => (
-  <svg className="size-5 shrink-0 text-leaf" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-    <path d="M12 22V11" />
-    <path d="M12 15C8 15 5 12.5 5 8.5C9 8.5 12 11 12 15Z" fill="currentColor" fillOpacity=".18" />
-    <path d="M12 12C12 8 14.5 5 18.5 5C18.5 9 16 12 12 12Z" fill="currentColor" fillOpacity=".18" />
-    <circle cx="12" cy="10" r="1.4" fill="currentColor" stroke="none" />
-  </svg>
-)
-
 const Words = ({ of }: { of: SproutSaid }) => of.map((x, i) => (typeof x === 'string' ? x : <External key={i} href={x.url} className="underline decoration-ink-500 underline-offset-[3px] hover:decoration-ink-100">{x.title}</External>))
 
 /** `moves` changes each time the page reads the run again, so the line asks whether its words still hold. */
@@ -53,6 +44,7 @@ export function Explain({ run, moves }: { run: string; moves: unknown }) {
   const [refused, setRefused] = useState(false)
   // Only the newest press may change the panel: one that was shut or pressed again since is dropped.
   const turn = useRef(0)
+  const askMore = useAskSprout(useRunAddress(run), 'explain')
   useEffect(() => () => void turn.current++, [])
 
   const at = panel.at
@@ -104,11 +96,11 @@ export function Explain({ run, moves }: { run: string; moves: unknown }) {
     setPanel({ at: 'shut' })
   }
   if (refused) return null
-  return <ExplainView panel={panel} kept={kept} press={press} ask={() => void ask()} />
+  return <ExplainView panel={panel} kept={kept} press={press} ask={() => void ask()} askMore={askMore} />
 }
 
 /** The line and its panel as they stand. */
-export function ExplainView({ panel, kept, press, ask }: { panel: ExplainPanel; kept: string | undefined; press: () => void; ask: () => void }) {
+export function ExplainView({ panel, kept, press, ask, askMore }: { panel: ExplainPanel; kept: string | undefined; press: () => void; ask: () => void; /** Opens Sprout beside the page on this run. None where Sprout has no panel here, and then the words lead to Vantage. */ askMore?: (() => void) | undefined }) {
   const id = useId()
   const [copied, setCopied] = useState(false)
   const open = panel.at !== 'shut'
@@ -122,7 +114,7 @@ export function ExplainView({ panel, kept, press, ask }: { panel: ExplainPanel; 
   return (
     <section aria-label="Explain with Sprout">
       <button type="button" aria-expanded={open} aria-controls={id} onClick={press} className="flex min-h-11 w-full items-center gap-2.5 px-4 text-left hover:bg-ink-850">
-        <Sprout />
+        <SproutMark />
         <span className="text-[14px] font-semibold text-ink-50">{panel.at === 'writing' ? 'Explaining' : open ? 'Explained by Sprout' : 'Explain with Sprout'}</span>
         {note && <small className="hidden text-[12px] text-ink-400 sm:inline">{note}</small>}
         <ChevronDown aria-hidden className={`ml-auto size-4 shrink-0 text-ink-400 ${open ? 'rotate-180' : ''}`} />
@@ -166,10 +158,16 @@ export function ExplainView({ panel, kept, press, ask }: { panel: ExplainPanel; 
                 <button type="button" className={quiet} onClick={() => copy(panel.said)}>
                   {copied ? 'Copied' : 'Copy'}
                 </button>
-                {panel.more && (
-                  <External href={panel.more} className={quiet}>
+                {askMore ? (
+                  <button type="button" className={quiet} onClick={askMore}>
                     Ask Sprout more
-                  </External>
+                  </button>
+                ) : (
+                  panel.more && (
+                    <External href={panel.more} className={quiet}>
+                      Ask Sprout more
+                    </External>
+                  )
                 )}
               </div>
             </>

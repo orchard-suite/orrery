@@ -1083,7 +1083,7 @@ export function useSaveModelLayout() {
 
 // Self-service actions ---------------------------------------------------------------
 
-export const useActions = () => useQuery({ queryKey: keys.actions, queryFn: () => call<ActionsResponse>('/v1/actions'), staleTime: 30_000 })
+export const useActions = (enabled = true) => useQuery({ queryKey: keys.actions, queryFn: () => call<ActionsResponse>('/v1/actions'), staleTime: 30_000, enabled })
 export const useActionsLayout = () => useQuery({ queryKey: [...keys.actions, 'layout'], queryFn: () => call<ActionsLayout>('/v1/actions/layout'), staleTime: 30_000 })
 export function useSetActionsLayout() {
   const client = useQueryClient()

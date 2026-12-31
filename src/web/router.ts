@@ -40,12 +40,19 @@ export function startFromSearch(search: string, inputs: Record<string, { type: s
  * path for the breadcrumb: the main menu and a jump from the command bar go
  * there, and a link inside a page never does.
  */
-export function navigate(route: Route, { replace = false, start = false }: { replace?: boolean; start?: boolean } = {}): void {
+export function navigate(route: Route, how: { replace?: boolean; start?: boolean } = {}): void {
+  goTo(href(route), route, how)
+}
+
+/** Goes to an address of the app as it is written, with all it carries, such as a form filled in. */
+export const navigateTo = (address: string): void => goTo(address, parseRoute(new URL(address, location.origin)), {})
+
+function goTo(address: string, route: Route, { replace = false, start = false }: { replace?: boolean; start?: boolean }): void {
   for (const ask of guards) {
     const question = ask(route)
     if (question && !confirm(question)) return
   }
-  visit(href(route), { replace, start })
+  visit(address, { replace, start })
   dispatchEvent(new PopStateEvent('popstate'))
 }
 

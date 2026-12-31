@@ -37,6 +37,7 @@ import { Inventory } from './components/Inventory.tsx'
 import { Now } from './components/Now.tsx'
 import { Desk } from './components/Desk.tsx'
 import { SearchPage } from './components/Search.tsx'
+import { SproutBeside, SproutButton } from './components/Sprout.tsx'
 import { Sources } from './components/Sources.tsx'
 import { Empty, ErrorNote, Lamp, Link, useNarrow, WaitingBadge } from './components/ui.tsx'
 import { Wall } from './components/Wall.tsx'
@@ -45,6 +46,7 @@ import type { Route } from '../shared/routes.ts'
 import { setTheme, useTheme } from './theme.ts'
 import { setZen, useZen } from './zen.ts'
 import { useRail } from './rail.ts'
+import { layoutsBelow, pageWidth, PageWidthProvider, railRoom, SproutHereProvider, useAskVantage, usePageRoom } from './sprout.ts'
 import { startTelemetry, trackPage, trackReady } from './telemetry.ts'
 import { PAGE_ICON, PAGE_TITLE, titleOf } from './title.ts'
 import { useScrollBack, useStep } from './trail.ts'
@@ -76,7 +78,11 @@ export function App() {
   }, [telemetry])
   const narrow = useNarrow()
   const { shown } = usePages(route)
-  const [folded, fold] = useRail(route.page)
+  const sproutHere = useAskVantage(route.page)
+  const room = usePageRoom()
+  const { folded, folding, fold } = useRail(route.page, room.crowded)
+  const rail = railRoom(folded || folding, room)
+  const width = pageWidth(rail, room)
   // The catalog, the query page, and the model fill the window and scroll inside themselves; every other page scrolls as a page.
   // On a phone the query page and the model are pages that scroll, and what fills the window stops above the tab bar.
   const fills = route.page === 'inventory' || ((route.page === 'model' || route.page === 'query' || route.page === 'favorites') && !narrow)
@@ -85,12 +91,14 @@ export function App() {
   const fill = fills ? (narrow ? 'h-[calc(100dvh-var(--tab-bar))]' : 'h-dvh') : desk ? 'min-h-dvh pb-16 desk:h-dvh desk:pb-0' : ''
   return (
     <CommandProvider pages={shown.map((p) => ({ page: p.page, to: p.to, icon: PAGE_ICON[p.page] }))}>
+      <SproutHereProvider value={sproutHere}>
       <PhoneBarProvider>
         <a href="#main" className="sr-only rounded-sm bg-ink-100 px-3 py-2 font-mono text-[12px] text-ink-950 focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50">
           Skip to content
         </a>
-        {/* `--rail` is the rail's width, read by whatever sits fixed beside it. A printed page is the page alone: none of the app around it prints. */}
-        <div className="md:pl-(--rail) print:pl-0!" style={{ '--rail': folded ? '56px' : '312px' } as CSSProperties}>
+        {/* `--rail` is the room the rail takes, read by whatever sits fixed beside it, and `--panel` the room Sprout's panel takes at the right. A printed page is the page alone: none of the app around it prints. */}
+        <div data-below={room.panel ? layoutsBelow(width).join(' ') : undefined} className="pr-(--panel) md:pl-(--rail) print:px-0!" style={{ '--rail': `${rail}px` } as CSSProperties}>
+          <PageWidthProvider value={width}>
           {!narrow && <Rail route={route} folded={folded} fold={fold} />}
           <div className={`flex min-w-0 flex-col px-4 md:pr-8 md:pl-4 print:h-auto! print:min-h-0! print:p-0! ${fill || (narrow ? 'min-h-dvh pb-[calc(var(--tab-bar)+1rem)]' : 'min-h-dvh pb-16')}`}>
             <div className="contents print:hidden">
@@ -116,7 +124,7 @@ export function App() {
                 {route.page === 'desk' && <Desk />}
                 {route.page === 'now' && <Now />}
                 {route.page === 'wall' && <Wall />}
-                {route.page === 'inventory' && <Inventory blueprint={route.blueprint} search={route.q} />}
+                {route.page === 'inventory' && <Inventory blueprint={route.blueprint} search={route.q} filter={route.filter} />}
                 {route.page === 'entity' && <EntityPage blueprint={route.blueprint} entityKey={route.key} />}
                 {route.page === 'ground' && <GroundPage blueprint={route.blueprint} entityKey={route.key} />}
                 {route.page === 'map' && <MapPage blueprint={route.blueprint} entityKey={route.key ?? null} at={route.at} plot={route.plot} kind={route.kind} />}
@@ -143,10 +151,13 @@ export function App() {
               </main>
             )}
           </div>
+          </PageWidthProvider>
         </div>
         {narrow && <TabBar route={route} />}
+        <SproutBeside route={route} />
         <Welcome />
       </PhoneBarProvider>
+      </SproutHereProvider>
     </CommandProvider>
   )
 }
@@ -402,6 +413,7 @@ function Rail({ route, folded, fold }: { route: Route; folded: boolean; fold: (f
         <div className="mt-1 flex flex-col items-center gap-1 text-ink-400">{toggle}</div>
         <nav aria-label="Pages" className="mt-3 flex flex-col items-center gap-px">
           {daily.map((p) => page(p))}
+          <SproutButton look="icon" />
           {whole.map((p) => page(p))}
           {catalog && page(catalog)}
         </nav>
@@ -412,7 +424,7 @@ function Rail({ route, folded, fold }: { route: Route; folded: boolean; fold: (f
       </aside>
     )
   return (
-    <aside aria-label="Navigation" {...spot('nav')} className="print:hidden fixed inset-y-0 left-0 z-30 flex w-(--rail) flex-col border-r border-ink-800 bg-ink-900">
+    <aside aria-label="Navigation" {...spot('nav')} className="print:hidden fixed inset-y-0 left-0 z-30 flex w-78 flex-col border-r border-ink-800 bg-ink-900">
       <div className="flex items-center justify-between px-4 pt-4 pb-3">
         {logo}
         <span className="flex items-center gap-1 text-ink-400">
@@ -423,6 +435,7 @@ function Rail({ route, folded, fold }: { route: Route; folded: boolean; fold: (f
       </div>
       <nav aria-label="Pages" className="space-y-px px-2">
         {daily.map((p) => page(p))}
+        <SproutButton look="row" />
       </nav>
       {whole.length > 0 && (
         <nav aria-label="The estate" className={`mt-2 grid gap-1.5 px-2 ${TILE_COLUMNS[whole.length]}`}>
@@ -481,10 +494,12 @@ function FindButton() {
 /** A phone's top bar: the logo, or what the page puts there through `PhoneBar`. */
 function PhoneTop() {
   return (
-    <header className="group flex h-12 shrink-0 items-center gap-1 border-b border-ink-800">
+    // Above the dimming behind Sprout's sheet, so the button that opened it still shows, and still closes it.
+    <header className="group relative z-46 -mx-4 flex h-12 shrink-0 items-center gap-1 border-b border-ink-800 bg-ink-950 px-4">
       <PhoneBack />
       <span className="group-has-[[data-bar]>*]:hidden">{logo}</span>
       <PhoneBarSlot className="flex min-w-0 flex-1 items-center gap-1.5 empty:hidden" />
+      <SproutButton look="phone" />
     </header>
   )
 }

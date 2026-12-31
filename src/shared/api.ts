@@ -200,6 +200,8 @@ export interface WhoAmIResponse {
   previews?: PreviewName[]
   /** Where a person says how they are told of things: their own page on the desk that delivers the hub's notices. None when the hub names no such desk. */
   notifications?: string
+  /** The estate's Vantage, whose Sprout opens beside these pages. None when the hub names none. */
+  vantage?: string
   /** Who a person is in the estate. Only for a person; a hub one release back sends none. */
   person?: MyPerson
 }
@@ -1195,6 +1197,8 @@ export interface AskersShown {
 
 /** One run as its page reads it: the run, and who asked. */
 export interface ActionRunResponse extends ActionRun, AskersShown {
+  /** What its action is called, while the hub still holds the action. */
+  actionTitle?: string
   /** The reader may have Sprout explain it: it waits with a plan, and the estate's Vantage may be asked as them. */
   explains?: true
 }
