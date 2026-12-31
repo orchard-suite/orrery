@@ -2212,7 +2212,10 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   app.post('/v1/schedules', async (c) => c.json((await schedules.request(scheduleSchema.parse(await c.req.json()), c.get('identity'), { hand: c.env.surface === 'session' })) satisfies ActionSchedule, 201))
   // Before `:id`, which would take `history` for a schedule's id.
   app.get('/v1/schedules/history', async (c) => c.json((await schedules.history(c.get('identity'), { days: Number(c.req.query('days')), ...(c.req.query('schedule') ? { schedule: c.req.query('schedule') } : {}) })) satisfies ScheduleHistory))
-  app.get('/v1/schedules/awaiting', async (c) => c.json({ schedules: await schedules.awaiting(c.get('identity')) } satisfies SchedulesResponse))
+  app.get('/v1/schedules/awaiting', async (c) => {
+    const awaiting = await schedules.awaiting(c.get('identity'))
+    return c.json({ schedules: awaiting, ...(await drawn(await viewOf(c), awaiting.map((s) => ({ by: s.owner })))) } satisfies SchedulesResponse)
+  })
   app.get('/v1/schedules/:id', async (c) => c.json((await schedules.get(c.req.param('id'), c.get('identity'))) satisfies ActionSchedule))
   app.put('/v1/schedules/:id', async (c) => c.json((await schedules.change(c.req.param('id'), scheduleSchema.parse(await c.req.json()), c.get('identity'), { hand: c.env.surface === 'session' })) satisfies ActionSchedule))
   app.delete('/v1/schedules/:id', async (c) => {
@@ -2279,7 +2282,9 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   app.get('/v1/change-sets', async (c) => {
     const q = c.req.query()
     const since = q.since && !Number.isNaN(Date.parse(q.since)) ? new Date(q.since) : undefined
-    return c.json({ sets: await changeSets.list(c.get('identity'), await viewOf(c), { ...(q.by ? { by: q.by } : {}), ...(q.waiting === 'true' ? { waiting: true } : {}), ...(since ? { since } : {}), ...(q.limit ? { limit: Number(q.limit) || undefined } : {}) }) } satisfies ChangeSetsResponse)
+    const view = await viewOf(c)
+    const sets = await changeSets.list(c.get('identity'), view, { ...(q.by ? { by: q.by } : {}), ...(q.waiting === 'true' ? { waiting: true } : {}), ...(since ? { since } : {}), ...(q.limit ? { limit: Number(q.limit) || undefined } : {}) })
+    return c.json({ sets, ...(await drawn(view, sets)) } satisfies ChangeSetsResponse)
   })
   app.get('/v1/change-sets/:id', async (c) => {
     const view = await viewOf(c)

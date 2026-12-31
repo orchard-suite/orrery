@@ -4537,7 +4537,7 @@
     },
     "/v1/schedules/awaiting": {
       "get": {
-        "summary": "The schedules waiting for the caller to decide them",
+        "summary": "The schedules waiting for the caller to decide them: {schedules, people, machines}, people and machines being who asked for them, as on the list of runs",
         "security": [
           {
             "bearerAuth": []
@@ -5786,7 +5786,7 @@
     },
     "/v1/change-sets": {
       "get": {
-        "summary": "The newest change sets the caller may see: {sets}, each {id, title, note, by, through, retries, createdAt, decision: pending | approved | rejected | withdrawn, ordered, open, decidedBy, decidedAt, decisionNote, size, actions: [{id, title, runs}], counts, done, endedAt, url}. by names who asked; ordered says its runs start one at a time, in its order, each once every run before it succeeded; a set a job is still filling (open) is never listed; waiting=true keeps the sets that wait for the caller's own decision",
+        "summary": "The newest change sets the caller may see: {sets, people, machines}, people and machines being who asked for them, as on the list of runs, and each set {id, title, note, by, through, retries, createdAt, decision: pending | approved | rejected | withdrawn, ordered, open, decidedBy, decidedAt, decisionNote, size, actions: [{id, title, runs}], counts, done, endedAt, url}. by names who asked; ordered says its runs start one at a time, in its order, each once every run before it succeeded; a set a job is still filling (open) is never listed; waiting=true keeps the sets that wait for the caller's own decision",
         "security": [
           {
             "bearerAuth": []

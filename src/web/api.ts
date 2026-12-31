@@ -1,7 +1,7 @@
 import { focusManager, keepPreviousData, useMutation, useMutationState, useQueries, useQuery, useQueryClient, type InvalidateQueryFilters, type QueryClient, type UseMutationResult } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef } from 'react'
 import type { ColumnStandard } from '../shared/columns.ts'
-import type { ChangeSetApproval, ChangeSetResponse, ChangeSetSummary, ChangeSetsResponse, ActionInsights, DatasetsResponse, ReportsResponse, ActionSchedule, MyApprovals, ScheduleHistory, ScheduleRequest, SchedulesResponse, QueryAnswer, QueryAudiencesResponse, QueryResult, QuerySpec, SaveQueryRequest, SavedQueriesResponse, SavedQuery, ActionBatchResponse, ActionBatchSummary, ActionBatchesResponse, BatchAgainRequest, BatchApproval, BatchPreview, BatchRefusal, BatchRequest, Budgets, AccessSettingsResponse, ActionReport, ActionRunResponse, ExplainResponse, ActionRunsResponse, ActionTargetsResponse, ActionsLayout, ActionsResponse, Alert, AlertRule, AssignedCheckView, BlueprintsResponse, BulkEditResponse, ChangesResponse, EntitiesResponse, FindResponse, LoadResponse, EntityPageResponse, EntityPatch, MineResponse, PinsOrderRequest, PinsResponse, StarResponse, StarsResponse, EntityQuery, IconsResponse, CatalogLayout, CatalogLayoutPatch, GridLayout, GridLayoutPatch, ImportReport, ModelLayout, ModelPlaceRequest, ModelPlacement, ModelTemplate, RolesResponse, RulesResponse, Scorecard, ScorecardResults, ScorecardTrend, ServerEvent, SourceDetailResponse, StreamHello, SourcesResponse, AgentsResponse, TokenIssued, TokenSummary, UsersResponse, WallResponse, WhoAmIResponse, SummaryResponse, GroundIndexResponse, GroundItemResponse, GroundResponse, MapIndexResponse, MapResponse, PreviewName, Previews, PreviewsResponse, HoldsResponse, HeldBlueprintsRequest, WalkResponse, WalkStep, WalkStepRequest, MyPerson } from '../shared/api.ts'
+import type { AskersShown, ChangeSetApproval, ChangeSetResponse, ChangeSetSummary, ChangeSetsResponse, ActionInsights, DatasetsResponse, ReportsResponse, ActionSchedule, MyApprovals, ScheduleHistory, ScheduleRequest, SchedulesResponse, QueryAnswer, QueryAudiencesResponse, QueryResult, QuerySpec, SaveQueryRequest, SavedQueriesResponse, SavedQuery, ActionBatchResponse, ActionBatchSummary, ActionBatchesResponse, BatchAgainRequest, BatchApproval, BatchPreview, BatchRefusal, BatchRequest, Budgets, AccessSettingsResponse, ActionReport, ActionRunResponse, ExplainResponse, ActionRunsResponse, ActionTargetsResponse, ActionsLayout, ActionsResponse, Alert, AlertRule, AssignedCheckView, BlueprintsResponse, BulkEditResponse, ChangesResponse, EntitiesResponse, FindResponse, LoadResponse, EntityPageResponse, EntityPatch, MineResponse, PinsOrderRequest, PinsResponse, StarResponse, StarsResponse, EntityQuery, IconsResponse, CatalogLayout, CatalogLayoutPatch, GridLayout, GridLayoutPatch, ImportReport, ModelLayout, ModelPlaceRequest, ModelPlacement, ModelTemplate, RolesResponse, RulesResponse, Scorecard, ScorecardResults, ScorecardTrend, ServerEvent, SourceDetailResponse, StreamHello, SourcesResponse, AgentsResponse, TokenIssued, TokenSummary, UsersResponse, WallResponse, WhoAmIResponse, SummaryResponse, GroundIndexResponse, GroundItemResponse, GroundResponse, MapIndexResponse, MapResponse, PreviewName, Previews, PreviewsResponse, HoldsResponse, HeldBlueprintsRequest, WalkResponse, WalkStep, WalkStepRequest, MyPerson } from '../shared/api.ts'
 import { TARGET_PAGE_MAX } from '../shared/api.ts'
 import { arrange } from '../shared/catalog-layout.ts'
 import type { LayoutIssue } from '../shared/report.ts'
@@ -1272,23 +1272,23 @@ export function useApprovals(): { runs: ActionRun[]; people: Record<string, Pers
   if (viewing) return { runs: [], people: {}, machines: {}, settled: true }
   return { runs: (runs.data?.runs ?? []).filter(decidable), people: runs.data?.people ?? {}, machines: runs.data?.machines ?? {}, settled: !runs.isPending }
 }
-/** The change sets that wait for this person's decision, each one approval. None while viewing as someone. */
-export function useSetApprovals(): ChangeSetSummary[] {
+/** The change sets that wait for this person's decision, each one approval, and who asked for them. None while viewing as someone. */
+export function useSetApprovals(): { sets: ChangeSetSummary[] } & AskersShown {
   const viewing = useViewingAs()
   const me = useWhoAmI().data?.identity.name
   const sets = useChangeSets(new URLSearchParams({ waiting: 'true' }), !!me && !viewing)
-  return viewing ? [] : (sets.data?.sets ?? [])
+  return (!viewing && sets.data) || { sets: [] }
 }
 /** How many runs, change sets, and schedules wait for this person's decision: the count beside the desk's link. None while viewing as someone. */
 export function useWaiting(): { runs: number; sets: number; schedules: number } {
-  return { runs: useApprovals().runs.length, sets: useSetApprovals().length, schedules: useScheduleApprovals().length }
+  return { runs: useApprovals().runs.length, sets: useSetApprovals().sets.length, schedules: useScheduleApprovals().schedules.length }
 }
-/** The schedules that wait for this person's decision. None while viewing as someone, or for someone who does not decide. */
-export function useScheduleApprovals(): ActionSchedule[] {
+/** The schedules that wait for this person's decision, and who asked for them. None while viewing as someone, or for someone who does not decide. */
+export function useScheduleApprovals(): { schedules: ActionSchedule[] } & AskersShown {
   const viewing = useViewingAs()
   const decides = useCan('actions.approve')
-  const schedules = useSchedulesAwaiting(decides && !viewing).data?.schedules ?? []
-  return viewing ? [] : schedules
+  const awaiting = useSchedulesAwaiting(decides && !viewing).data
+  return (!viewing && awaiting) || { schedules: [] }
 }
 /** The records of the estate's approvals blueprint that wait for this person. None while viewing as someone, or from a hub that keeps none. */
 export function useMyApprovals(): MyApprovals | null {

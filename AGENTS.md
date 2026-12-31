@@ -2786,8 +2786,8 @@ entities, a history that began a day ago) as it stood two days ago: one
 program's groups with their cost summed, one entity by its key, and four
 programs at one moment, as a report's period publish reads them. It fails
 when a read takes over its budget or answers otherwise than the catalog as
-it is where nothing it reads moved. `make check` runs it. It uses
-`orrery_bench_asof`.
+it is where nothing it reads moved. `make check` runs it. It makes a
+database of its own for each run, `orrery_bench_asof_<pid>`, and drops it.
 
 `bench/fleet.ts` runs hubs as separate processes on one database
 (`FLEET_API` serving, `FLEET_WORKERS` deriving), pushes the same estate

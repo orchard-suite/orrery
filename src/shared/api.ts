@@ -1187,7 +1187,7 @@ export interface RunsDay {
   hours: RunsHour[]
 }
 
-/** Whoever asked, and whom a machine asked it for, as a page draws them. A hub one release back sends neither with one run, batch, or change set. */
+/** Whoever asked, and whom a machine asked it for, as a page draws them. A hub one release back sends neither with a list of change sets or of schedules. */
 export interface AskersShown {
   /** The people among them the reader may see, under their title and picture, by lowercase address. */
   people?: Record<string, PersonShown>
@@ -1525,7 +1525,8 @@ export interface ChangeSetApproval {
   set: ChangeSetSummary
 }
 
-export interface ChangeSetsResponse {
+/** Change sets, and who asked for each. */
+export interface ChangeSetsResponse extends AskersShown {
   sets: ChangeSetSummary[]
 }
 
@@ -2190,7 +2191,8 @@ export interface ScheduleRequest {
   tell?: ScheduleTell
 }
 
-export interface SchedulesResponse {
+/** Schedules, and, for those that wait for a decision, who asked for each. */
+export interface SchedulesResponse extends AskersShown {
   schedules: ActionSchedule[]
 }
 

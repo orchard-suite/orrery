@@ -1034,8 +1034,8 @@ export function RunsPanel({ action, start }: { action?: string; start?: RunsTab 
   const me = useWhoAmI().data?.identity.name ?? ''
   const { runs: approvals, settled } = useApprovals()
   const decides = useCan('actions.approve')
-  const awaitingSchedules = useScheduleApprovals()
-  const awaitingSets = useSetApprovals()
+  const { schedules: awaitingSchedules } = useScheduleApprovals()
+  const { sets: awaitingSets } = useSetApprovals()
   const canApprove = decides || approvals.length > 0 || awaitingSets.length > 0
   const actions = useActions().data?.actions ?? []
   const [state, setState] = useVisit(`runs.${action ?? ''}.state`, '')
