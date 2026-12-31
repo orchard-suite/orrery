@@ -128,6 +128,14 @@ export class SignInAgain extends Error {}
 /** Why the hub cannot call as a person. The message is said in the run's log. */
 export class BehalfError extends Error {}
 
+/** Whether a URL lies at or under one a delegate lists: the same origin, and its path whole segments of it. */
+function under(url: string, listed: string): boolean {
+  const at = new URL(url)
+  const from = new URL(listed)
+  const base = from.pathname.endsWith('/') ? from.pathname : `${from.pathname}/`
+  return at.origin === from.origin && !at.username && !at.password && (at.pathname === from.pathname || at.pathname.startsWith(base))
+}
+
 /** A token is not handed out this close to its end. */
 const MARGIN_MS = 60_000
 
@@ -188,7 +196,7 @@ export class Behalf {
   /** Where the deployment lets a delegate be called at `path`, or null where it names no such delegate or lists no such place. */
   place(name: string, path: string): string | null {
     const urls = this.delegates[name]?.urls ?? []
-    return urls.map((u) => new URL(path, u).href).find((at) => urls.some((prefix) => at.startsWith(prefix))) ?? null
+    return urls.map((u) => new URL(path, u).href).find((at) => urls.some((listed) => under(at, listed))) ?? null
   }
 
   /**
@@ -250,7 +258,7 @@ export class Behalf {
    */
   async tokenFor(name: string, person: string, url: string, held?: string | null): Promise<string> {
     const delegate = this.delegate(name)
-    if (!delegate.urls.some((prefix) => url.startsWith(prefix))) throw new BehalfError(`"${name}" may not be called at ${new URL(url).origin}`)
+    if (!delegate.urls.some((listed) => under(url, listed))) throw new BehalfError(`"${name}" may not be called at ${new URL(url).origin}`)
     // A grant the run holds comes first: the request it runs inside may be an approval long over, whose token has ended.
     if (held) return this.redeem(name, person, held)
     const from = asking.getStore()

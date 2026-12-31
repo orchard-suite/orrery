@@ -1135,6 +1135,17 @@ backend:
   timeout: 15m                     # how long the hub waits for the answer (default 15m)
 ```
 
+A value in `url` stays in the place the template gives it: it is encoded, a
+run whose value is missing or is a step up the path fails, and one in the host
+must be part of a host name. A secret is sent only to the places named for it
+under **Sources**, **Check secrets**, by whoever holds `secrets.manage`; a save
+or a run that would send it elsewhere is refused. The hub never calls itself or
+the platform's own metadata address, and an action may not set a header that a
+login proxy or the hub uses to say who is calling, such as `X-Forwarded-*`.
+
+Someone who may run an action but not define one reads what kind of backend it
+has, never its URL, its command, or the secret it names.
+
 Without `body`, the payload is `{ run, action, entity, inputs, by }` in the
 shapes above; `run` holds `current` for a run that changes a list. A 2xx answer puts the run in `running`; anything else fails it
 with the answer's first 200 characters in the log. `method` may also be
@@ -1441,7 +1452,9 @@ backend:
   timeout: 10m                     # default 10m
 ```
 
-The command is argv: each argument goes to the program as it is, never
+A command that hands a script to a shell or an interpreter may not have a
+template inside the script: pass the value as an argument after it, or in
+`env`. The command is argv: each argument goes to the program as it is, never
 through a shell, so a value with a space, a quote, or a `$` needs no quoting.
 A list renders two ways:
 
@@ -3725,6 +3738,12 @@ every value as it would a typed one. A portal links to a request this way:
 `/actions/request_app_access?entity=it_application:jira`.
 
 ## Requests and approvals
+
+A yes is for what was asked. When an action's backend, or what it writes back,
+changes while a run of it waits, or after its yes and before it starts, the run
+is called off and has to be asked again. Only an admin changes whether an
+action that is there asks for approval, how many approve it, whether its asker
+may, and whether the judge is asked; a source's release changes its own.
 
 The requests below are about applications. An application (`it_application`,
 see the modelling guide) is what people use: installed, SaaS, or hosted

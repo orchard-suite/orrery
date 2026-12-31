@@ -2,9 +2,9 @@
 // instance config. A git source holds them and stays their owner; an import
 // in the web app brings one in once and leaves everything editable.
 
-import { readFile, readdir } from 'node:fs/promises'
+import { readFile, readdir, realpath } from 'node:fs/promises'
 import { glob } from 'node:fs/promises'
-import { dirname, join, relative, resolve } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { parseAllDocuments } from 'yaml'
 import type { CatalogSection, ImportReport, ModelTemplate } from '../shared/api.ts'
 import type { Source } from '../shared/model.ts'
@@ -52,7 +52,12 @@ export async function readCatalog(dir: string, pattern: string): Promise<{ files
   const files: CatalogFile[] = []
   const errors: { file: string; reason: string }[] = []
   const paths: string[] = []
-  for await (const p of glob(pattern, { cwd: root })) paths.push(p)
+  const real = await realpath(root)
+  // A repository gives its own files and nothing else on the hub's disk, whatever a pattern or a link in it names.
+  for await (const p of glob(pattern, { cwd: root })) {
+    const at = await realpath(resolve(root, p)).catch(() => null)
+    if (at && at.startsWith(real + sep)) paths.push(p)
+  }
   for (const p of paths.sort()) {
     const file = relative(root, resolve(root, p))
     try {

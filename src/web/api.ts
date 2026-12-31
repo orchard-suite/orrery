@@ -1,7 +1,7 @@
 import { focusManager, keepPreviousData, useMutation, useMutationState, useQueries, useQuery, useQueryClient, type InvalidateQueryFilters, type QueryClient, type UseMutationResult } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef } from 'react'
 import type { ColumnStandard } from '../shared/columns.ts'
-import type { AskersShown, ChangeSetApproval, ChangeSetResponse, ChangeSetSummary, ChangeSetsResponse, ActionInsights, DatasetsResponse, ReportsResponse, ActionSchedule, MyApprovals, ScheduleHistory, ScheduleRequest, SchedulesResponse, QueryAnswer, QueryAudiencesResponse, QueryResult, QuerySpec, SaveQueryRequest, SavedQueriesResponse, SavedQuery, ActionBatchResponse, ActionBatchSummary, ActionBatchesResponse, BatchAgainRequest, BatchApproval, BatchPreview, BatchRefusal, BatchRequest, Budgets, AccessSettingsResponse, ActionReport, ActionRunResponse, ExplainResponse, ActionRunsResponse, ActionTargetsResponse, ActionsLayout, ActionsResponse, Alert, AlertRule, AssignedCheckView, BlueprintsResponse, BulkEditResponse, ChangesResponse, EntitiesResponse, FindResponse, LoadResponse, EntityPageResponse, EntityPatch, MineResponse, PinsOrderRequest, PinsResponse, StarResponse, StarsResponse, EntityQuery, IconsResponse, CatalogLayout, CatalogLayoutPatch, GridLayout, GridLayoutPatch, ImportReport, ModelLayout, ModelPlaceRequest, ModelPlacement, ModelTemplate, RolesResponse, RulesResponse, Scorecard, ScorecardResults, ScorecardTrend, ServerEvent, SourceDetailResponse, StreamHello, SourcesResponse, AgentsResponse, TokenIssued, TokenSummary, UsersResponse, WallResponse, WhoAmIResponse, SummaryResponse, GroundIndexResponse, GroundItemResponse, GroundResponse, MapIndexResponse, MapResponse, PreviewName, Previews, PreviewsResponse, HoldsResponse, HeldBlueprintsRequest, WalkResponse, WalkStep, WalkStepRequest, MyPerson } from '../shared/api.ts'
+import type { SecretSummary, AskersShown, ChangeSetApproval, ChangeSetResponse, ChangeSetSummary, ChangeSetsResponse, ActionInsights, DatasetsResponse, ReportsResponse, ActionSchedule, MyApprovals, ScheduleHistory, ScheduleRequest, SchedulesResponse, QueryAnswer, QueryAudiencesResponse, QueryResult, QuerySpec, SaveQueryRequest, SavedQueriesResponse, SavedQuery, ActionBatchResponse, ActionBatchSummary, ActionBatchesResponse, BatchAgainRequest, BatchApproval, BatchPreview, BatchRefusal, BatchRequest, Budgets, AccessSettingsResponse, ActionReport, ActionRunResponse, ExplainResponse, ActionRunsResponse, ActionTargetsResponse, ActionsLayout, ActionsResponse, Alert, AlertRule, AssignedCheckView, BlueprintsResponse, BulkEditResponse, ChangesResponse, EntitiesResponse, FindResponse, LoadResponse, EntityPageResponse, EntityPatch, MineResponse, PinsOrderRequest, PinsResponse, StarResponse, StarsResponse, EntityQuery, IconsResponse, CatalogLayout, CatalogLayoutPatch, GridLayout, GridLayoutPatch, ImportReport, ModelLayout, ModelPlaceRequest, ModelPlacement, ModelTemplate, RolesResponse, RulesResponse, Scorecard, ScorecardResults, ScorecardTrend, ServerEvent, SourceDetailResponse, StreamHello, SourcesResponse, AgentsResponse, TokenIssued, TokenSummary, UsersResponse, WallResponse, WhoAmIResponse, SummaryResponse, GroundIndexResponse, GroundItemResponse, GroundResponse, MapIndexResponse, MapResponse, PreviewName, Previews, PreviewsResponse, HoldsResponse, HeldBlueprintsRequest, WalkResponse, WalkStep, WalkStepRequest, MyPerson } from '../shared/api.ts'
 import { TARGET_PAGE_MAX } from '../shared/api.ts'
 import { arrange } from '../shared/catalog-layout.ts'
 import type { LayoutIssue } from '../shared/report.ts'
@@ -1018,7 +1018,7 @@ export function useScorecardReadings(ids: string[]) {
 export const useAlerts = () => useRemembered<{ alerts: Alert[] }>('alerts', '/v1/alerts', 10_000)
 export const useAlertRules = () => useQuery({ queryKey: ['alert-rules'], queryFn: () => call<{ rules: AlertRule[] }>('/v1/alert-rules'), staleTime: 30_000 })
 export const useChecks = () => useQuery({ queryKey: ['checks'], queryFn: () => call<{ checks: AssignedCheckView[] }>('/v1/checks'), staleTime: 10_000 })
-export const useSecrets = (enabled: boolean) => useQuery({ queryKey: ['secrets'], queryFn: () => call<{ secrets: { name: string; updatedAt: string }[] }>('/v1/secrets'), enabled })
+export const useSecrets = (enabled: boolean) => useQuery({ queryKey: ['secrets'], queryFn: () => call<{ secrets: SecretSummary[] }>('/v1/secrets'), enabled })
 
 export function useSaveScorecard() {
   const client = useQueryClient()
@@ -1044,7 +1044,7 @@ export function useDeleteAlertRule() {
 }
 export function useSetSecret() {
   const client = useQueryClient()
-  return useMutation({ mutationFn: ({ name, value }: { name: string; value: string }) => call(`/v1/secrets/${enc(name)}`, { method: 'PUT', body: JSON.stringify({ value }) }), onSuccess: () => void client.invalidateQueries({ queryKey: ['secrets'] }) })
+  return useMutation({ mutationFn: ({ name, ...set }: { name: string; value?: string; origins?: string[] }) => call(`/v1/secrets/${enc(name)}`, { method: 'PUT', body: JSON.stringify(set) }), onSuccess: () => void client.invalidateQueries({ queryKey: ['secrets'] }) })
 }
 export function useDeleteSecret() {
   const client = useQueryClient()

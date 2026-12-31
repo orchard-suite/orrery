@@ -62,7 +62,7 @@ export interface NoticesConfig {
   remindHours: number
 }
 
-const KINDS = ['action.set_requested', 'action.set_approved', 'action.set_rejected', 'action.set_withdrawn', 'action.set_finished', 'action.requested', 'action.approved', 'action.declined', 'action.returned', 'action.cancelled', 'action.finished', 'action.batched', 'action.batch_finished', 'schedule.requested', 'schedule.changed', 'schedule.approved', 'schedule.declined', 'schedule.paused', 'schedule.fired', 'report.published']
+const KINDS = ['action.set_requested', 'action.set_approved', 'action.set_rejected', 'action.set_withdrawn', 'action.set_finished', 'action.requested', 'action.approved', 'action.declined', 'action.returned', 'action.cancelled', 'action.finished', 'action.batched', 'action.batch_finished', 'schedule.requested', 'schedule.changed', 'schedule.approved', 'schedule.declined', 'schedule.paused', 'schedule.fired', 'report.published', 'abuse.suspected']
 type Weight = 'notice' | 'notify' | 'page'
 /**
  * The kinds of event this forwarder sends, as the desk's `PUT /v1/kinds` takes
@@ -98,6 +98,7 @@ export const DECLARED_KINDS: { kind: string; title: string; description: string;
   { kind: 'schedule.failed', title: 'Your schedule could not run', description: 'A schedule you set up, or one that names you, failed to fire and asked nothing, with why. It fires again at its next time.', weight: 'notify' },
   { kind: 'schedule.paused', title: 'Your schedule stopped', description: 'A schedule you set up was paused, or could not fire and paused itself, with why.', weight: 'notify' },
   { kind: 'report.published', title: 'A report you receive was published', description: 'A new edition of a report that names you as a recipient: what it says in a line, its headline numbers, and a link to read it whole.', weight: 'notify' },
+  { kind: 'abuse.suspected', title: 'Someone may be trying to get in', description: 'The hub refused one caller again and again: keys nobody was given, doors they may not open, or a key that was taken away. Sent to its admins.', weight: 'notify' },
 ]
 const WEIGHT = new Map(DECLARED_KINDS.map((k) => [k.kind, k.weight]))
 /** The weight a kind is declared with; a kind declared nowhere reaches people, as the desk's own default does. */
@@ -354,12 +355,40 @@ export class NoticeForwarder {
     }
   }
 
+  /**
+   * The event a row of someone who keeps trying tells the hub's admins. The
+   * same caller is one event in six hours, so a long try is one message.
+   */
+  private abuseEvent(row: Row): NoticeEvent | null {
+    const to = this.deps.people().filter((p) => p.admin && EMAIL.test(p.name))
+    if (!to.length) {
+      this.deps.log.warn('suspected misuse told to nobody: the hub knows no admin', { change: row.id })
+      return null
+    }
+    const said = (name: string): string | null => (typeof row.detail[name] === 'string' ? (row.detail[name] as string) : null)
+    const kind = said('kind') ?? 'keys'
+    const facts = [['Who', 'who'], ['Key', 'key'], ['From', 'address']].flatMap(([name, at]) => (said(at!) ? [{ name: name!, value: said(at!)!.slice(0, 200) }] : []))
+    return {
+      kind: 'abuse.suspected',
+      key: `abuse:${kind}:${said('who') ?? said('key') ?? said('address') ?? 'everyone'}:${Math.floor(row.at.getTime() / (6 * 3_600_000))}`,
+      title: { doors: 'Someone signed in keeps opening doors they may not', revoked: 'A key that was taken away is still used' }[kind] ?? 'Someone is trying keys nobody gave them',
+      text: 'The hub refused every one of these. Its activity log says what it saw.',
+      facts,
+      links: [{ title: 'Open the activity log', url: `${this.config.publicUrl.replace(/\/+$/, '')}/activity` }],
+      labels: { suspected: kind },
+      to: to.slice(0, 20).map((p) => ({ person: p.name })),
+      weight: weightOf('abuse.suspected'),
+      at: row.at.toISOString(),
+    }
+  }
+
   /** The event an action row tells, or null when its run is gone. `again` tells a run that still waits, once more. */
   async eventOf(row: Row, again = false): Promise<NoticeEvent | null> {
     if (row.kind === 'action.batched' || row.kind === 'action.batch_finished') return this.batchEvent(row)
     if (row.kind.startsWith('action.set_')) return this.setEvent(row)
     if (row.kind.startsWith('schedule.')) return this.scheduleEvent(row)
     if (row.kind === 'report.published') return this.reportEvent(row)
+    if (row.kind === 'abuse.suspected') return this.abuseEvent(row)
     const runId = typeof row.detail.run === 'string' ? row.detail.run : null
     const run = runId ? await this.deps.actions.getRun(runId) : null
     if (!run) return null

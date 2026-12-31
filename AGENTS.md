@@ -1581,6 +1581,32 @@ never restate it.
     and a scorecard are answered in place, and any other page names the
     tool that reads it (`readWith`), or that none does. A new page an agent
     could read is named there.
+  - `doors.ts` is who gets in at all. Every request is signed in before a
+    route is asked, but for the doors in `VISITOR_DOORS`, each with why it is
+    open; `http.ts` puts `doorkeeper` in front of every route, so a new route
+    is shut to a visitor until it is named there, and `abuse.test.ts` holds
+    it. Never put `authenticate` on a route of its own. It also refuses a
+    change another site sends to the session port (`ownPageOnly`) and names
+    who may frame the page (`pageHeaders`).
+  - `watch.ts` counts what is refused to someone who keeps trying: each
+    `Suspicion` in `metrics.ts` is one kind. It writes an `abuse.suspected`
+    row, a count, and through `notices.ts` a word to the admins; it blocks
+    nobody. A new way to sign in tells it of an unknown key (`unknownKey`).
+    A key that is removed or replaced is remembered by its hash in
+    `retired_keys`, by a trigger, for a year.
+  - `outbound.ts` is where the hub may call: never itself, link-local, or the
+    platform's metadata, judged on the address the connection reached. Any
+    call to an address a person or an entity wrote goes through
+    `fetchPatient`, which holds it to that. A stored secret is opened only
+    for a URL (`openSecret` in `checks.ts`), and only for an origin somebody
+    who manages secrets named; an action's URL is rendered by `renderUrl` in
+    `src/shared/template.ts`, never by `render`.
+  - A run that waits keeps a print of what its action does (`asked_print`,
+    `printOf` in `actions.ts`), and `asAsked` calls it off when that moved,
+    at the yes and at the start. A new part of an action that changes what a
+    run does goes into the print. A reader without `actions.manage` is given
+    a backend through `backendShown`: a new backend's address, command, or
+    secret is left out there.
   - `metrics.ts` is every metric the hub sends over OTLP, and the only
     place an instrument is made. It times every Postgres statement where the
     pool opens a connection, so a query needs nothing to be counted. Time new

@@ -3,7 +3,9 @@ import { readFileSync } from 'node:fs'
 import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import { compress } from 'hono/compress'
 import { HTTPException } from 'hono/http-exception'
+import { randomBytes } from 'node:crypto'
 import { matchedRoutes, routePath } from 'hono/route'
+import { bodyLimit } from 'hono/body-limit'
 import { streamSSE } from 'hono/streaming'
 import { stringify as toYaml } from 'yaml'
 import { z } from 'zod'
@@ -17,6 +19,7 @@ import { OUTPUT_IMAGE_MAX, OUTPUT_NAME, OUTPUT_VALUE_MAX, STEP_NAME_MAX, isImage
 import { modellingGuide } from './guide.ts'
 import { importModel, listTemplates, readTemplate } from './catalog.ts'
 import { isHubBlueprint, setHubAccess } from './builtin.ts'
+import type { Run, Source } from '../shared/model.ts'
 import { ACTION_RUN_STATES, BATCH_MAX, HELD_MAX_MS, CHANGE_SET_MAX, ENTITY_STATES, FILTER_OPS, MOST_PINS, isFinished, PERMISSIONS, PIN_KINDS, RESERVED_PREFIX, SOURCE_BLUEPRINT, TITLE_FIELD, addressKey, blueprintNamer, byHand, can, entityId, parseEntityId, type AccessGrant, type ActionRun, type AccessRule, type ActionOrigin, type ScorecardOrigin, type ActionRunState, type Blueprint, type BlueprintNamer, type BlueprintInput, type Entity, type EntityRef, type FieldDef, type Filter, type Finding, type Identity, type Permission, type Pin, type StatusLevel, type User } from '../shared/model.ts'
 import { parsePeriod, PERIOD_EXAMPLES, type Period } from '../shared/period.ts'
 import { withoutAttached } from '../shared/input-kinds.ts'
@@ -37,6 +40,8 @@ import type { Approvals } from './approvals.ts'
 import type { Works } from './work.ts'
 import { QUERY_SOURCES_MAX, QueryError, type Queries, type ReadSource } from './queries.ts'
 import { BATCH_ROW, actingAs, listActivity, record } from './activity.ts'
+import { doorkeeper, ownPageOnly, pageHeaders } from './doors.ts'
+import type { Watch } from './watch.ts'
 import { acting, actor, authenticate, guards, identityOf, requireReader, requireSource, viewingAs, type AppEnv, type Surface } from './auth.ts'
 import type { Blueprints } from './blueprints.ts'
 import { StandardError, type ColumnStandards } from './standard.ts'
@@ -172,6 +177,8 @@ export interface HttpDeps {
   idTokens?: IdTokenVerifier
   /** The hub's own sign-in for MCP clients (ORY-2006). */
   oauth: OAuth
+  /** What notices someone who keeps trying. */
+  watch: Watch
   /** Calls another API as a person: an agent connected through the hub's sign-in keeps their sign-in from it. */
   behalf?: Behalf
   /** Asks the estate's Vantage for Sprout's words on a run that waits. */
@@ -370,6 +377,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   })
   // A whole-estate answer is a megabyte of JSON: it travels gzipped. The event stream is never held back to compress.
   app.use('*', compress())
+  app.use('*', pageHeaders(config.VANTAGE_URL))
 
   app.onError((error, c) => {
     // An action's error that is about one input names it, so a form shows it there.
@@ -408,34 +416,15 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
       log.warn('request refused', { method: c.req.method, path: c.req.path, status: error.status })
       return error.getResponse()
     }
-    log.error('request failed', { method: c.req.method, path: c.req.path, error })
-    return c.json({ error: error.message }, 500)
+    // Words nobody wrote for a reader may name what they may not see: only an admin is answered with them, and the log holds them for anyone else's reference.
+    const reference = randomBytes(6).toString('hex')
+    log.error('request failed', { method: c.req.method, path: c.req.path, reference, error })
+    const asker = c.get('identity') as Identity | undefined
+    return c.json({ error: asker?.admin ? error.message : `Something went wrong on the hub. An admin finds why in its log by the reference ${reference}`, reference }, 500)
   })
 
-  // Alive: the process answers. Ready: it takes traffic, which it stops doing as it drains to stop. Nothing to warm: derived state is in the database.
-  app.get('/healthz', (c) => c.json({ ok: true, version: deps.version }))
-  app.get('/readyz', (c) => (deps.draining() ? c.json({ ok: false, draining: true, version: deps.version }, 503) : c.json({ ok: true, version: deps.version })))
-  // A token only works on the machine surface, so the spec served there names
-  // the host it was fetched from; the session surface names the browser URL.
-  app.get('/v1/openapi.json', (c) => c.json(openapi(c.env.surface === 'machine' ? origin(c) : config.PUBLIC_URL, deps.version)))
-
-  // How a tool signs a person in to call this surface as them: the issuer and the scope to ask it for. Nothing secret: an app reads it before it has a token.
-  const signIn = (c: Context<AppEnv>): SignInInfo | null =>
-    c.env.surface === 'machine' && config.AUTH_API_SCOPE && config.AUTH_ISSUER && config.AUTH_AUDIENCE ? { issuer: config.AUTH_ISSUER, scope: `${config.AUTH_AUDIENCE}/${config.AUTH_API_SCOPE}` } : null
-  const noSignIn = { error: 'This hub takes no person signed in by an app here' }
-  app.get('/v1/sign-in', (c) => {
-    const info = signIn(c)
-    return info ? c.json(info) : c.json(noSignIn, 404)
-  })
-  // The agent tools as a resource an MCP client signs a person in to (RFC 9728): the hub itself is the authorization
-  // server (`oauth.ts`, ORY-2006), so a client needs no key and nothing registered at the estate's identity provider.
+  // Every route is shut to a visitor unless it is on the list in `doors.ts`: who is calling is asked here, before any route runs.
   const resourceMetadata = `/.well-known/oauth-protected-resource/mcp`
-  for (const path of ['/.well-known/oauth-protected-resource', resourceMetadata]) {
-    app.get(path, (c) => {
-      if (c.env.surface !== 'machine') return c.json({ error: 'Not found' }, 404)
-      return c.json({ resource: `${origin(c)}/mcp`, authorization_servers: [origin(c)], scopes_supported: [MCP_SCOPE], bearer_methods_supported: ['header'] } satisfies ProtectedResourceInfo)
-    })
-  }
   // An MCP client refused at /mcp is told where to sign the person in, and the person what else works: an agent's
   // host shows the refusal's body to them.
   const keyHelp = `Sign in: your agent opens this hub in your browser to connect. Or make a personal key at ${config.PUBLIC_URL}: open the menu under your name, then Your agents, and give it to your agent: for the Orrery plugin in Claude Code, open /plugin and configure Orrery.`
@@ -450,9 +439,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     c.res = new Response(JSON.stringify({ ...(refused && typeof refused === 'object' ? refused : {}), help: keyHelp }), { status: 401, headers })
   })
 
-  const auth = authenticate(config, sources, access, log, deps.idTokens, (token) => actions.runOfToken(token), deps.oauth)
-  oauthRoutes(app, { oauth: deps.oauth, config, auth, origin, log, ...(deps.behalf ? { keep: (person: string) => deps.behalf!.holdEach(person), delegates: deps.behalf.lasting() } : {}) })
-  const { allow, ingest } = guards(db, log)
+  const auth = authenticate(config, sources, access, log, deps.idTokens, (token) => actions.runOfToken(token), deps.oauth, deps.watch)
   const paths = ['/v1/*', '/mcp']
   // Every API call is counted under whoever made it, with its time and the bytes it answered with. A source's pushes
   // are counted where they are written, a stream stays open, and a page's telemetry is not a read: none is counted here.
@@ -513,7 +500,41 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     }
   }
   for (const path of paths) app.use(path, counted)
-  for (const path of paths) app.use(path, auth)
+  app.use('*', ownPageOnly(config.PUBLIC_URL, log))
+  app.use('*', doorkeeper(auth, servesWebApp))
+  // A signed-in caller refused far and wide, or asking for what is not there, is watched for one walking the doors.
+  app.use('*', async (c, next) => {
+    await next()
+    const id = c.get('identity') as Identity | undefined
+    if (!id || (c.res.status !== 403 && c.res.status !== 404)) return
+    deps.watch.refused({ kind: id.viewAs ? 'user' : id.kind, name: id.viewAs?.by ?? id.name, ...(id.agent ? { agent: id.agent } : {}) }, c.get('address'), `${c.req.method} ${c.req.path}`)
+  })
+
+  // Alive: the process answers. Ready: it takes traffic, which it stops doing as it drains to stop. Nothing to warm: derived state is in the database.
+  app.get('/healthz', (c) => c.json({ ok: true, version: deps.version }))
+  app.get('/readyz', (c) => (deps.draining() ? c.json({ ok: false, draining: true, version: deps.version }, 503) : c.json({ ok: true, version: deps.version })))
+  // A token only works on the machine surface, so the spec served there names
+  // the host it was fetched from; the session surface names the browser URL.
+  app.get('/v1/openapi.json', (c) => c.json(openapi(c.env.surface === 'machine' ? origin(c) : config.PUBLIC_URL, deps.version)))
+
+  // How a tool signs a person in to call this surface as them: the issuer and the scope to ask it for. Nothing secret: an app reads it before it has a token.
+  const signIn = (c: Context<AppEnv>): SignInInfo | null =>
+    c.env.surface === 'machine' && config.AUTH_API_SCOPE && config.AUTH_ISSUER && config.AUTH_AUDIENCE ? { issuer: config.AUTH_ISSUER, scope: `${config.AUTH_AUDIENCE}/${config.AUTH_API_SCOPE}` } : null
+  const noSignIn = { error: 'This hub takes no person signed in by an app here' }
+  app.get('/v1/sign-in', (c) => {
+    const info = signIn(c)
+    return info ? c.json(info) : c.json(noSignIn, 404)
+  })
+  // The agent tools as a resource an MCP client signs a person in to (RFC 9728): the hub itself is the authorization
+  // server (`oauth.ts`, ORY-2006), so a client needs no key and nothing registered at the estate's identity provider.
+  for (const path of ['/.well-known/oauth-protected-resource', resourceMetadata]) {
+    app.get(path, (c) => {
+      if (c.env.surface !== 'machine') return c.json({ error: 'Not found' }, 404)
+      return c.json({ resource: `${origin(c)}/mcp`, authorization_servers: [origin(c)], scopes_supported: [MCP_SCOPE], bearer_methods_supported: ['header'] } satisfies ProtectedResourceInfo)
+    })
+  }
+  oauthRoutes(app, { oauth: deps.oauth, watch: deps.watch, config, origin, log, ...(deps.behalf ? { keep: (person: string) => deps.behalf!.holdEach(person), delegates: deps.behalf.lasting() } : {}) })
+  const { allow, ingest } = guards(db, log)
   // The read API is every /v1 route but the ingest routes, which belong to
   // sources and runners.
   const readApi = (mw: MiddlewareHandler<AppEnv>): MiddlewareHandler<AppEnv> => (c, next) => (c.req.path.startsWith('/v1/ingest/') ? next() : mw(c, next))
@@ -723,7 +744,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   const vantage = config.VANTAGE_URL?.replace(/\/+$/, '')
   app.get('/v1/whoami', async (c) => c.json({ identity: c.get('identity'), ...(c.get('identity').kind === 'user' ? { person: await myPerson(c, c.get('identity').name) } : {}), ...(ownAddress(c) ? { address: ownAddress(c) } : {}), version: deps.version, web: config.PUBLIC_URL.replace(/\/+$/, ''), telemetry: telemetryOn(), previews: deps.previews.openTo(c.get('identity')), ...(notifications ? { notifications } : {}), ...(vantage ? { vantage } : {}) } satisfies WhoAmIResponse))
   // What a signed-in person's browser saw, relayed as theirs: the page never holds the telemetry key or says who it is.
-  app.post('/v1/telemetry', async (c) => {
+  app.post('/v1/telemetry', bodyLimit({ maxSize: TELEMETRY_LIMITS.bytes, onError: (c) => c.json({ error: `A batch holds at most ${TELEMETRY_LIMITS.bytes} bytes` }, 413) }), async (c) => {
     const id = c.get('identity')
     if (c.env.surface !== 'session' || id.kind !== 'user' || id.token) return c.json({ error: "Telemetry comes from a signed-in person's browser" }, 403)
     const body = await c.req.text()
@@ -1368,13 +1389,47 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     await db.query(`INSERT INTO settings (key, value) VALUES ('model.layout', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [JSON.stringify(next)])
     return c.json(modelLayoutFor(next, view))
   })
-  app.get('/v1/sources', (c) => c.json({ sources: sources.list() }))
+  // Whoever runs the sources reads them whole, as a machine does. Anyone else reads what each is and what it writes of the
+  // blueprints they see: never where a repository is, what a runner serves, or an entity a run named in an error.
+  const readsSources = (c: Context<AppEnv>): boolean => {
+    const who = c.get('identity')
+    return who.kind !== 'user' || who.admin || can(who, 'sources.manage') || can(who, 'sources.refresh')
+  }
+  const sourceShown = (s: Source, view: View): Source => {
+    const { git: repository, serves: _serves, log: _log, history: _history, ...rest } = s
+    const sees = (id: string): boolean => id === '*' || view.seesBlueprint(id)
+    const seesAction = (id: string): boolean => {
+      const a = actions.get(id)
+      return !!a && view.seesAction(a)
+    }
+    return {
+      ...rest,
+      ...(repository ? { git: { url: '', branch: repository.branch, glob: repository.glob, hasToken: repository.hasToken } } : {}),
+      actsFor: null,
+      blueprints: s.blueprints.filter(sees),
+      deleteGrant: s.deleteGrant.filter(sees),
+      lastError: s.lastError ? 'Its last run failed' : null,
+      statusReason: null,
+      writes: { ...s.writes, entities: s.writes.entities.filter((w) => sees(w.blueprint)), blueprints: s.writes.blueprints.filter((w) => sees(w.id)), actions: s.writes.actions.filter((w) => seesAction(w.id)) },
+    }
+  }
+  const runShown = (r: Run): Run => ({ ...r, errors: [] })
+  app.get('/v1/sources', async (c) => {
+    if (readsSources(c)) return c.json({ sources: sources.list() })
+    const view = await viewOf(c)
+    return c.json({ sources: sources.list().map((s) => sourceShown(s, view)) })
+  })
   app.get('/v1/sources/:id', async (c) => {
     const s = sources.get(c.req.param('id'))
     if (!s) return c.json({ error: 'Unknown source' }, 404)
-    return c.json({ source: s, runs: await runs.listForSource(s.id) })
+    const its = await runs.listForSource(s.id)
+    if (readsSources(c)) return c.json({ source: s, runs: its })
+    return c.json({ source: sourceShown(s, await viewOf(c)), runs: its.map(runShown) })
   })
-  app.get('/v1/runs', async (c) => c.json({ runs: await runs.listRecent() }))
+  app.get('/v1/runs', async (c) => {
+    const recent = await runs.listRecent()
+    return c.json({ runs: readsSources(c) ? recent : recent.map(runShown) })
+  })
   app.get('/v1/rules', async (c) => {
     const view = await viewOf(c)
     return c.json({ rules: rules.list().filter((r) => view.seesBlueprint(r.blueprint) && view.seesBlueprint(r.match.target)) })
@@ -1899,6 +1954,11 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
       if (body.home !== undefined && body.home !== (existing?.home ?? null)) throw new AdminOnly('Only an admin sets the home of an action')
       if (existing?.home) body.home = existing.home
       else delete body.home
+      // Who must say yes to an action that is there is an admin's to change, as who may run it is. A source's release changes its own.
+      if (existing && origin.kind !== 'source') {
+        const asks = { approval: false, selfApproval: true, quorum: null, judge: false }
+        for (const [part, unset] of Object.entries(asks) as [keyof typeof asks, unknown][]) if (stableJson(body[part] ?? unset) !== stableJson(existing[part] ?? unset)) throw new AdminOnly(`Only an admin changes who must say yes to an action (${part})`)
+      }
     } else {
       const home = typeof body.home === 'string' ? blueprints.parse(body.home) : null
       if (home && blueprints.get(home.blueprint)) seen(view, home.blueprint)
@@ -2538,6 +2598,24 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     return c.json(report)
   })
   const manageSources = allow('sources.manage', 'source.changed', { deep: true })
+  // A source that says what the hub is, runs commands, speaks for a product, or writes what access is decided from holds more than whoever
+  // manages sources does, so only an admin makes one, changes it, hands anything over to it, or gives out its key.
+  const adminSource = (source: { class?: unknown; blueprints?: unknown; deleteGrant?: unknown; serves?: unknown; actsFor?: unknown; actions?: unknown; scorecards?: unknown; watches?: unknown; events?: unknown; approvals?: unknown; log?: unknown } | undefined): boolean => {
+    if (!source) return false
+    if (source.class === 'git' || source.class === 'runner') return true
+    if (source.serves || source.actsFor || source.actions || source.scorecards || source.watches || source.events || source.approvals || source.log) return true
+    const writes = [source.blueprints, source.deleteGrant].flatMap((b) => (Array.isArray(b) ? b.map(String) : []))
+    const decides = (id: string): boolean => {
+      const on = visibility.decidesOn(id)
+      return on.all || on.names.length > 0
+    }
+    return writes.some((b) => (b === '*' ? blueprints.list().some((x) => decides(x.id)) : decides(b)))
+  }
+  const holdsSource = (c: Context<AppEnv>, what: string, ...touched: Parameters<typeof adminSource>[0][]): void => {
+    if (c.get('identity').admin || !touched.some(adminSource)) return
+    log.warn('source refused: only an admin holds this one', { actor: actor(c), what })
+    throw new AdminOnly(`Only an admin ${what} a source that reads the catalog's files, runs commands, speaks for a product, or writes what access is decided from`)
+  }
   app.put('/v1/sources/:id', manageSources, async (c) => {
     const { gitToken, ...spec } = (await c.req.json()) as Record<string, unknown> & { gitToken?: string | null }
     // What a source acts for, whether it may define actions, put scorecards, post the watch's verdicts, send the events that start actions, or offer its approvals, and which tools a runner serves are set by admins alone; anyone else's save keeps them.
@@ -2552,6 +2630,12 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
       if ('approvals' in spec && Boolean(spec.approvals) !== (existing?.approvals ?? false)) throw new AdminOnly('Only an admin lets a source offer its approvals')
       if ('log' in spec && stableJson(spec.log ?? null) !== stableJson(existing?.log ?? null)) throw new AdminOnly('Only an admin says which activity log a source reads')
     }
+    // Its words are for whoever manages sources to keep; what it is, what it writes, and where it reads from are not.
+    const reach = (s: Record<string, unknown> | undefined): string => {
+      const git = s?.git as Record<string, unknown> | undefined
+      return stableJson({ class: s?.class, writes: s?.blueprints ?? [], deletes: s?.deleteGrant ?? [], git: git ? [git.url, git.branch ?? 'main', git.glob ?? '**/*.yaml', git.auth ?? null] : null })
+    }
+    if (!existing || gitToken !== undefined || reach(spec) !== reach(existing as unknown as Record<string, unknown>)) holdsSource(c, 'registers or changes', existing, spec)
     const saved = await sources.save(c.req.param('id'), spec, gitToken)
     await runs.syncSourceEntities(saved.id)
     events.emit({ type: 'sources' })
@@ -2562,6 +2646,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const { to, scope, blueprints: only } = z
       .object({ to: z.string().min(1), scope: z.string().min(1).optional(), blueprints: z.array(z.string().min(1)).min(1).max(200).optional() })
       .parse(await c.req.json())
+    holdsSource(c, 'hands over what is held by', sources.get(c.req.param('id')), sources.get(to))
     // Handed to the web app, the entities are people's to keep; to a pusher, that pusher's.
     const counts = to === 'ui' ? await sources.release(c.req.param('id'), actor(c), only) : await sources.handOver(c.req.param('id'), to, scope, only)
     events.emit({ type: 'sources' })
@@ -2573,12 +2658,14 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const { entities: refs, scope } = z
       .object({ entities: z.array(z.object({ blueprint: z.string().min(1), key: z.string().min(1) })).min(1).max(1000), scope: z.string().min(1).optional() })
       .parse(await c.req.json())
+    holdsSource(c, 'gives entities to', sources.get(c.req.param('id')))
     const counts = await sources.adopt(c.req.param('id'), refs, scope)
     events.emit({ type: 'sources' })
     events.emit({ type: 'estate', blueprints: [...new Set(refs.map((r) => r.blueprint))] })
     return c.json(counts)
   })
   app.delete('/v1/sources/:id', manageSources, async (c) => {
+    holdsSource(c, 'removes', sources.get(c.req.param('id')))
     const released = await blueprints.releaseLayout(c.req.param('id'))
     const { handed, unlinked } = await sources.remove(c.req.param('id'))
     // A git source's definitions are the web app's now; every cache that holds an origin reads them again.
@@ -2630,8 +2717,9 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
 
   app.get('/v1/secrets', allow('secrets.manage'), async (c) => c.json({ secrets: await checks.listSecrets() }))
   app.put('/v1/secrets/:name', allow('secrets.manage', 'secret.changed'), async (c) => {
-    const { value } = z.object({ value: z.string().min(1) }).parse(await c.req.json())
-    await checks.setSecret(c.req.param('name'), value)
+    const set = z.object({ value: z.string().min(1).optional(), origins: z.array(z.string().min(1).max(2000)).max(50).optional() }).refine((b) => b.value !== undefined || b.origins !== undefined, 'a value, or the origins it may be sent to').parse(await c.req.json())
+    await checks.setSecret(c.req.param('name'), set)
+    c.set('audit', { value: set.value !== undefined, ...(set.origins ? { origins: set.origins } : {}) })
     return c.json({ ok: true })
   })
   app.delete('/v1/secrets/:name', allow('secrets.manage', 'secret.changed'), async (c) => {
@@ -2656,6 +2744,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
       if (!role) return c.json({ error: body.role ? `Unknown role "${body.role}"` : 'An access token needs a role' }, 400)
       access.requireHeld(c.get('identity'), role.permissions, `A token bound to role "${role.id}"`)
     }
+    if (body.kind === 'source' && body.source) holdsSource(c, 'gives out the key of', sources.get(body.source))
     const issued = await sources.issueToken(body.kind, body.name, { role: body.kind === 'access' ? body.role : undefined, source: body.source })
     c.set('audit', { token: issued.id, name: body.name, kind: body.kind, role: body.kind === 'access' ? body.role : undefined, source: body.kind === 'source' ? body.source : undefined })
     return c.json(issued, 201)
@@ -3017,7 +3106,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   })
   app.get('/v1/ingest/runs/:id', async (c) => {
     const run = await runs.get(c.req.param('id'))
-    return run ? c.json(run) : c.json({ error: 'Unknown run' }, 404)
+    return run && run.source === c.get('identity').source ? c.json(run) : c.json({ error: 'Unknown run' }, 404)
   })
 
   const single = (replace: boolean) => async (c: Context<AppEnv, '/v1/ingest/entities/:blueprint/:key'>) => {

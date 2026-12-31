@@ -3023,7 +3023,7 @@
     },
     "/v1/secrets": {
       "get": {
-        "summary": "The secrets health checks read, by name and when each changed: {secrets: [{name, updatedAt}]}. A value is never answered (needs secrets.manage)",
+        "summary": "The secrets actions and health checks send, by name, where each may be sent, and when it changed: {secrets: [{name, origins, updatedAt}]}. A value is never answered (needs secrets.manage)",
         "security": [
           {
             "bearerAuth": []
@@ -3039,7 +3039,7 @@
     },
     "/v1/secrets/{name}": {
       "put": {
-        "summary": "Set a secret health checks read: body {value}, sealed at rest and handed only to a runner (needs secrets.manage)",
+        "summary": "Set a secret, or where it may be sent: body {value?, origins?}, at least one of them. A value is sealed at rest. origins names the only places the hub sends it, such as https://api.example.com; a new secret with none is sent nowhere, and a value alone keeps the ones it had (needs secrets.manage)",
         "security": [
           {
             "bearerAuth": []

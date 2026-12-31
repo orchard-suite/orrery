@@ -18,6 +18,7 @@ import { recordAuth } from './metrics.ts'
 import { SignInError, looksSigned, type IdTokenVerifier, type SignedIn } from './signin.ts'
 import { ACCESS_PREFIX, type OAuth } from './oauth.ts'
 import type { Sources } from './sources.ts'
+import type { Watch } from './watch.ts'
 
 export type Surface = 'session' | 'machine'
 
@@ -68,7 +69,7 @@ const RUN_ROUTES = /^\/v1\/action-runs\/([^/]+)(?:(\/report|\/sets|\/sets\/[^/]+
 /** The name every run's job calls under: one name, so nothing that counts callers grows with the runs. */
 export const RUN_JOB = 'a run\'s own job'
 
-export function authenticate(config: Config, sources: Sources, access: Access, log: Logger, idTokens?: IdTokenVerifier, runOf?: (token: string) => Promise<string | null>, oauth?: OAuth): MiddlewareHandler<AppEnv> {
+export function authenticate(config: Config, sources: Sources, access: Access, log: Logger, idTokens?: IdTokenVerifier, runOf?: (token: string) => Promise<string | null>, oauth?: OAuth, watch?: Watch): MiddlewareHandler<AppEnv> {
   const adminGroups = split(config.ROLE_GROUP_ADMIN)
   const userGroups = split(config.ROLE_GROUP_USER)
   const warned = new Set<string>()
@@ -129,7 +130,7 @@ export function authenticate(config: Config, sources: Sources, access: Access, l
           person = await idTokens.verifyAccess(token)
         } catch (error) {
           if (!(error instanceof SignInError)) throw error
-          log.warn('rejected access token', { path: c.req.path, reason: error.message })
+          log.warn('rejected access token', { path: c.req.path, address: c.get('address'), reason: error.message })
           recordAuth(c.env.surface, 'refused')
           return c.json({ error: 'Unknown token', docs: SPEC }, 401)
         }
@@ -161,7 +162,7 @@ export function authenticate(config: Config, sources: Sources, access: Access, l
         const opens = route && (route[2] ? c.req.method === 'POST' : c.req.method === 'GET')
         const run = opens && runOf ? await runOf(token) : null
         if (!route || !run || run !== decodeURIComponent(route[1]!)) {
-          log.warn('rejected run credential', { surface: c.env.surface, method: c.req.method, path: c.req.path, reason: !opens ? 'it opens only its own run: the report, its change sets, and the read of it and of the runs it asked for' : !run ? 'no run under way holds it' : 'it is another run\'s' })
+          log.warn('rejected run credential', { address: c.get('address'), surface: c.env.surface, method: c.req.method, path: c.req.path, reason: !opens ? 'it opens only its own run: the report, its change sets, and the read of it and of the runs it asked for' : !run ? 'no run under way holds it' : 'it is another run\'s' })
           recordAuth(c.env.surface, 'refused')
           return c.json({ error: 'Unknown token', docs: SPEC }, 401)
         }
@@ -177,7 +178,7 @@ export function authenticate(config: Config, sources: Sources, access: Access, l
         const local = config.AUTH_MODE === 'none' && signedIn?.owner === LOCAL.name
         const user = signedIn && !local ? access.find(signedIn.owner) : null
         if (!signedIn || (!user && !local)) {
-          log.warn('rejected sign-in token', { surface: c.env.surface, path: c.req.path, reason: c.req.path !== '/mcp' ? 'it opens /mcp alone' : !signedIn ? 'unknown, expired, or its agent was disconnected' : 'its person is no longer here' })
+          log.warn('rejected sign-in token', { address: c.get('address'), surface: c.env.surface, path: c.req.path, reason: c.req.path !== '/mcp' ? 'it opens /mcp alone' : !signedIn ? 'unknown, expired, or its agent was disconnected' : 'its person is no longer here' })
           recordAuth(c.env.surface, 'refused')
           return c.json({ error: c.req.path === '/mcp' ? 'Unknown token' : 'This token opens the agent tools at /mcp alone', docs: SPEC }, 401)
         }
@@ -198,8 +199,16 @@ export function authenticate(config: Config, sources: Sources, access: Access, l
       }
       const found = await sources.authenticate(token)
       if (!found) {
-        log.warn('rejected bearer token', { surface: c.env.surface, path: c.req.path })
-        recordAuth(c.env.surface, 'refused')
+        const address = c.get('address')
+        const retired = (await watch?.retired(token)) ?? null
+        if (retired) {
+          log.warn('rejected bearer token: it was taken away', { surface: c.env.surface, path: c.req.path, address, key: retired.name, kind: retired.kind, source: retired.source, revokedAt: retired.retiredAt })
+          watch?.revokedKey(retired, address)
+        } else {
+          log.warn('rejected bearer token', { surface: c.env.surface, path: c.req.path, address })
+          watch?.unknownKey(token, address)
+        }
+        recordAuth(c.env.surface, retired ? 'revoked' : 'refused')
         return c.json({ error: 'Unknown token', docs: SPEC }, 401)
       }
       // A source holds no permission but those an admin grants it on the source itself: defining actions, anywhere
@@ -242,7 +251,7 @@ export function authenticate(config: Config, sources: Sources, access: Access, l
           person = await idTokens.verify(token)
         } catch (error) {
           if (!(error instanceof SignInError)) throw error
-          log.warn('session refused: the ID token did not verify', { path: c.req.path, reason: error.message })
+          log.warn('session refused: the ID token did not verify', { path: c.req.path, address: c.get('address'), reason: error.message })
           recordAuth(c.env.surface, 'refused')
           return c.json({ error: 'Not signed in' }, 401)
         }

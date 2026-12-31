@@ -48,6 +48,42 @@ export function render(value: unknown, scope: Scope): unknown {
   return value
 }
 
+/** A URL a template may not be rendered to with these values. */
+export class UrlRefused extends Error {}
+
+/** A value as one part of a path: what would end the part, or start another, is written as itself and no more. */
+const asPart = (value: string): string => encodeURIComponent(value).replace(/%40/g, '@').replace(/%3A/g, ':')
+
+/**
+ * Renders a URL so that what someone typed fills the place the template gave
+ * it and never moves the call: a value in the path stays inside its segment,
+ * one in the query inside its value, and one in the host is a host name and
+ * nothing else. A template that starts with a value is that value, whatever
+ * URL it holds. A segment a value left empty, or made a step up the path, is
+ * refused: the call would go somewhere the template does not say.
+ */
+export function renderUrl(template: string, scope: Scope): string {
+  const at = /^(?:\{\{[^}]*\}\}|[a-z][a-z0-9+.-]*:\/\/[^/?#]*)/i.exec(template)?.[0] ?? ''
+  const fill = (part: string, each: (value: string) => string): string => part.replace(EACH, (_, path: string) => each(text(lookup(scope, path))))
+  const origin = at.startsWith('{{')
+    ? fill(at, (v) => v)
+    : fill(at, (v) => {
+        if (!/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/i.test(v)) throw new UrlRefused(`"${v.slice(0, 100)}" is no part of a host name`)
+        return v
+      })
+  const rest = template.slice(at.length)
+  const cut = rest.search(/[?#]/)
+  const path = (cut < 0 ? rest : rest.slice(0, cut))
+    .split('/')
+    .map((segment) => {
+      const said = fill(segment, asPart)
+      if (said !== segment && (said === '' || said === '.' || said === '..')) throw new UrlRefused(said === '' ? `nothing was given for ${segment.trim()} in the URL` : `"${said}" is no name for a part of a URL`)
+      return said
+    })
+    .join('/')
+  return origin + path + (cut < 0 ? '' : fill(rest.slice(cut), encodeURIComponent))
+}
+
 function text(value: unknown): string {
   if (value === null || value === undefined) return ''
   if (typeof value === 'object') return JSON.stringify(value)

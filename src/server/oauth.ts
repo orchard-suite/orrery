@@ -11,7 +11,8 @@
 // opens /mcp alone, read by `authenticate` in `auth.ts`.
 
 import { createHash, randomBytes } from 'node:crypto'
-import type { Context, Hono, MiddlewareHandler } from 'hono'
+import type { Context, Hono } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
 import { actingAs, record } from './activity.ts'
 import { agentLabel, createAgent, touchAgent, type AgentRow } from './agents.ts'
@@ -19,6 +20,8 @@ import type { AppEnv } from './auth.ts'
 import type { Config } from './config.ts'
 import type { Db } from './db.ts'
 import type { Logger } from './log.ts'
+import { recordRefusal } from './metrics.ts'
+import type { Watch } from './watch.ts'
 
 export const ACCESS_SECONDS = 3600
 export const REFRESH_DAYS = 30
@@ -30,6 +33,8 @@ export const ACCESS_PREFIX = 'orr_oat_'
 const REFRESH_PREFIX = 'orr_ort_'
 /** How many registrations and token calls one address makes in a minute, on one hub. */
 const CALLS_A_MINUTE = 120
+/** The most bytes a sign-in call holds: ten long redirects and a name fit well inside. */
+const BODY_MAX = 64 * 1024
 
 export interface OAuthClient {
   id: string
@@ -37,7 +42,7 @@ export interface OAuthClient {
   redirectUris: string[]
 }
 
-export type TokenResult = { ok: true; access: string; refresh: string; grant: string } | { ok: false; error: 'invalid_grant' | 'invalid_client'; why: string }
+export type TokenResult = { ok: true; access: string; refresh: string; grant: string } | { ok: false; error: 'invalid_grant' | 'invalid_client'; why: string; spent?: true }
 
 const hash = (secret: string) => createHash('sha256').update(secret).digest('hex')
 const secret = (prefix: string) => `${prefix}${randomBytes(32).toString('base64url')}`
@@ -136,13 +141,21 @@ export class OAuth {
     const refresh = secret(REFRESH_PREFIX)
     const grant = (
       await this.db.query<{ id: string; client_id: string }>(
-        `UPDATE oauth_grants g SET access_hash = $2, access_expires_at = now() + make_interval(secs => $3), refresh_hash = $4, refresh_expires_at = now() + make_interval(days => $5), last_used_at = now()
+        `UPDATE oauth_grants g SET access_hash = $2, access_expires_at = now() + make_interval(secs => $3), refresh_hash = $4, spent_hash = g.refresh_hash, refresh_expires_at = now() + make_interval(days => $5), last_used_at = now()
          FROM agents a WHERE g.refresh_hash = $1 AND g.refresh_expires_at > now() AND a.id = g.agent AND a.revoked_at IS NULL
          RETURNING g.id, g.client_id`,
         [hash(a.refreshToken), hash(access), ACCESS_SECONDS, hash(refresh), REFRESH_DAYS],
       )
     ).rows[0]
-    if (!grant) return { ok: false, error: 'invalid_grant', why: 'the refresh token is unknown, spent, expired, or its agent was disconnected' }
+    if (!grant) {
+      const spent = (await this.db.query<{ id: string; owner: string }>('SELECT id, owner FROM oauth_grants WHERE spent_hash = $1', [hash(a.refreshToken)])).rows[0]
+      if (spent) {
+        // Its app sent it twice, or someone else holds a copy: refused either way, and counted, so many of them are seen.
+        recordRefusal('refresh_reused')
+        this.log.warn('oauth refresh token used again after it was spent', { grant: spent.id, owner: spent.owner, client: a.clientId })
+      }
+      return { ok: false, error: 'invalid_grant', why: 'the refresh token is unknown, spent, expired, or its agent was disconnected', ...(spent ? { spent: true } : {}) }
+    }
     if (grant.client_id !== a.clientId) {
       await this.db.query('DELETE FROM oauth_grants WHERE id = $1', [grant.id])
       this.log.warn('oauth grant ended: its refresh token came from another client', { grant: grant.id, client: a.clientId })
@@ -265,8 +278,10 @@ const PAGE_HEADERS = {
  * issuer's grant for each delegate, from this request (`holdEach` in
  * behalf.ts), sealed. Left out, the agent keeps none.
  */
-export function oauthRoutes(app: Hono<AppEnv>, deps: { oauth: OAuth; config: Config; auth: MiddlewareHandler<AppEnv>; origin: (c: Context<AppEnv>) => string; log: Logger; keep?: (person: string) => Promise<{ held: Record<string, string>; missed: Record<string, string> }>; delegates?: string[] }): void {
+export function oauthRoutes(app: Hono<AppEnv>, deps: { oauth: OAuth; config: Config; watch: Watch; origin: (c: Context<AppEnv>) => string; log: Logger; keep?: (person: string) => Promise<{ held: Record<string, string>; missed: Record<string, string> }>; delegates?: string[] }): void {
   const { oauth, config, log } = deps
+  // Nobody has signed in yet: a call takes no more of the hub than a sign-in needs.
+  const small = bodyLimit({ maxSize: BODY_MAX, onError: (c) => c.json({ error: 'invalid_request', error_description: `A sign-in call holds at most ${BODY_MAX} bytes` }, 413) })
   const publicUrl = config.PUBLIC_URL.replace(/\/$/, '')
   const allowed = limiter(CALLS_A_MINUTE)
   const held = (c: Context<AppEnv>) => {
@@ -280,7 +295,7 @@ export function oauthRoutes(app: Hono<AppEnv>, deps: { oauth: OAuth; config: Con
     app.get(path, (c) => (c.env.surface === 'machine' ? c.json(authorizationMetadata(deps.origin(c), publicUrl)) : c.json(notFound, 404)))
   }
 
-  app.post('/oauth/register', async (c) => {
+  app.post('/oauth/register', small, async (c) => {
     if (c.env.surface !== 'machine') return c.json(notFound, 404)
     const refused = held(c)
     if (refused) return refused
@@ -292,7 +307,7 @@ export function oauthRoutes(app: Hono<AppEnv>, deps: { oauth: OAuth; config: Con
     return c.json({ client_id: client.id, client_id_issued_at: Math.floor(Date.now() / 1000), client_name: client.name, redirect_uris: client.redirectUris, token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] }, 201)
   })
 
-  app.post('/oauth/token', async (c) => {
+  app.post('/oauth/token', small, async (c) => {
     if (c.env.surface !== 'machine') return c.json(notFound, 404)
     const refused = held(c)
     if (refused) return refused
@@ -310,7 +325,8 @@ export function oauthRoutes(app: Hono<AppEnv>, deps: { oauth: OAuth; config: Con
       result = await oauth.refresh({ refreshToken: field('refresh_token'), clientId })
     } else return tokenError(c, 'unsupported_grant_type', 'The hub takes authorization_code and refresh_token')
     if (!result.ok) {
-      log.warn('oauth token refused', { client: clientId, grantType, why: result.why })
+      log.warn('oauth token refused', { client: clientId, grantType, why: result.why, address: c.get('address') })
+      if (result.error === 'invalid_grant' && !result.spent) deps.watch.unknownKey(field('code') || field('refresh_token'), c.get('address'))
       return tokenError(c, result.error, result.why, result.error === 'invalid_client' ? 401 : 400)
     }
     log.info('oauth token issued', { client: clientId, grantType, grant: result.grant })
@@ -318,7 +334,6 @@ export function oauthRoutes(app: Hono<AppEnv>, deps: { oauth: OAuth; config: Con
   })
 
   // The approval is the person's, in their browser: the session port, behind the login proxy, and never a token's.
-  app.use('/oauth/authorize', async (c, next) => (c.env.surface === 'session' ? deps.auth(c, next) : c.json(notFound, 404)))
   const person = (c: Context<AppEnv>): string | null => {
     const id = c.get('identity')
     return id?.kind === 'user' && !id.token && !id.agent ? id.name : null
@@ -333,6 +348,7 @@ export function oauthRoutes(app: Hono<AppEnv>, deps: { oauth: OAuth; config: Con
   const malformed = (r: AuthRequest) => (r.responseType !== 'code' ? 'unsupported_response_type' : !r.codeChallenge || r.codeChallengeMethod !== 'S256' ? 'invalid_request' : null)
 
   app.get('/oauth/authorize', async (c) => {
+    if (c.env.surface !== 'session') return c.json(notFound, 404)
     const r = readRequest((k) => c.req.query(k))
     const ok = await checked(c, r)
     if ('page' in ok) return ok.page
@@ -344,6 +360,7 @@ export function oauthRoutes(app: Hono<AppEnv>, deps: { oauth: OAuth; config: Con
   })
 
   app.post('/oauth/authorize', async (c) => {
+    if (c.env.surface !== 'session') return c.json(notFound, 404)
     // A form another site posts here carries the person's session; only this page's own may approve.
     const from = c.req.header('origin')
     if (from !== new URL(publicUrl).origin && c.req.header('sec-fetch-site') !== 'same-origin') {

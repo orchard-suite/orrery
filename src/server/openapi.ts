@@ -334,9 +334,9 @@ export function openapi(serverUrl: string, version: string): Record<string, unkn
       '/v1/export': { get: { summary: 'Entities people made or changed by hand as catalog YAML (scope=all adds what sources pushed); the model itself is /v1/model/export', security: bearer, parameters: [{ name: 'blueprint', in: 'query', schema: { type: 'string' } }, { name: 'key', in: 'query', schema: { type: 'string' } }, { name: 'scope', in: 'query', schema: { type: 'string', enum: ['ui', 'all'] } }] } },
       '/v1/access': { get: { summary: "The access settings: {person, adminOnly}. person says which blueprint holds the people who sign in, which field holds their address, and the paths that say what each one owns (owns); adminOnly, the blueprints only an admin sees", security: bearer } },
       '/v1/access/person': { put: { summary: 'Set which blueprint holds the people who sign in: body {blueprint, field?, owns?: [path | {as?, path}]}, or null for none. Answers the access settings. Admin only; 400 for a setting the model refuses', security: bearer, requestBody: modelBody } },
-      '/v1/secrets': { get: { summary: 'The secrets health checks read, by name and when each changed: {secrets: [{name, updatedAt}]}. A value is never answered (needs secrets.manage)', security: bearer } },
+      '/v1/secrets': { get: { summary: 'The secrets actions and health checks send, by name, where each may be sent, and when it changed: {secrets: [{name, origins, updatedAt}]}. A value is never answered (needs secrets.manage)', security: bearer } },
       '/v1/secrets/{name}': {
-        put: { summary: 'Set a secret health checks read: body {value}, sealed at rest and handed only to a runner (needs secrets.manage)', security: bearer, parameters: nameParam, requestBody: modelBody },
+        put: { summary: 'Set a secret, or where it may be sent: body {value?, origins?}, at least one of them. A value is sealed at rest. origins names the only places the hub sends it, such as https://api.example.com; a new secret with none is sent nowhere, and a value alone keeps the ones it had (needs secrets.manage)', security: bearer, parameters: nameParam, requestBody: modelBody },
         delete: { summary: 'Remove a secret (needs secrets.manage)', security: bearer, parameters: nameParam },
       },
       '/v1/tokens': {

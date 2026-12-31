@@ -75,6 +75,26 @@ const inputSchema = z.object({
   from: z.literal('approver').optional(),
 })
 
+/** The headers a proxy says who is calling in, and the hub's own: what stands behind one takes them at their word. */
+export const PROXY_HEADER = /^(forwarded|x-forwarded-.+|x-auth-request-.+|x-real-ip|x-client-ip|true-client-ip|x-original-.+|x-remote-.+|remote-(user|groups|email|name)|x-ms-client-principal.*|cf-connecting-ip|cf-access-.+|x-orrery-.+)$/i
+/** What runs a script handed to it as an argument, and the flag that hands it over. */
+const INTERPRETERS: [RegExp, RegExp][] = [
+  [/^(ba|z|a|da|k|fi)?sh$/, /^-[a-z]*c$/],
+  [/^(pwsh|powershell)(\.exe)?$/i, /^-(c|command)$/i],
+  [/^python[\d.]*$/, /^-c$/],
+  [/^(node|deno|bun|perl|ruby)$/, /^(-e|-p|--eval|--print|eval)$/],
+]
+/** Whether a command runs a script with a template inside it. */
+function scriptIsTyped(command: string[]): boolean {
+  for (const [i, part] of command.entries()) {
+    const flag = INTERPRETERS.find(([name]) => name.test(part.split('/').at(-1)!))?.[1]
+    if (!flag) continue
+    const at = command.findIndex((c, n) => n > i && flag.test(c))
+    if (at > 0 && command[at + 1] !== undefined && hasTemplate(command[at + 1])) return true
+  }
+  return false
+}
+
 const backendSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('webhook'), url: z.string().min(1), method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']).optional(), query: z.record(z.string().min(1), z.string()).optional(), headers: z.record(z.string(), z.string()).optional(), secretRef: z.string().min(1).optional(), onBehalf: z.string().min(1).optional(), finish: z.enum(['answer', 'reveal']).optional(), timeout: z.string().optional(), body: z.unknown().optional() }),
   z.object({ type: z.literal('github_workflow'), owner: z.string().min(1), repo: z.string().min(1), workflow: z.string().min(1), ref: z.string().min(1).optional(), inputs: z.record(z.string(), z.string()).optional(), secretRef: z.string().min(1) }),
@@ -464,6 +484,11 @@ export function checkAction(input: unknown, blueprints?: Pick<Blueprint, 'id' | 
     if (spec.judge) issues.push({ path: ['judge'], message: 'judge: an answer that is revealed is given to the request that asks for the run, so the run cannot wait for the people a route names' })
     if (spec.approval || (spec.access?.rules ?? []).some((r) => r.approval)) issues.push({ path: ['approval'], message: 'approval: an answer that is revealed is given to the request that asks for the run, so the run cannot wait for approval' })
   }
+  if (spec.backend.type === 'webhook') {
+    for (const name of Object.keys(spec.backend.headers ?? {})) if (PROXY_HEADER.test(name)) issues.push({ path: ['backend', 'headers', name], message: `backend: "${name}" says who is calling to whatever trusts the proxy in front of it, so no action sends it` })
+  }
+  if (spec.backend.type === 'runner' && scriptIsTyped(spec.backend.command)) issues.push({ path: ['backend', 'command'], message: 'backend: a template inside a script is run as part of it, whatever someone typed: hand the value over as an argument after the script, or in env, and read it there' })
+  if (spec.backend.type === 'job' && scriptIsTyped([...(spec.backend.command ?? []), ...(spec.backend.args ?? [])])) issues.push({ path: ['backend', 'args'], message: 'backend: a template inside a script is run as part of it, whatever someone typed: hand the value over as an argument after the script, or in env, and read it there' })
   if (spec.backend.type === 'webhook' && spec.backend.method === 'GET' && spec.backend.body !== undefined) issues.push({ path: ['backend', 'body'], message: 'backend: a GET carries no body' })
   if (spec.askedBy) {
     // A job asks in the name of someone who is not there to be answered, so nothing that is answered in the call takes it.

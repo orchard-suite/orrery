@@ -1,6 +1,6 @@
 import { KeyRound, LockKeyhole, Plus } from 'lucide-react'
 import { useState } from 'react'
-import type { TokenIssued, TokenSummary } from '../../shared/api.ts'
+import type { SecretSummary, TokenIssued, TokenSummary } from '../../shared/api.ts'
 import { ACTS_FOR, SOURCE_BLUEPRINT, SOURCE_CLASSES, TOOL_TIERS, parseEntityId, type Filter, type Run, type RunnerServes, type Source, type ToolTier } from '../../shared/model.ts'
 import { useCan, useIsAdmin, useDeleteSecret, useDeleteSource, useIssueToken, useRefreshSource, usePickLogo, useRevokeToken, useRoles, useSaveSource, useSecrets, useSeesBlueprint, useSetSecret, useSource, useSources, useTokens } from '../api.ts'
 import { ago, when } from '../format.ts'
@@ -10,7 +10,7 @@ import { Facts, PhoneTitle } from './PageTop.tsx'
 import { IconPicker } from './editors.tsx'
 import { AskerMark } from './Asker.tsx'
 import { Drawer } from './Drawer.tsx'
-import { useChanged } from '../layers.ts'
+import { useChanged, useEscape } from '../layers.ts'
 import { keysOf, looseKeys, needsKey, ownedByHub, shelves } from '../sources.ts'
 import { useHere, useVisit } from '../trail.ts'
 
@@ -755,48 +755,93 @@ function IssueKey({ issuing, onClose }: { issuing: Issuing; onClose: () => void 
   )
 }
 
-/** Secrets that health checks name. A value is stored encrypted and never shown. */
+/** The places typed for a secret, split at spaces and commas. */
+const placesOf = (text: string): string[] => text.split(/[\s,]+/).filter(Boolean)
+
+/** Changes the only places a secret may be sent. */
+function SecretPlaces({ secret, onDone }: { secret: SecretSummary; onDone: () => void }) {
+  const set = useSetSecret()
+  const [typed, setTyped] = useState(secret.origins.join(' '))
+  useEscape(onDone, useChanged(typed))
+  return (
+    <form
+      className="mt-2"
+      onSubmit={(e) => {
+        e.preventDefault()
+        set.mutate({ name: secret.name, origins: placesOf(typed) }, { onSuccess: onDone })
+      }}
+    >
+      <div className="flex flex-wrap items-end gap-2">
+        <input autoFocus className={`${input} min-w-0 flex-1 basis-80 font-mono`} aria-label={`Where ${secret.name} may go`} placeholder="https://api.example.com" value={typed} onChange={(e) => setTyped(e.target.value)} />
+        <Button type="submit" kind="solid" disabled={set.isPending}>
+          Save
+        </Button>
+        <Button onClick={onDone}>Cancel</Button>
+      </div>
+      <ErrorNote error={set.error} />
+    </form>
+  )
+}
+
+/** One secret: its name, the only places it may be sent, and when it last changed. The places are changed here; the value is never shown. */
+function SecretRow({ secret, onRemove }: { secret: SecretSummary; onRemove: () => void }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <li className="border-b border-ink-800 px-4 py-2 last:border-b-0">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="min-w-0 basis-48 font-mono text-[12px] wrap-anywhere text-ink-100">{secret.name}</span>
+        <span className="min-w-0 flex-1 basis-56 text-[12px] wrap-anywhere text-ink-300">{secret.origins.length ? <span className="font-mono">{secret.origins.join(', ')}</span> : 'Goes nowhere until a place is named'}</span>
+        <span className="font-mono text-[12px] text-ink-500" title={when(secret.updatedAt)}>
+          updated {ago(secret.updatedAt)}
+        </span>
+        <Button onClick={() => setOpen(!open)} pressed={open}>
+          Places<span className="sr-only"> {secret.name} may go</span>
+        </Button>
+        <Button kind="danger" onClick={onRemove}>
+          Delete<span className="sr-only"> {secret.name}</span>
+        </Button>
+      </div>
+      {open && <SecretPlaces secret={secret} onDone={() => setOpen(false)} />}
+    </li>
+  )
+}
+
+/** Secrets that actions and health checks name, and where each may be sent. A value is stored encrypted and never shown. */
 function Secrets() {
   useHere('Check secrets')
   const secrets = useSecrets(true)
   const set = useSetSecret()
   const remove = useDeleteSecret()
-  const [f, setF] = useState({ name: '', value: '' })
+  const [f, setF] = useState({ name: '', value: '', places: '' })
   const list = secrets.data?.secrets ?? []
   return (
     <div className="space-y-4">
       <div>
         <h1 className="page-title">Check secrets</h1>
-        <p className="mt-1 max-w-3xl text-sm text-ink-300">A health check names a secret with secretRef; the hub and runners open it when they call the URL. A secret never appears in git, in pushed data, or on the read API.</p>
+        <p className="mt-1 max-w-3xl text-sm text-ink-300">An action or a health check names a secret with secretRef, and the hub sends it only to the places named here. A secret never appears in git, in pushed data, or on the read API.</p>
       </div>
       <Panel>
         <form
           className="flex flex-wrap items-end gap-2 border-b border-ink-800 px-4 py-3"
           onSubmit={(e) => {
             e.preventDefault()
-            set.mutate(f, { onSuccess: () => setF({ name: '', value: '' }) })
+            const origins = placesOf(f.places)
+            set.mutate({ name: f.name, value: f.value, ...(origins.length ? { origins } : {}) }, { onSuccess: () => setF({ name: '', value: '', places: '' }) })
           }}
         >
           <input className={`${input} w-full font-mono sm:w-56`} aria-label="Secret name" placeholder="name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} required />
           <input className={`${input} w-full font-mono sm:w-80`} type="password" aria-label="Secret value" placeholder="value" value={f.value} onChange={(e) => setF({ ...f, value: e.target.value })} required />
+          <input className={`${input} w-full font-mono sm:w-80`} aria-label="Where it may go" placeholder="https://api.example.com" value={f.places} onChange={(e) => setF({ ...f, places: e.target.value })} />
           <Button type="submit" kind="solid" disabled={set.isPending}>
             Store
           </Button>
-          <span className="text-[12px] text-ink-400">Storing a name that exists replaces its value.</span>
+          <span className="text-[12px] text-ink-400">Storing a name that exists replaces its value, and its places when you name any.</span>
         </form>
         <ErrorNote error={set.error ?? remove.error} />
         {list.length === 0 && !secrets.isLoading && <p className="px-4 py-3 text-sm text-ink-400">No secrets yet.</p>}
         <ul>
           {list.map((s) => (
-            <li key={s.name} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-ink-800 px-4 py-2 last:border-b-0">
-              <span className="min-w-0 flex-1 basis-48 font-mono text-[12px] wrap-anywhere text-ink-100">{s.name}</span>
-              <span className="font-mono text-[12px] text-ink-500" title={when(s.updatedAt)}>
-                updated {ago(s.updatedAt)}
-              </span>
-              <Button kind="danger" onClick={() => confirm(`Delete secret ${s.name}?`) && remove.mutate(s.name)}>
-                Delete
-              </Button>
-            </li>
+            <SecretRow key={s.name} secret={s} onRemove={() => confirm(`Delete secret ${s.name}?`) && remove.mutate(s.name)} />
           ))}
         </ul>
       </Panel>
