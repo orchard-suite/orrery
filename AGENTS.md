@@ -1605,8 +1605,9 @@ never restate it.
     `printOf` in `actions.ts`), and `asAsked` calls it off when that moved,
     at the yes and at the start. A new part of an action that changes what a
     run does goes into the print. A reader without `actions.manage` is given
-    a backend through `backendShown`: a new backend's address, command, or
-    secret is left out there.
+    a backend through `backendShown`: whole only where `provenApart` says a
+    key the hub keeps, or the person's own sign-in, proves the call. A new
+    backend's address, command, or secret is left out there otherwise.
   - `metrics.ts` is every metric the hub sends over OTLP, and the only
     place an instrument is made. It times every Postgres statement where the
     pool opens a connection, so a query needs nothing to be counted. Time new

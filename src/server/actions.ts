@@ -480,13 +480,18 @@ const CHANGED_SINCE = 'its action was changed after it was asked and does someth
 /** Whether a caller reads where an action calls and what it sends: whoever defines actions does. An address may be a key of its own. */
 const readsBackend = (identity: Pick<Identity, 'permissions' | 'admin'>): boolean => identity.admin || identity.permissions.includes('actions.manage')
 
-/** A backend as someone who only runs the action reads it: what kind it is and who carries the run, and nothing of where it calls, with what, or how. */
+/** Whether a key the hub keeps, or the person's own sign-in, proves the call, so what the backend says opens nothing by itself. An address with a query and a header with a value may each hold a key typed into them. */
+function provenApart(backend: ActionBackend): boolean {
+  if (backend.type === 'github_workflow') return true
+  return backend.type === 'webhook' && Boolean(backend.secretRef || backend.onBehalf) && !/[?@]/.test(backend.url) && !backend.query && !backend.headers
+}
+
+/** A backend as someone who only runs the action reads it: whole where the call is proven apart from what it says, else what kind it is and who carries the run, and nothing of where it calls, with what, or how. */
 export function backendShown(backend: ActionBackend): ActionBackend {
+  if (provenApart(backend)) return backend
   switch (backend.type) {
     case 'webhook':
       return { type: 'webhook', url: '', ...(backend.method ? { method: backend.method } : {}), ...(backend.finish ? { finish: backend.finish } : {}), ...(backend.timeout ? { timeout: backend.timeout } : {}) }
-    case 'github_workflow':
-      return { type: 'github_workflow', owner: '', repo: '', workflow: '', secretRef: '' }
     case 'runner':
       return { type: 'runner', runner: backend.runner, command: [], ...(backend.timeout ? { timeout: backend.timeout } : {}) }
     case 'record':
