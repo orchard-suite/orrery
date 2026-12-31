@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { PAGE_LIMITS } from '@orchard-suite/ui/sprout'
 import { describe, expect, it } from 'vitest'
 import { parseRoute } from '../shared/routes.ts'
-import { declOf, OPENS, runAddress, thingAddress } from './sprout-page.ts'
+import { declOf, OPENS, PLACES, runAddress, thingAddress } from './sprout-page.ts'
 
 const WEB = 'https://hub.example.org'
 const words = (over = {}) => ({ web: WEB, name: (b: unknown) => (b === 'service' ? 'Service' : String(b)), title: 'Checkout', ...over })
@@ -35,6 +35,12 @@ describe('what a page tells Sprout', () => {
 })
 
 describe('what Sprout can go to', () => {
+  it('offers the hub\'s own pages from every page, each one that is there', () => {
+    expect(told('/now').places).toEqual(PLACES)
+    expect(PLACES.length).toBeLessThanOrEqual(PAGE_LIMITS.targets)
+    expect(PLACES.filter((at) => parseRoute(new URL(at, WEB)).page === 'unknown')).toEqual([])
+  })
+
   it('finds the title of every box, because each is a heading', () => {
     const dir = new URL('./components/', import.meta.url)
     const bare = readdirSync(dir)
