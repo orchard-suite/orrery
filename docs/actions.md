@@ -1149,7 +1149,7 @@ leaves `finish` out and reports (Writing back what a run changed, below).
 #### How long the hub waits
 
 The hub waits for a webhook's answer for its `timeout`: 15 minutes when the
-action names none (30 seconds, and 2 minutes at most, for a revealed answer,
+action names none (30 seconds, and 10 minutes at most, for a revealed answer,
 below), and never longer than a run may go unheard from
 (`ACTION_TIMEOUT_MINUTES`), or than the action's `ceiling`. Whatever handed the run on (the request that
 asked for it, an approval, a batch, a retry) waits two seconds at most. A
@@ -1185,23 +1185,74 @@ read timeout, a cloud gateway's request timeout) must allow as long as the
 `finish: reveal` is for an answer that is a secret, such as a recovery key.
 The run ends the same way, but the answer is written nowhere: not in the run,
 its log, the activity log, an event, or a notice. It is on the answer to the
-request that asked for the run, as `told`, up to 4,000 characters, and the web
+request that asked for the run, as `told`, up to 512,000 characters, and the web
 app shows it on the run's page until the person leaves or reloads. The log
 says only that it was given, and to whom. So the call is made as the person
 (`onBehalf`, below), the action has no batch, and a run handed on by anything
 but the request that asked for it fails without calling the API. A `GET`
 carries no body.
 
-The request that asked holds the answer while the hub waits for it, so a
+#### A revealed answer that takes minutes
+
+The request that asked for the run holds it until the answer comes, so a
 revealed answer is waited for 30 seconds unless the action names a `timeout`,
-and never longer than 2 minutes, the most the hub holds a request open (a
-save that names more is refused). That holds the same from the browser, the
-API, and an agent's `run_action`, which returns once the run ends. Whatever
-stands in front of the hub (the login proxy, an ingress) must hold a request
-as long, or the asker loses the answer though the run succeeds.
+and 10 minutes at most (a save that names more is refused):
+
+```yaml
+backend:
+  type: webhook
+  url: https://books.example.org/ask
+  onBehalf: books
+  finish: reveal
+  timeout: 10m
+  body: { question: "{{ inputs.question }}" }
+```
+
+A connection that says nothing for minutes is cut by many proxies, gateways,
+and load balancers, and by the caller itself. So a long wait is told as an
+event stream on every hop, and the hub keeps nothing of it.
+
+**The backend to the hub.** The hub asks with `Accept: text/event-stream,
+*/*;q=0.9`, unless the action's own `headers` name an `accept`. A backend that
+cannot stream answers as it always did. One that can answers 200 with
+`content-type: text/event-stream` and sends:
+
+- a comment (`: keepalive`) every 15 seconds or so while it works;
+- `event: progress` frames, as many as it likes, each with
+  `{"message": "...", "tone": "ok"}` as its data: one line that says what it
+  is doing. `tone` is `ok`, `warn`, or `fail`, and may be left out;
+- one `event: answer` frame, last, with `{"status": 200, "body": ...}`: the
+  status and the body its plain answer would have had. A status that is not
+  2xx fails the run, as it does on a plain answer.
+
+A stream that ends before its `answer` frame ends the run `unknown`.
+
+**The hub to the one who asked.** An answer that comes within two seconds, and
+every refusal, is plain JSON with its own status. A slower one is told as it
+goes:
+
+| Who asked | What they get |
+| --- | --- |
+| A person in the web app | The run's page at once, with the step the backend is on. The answer comes to that tab alone, so the tab must stay open: the browser asks before it closes |
+| An agent's `run_action` | The call's answer as an event stream: `notifications/progress` every 15 seconds and at each step when the client sent a `progressToken`, else comments, then the result |
+| `orrery run` | Each step, then the answer, on the terminal |
+| `POST /v1/actions/{id}/run` with `Accept: text/event-stream` | `event: run` with the run as it started, `event: progress` for each step, comments, then `event: answer` with `{"status": 201, "body": <the run, with told>}` |
+| The same call without it | Plain JSON, once the run ends, with nothing on the connection until then |
+
+An agent's client that gives up on a call after a set time must send a
+`progressToken` and start its clock again at each progress notification, or
+allow a tool call at least as long as the action's `timeout`. A limit on the
+whole call that progress does not move must be longer than the `timeout`.
+
+A step may name what the answer holds, so it goes to the one who asked and
+into no log. When their request closes before the answer, nobody is left to
+give it to: the hub closes its own request to the backend, and the run ends
+`unknown`. A hub that stops cuts the requests it still holds after
+`STOP_SECONDS`, and the answer with them, so raise it, and the pod's
+termination grace period with it, where such a wait should outlive a release.
 
 When the wait runs out, the hub closes its request and the run ends
-`unknown`, with `webhook did not answer within 2 minutes, so the hub stopped
+`unknown`, with `webhook did not answer within 10 minutes, so the hub stopped
 waiting and closed its request` in its log. A backend that stops when its
 caller goes did not finish; one that carries on may have done its work. The
 answer was revealed to nobody and is gone: run it again to read it.

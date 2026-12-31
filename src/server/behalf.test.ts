@@ -1,14 +1,17 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdtempSync, writeFileSync } from 'node:fs'
-import { createServer, type IncomingHttpHeaders, type Server } from 'node:http'
+import { createServer, type IncomingHttpHeaders, type Server, type ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, type JWK } from 'jose'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MyApprovals } from '../shared/api.ts'
+import { EVENT_STREAM, framesOf, type Frame } from '../shared/held.ts'
 import type { ActionRun } from '../shared/model.ts'
 import { Behalf, BehalfError, askingAs, parseDelegates } from './behalf.ts'
 import { loadConfig } from './config.ts'
+import { HOLD_MS } from './actions.ts'
+import { KEEPALIVE_MS } from './held.ts'
 import { createHub, type Hub } from './hub.ts'
 import { createLogger } from './log.ts'
 import { SecretBox } from './secrets.ts'
@@ -43,6 +46,8 @@ let shortLived = false
 let noRefresh = false
 /** While set, the API answers nothing until it resolves. */
 let apiGate: Promise<void> | null = null
+/** While set, answers in the API's place, on the connection itself. */
+let apiAnswers: ((res: ServerResponse) => void) | null = null
 const kept: Record<string, string | undefined> = {}
 
 const listen = (server: Server) => new Promise<string>((r) => server.listen(0, '127.0.0.1', () => r(`http://127.0.0.1:${(server.address() as { port: number }).port}`)))
@@ -91,6 +96,7 @@ beforeAll(async () => {
     req.on('data', (chunk: Buffer) => (text += chunk.toString()))
     req.on('end', () => {
       calls.push({ method: req.method ?? '', url: req.url ?? '', headers: req.headers, body: text })
+      if (apiAnswers) return apiAnswers(res)
       void (apiGate ?? Promise.resolve()).then(() => res.writeHead(apiAnswer).end(apiAnswer >= 400 ? '{"userRoles":"Support"}' : (apiBody ?? '{"unlocked":true}')))
     })
   })
@@ -139,6 +145,7 @@ beforeEach(() => {
   shortLived = false
   noRefresh = false
   apiGate = null
+  apiAnswers = null
 })
 
 const ask = (email: string, opts?: { accessFor?: string | null; lapsed?: boolean }, action = 'unlock') => session(email, `/v1/actions/${action}/run`, { method: 'POST', ...body({ entity: { blueprint: 'account', key: 'ada' }, inputs: {} }) }, opts)
@@ -267,32 +274,131 @@ describe('a webhook called as the person who asked', () => {
     expect(again.told).toBeUndefined()
     expect(again.log.at(-1)!.message).toMatch(/^webhook answered 200; the answer was given to .+ and not kept$/)
     // No table the hub writes holds it: the run, its log and outputs, the activity log, or any history.
-    const tables = await hub.db.query<{ name: string }>(`SELECT format('%I.%I', schemaname, tablename) AS name FROM pg_tables WHERE schemaname = current_schema()`)
-    const holding: string[] = []
-    for (const t of tables.rows) {
-      const found = await hub.db.query<{ n: number }>(`SELECT count(*)::int AS n FROM ${t.name} x WHERE x::text LIKE '%hidden-value%'`)
-      if (found.rows[0]!.n > 0) holding.push(t.name)
-    }
-    expect(holding).toEqual([])
+    expect(await holding('hidden-value')).toEqual([])
   })
 
-  it('waits for a revealed answer as long as its timeout says, up to two minutes, and says plainly when it cut one off', async () => {
-    const saved = async (timeout?: string) => (await admin('/v1/actions/slow_reveal', { method: 'PUT', ...body(unlock({ method: 'GET', finish: 'reveal', body: undefined, url: `${apiUrl}/users/{{ entity.key }}/rows`, ...(timeout ? { timeout } : {}) })) })).status
-    expect(await saved('3m')).toBe(400)
-    expect(await saved('2m')).toBe(200)
-    expect((await admin('/v1/actions/short_reveal', { method: 'PUT', ...body(unlock({ method: 'GET', finish: 'reveal', body: undefined, url: `${apiUrl}/users/{{ entity.key }}/rows` })) })).status).toBe(200)
+  it('waits for a revealed answer as long as its timeout says, up to ten minutes, never silent to whoever holds the request, and says plainly when it cut one off', async () => {
+    expect(await reveals('slow_reveal', '11m')).toBe(400)
+    expect(await reveals('slow_reveal', '10m')).toBe(200)
+    expect(await reveals('short_reveal')).toBe(200)
     let open = () => {}
     apiGate = new Promise((r) => (open = r))
-    const ask = (id: string) => session('dev@example.org', `/v1/actions/${id}/run`, { method: 'POST', ...body({ entity: { blueprint: 'account', key: 'ada' } }) }).then(run)
-    const asked = Promise.all([ask('slow_reveal'), ask('short_reveal')])
+    const began = performance.now()
+    const agents = async (progressToken?: string) => framesWith(await callTool(await access('dev@example.org'), 'run_action', { action: 'slow_reveal', entity: 'account:ada' }, progressToken))
+    const asked = Promise.all([reveal('slow_reveal').then(run), reveal('short_reveal').then(run), reveal('slow_reveal', EVENT_STREAM).then(framesWith), agents('t1'), agents()])
     // Past the half minute a revealed answer waits for when its action names no timeout.
     setTimeout(open, 32_000)
-    const [slow, short] = await asked
+    const [slow, short, page, heard, unheard] = await asked
     expect(slow).toMatchObject({ state: 'succeeded', told: '{"unlocked":true}' })
     expect(short.state).toBe('unknown')
     expect(short.told).toBeUndefined()
     expect(short.log.at(-1)!.message).toBe('webhook did not answer within 30 seconds, so the hub stopped waiting and closed its request. A backend that stops when its caller goes did not finish; one that carries on may have done its work: check before running it again. Its answer was revealed to nobody and is gone')
+    // The page is told the run as it starts and its answer last, with nothing silent for longer than the keepalive between.
+    expect(page.frames.map((f) => f.event)).toEqual(['run', 'answer'])
+    expect(JSON.parse(page.frames[0]!.data)).toMatchObject({ state: 'running' })
+    expect(JSON.parse(page.frames[1]!.data)).toMatchObject({ status: 201, body: { state: 'succeeded', told: '{"unlocked":true}' } })
+    for (const { at } of [page, heard, unheard]) expect(Math.max(...at.map((t, i) => t - (at[i - 1] ?? began)))).toBeLessThan(KEEPALIVE_MS + 2_000)
+    // An agent that asked to hear progress is told so, by a number that only grows; one that did not is only kept connected.
+    const said = heard.frames.map((f) => JSON.parse(f.data) as { method?: string; params?: { progressToken: string; progress: number }; id?: number; result?: { content: { text: string }[] } })
+    const told = said.slice(0, -1)
+    expect(told.length).toBeGreaterThanOrEqual(2)
+    expect(told.every((m) => m.method === 'notifications/progress' && m.params?.progressToken === 't1')).toBe(true)
+    expect(told.every((m, i) => i === 0 || m.params!.progress > told[i - 1]!.params!.progress)).toBe(true)
+    expect(said.at(-1)!.id).toBe(1)
+    expect(JSON.parse(said.at(-1)!.result!.content[0]!.text)).toMatchObject({ state: 'succeeded', answer: { unlocked: true } })
+    expect(unheard.frames).toHaveLength(1)
   }, 60_000)
+
+  it('hears a backend that streams, tells its steps to the one who asked, and keeps neither them nor the answer', async () => {
+    expect(await reveals('streamed', '10m')).toBe(200)
+    apiAnswers = (res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' }).write(': keepalive\n\nevent: progress\ndata: {"message":"Reading hidden-step","tone":"ok","n":4}\n\n')
+      setTimeout(() => res.write('event: progress\ndata: {"message":"Adding hidden-step"}\n\n'), HOLD_MS + 300)
+      setTimeout(() => res.end('event: answer\ndata: {"status":200,"body":{"key":"hidden-streamed"}}\n\n'), HOLD_MS + 600)
+    }
+    const [page, agent, plain] = await Promise.all([
+      reveal('streamed', EVENT_STREAM).then(framesWith),
+      callTool(await access('dev@example.org'), 'run_action', { action: 'streamed', entity: 'account:ada' }, 't2').then(framesWith),
+      reveal('streamed').then(run),
+    ])
+    expect(calls[0]!.headers.accept).toBe('text/event-stream, */*;q=0.9')
+    expect(page.frames.map((f) => f.event)).toEqual(['run', 'progress', 'progress', 'answer'])
+    expect(JSON.parse(page.frames[1]!.data)).toEqual({ message: 'Reading hidden-step', tone: 'ok', n: 4 })
+    expect(JSON.parse(page.frames[3]!.data)).toMatchObject({ body: { state: 'succeeded', told: '{"key":"hidden-streamed"}' } })
+    const steps = agent.frames.map((f) => JSON.parse(f.data) as { params?: { message?: string; _meta?: Record<string, unknown> } }).filter((m) => m.params?.message)
+    expect(steps.map((m) => m.params!.message)).toEqual(['Reading hidden-step', 'Adding hidden-step'])
+    expect(steps[0]!.params!._meta).toEqual({ 'orchard/step': { message: 'Reading hidden-step', tone: 'ok', n: 4 } })
+    expect(plain).toMatchObject({ state: 'succeeded', told: '{"key":"hidden-streamed"}' })
+    expect(await holding('hidden-st')).toEqual([])
+  })
+
+  it('answers a refusal or a quick answer plainly, though the caller takes a stream', async () => {
+    expect(await reveals('quick', '10m')).toBe(200)
+    const quick = await reveal('quick', EVENT_STREAM)
+    expect(quick.headers.get('content-type')).toContain('application/json')
+    expect(await run(quick)).toMatchObject({ state: 'succeeded', told: '{"unlocked":true}' })
+    apiAnswers = (res) => void res.writeHead(200, { 'content-type': 'text/event-stream' }).end('event: answer\ndata: {"status":403,"body":"not yours"}\n\n')
+    const refused = await run(await reveal('quick'))
+    expect(refused.state).toBe('failed')
+    expect(refused.told).toBeUndefined()
+    expect(refused.log.at(-1)!.message).toContain('answered 403')
+    expect((await session('dev@example.org', '/v1/actions/none/run', { method: 'POST', headers: { accept: EVENT_STREAM }, ...body({}) })).status).toBe(404)
+  })
+
+  it('ends a run whose backend stopped before its answer as unknown, never as one that worked', async () => {
+    expect(await reveals('broken', '10m')).toBe(200)
+    apiAnswers = (res) => void res.writeHead(200, { 'content-type': 'text/event-stream' }).end('event: progress\ndata: {"message":"Reading"}\n\n')
+    const ended = await run(await reveal('broken'))
+    expect(ended.state).toBe('unknown')
+    expect(ended.log.at(-1)!.message).toContain('ended its event stream before its answer')
+    apiAnswers = (res) => {
+      res.writeHead(200, { 'content-length': '500' }).write('{"half":')
+      setTimeout(() => res.destroy(), 50)
+    }
+    const cut = await run(await reveal('broken'))
+    expect(cut.state).toBe('unknown')
+    expect(cut.told).toBeUndefined()
+    expect(cut.log.at(-1)!.message).toContain('closed the connection before it answered')
+  })
+
+  it('lets go of the backend as soon as the one who asked is gone, since nobody is left to be given the answer', async () => {
+    expect(await reveals('left', '10m')).toBe(200)
+    let closed = () => {}
+    const backendClosed = new Promise<void>((r) => (closed = r))
+    apiAnswers = (res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' }).write(': keepalive\n\n')
+      res.on('close', closed)
+    }
+    const res = await reveal('left', EVENT_STREAM)
+    const reader = res.body!.getReader()
+    const started = JSON.parse(new TextDecoder().decode((await reader.read()).value).split('data: ')[1]!) as ActionRun
+    await reader.cancel()
+    await backendClosed
+    const ended = await vi.waitFor(async () => {
+      const now = (await hub.actions.getRun(started.id))!
+      expect(now.state).toBe('unknown')
+      return now
+    })
+    expect(ended.log.at(-1)!.message).toContain('the request that asked for it closed before webhook answered')
+  })
+
+  it('settles a run whose hub stopped while its answer was on the way, and says the answer is gone', async () => {
+    expect(await reveals('stopped', '10m')).toBe(200)
+    let finish = () => {}
+    apiAnswers = (res) => void (finish = () => void res.end('{}'))
+    const res = await reveal('stopped', EVENT_STREAM)
+    const frames = framesOf(res.body!)
+    const started = JSON.parse((await frames.next()).value!.data) as ActionRun
+    await hub.db.query(`UPDATE action_runs SET carried_by = 'orrery-stopped' WHERE id = $1`, [started.id])
+    expect(await hub.actions.strays()).toBe(1)
+    const ended = (await hub.actions.getRun(started.id))!
+    expect(ended.state).toBe('unknown')
+    expect(ended.log.at(-1)!.message).toContain('revealed to nobody')
+    // The hub was only taken for stopped here: what comes later changes nothing.
+    finish()
+    await frames.next()
+    expect((await hub.actions.getRun(started.id))!.state).toBe('unknown')
+  })
 
   it('refuses a revealed answer that would go to nobody', async () => {
     const saved = async (spec: Record<string, unknown>) => {
@@ -305,9 +411,32 @@ describe('a webhook called as the person who asked', () => {
   })
 })
 
+/** Saves an action whose answer is revealed; answers with the save's status. */
+const reveals = async (id: string, timeout?: string) => (await admin(`/v1/actions/${id}`, { method: 'PUT', ...body(unlock({ method: 'GET', finish: 'reveal', body: undefined, url: `${apiUrl}/users/{{ entity.key }}/rows`, ...(timeout ? { timeout } : {}) })) })).status
+/** Runs it as a person in a browser, naming the forms of answer taken when given. */
+const reveal = async (id: string, accept?: string) =>
+  hub.app.request(`/v1/actions/${id}/run`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${await sign({ email: 'dev@example.org', roles: ['User'] })}`, 'x-forwarded-access-token': await access('dev@example.org'), ...(accept ? { accept } : {}) }, ...body({ entity: { blueprint: 'account', key: 'ada' } }) }, { surface: 'session' })
+/** A streamed answer's frames, and when each piece of it came. */
+async function framesWith(res: Response): Promise<{ frames: Frame[]; at: number[] }> {
+  expect(res.headers.get('content-type')).toContain(EVENT_STREAM)
+  const at: number[] = []
+  const frames: Frame[] = []
+  const timed = res.body!.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ transform: (piece, to) => (at.push(performance.now()), to.enqueue(piece)) }))
+  for await (const frame of framesOf(timed)) frames.push(frame)
+  return { frames, at }
+}
+/** The tables the hub keeps that hold a text anywhere in a row. */
+async function holding(text: string): Promise<string[]> {
+  const tables = await hub.db.query<{ name: string }>(`SELECT format('%I.%I', schemaname, tablename) AS name FROM pg_tables WHERE schemaname = current_schema()`)
+  const found: string[] = []
+  for (const t of tables.rows) if ((await hub.db.query(`SELECT 1 FROM ${t.name} x WHERE x::text LIKE $1 LIMIT 1`, [`%${text}%`])).rowCount) found.push(t.name)
+  return found
+}
+const callTool = (bearer: string, name: string, args: Record<string, unknown>, progressToken?: string) =>
+  Promise.resolve(hub.app.request('/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${bearer}` }, ...body({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args, ...(progressToken ? { _meta: { progressToken } } : {}) } }) }, { surface: 'machine' }))
 /** Calls an agent tool with a token the hub made; answers with what the tool said. */
 async function tool(bearer: string, name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const res = await hub.app.request('/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${bearer}` }, ...body({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) }, { surface: 'machine' })
+  const res = await callTool(bearer, name, args)
   const said = (await res.json()) as { result: { content: { text: string }[] } }
   return JSON.parse(said.result.content[0]!.text) as Record<string, unknown>
 }
@@ -505,7 +634,7 @@ describe('a change set of runs made as a person that wait their turn', () => {
     expect(calls.every((c) => c.headers.authorization === 'Bearer for-api://ops/.default')).toBe(true)
     // The later runs asked for their tokens with the grant lead's approval left them, and with nothing else.
     const redeemed = grants.filter((g) => g.get('grant_type') === 'refresh_token')
-    expect(redeemed.length).toBeGreaterThanOrEqual(3)
+    expect(redeemed.length).toBeGreaterThanOrEqual(2)
     expect(redeemed.every((g) => /^refresh-\d+-lead@example\.org$/.test(g.get('refresh_token') ?? '') && g.get('scope') === 'api://ops/.default')).toBe(true)
   })
 

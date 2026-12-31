@@ -3,7 +3,7 @@
 // pages show.
 
 import { Check, ChevronRight, Flag, Hand, KeyRound, CircleDot, Circle, CircleHelp, Hourglass, Minus, RotateCcw, Square, Undo2, X } from 'lucide-react'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { changeInput, kindOf, plannedInput } from '../../shared/input-kinds.ts'
 import { inSentence, isPlanned, withNames, type Planned } from '../../shared/planned.ts'
 import { PlannedBar, PlannedChips, PlannedGroups, PlannedHeadline, WhereChip } from './Planned.tsx'
@@ -28,7 +28,7 @@ import { RunTrack } from './RunTrack.tsx'
 import { JsonView } from './JsonView.tsx'
 import { jsonOf } from '../json.ts'
 import { plain as plainText } from '../runlog.ts'
-import { toldOf, toldTable, toldText, type Told } from '../told.ts'
+import { onTold, toldOf, toldTable, toldText, waitingFor, type Told, type Waiting } from '../told.ts'
 import { Badge, Button, CopyButton, DownloadButton, Empty, ErrorNote, External, Kicker, Link, Panel, TabPanel, Tabs, input, useNow } from './ui.tsx'
 import { BatchRunRow } from './BatchLine.tsx'
 import { ScheduleCard } from './Schedules.tsx'
@@ -122,6 +122,8 @@ function Attached({ run, name, title, text, markdown, first = false }: { run: st
 export function ActionRunPage({ id }: { id: string }) {
   const run = useActionRun(id)
   const actions = useActions()
+  const told = useSyncExternalStore(onTold, () => toldOf(id), () => undefined)
+  const waiting = useSyncExternalStore(onTold, () => waitingFor(id), () => undefined)
   const [again, setAgain] = useState(false)
   // A step the track asked the log to open, with when it asked, so asking for the same step again moves the log again.
   const [reveal, setReveal] = useState<{ step: number; at: number }>()
@@ -154,7 +156,6 @@ export function ActionRunPage({ id }: { id: string }) {
   const plain = given.filter(([k, v]) => !isProse(k, v) && !isAttached(k, v) && !changed.some(([n]) => n === k) && !(statement && k === stating) && !(planned && k === planning))
   const outputs = outputsOf(r)
   const wroteBack = wroteBackOf(r)
-  const told = toldOf(r.id)
   const deciding = r.state === 'awaiting'
   const stated = !!planned || changed.length > 0 || !!statement || prose.length > 0
   const changes = (
@@ -353,7 +354,7 @@ export function ActionRunPage({ id }: { id: string }) {
           {r.decidedBy && (r.state === 'returned' || r.note) && <DecisionNote run={r} />}
           {r.state === 'queued' && !r.changeSet && <Withdraw run={r} />}
           <RunTrack parts={trackOf(happened(r, action, now))} now={now} onStep={(step) => setReveal({ step, at: Date.now() })} />
-          {told !== undefined && <ToldAnswer told={told} />}
+          {told !== undefined ? <ToldAnswer told={told} /> : waiting && <AnswerComing waiting={waiting} />}
           {(outputs.length > 0 || r.images.length > 0) && <Result run={r.id} outputs={outputs} images={r.images} />}
           {wroteBack.length > 0 && <WroteBack fields={wroteBack} />}
           <RunLog run={r} now={now} reveal={reveal} />
@@ -570,6 +571,24 @@ export function StateBadge({ run, large = false }: { run: Pick<ActionRun, 'state
 
 /** What the backend said the run ended with, by name. A value that is a web address is a link. Whoever may see the run sees these. */
 /** What the backend answered, held by this tab alone: the hub kept none of it, so the person copies it now or loses it. */
+/** An answer this tab still waits for, with the step its backend is on, or one that was lost on the way. */
+function AnswerComing({ waiting }: { waiting: Waiting }) {
+  return (
+    <section aria-label="Answer" className="rounded border border-edge bg-ink-900 p-3">
+      <h2 className="label mb-2">Answer</h2>
+      <p role="status" className="text-sm break-words text-ink-100">
+        {waiting.lost ? 'The connection dropped before the answer came, so it is gone. Run it again to read it.' : (waiting.step?.message ?? 'Waiting for the answer.')}
+      </p>
+      {!waiting.lost && (
+        <p role="note" className="mt-2 flex items-center gap-1.5 text-[13px] text-ink-200">
+          <KeyRound aria-hidden className="size-3.5 shrink-0" />
+          Keep this tab open: the answer comes here once and is not kept.
+        </p>
+      )}
+    </section>
+  )
+}
+
 function ToldAnswer({ told }: { told: Told }) {
   const text = toldText(told.answer)
   const table = useMemo(() => toldTable(told.answer), [told.answer])

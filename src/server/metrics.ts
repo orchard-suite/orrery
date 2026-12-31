@@ -5,6 +5,7 @@
 // and `orrery.<what>` where none does. Every label is a fixed set of values:
 // a route pattern, a table, a task name, never an entity or a person.
 
+import type { ByteStream } from '../shared/held.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { hostname } from 'node:os'
 import { monitorEventLoopDelay } from 'node:perf_hooks'
@@ -348,6 +349,9 @@ export interface PatientInit {
 export interface Answer {
   ok: boolean
   status: number
+  headers: { get(name: string): string | null }
+  /** The answer as it comes, for one read as a stream. */
+  body: ByteStream | null
   text(): Promise<string>
   json(): Promise<unknown>
 }

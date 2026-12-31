@@ -14,7 +14,7 @@ import { changeInput, countError, INPUT_KINDS, inputEmpty, listOf, namedPlans, p
 import { askOf, carriedInputs } from '../shared/same-ask.ts'
 import { CHANGE_SENDER, CHECK_OUTPUT, DIFFERS_OUTPUT, readStatement, STATEMENT_FIELDS, verdictText, type ChangeGrant, type ChangeReason, type ChangeRouting, type ChangeStatement } from '../shared/change.ts'
 import { changes, editsList, heldList, runChanges } from '../shared/list-change.ts'
-import { ACTION_ICON, HELD_MAX_MS, REVEAL_WAIT_MS, byHand, reservedForPeople, type ActionAccess, JOB_CEILING, RESERVED_PREFIX, SCHEDULE_BLUEPRINT, namesSelf, TOOL_TIERS, actionTargets, can, entityId, isFinished, narrowingInputs, parseDuration, retryWait, type BatchWidth, parseEntityId, entityIdFor, inputPicks, type Action, type ActionBackend, type Home, type ActionInputDef, type ActionRun, type ActionRunState, type HeldFor, type AccessGrant, type Approval, type ApprovalPart, type RouteAsks, owedOf, owedWords, type ActionOrigin, type ActionStats, type ActionRule, type ActionTool, type ActionTrigger, type ActionView, type Entity, type EntityRef, type Filter, type Identity, type InputUnique, type Outcome, type Source, type ToolTier, type WroteBack } from '../shared/model.ts'
+import { ACTION_ICON, REVEAL_MAX_MS, REVEAL_WAIT_MS, byHand, reservedForPeople, type ActionAccess, JOB_CEILING, RESERVED_PREFIX, SCHEDULE_BLUEPRINT, namesSelf, TOOL_TIERS, actionTargets, can, entityId, isFinished, narrowingInputs, parseDuration, retryWait, type BatchWidth, parseEntityId, entityIdFor, inputPicks, type Action, type ActionBackend, type Home, type ActionInputDef, type ActionRun, type ActionRunState, type HeldFor, type AccessGrant, type Approval, type ApprovalPart, type RouteAsks, owedOf, owedWords, type ActionOrigin, type ActionStats, type ActionRule, type ActionTool, type ActionTrigger, type ActionView, type Entity, type EntityRef, type Filter, type Identity, type InputUnique, type Outcome, type Source, type ToolTier, type WroteBack } from '../shared/model.ts'
 import { OUTPUTS_MAX, isImageOutput, readLines, type OutputValue, type RunLine, type RunStep } from '../shared/run-marks.ts'
 import { pathsOf, render, scopeEntity, type Scope } from '../shared/template.ts'
 import { record } from './activity.ts'
@@ -29,6 +29,8 @@ import type { Db, Queryable } from './db.ts'
 import type { Entities } from './entities.ts'
 import type { Events } from './events.ts'
 import type { Logger } from './log.ts'
+import { answerOf, EndedUnanswered, type Listener } from './held.ts'
+import { EVENT_STREAM } from '../shared/held.ts'
 import { fetchPatient, fetchTimed } from './metrics.ts'
 import { ALL } from './query.ts'
 import type { Reader } from './read.ts'
@@ -61,6 +63,12 @@ const NO_STATS: ActionStats = { usualSeconds: null, meanSeconds: null, failedInA
 
 /** The most spellings of one text, differing only in case, read to find who holds it. */
 const SAME_TEXT_MAX = 50
+/** Where a revealed answer goes: `tell` takes it, and `listener` is the request held open for it, where the door that asked holds one. */
+interface Ear {
+  tell: (answer: string, cut: boolean) => void
+  listener: Listener | undefined
+}
+
 /** The most of a revealed answer the hub hands back: room for a page of rows, held only by the request that asked. */
 export const TOLD_MAX = 512_000
 
@@ -1326,13 +1334,13 @@ export class Actions {
    * product that asked in the person's name; `how.address` is where the
    * person called from, given only when they asked for themselves, signed in.
    */
-  /** `how.hand` says a person asked in their own browser, where an action only an agent runs is refused (`refuseByHand`). */
-  async request(id: string, body: RunActionRequest, identity: Identity, view?: View, how: { via?: 'form' | 'tool'; through?: string; address?: string; hand?: boolean; askedBy?: string } = {}): Promise<ActionRun> {
+  /** `how.hand` says a person asked in their own browser, where an action only an agent runs is refused (`refuseByHand`). `how.listener` is the request held open for a revealed answer. */
+  async request(id: string, body: RunActionRequest, identity: Identity, view?: View, how: { via?: 'form' | 'tool'; through?: string; address?: string; hand?: boolean; askedBy?: string; listener?: Listener } = {}): Promise<ActionRun> {
     const { via = 'form', through, address } = how
     const action = this.require(id)
     if (how.hand) await this.refuseByHand(action, identity)
     await this.admit(action, identity, via, through)
-    return this.ask(action, body, identity, view, { through, ...(address && !through ? { address } : {}), ...(how.askedBy ? { askedBy: how.askedBy } : {}), ...(how.hand ? { hand: true } : {}) })
+    return this.ask(action, body, identity, view, { through, ...(address && !through ? { address } : {}), ...(how.askedBy ? { askedBy: how.askedBy } : {}), ...(how.hand ? { hand: true } : {}), ...(how.listener ? { listener: how.listener } : {}) })
   }
 
   /**
@@ -1380,7 +1388,7 @@ export class Actions {
    * in the person's name. A tool's run never waits, and is not held to the
    * action's rules: its tier was the check.
    */
-  private async ask(action: Action, body: RunActionRequest, identity: Identity, view: View | undefined, how: { through?: string; tool?: boolean; address?: string; askedBy?: string; hand?: boolean }): Promise<ActionRun> {
+  private async ask(action: Action, body: RunActionRequest, identity: Identity, view: View | undefined, how: { through?: string; tool?: boolean; address?: string; askedBy?: string; hand?: boolean; listener?: Listener }): Promise<ActionRun> {
     const { entity, inputs, kept, listed, differs, tiers, requestedFor, requesterDecides, approvers, revisedRun, runId, requestedAt, scope, waits, selfHeld, needed: asks, judged } = await this.judge(action, body, identity, view, how)
     const revises = revisedRun?.id ?? null
     const about = aboutOf(aboutFrom(body, revisedRun))
@@ -1472,7 +1480,7 @@ export class Actions {
     else if (action.serial) this.deps.log.debug('no run of the line waits to be replaced', { action: action.id, run: runId })
     // An answer that is revealed is handed back on this request and written nowhere.
     let revealed: { answer: string; cut: boolean } | undefined
-    if (!waits) await this.dispatch(await this.requireRun(runId), scope, (answer, cut) => void (revealed = { answer, cut }))
+    if (!waits) await this.dispatch(await this.requireRun(runId), scope, { tell: (answer, cut) => void (revealed = { answer, cut }), listener: how.listener })
     const run = await this.requireRun(runId)
     return revealed === undefined ? run : { ...run, told: revealed.answer, ...(revealed.cut ? { toldCut: true as const } : {}) }
   }
@@ -3286,7 +3294,7 @@ export class Actions {
         await this.finished(run, null, null, { action: run.action, run: run.id, state: 'failed', reason: why, stray: true }, 'failed')
         this.deps.log.warn('action run failed: each hub carrying it stopped before it ended', { run: run.id, action: run.action, hub: row.carried_by, attempt: run.attempt })
       } else {
-        await this.unknown(run, `${gone}, while it waited for its backend to answer. ${HANDED}`, { stray: true })
+        await this.unknown(run, `${gone}, while it waited for its backend to answer. ${HANDED}`, { stray: true }, !(action?.backend.type === 'webhook' && action.backend.finish === 'reveal'))
       }
     }
     if (settled) await this.retryDue()
@@ -3592,11 +3600,12 @@ export class Actions {
    * Hands a queued run to its backend. A webhook or workflow that refuses it fails the run here; a runner's job, or a job's run, waits to be claimed.
    * A webhook's answer is waited for here for `HOLD_MS` at most: a slower one puts the run in `running` and is waited for
    * behind whatever handed it on, up to the action's timeout, so a batch never holds its calls back behind each other.
-   * `tell` takes an answer that is revealed, where the request under way is the one that asked for the run, and waits for it.
+   * `ear` takes an answer that is revealed, where the request under way is the one that asked for the run: the hand-off waits for
+   * it whole, and a slow one is told to whoever holds that request.
    * An action with a `concurrency` takes its turn first: a run with no room stays `queued`, and `pump` hands it on later.
    * `quiet` leaves out the line that says it waits, for the pump, which asks again and again.
    */
-  private async dispatch(run: ActionRun, scope: Scope, tell?: (answer: string, cut: boolean) => void, quiet = false): Promise<void> {
+  private async dispatch(run: ActionRun, scope: Scope, ear?: Ear, quiet = false): Promise<void> {
     const action = this.require(run.action)
     if (!(await this.proven(run, action))) return
     const backend = action.backend
@@ -3634,7 +3643,7 @@ export class Actions {
       this.deps.log.info('action run waits for whoever asked to start it', { run: run.id, action: action.id, by: run.by })
       return
     }
-    if (backend.type === 'webhook' && backend.finish === 'reveal' && !tell) {
+    if (backend.type === 'webhook' && backend.finish === 'reveal' && !ear) {
       // Nobody is waiting on this hand-off to be given the answer, so the backend is not asked for it.
       await this.update(run.id, { state: 'failed', finishedAt: new Date() }, `its answer is given only to ${run.by}, on the request that asks for the run: not later, and not as one of many`)
       await this.finished(run, null, null, { action: action.id, run: run.id, state: 'failed', reason: 'nobody to reveal to' }, 'failed')
@@ -3667,35 +3676,36 @@ export class Actions {
       this.deps.log.warn('action run failed: secret missing', { run: run.id, action: action.id, secret: backend.secretRef })
       return
     }
-    const reveal = backend.type === 'webhook' && backend.finish === 'reveal' ? tell : undefined
+    const reveal = backend.type === 'webhook' && backend.finish === 'reveal' ? ear : undefined
     const wait = backend.type === 'github_workflow' ? GITHUB_WAIT_MS : this.waitFor(action)
     const sent = new Date()
     const call = this.hand(run, action, backend, req, sent, wait, as, reveal)
-    // A revealed answer is the request's to give; any other slow answer carries on behind whatever handed the run on.
-    if (reveal) return call
     let timer: NodeJS.Timeout | undefined
     const held = await Promise.race([call.then(() => true), new Promise<false>((done) => (timer = setTimeout(done, HOLD_MS, false)))]).finally(() => clearTimeout(timer))
     if (held) return
     // This hub waits for the answer from here on, so the run is its own until the call ends.
-    void call
-      .catch((error: unknown) => this.deps.log.error('action run not ended after its backend answered', { run: run.id, action: action.id, error }))
-      .finally(() => this.putDown(run))
+    const carried = call.finally(() => this.putDown(run))
+    const ended = carried.catch((error: unknown) => this.deps.log.error('action run not ended after its backend answered', { run: run.id, action: action.id, error }))
     // A run that took its turn is running already; the line is written on it all the same.
     await this.deps.db.query(`UPDATE action_runs SET state = 'running', started_at = coalesce(started_at, $2), carried_by = $4, log = log || $3::jsonb WHERE id = $1 AND state IN ('queued', 'running')`, [run.id, sent, JSON.stringify([{ at: new Date().toISOString(), message: `waiting for ${req.what} to answer, for up to ${spoken(wait)}` }]), this.deps.db.name])
     this.deps.events.emit({ type: 'action_run', id: run.id })
-    this.deps.log.info('action run waits for its backend to answer, behind whatever handed it on', { run: run.id, action: action.id, backend: backend.type, waitMs: wait })
+    this.deps.log.info(reveal ? 'action run waits for its backend to answer, on the request that asked' : 'action run waits for its backend to answer, behind whatever handed it on', { run: run.id, action: action.id, backend: backend.type, waitMs: wait, revealed: !!reveal })
+    if (!reveal) return
+    // A revealed answer is the request's to give, so the request waits for it; any other slow answer carries on behind whatever handed the run on.
+    reveal.listener?.waits(await this.requireRun(run.id))
+    await ended
   }
 
   /**
    * How long the hub waits for a webhook of this action to answer: its `timeout`, never past how long a run may go unheard from, or its ceiling.
-   * A revealed answer is waited for on the request that asked, so it waits `REVEAL_WAIT_MS` unless it names a `timeout`, and never past `HELD_MAX_MS`.
+   * A revealed answer is waited for on the request that asked, so it waits `REVEAL_WAIT_MS` unless it names a `timeout`, and never past `REVEAL_MAX_MS`.
    */
   private waitFor(action: Action): number {
     const backend = action.backend
     const reveals = backend.type === 'webhook' && backend.finish === 'reveal'
     const named = backend.type === 'webhook' && backend.timeout ? parseDuration(backend.timeout) : reveals ? REVEAL_WAIT_MS : parseDuration(WEBHOOK_TIMEOUT)
     const life = this.lifeOf(action)
-    return Math.min(named, reveals ? HELD_MAX_MS : Infinity, life.silenceMs, life.ceilingMs ?? Infinity)
+    return Math.min(named, reveals ? REVEAL_MAX_MS : Infinity, life.silenceMs, life.ceilingMs ?? Infinity)
   }
 
   /**
@@ -3703,16 +3713,21 @@ export class Actions {
    * `running`, by what it answered. A call that gets no answer in `wait`, or
    * whose connection closes after it was sent, may have done its work: the
    * run's outcome is then unknown, and it is never tried again. One that
-   * could not be sent at all was not reached.
+   * could not be sent at all was not reached. A revealed answer (`ear`) is asked
+   * for as an event stream, which a backend that has none answers plainly, and
+   * is let go as soon as the request that asked for it closes.
    */
-  private async hand(run: ActionRun, action: Action, backend: Extract<ActionBackend, { type: 'webhook' | 'github_workflow' }>, req: NonNullable<Awaited<ReturnType<Actions['build']>>>, sent: Date, wait: number, as: string, tell?: (answer: string, cut: boolean) => void): Promise<void> {
+  private async hand(run: ActionRun, action: Action, backend: Extract<ActionBackend, { type: 'webhook' | 'github_workflow' }>, req: NonNullable<Awaited<ReturnType<Actions['build']>>>, sent: Date, wait: number, as: string, ear?: Ear): Promise<void> {
+    const left = ear?.listener?.signal
     try {
-      const res = await fetchPatient(backend.type === 'github_workflow' ? 'github' : 'webhook', req.url, { method: req.method, headers: req.headers, ...(req.method === 'GET' ? {} : { body: req.body }), signal: AbortSignal.timeout(wait) })
+      const timeout = AbortSignal.timeout(wait)
+      const came = await fetchPatient(backend.type === 'github_workflow' ? 'github' : 'webhook', req.url, { method: req.method, headers: ear ? { accept: `${EVENT_STREAM}, */*;q=0.9`, ...req.headers } : req.headers, ...(req.method === 'GET' ? {} : { body: req.body }), signal: left ? AbortSignal.any([timeout, left]) : timeout })
+      const res = ear ? await answerOf(came, (step) => ear.listener?.step(step)) : came
       if (!(await this.stillOpen(run))) return
       if (res.status === 504) {
         // Something in front of the backend gave up waiting on it: the backend had the request, and may still have done the work.
         const text = (await res.text().catch(() => '')).slice(0, 200)
-        return await this.unknown(run, `${req.what} answered 504${text ? `: ${text}` : ''}: something in front of it stopped waiting. ${HANDED}`, { status: 504 }, !tell)
+        return await this.unknown(run, `${req.what} answered 504${text ? `: ${text}` : ''}: something in front of it stopped waiting. ${HANDED}`, { status: 504 }, !ear)
       }
       if (!res.ok) {
         const text = (await res.text().catch(() => '')).slice(0, 200)
@@ -3734,10 +3749,10 @@ export class Actions {
         }
         this.deps.log.warn('github named no workflow run to watch', { run: run.id, action: action.id, status: res.status })
       }
-      if (backend.type === 'webhook' && backend.finish === 'reveal' && tell) {
+      if (backend.type === 'webhook' && backend.finish === 'reveal' && ear) {
         // The answer is a secret: it goes to whoever asked and into no row, log, event, or notice.
-        const answer = (await res.text().catch(() => '')).trim()
-        tell(answer.slice(0, TOLD_MAX), answer.length > TOLD_MAX)
+        const answer = (await res.text()).trim()
+        ear.tell(answer.slice(0, TOLD_MAX), answer.length > TOLD_MAX)
         const summary = `${req.what} answered ${res.status}`
         await this.update(run.id, { state: 'succeeded', startedAt: sent, finishedAt: new Date(), summary }, `${summary}; the answer was given to ${run.by} and not kept`)
         await this.finished(run, null, null, { action: action.id, run: run.id, state: 'succeeded', summary })
@@ -3758,10 +3773,12 @@ export class Actions {
     } catch (error) {
       if (!(await this.stillOpen(run))) return
       const reason = error instanceof Error ? error.message : String(error)
+      if (left?.aborted) return await this.unknown(run, `the request that asked for it closed before ${req.what} answered, so the hub closed its own. ${HANDED}`, { reason: 'nobody left to reveal to', left: true }, false)
+      if (error instanceof EndedUnanswered) return await this.unknown(run, `${req.what} ended its event stream before its answer. ${HANDED}`, { reason }, !ear)
       if (mayHaveLanded(error)) {
         const timedOut = error instanceof Error && error.name === 'TimeoutError'
-        if (timedOut) return await this.unknown(run, `${req.what} did not answer within ${spoken(wait)}, so the hub stopped waiting and closed its request. A backend that stops when its caller goes did not finish; one that carries on may have done its work: check before running it again`, { reason, cut: true }, !tell)
-        return await this.unknown(run, `${req.what} closed the connection before it answered (${causeOf(error) ?? reason}). ${HANDED}`, { reason }, !tell)
+        if (timedOut) return await this.unknown(run, `${req.what} did not answer within ${spoken(wait)}, so the hub stopped waiting and closed its request. A backend that stops when its caller goes did not finish; one that carries on may have done its work: check before running it again`, { reason, cut: true }, !ear)
+        return await this.unknown(run, `${req.what} closed the connection before it answered (${causeOf(error) ?? reason}). ${HANDED}`, { reason }, !ear)
       }
       const cause = causeOf(error)
       const said = `${req.what} could not be reached: ${reason}${cause ? ` (${cause})` : ''}`

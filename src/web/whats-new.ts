@@ -19,6 +19,11 @@ export interface ReleaseNote {
 /** Newest first. */
 export const NOTES: ReleaseNote[] = [
   {
+    after: '3.106.0',
+    title: 'A slow answer shown once can take ten minutes',
+    text: 'Some actions show their answer once and never keep it. Such an answer may now take up to ten minutes. The run’s page opens at once, says what the work is doing, and shows the answer when it comes. You can read other pages meanwhile, but keep the tab open.',
+  },
+  {
     after: '3.104.3',
     title: 'See when an agent asked',
     text: 'A small logo on the corner of a face means that person’s agent asked, not the person by hand. It shows on Self-service, on a run’s own page, and wherever else a row says who asked. Point at it to read who asked, and for whom.',

@@ -98,6 +98,8 @@ import { MOST_STEP_THINGS, WalkFull, type Walks } from './walks.ts'
 import { PreferenceError, type Preferences } from './preferences.ts'
 import { WelcomeError, type Welcome } from './welcome.ts'
 import { VerdictRefused, VERDICTS_MAX, type Verdicts } from './verdicts.ts'
+import { held, type Listener } from './held.ts'
+import { EVENT_STREAM, frameOf } from '../shared/held.ts'
 import { cloudEventSchema, EVENTS_MAX, type Triggers } from './triggers.ts'
 import { writesBodySchema, type LogWrites } from './log-writes.ts'
 import { BACKFILL_MAX, type ValueHistory } from './value-history.ts'
@@ -516,12 +518,12 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   // A token past its budget of calls for the hour is refused here, before any work is done for it. A person never is:
   // the web app must stay usable, and the pages a budget is read and set on answer whoever asks.
   const unheld = (path: string) => uncounted(path) || path === '/v1/load' || path === '/v1/budgets' || path === '/v1/whoami'
-  const held: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const withinCalls: MiddlewareHandler<AppEnv> = async (c, next) => {
     const id = c.get('identity') as Identity | undefined
     if (id?.kind === 'token' && !unheld(c.req.path)) deps.budgets.hold('calls', id.name)
     return next()
   }
-  for (const path of paths) app.use(path, held)
+  for (const path of paths) app.use(path, withinCalls)
   app.use('/v1/*', readApi(requireReader))
   app.use('/mcp', requireReader)
 
@@ -1990,7 +1992,18 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     }
     // A browser is a form; a token on the machine port is a tool. Where the caller is goes with a run only a person asks for themselves.
     const address = ownAddress(c)
-    return c.json(asked(await actions.request(action.id, body, c.get('identity'), await viewOf(c), { via: c.env.surface === 'machine' ? 'tool' : 'form', hand: c.env.surface === 'session', ...(address ? { address } : {}) })), 201)
+    const identity = c.get('identity')
+    const view = await viewOf(c)
+    const ask = (listener: Listener) => actions.request(action.id, body, identity, view, { via: c.env.surface === 'machine' ? 'tool' : 'form', hand: c.env.surface === 'session', listener, ...(address ? { address } : {}) })
+    // Only a revealed answer is waited for here past a moment: a caller that takes a stream hears of the wait, and gets the answer on it.
+    return held(c, c.req.header('accept')?.includes(EVENT_STREAM) ?? false, log, ask, {
+      plain: (run) => c.json(asked(run), 201),
+      opened: (run) => frameOf('run', asked(run)),
+      step: (step) => frameOf('progress', step),
+      idle: () => ': waiting\n\n',
+      last: (run) => frameOf('answer', { status: 201, body: asked(run) }),
+      failed: () => frameOf('answer', { status: 500, body: { error: 'The hub failed as it answered: open the run to see how it ended' } }),
+    })
   })
   // Queries: the catalog read whole across blueprints, each source through the reader's own view, as one table to look at, export, or act on.
   // How the answer is shown once read: conditions on its columns, the order, the groups, the totals, and the widths. Any column id may be named; one the answer does not hold is passed over.
@@ -3227,7 +3240,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
 
   // MCP ----------------------------------------------------------------------------
 
-  const mcp = createMcpHandler({ works, model: modelEdits, queries, datasets, blueprints, reader, findings, sources, db, scorecards, actions, changeSets, visibility, reports, version: deps.version, summary: async (view) => summary(reader, blueprints, sources, findings, alerts, view, counts), load: loadOver, budgets: { get: () => deps.budgets.get(), set: setBudgets }, publicUrl: config.PUBLIC_URL, grounds, maps, previews: deps.previews, preferences: deps.preferences, askers: deps.askers })
+  const mcp = createMcpHandler({ works, model: modelEdits, queries, datasets, blueprints, reader, findings, sources, db, scorecards, actions, changeSets, visibility, reports, version: deps.version, summary: async (view) => summary(reader, blueprints, sources, findings, alerts, view, counts), load: loadOver, budgets: { get: () => deps.budgets.get(), set: setBudgets }, publicUrl: config.PUBLIC_URL, grounds, maps, previews: deps.previews, preferences: deps.preferences, askers: deps.askers, log })
   app.all('/mcp', (c) => mcp(c))
 
   // The machine surface has no web app: a token cannot sign a person in. A

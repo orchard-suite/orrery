@@ -40,6 +40,7 @@ import { AGENT_TOOL_CALLED } from '../shared/usage.ts'
 import { outputText } from '../shared/run-marks.ts'
 import { FilterError, readFilter, typedFilter } from '../shared/filter.ts'
 import { dayOf } from '../shared/day.ts'
+import type { Logger } from './log.ts'
 import type { Preferences } from './preferences.ts'
 import type { Askers } from './askers.ts'
 import { ReportError, type Reports } from './reports.ts'
@@ -48,6 +49,8 @@ import { PERIOD_KEY } from '../shared/period.ts'
 import { href, parseRoute, type Route } from '../shared/routes.ts'
 import { recordAgentAnswer, recordAgentCall, recordRefusal } from './metrics.ts'
 import { PastBusy } from './past.ts'
+import { held, type Listener, type Said } from './held.ts'
+import { frameOf, type Step } from '../shared/held.ts'
 import { CARD_VALUE_CHARS, PAGE, PAGE_MAX, SHOWN_LINKS, WALK_NODES, SHOWN_VALUE_CHARS, bounded, card, firstSentence, incomingGroups, outgoingGroups, wordsFilter } from './cards.ts'
 
 /** Who reads the writes to a kind of thing, or that nobody does: unwatched is never unchanged (ORC-6006). */
@@ -87,6 +90,7 @@ interface McpDeps {
   queries: Queries
   reports: Reports
   preferences: Preferences
+  log: Logger
   /** What `@me` and the day names stand for, for whoever asks. */
   askers: Askers
   /** Every change to the model: the same checks and side effects as the model page's own saves. */
@@ -169,40 +173,85 @@ export function createMcpHandler(deps: McpDeps): (c: Context<AppEnv>) => Promise
     // Nothing is ever pushed to a client between requests, so there is no stream to open.
     if (c.req.method === 'GET') return c.body(null, 405, { allow: 'POST' })
     // An agent with a person's token reads what that person reads, and nothing more.
-    const server = build(deps, c.get('identity'), await deps.visibility.view(c.get('identity')))
-    const transport = new StreamableHTTPTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
+    const view = await deps.visibility.view(c.get('identity'))
     const called = await toolsCalled(c.req.raw)
-    await server.connect(transport)
-    try {
-      const answer = (await transport.handleRequest(c)) ?? c.json({ error: 'No response' }, 500)
-      const named = (tool: string) => ((AGENT_TOOLS as readonly string[]).includes(tool) ? tool : 'unknown')
-      for (const { tool, args } of called) {
-        recordAgentCall(named(tool))
-        // What the agent sent, as it arrived: a host's own record of a call is not always what reached the hub.
-        sendUsage(AGENT_TOOL_CALLED, c.get('identity'), { tool, args: String(bounded(args, AGENT_ARGS_CHARS)) })
+    const work = async (listener: Listener): Promise<Response> => {
+      const server = build(deps, c.get('identity'), view, listener)
+      const transport = new StreamableHTTPTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
+      await server.connect(transport)
+      try {
+        const answer = (await transport.handleRequest(c)) ?? c.json({ error: 'No response' }, 500)
+        const named = (tool: string) => ((AGENT_TOOLS as readonly string[]).includes(tool) ? tool : 'unknown')
+        for (const { tool, args } of called) {
+          recordAgentCall(named(tool))
+          // What the agent sent, as it arrived: a host's own record of a call is not always what reached the hub.
+          sendUsage(AGENT_TOOL_CALLED, c.get('identity'), { tool, args: String(bounded(args, AGENT_ARGS_CHARS)) })
+        }
+        // An answer to one call is that tool's: a batch's answer belongs to no one tool, and is not measured.
+        if (called.length === 1) recordAgentAnswer(named(called[0]!.tool), (await answer.clone().arrayBuffer()).byteLength)
+        return answer
+      } finally {
+        // The answer is complete once handleRequest returns: nothing streams after it.
+        await server.close()
       }
-      // An answer to one call is that tool's: a batch's answer belongs to no one tool, and is not measured.
-      if (called.length === 1) recordAgentAnswer(named(called[0]!.tool), (await answer.clone().arrayBuffer()).byteLength)
-      return answer
-    } finally {
-      // The answer is complete once handleRequest returns: nothing streams after it.
-      await server.close()
     }
+    // A client takes either form of an answer, by the protocol: a call that waits minutes is answered as a stream.
+    return held(c, true, deps.log, work, waitSaid(called.length === 1 ? called[0]! : null))
   }
 }
+
+/**
+ * How a call that waits is told to its client: progress on the call where the
+ * client gave it a token, which starts a client's own time limit again, and
+ * else a comment, which only keeps the connection open. A step goes whole
+ * under `STEP_META`, for a client that draws them. Its progress is the
+ * seconds waited, since that must grow each time and a step's own need not.
+ */
+function waitSaid(call: Called | null): Said<Response> {
+  const started = performance.now()
+  let last = 0
+  const message = (body: unknown): string => frameOf('message', { jsonrpc: '2.0', ...(body as object) })
+  const progress = (step?: Step): string => {
+    if (call?.progressToken === undefined) return ': waiting\n\n'
+    last = Math.max(last + 0.001, Math.round(performance.now() - started) / 1000)
+    return message({ method: 'notifications/progress', params: { progressToken: call.progressToken, progress: last, ...(step ? { message: step.message, _meta: { [STEP_META]: step } } : {}) } })
+  }
+  return {
+    plain: (answer) => answer,
+    opened: () => progress(),
+    step: progress,
+    idle: () => progress(),
+    last: async (answer) => {
+      const said: unknown = await answer.json()
+      return (Array.isArray(said) ? said : [said]).map(message).join('')
+    },
+    failed: () => message({ id: call?.id ?? null, error: { code: -32603, message: 'The hub failed as it answered: read the run with get_action_run' } }),
+  }
+}
+
+/** Where a progress notification carries the step it tells, whole: the key the suite's agents read it under. */
+const STEP_META = 'orchard/step'
 
 /** How much of a call's arguments, as JSON, the usage event that counts it keeps. */
 const AGENT_ARGS_CHARS = 2000
 
-/** The tools a JSON-RPC message, or a batch of them, calls, each with its arguments as JSON. Read from a copy, so the transport still reads the request whole. */
-async function toolsCalled(req: Request): Promise<{ tool: string; args: string }[]> {
+/** One call of a tool: its arguments as JSON, the message's id, and the token its client asked to hear progress under. */
+interface Called {
+  tool: string
+  args: string
+  id: string | number | null
+  progressToken?: string | number
+}
+
+/** The tools a JSON-RPC message, or a batch of them, calls. Read from a copy, so the transport still reads the request whole. */
+async function toolsCalled(req: Request): Promise<Called[]> {
   if (req.method !== 'POST') return []
   try {
     const body: unknown = await req.clone().json()
     return (Array.isArray(body) ? body : [body]).flatMap((m: unknown) => {
       if (!m || typeof m !== 'object' || !('method' in m) || m.method !== 'tools/call' || !('params' in m)) return []
       const params = m.params
-      return params && typeof params === 'object' && 'name' in params && typeof params.name === 'string' ? [{ tool: params.name, args: JSON.stringify('arguments' in params ? params.arguments : null) ?? 'null' }] : []
+      return params && typeof params === 'object' && 'name' in params && typeof params.name === 'string' ? [{ tool: params.name, args: JSON.stringify('arguments' in params ? params.arguments : null) ?? 'null', id: 'id' in m ? idOf(m.id) : null, ...tokenOf('_meta' in params ? params._meta : null) }] : []
     })
   } catch {
     // A body that is not JSON calls no tool; the transport answers it.
@@ -210,10 +259,16 @@ async function toolsCalled(req: Request): Promise<{ tool: string; args: string }
   }
 }
 
+const idOf = (id: unknown): string | number | null => (typeof id === 'string' || typeof id === 'number' ? id : null)
+const tokenOf = (meta: unknown): { progressToken?: string | number } => {
+  const token = meta && typeof meta === 'object' && 'progressToken' in meta ? idOf(meta.progressToken) : null
+  return token === null ? {} : { progressToken: token }
+}
+
 /** A query's group, and those inside it, without where its rows stand. */
 const rowless = ({ rows: _rows, groups, ...group }: QueryAnswerGroup): QueryAnswerGroup => ({ ...group, ...(groups ? { groups: groups.map(rowless) } : {}) })
 
-function build(deps: McpDeps, identity: Identity, view: View): McpServer {
+function build(deps: McpDeps, identity: Identity, view: View, listener: Listener): McpServer {
   const { blueprints, reader, findings, sources, db, scorecards, actions } = deps
   const server = new McpServer({ name: 'orrery', version: deps.version }, { instructions: AGENT_INSTRUCTIONS })
   // Every answer goes into the agent's model: no spacing, and nothing empty.
@@ -651,7 +706,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
   server.registerTool(
     'run_action',
     {
-      description: 'Run a self-service action you are named on. Give the entity it runs on when the action has a blueprint, and every required input that is asked. What is sent for an input that is not asked, or for one the hub works out, is dropped. Answers the run with its id and state; for an action whose answer is revealed, answer: what its backend answered, given on this call alone and kept nowhere, so act on it or give it to the person now. For an input that changes a list the entity holds, changes: what the run adds and removes against that list as it is now, and how many it keeps, to tell the person. From then on the hub holds the run: next says whether anything of yours must stay for it, and for all but a caller backend nothing must, so ask, tell the person, and stop. get_action_run reads its state, steps, log, outputs, and link at any time. A run that waits for approval answers approve, the link a person opens to review and approve it: give it to them. When it asks again for what a run of yours still waits for, name that run as revises: the older one is withdrawn, so only the newest waits. A refusal that is about one input names it as input.',
+      description: 'Run a self-service action you are named on. Give the entity it runs on when the action has a blueprint, and every required input that is asked. What is sent for an input that is not asked, or for one the hub works out, is dropped. Answers the run with its id and state; for an action whose answer is revealed, answer: what its backend answered, given on this call alone and kept nowhere, so act on it or give it to the person now. Such an answer may take minutes: the call says it is still going the whole time, so wait for it on this call, and never run it again meanwhile. For an input that changes a list the entity holds, changes: what the run adds and removes against that list as it is now, and how many it keeps, to tell the person. From then on the hub holds the run: next says whether anything of yours must stay for it, and for all but a caller backend nothing must, so ask, tell the person, and stop. get_action_run reads its state, steps, log, outputs, and link at any time. A run that waits for approval answers approve, the link a person opens to review and approve it: give it to them. When it asks again for what a run of yours still waits for, name that run as revises: the older one is withdrawn, so only the newest waits. A refusal that is about one input names it as input.',
       inputSchema: { action: z.string(), entity: z.string().optional().describe('blueprint:key'), inputs: z.record(z.string(), z.unknown()).default({}), revises: z.string().min(1).optional().describe('The id of your own run of this action here that this one takes the place of: one sent back, or one still waiting'), work: ABOUT_WORK, why: z.string().optional().describe('One plain sentence that says why the run is asked for, such as "The event hub must exist before orders can be streamed": whoever approves it reads this first') },
     },
     async ({ action, entity, inputs, revises, work, why }) => {
@@ -660,7 +715,7 @@ function build(deps: McpDeps, identity: Identity, view: View): McpServer {
       const a = actions.get(action)
       if (!a || !view.seesAction(a) || (ref && (!view.seesBlueprint(ref.blueprint) || !view.seesEntity(ref)))) return text({ error: `no action ${action}` })
       try {
-        const run = await actions.request(action, { entity: ref ?? undefined, inputs, ...(revises ? { revises } : {}), ...(work ? { work } : {}), ...(why ? { why } : {}) }, identity, view)
+        const run = await actions.request(action, { entity: ref ?? undefined, inputs, ...(revises ? { revises } : {}), ...(work ? { work } : {}), ...(why ? { why } : {}) }, identity, view, { listener })
         // A run that waits is decided by a person on its page: the agent hands them the link, and never decides it itself.
         const waits = run.state === 'awaiting' ? { approve: actions.runUrl(run.id), next: `It waits for approval. ${(await actions.askerDecides(run)) ? 'The person you act for may approve it themselves' : 'Someone other than the person you act for approves it'}. Give the person this link to review it: ${actions.runUrl(run.id)}${madeAsPerson(a) ? '. It runs as whoever approves it, signed in on that page, and only someone who may run it here themselves can approve it' : ''}. ${goesOn(a, true)}` } : isFinished(run.state) ? {} : { next: goesOn(a, false) }
         // What the run does to each list it edits, against the list kept as it was asked for: tell the person this.

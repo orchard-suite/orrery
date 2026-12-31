@@ -153,7 +153,9 @@ A run that waits for approval is followed until someone decides it.
 
 An action whose answer is shown once (its definition says "reveal") writes
 that answer to your terminal only: never to standard output, a pipe, a file,
-or -o json. Without a terminal the run is not asked for.
+or -o json. Without a terminal the run is not asked for. A slow answer is
+waited for as long as the action allows, 10 minutes at most, whatever
+--timeout says; closing the command first loses it.
 
   orrery run restart-app --entity service:checkout --input why="stuck after deploy"
   orrery run grant-access --input person=ada --input days=30 --input groups=dev --input groups=ops

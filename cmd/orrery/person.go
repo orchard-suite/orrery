@@ -77,11 +77,21 @@ type person struct {
 
 // call makes one request and decodes the answer into out, when out is given.
 func (p *person) call(ctx context.Context, method, path string, query url.Values, body, out any) error {
+	res, err := p.send(ctx, method, path, query, body, "")
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	return read(res, out)
+}
+
+// send makes one request, naming the forms of answer it takes when accept is given, and hands back what the hub answered.
+func (p *person) send(ctx context.Context, method, path string, query url.Values, body any, accept string) (*http.Response, error) {
 	var reader io.Reader
 	if body != nil {
 		data, err := json.Marshal(body)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		reader = bytes.NewReader(data)
 	}
@@ -91,7 +101,10 @@ func (p *person) call(ctx context.Context, method, path string, query url.Values
 	}
 	req, err := http.NewRequestWithContext(ctx, method, address, reader)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	if accept != "" {
+		req.Header.Set("accept", accept)
 	}
 	req.Header.Set("authorization", "Bearer "+p.token)
 	req.Header.Set("user-agent", "orrery-cli/"+version)
@@ -103,23 +116,32 @@ func (p *person) call(ctx context.Context, method, path string, query url.Values
 	}
 	res, err := p.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("the hub at %s did not answer: %w", p.hub, err)
+		return nil, fmt.Errorf("the hub at %s did not answer: %w", p.hub, err)
 	}
-	defer res.Body.Close()
+	return res, nil
+}
+
+// refusal is what the hub refused with.
+func refusal(status int, data []byte) error {
+	var said struct {
+		Error string `json:"error"`
+		Input string `json:"input"`
+	}
+	_ = json.Unmarshal(data, &said)
+	if said.Error == "" {
+		said.Error = fmt.Sprintf("the hub answered %d", status)
+	}
+	return &hubError{Status: status, Message: said.Error, Input: said.Input}
+}
+
+// read decodes a plain answer into out, when out is given.
+func read(res *http.Response, out any) error {
 	data, err := io.ReadAll(res.Body)
 	if err != nil {
 		return err
 	}
 	if res.StatusCode >= 400 {
-		var said struct {
-			Error string `json:"error"`
-			Input string `json:"input"`
-		}
-		_ = json.Unmarshal(data, &said)
-		if said.Error == "" {
-			said.Error = fmt.Sprintf("the hub answered %d", res.StatusCode)
-		}
-		return &hubError{Status: res.StatusCode, Message: said.Error, Input: said.Input}
+		return refusal(res.StatusCode, data)
 	}
 	if out == nil || len(data) == 0 {
 		return nil
