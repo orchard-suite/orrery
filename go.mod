@@ -1,6 +1,6 @@
 module github.com/orchard-suite/orrery/v3
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/orchard-suite/platformkit/v3 v3.19.6
