@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { agentIcon, agentName, askWords } from './asker.ts'
+import { agentIcon, agentName, askedVia, askerName, askWords } from './asker.ts'
 
 const named = (by: string) => ({ 'ada@example.org': 'Ada', gate: 'Gate', graft: 'Graft' })[by] ?? by
 
@@ -16,8 +16,45 @@ describe('who asked, in words', () => {
 
   it('says a person asked by hand only where the hub kept that they did', () => {
     expect(askWords({ by: 'ada@example.org', byHand: true }, named)).toBe('Ada, by hand in Orrery')
-    expect(askWords({ by: 'ada@example.org', byHand: null }, named)).toBe('Ada')
-    expect(askWords({ by: 'ada@example.org', byHand: false })).toBe('ada@example.org')
+    expect(askWords({ by: 'ada@example.org', byHand: null }, named)).toBe('Ada, before Orrery kept how')
+    expect(askWords({ by: 'ada@example.org' }, named)).toBe('Ada')
+  })
+
+  it('names what asked for a person before the person', () => {
+    const ada = { by: 'ada@example.org', byHand: false }
+    expect(askWords({ ...ada, schedule: 's1' }, named)).toBe('a schedule, for Ada')
+    expect(askWords({ ...ada, event: 'com.example.item.moved', through: 'broker' }, named)).toBe('an event, for Ada')
+    expect(askWords({ ...ada, through: 'graft' }, named)).toBe('Graft, for Ada')
+    expect(askWords({ ...ada, askedByRun: 'r1' }, named)).toBe('the job of another run, for Ada')
+    expect(askWords(ada, named)).toBe('a program that gave no name, for Ada')
+  })
+})
+
+describe('what really asked', () => {
+  const ada = { by: 'ada@example.org', byHand: false }
+
+  it('is the agent, whatever carried its ask', () => {
+    expect(askedVia({ ...ada, agent: 'Claude Code', through: 'graft', askedByRun: 'r1' })).toBe('agent')
+    expect(askedVia({ by: 'gate', agent: 'Claude Code' })).toBe('agent')
+  })
+
+  it('is a person by hand only where the hub kept that they did', () => {
+    expect(askedVia({ by: 'ada@example.org', byHand: true })).toBe('hand')
+    expect(askedVia(ada)).toBe('unnamed')
+    expect(askedVia({ by: 'ada@example.org', byHand: null })).toBe('unknown')
+    expect(askedVia({ by: 'ada@example.org' })).toBeNull()
+  })
+
+  it('is nothing more to say for a machine that asked as itself', () => {
+    expect(askedVia({ by: 'gate', byHand: false, requestedFor: 'ada@example.org' })).toBeNull()
+  })
+
+  it('begins a sentence with its one name', () => {
+    expect(askerName({ ...ada, agent: 'Claude Code on laptop-1' })).toBe('Claude Code')
+    expect(askerName({ ...ada, schedule: 's1' })).toBe('A schedule')
+    expect(askerName({ ...ada, event: 'x' })).toBe('An event')
+    expect(askerName({ ...ada, through: 'graft' })).toBe('graft')
+    expect(askerName(ada)).toBe('ada@example.org')
   })
 })
 

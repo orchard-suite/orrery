@@ -8,6 +8,7 @@ import { streamSSE } from 'hono/streaming'
 import { stringify as toYaml } from 'yaml'
 import { z } from 'zod'
 import type { JobSetRequest, ChangeSetApproval, ChangeSetRequest, ChangeSetResponse, ChangeSetSummary, ChangeSetsResponse, ActionInsights, DatasetsResponse, ReportsResponse, ActionSchedule, MyApprovals, ScheduleHistory, ScheduleRequest, SchedulesResponse, QueryAnswer, QueryRange, QueryResult, QuerySpec, SaveQueryRequest, SavedQueriesResponse, QueryAudiencesResponse, SavedQuery, AccessSettingsResponse, ActionBatchResponse, ActionBatchSummary, ActionBatchesResponse, BatchAgainRequest, BatchApproval, BatchPreview, BulkEditResponse, StreamHello, IconsResponse, MyPerson, PicturesResponse, ActionReport, EndRunRequest, JobAskResponse, ActionSummariesResponse, ActionSummary, ActionTriggered, ActionsTriggeredResponse, EventsTakenResponse, ActionRunResponse, ActionRunsResponse, AskersShown, ActionTargetsResponse, ActionsLayout, ActionsResponse, ActionView, AssignedCheckView, BlueprintsResponse, ModelLayout, ModelPlacement, ChangesResponse, EntitiesResponse, FindResponse, LoadResponse, Budgets as BudgetSet, EntityPageResponse, FindingsResponse, GridLayout, GridLayoutPatch, MineResponse, NotGreenCounts, PinsResponse, StarResponse, StarsResponse, RolesResponse, RunActionRequest, ScorecardResults, SummaryResponse, UsersResponse, WallResponse, ProtectedResourceInfo, SignInInfo, WhoAmIResponse, MapIndexResponse, MapResponse, WalkResponse, GroundIndexResponse, GroundItemResponse, GroundResponse, PreviewsResponse, ReturnRunRequest, ToolCallRequest, ToolCallResponse, ToolCaller, ToolsResponse, StarterRunsRequest, StarterRunsResponse, BackfillResponse, ReportEditionRead, ReportSectionRead } from '../shared/api.ts'
+import type { Ask } from '../shared/asker.ts'
 import { MONTH_DAY_MAX, WEEKDAYS } from '../shared/cadence.ts'
 import { SCHEDULE_TELLS } from '../shared/schedule.ts'
 import { type BatchCounts, CHART_TOTALS, clauseRelation, ENTITY_LINKS, QUERY_GROUPS_MAX, RELATION_MATCHES, type GridClause, QUERY_TOTALS, TARGET_PAGE_MAX, type QueryView } from '../shared/api.ts'
@@ -1742,11 +1743,11 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const found = await works.found(it.work ?? [], view)
     return found ? { ...it, workFound: found } : it
   }
-  /** Whoever asked, a person under their title and picture, a machine by its logo, and whom a machine asked it for. */
-  const drawn = async (view: View, asks: { by: string; requestedFor?: string | null }[]): Promise<AskersShown> => {
+  /** Whoever asked, a person under their title and picture, a machine by its logo, whom a machine asked it for, and the logo of the product that asked for a person. */
+  const drawn = async (view: View, asks: Pick<Ask, 'by' | 'requestedFor' | 'through'>[]): Promise<AskersShown> => {
     const by = asks.flatMap((a) => (a.requestedFor ? [a.by, a.requestedFor] : [a.by]))
     const people = await visibility.peopleShown(view, by)
-    const machines = pictures.machines(by.filter((name) => !people[addressKey(name)]))
+    const machines = pictures.machines([...by.filter((name) => !people[addressKey(name)]), ...asks.flatMap((a) => a.through ?? [])])
     return { ...(Object.keys(people).length ? { people } : {}), ...(Object.keys(machines).length ? { machines } : {}) }
   }
   app.get('/v1/actions', async (c) => {
@@ -2203,12 +2204,12 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   app.get('/v1/reports/:key/periods/:period', speaksFor('queries.read'), async (c) => c.json((await reports.periodEdition(c.req.param('key'), c.req.param('period'), c.get('identity'))) satisfies ReportEditionRead))
   app.get('/v1/reports/:key/previews/:run', async (c) => c.json(await reports.preview(c.req.param('key'), c.req.param('run'), c.get('identity'))))
   app.get('/v1/schedules', async (c) => c.json({ schedules: await schedules.list(c.get('identity')) } satisfies SchedulesResponse))
-  app.post('/v1/schedules', async (c) => c.json((await schedules.request(scheduleSchema.parse(await c.req.json()), c.get('identity'))) satisfies ActionSchedule, 201))
+  app.post('/v1/schedules', async (c) => c.json((await schedules.request(scheduleSchema.parse(await c.req.json()), c.get('identity'), { hand: c.env.surface === 'session' })) satisfies ActionSchedule, 201))
   // Before `:id`, which would take `history` for a schedule's id.
   app.get('/v1/schedules/history', async (c) => c.json((await schedules.history(c.get('identity'), { days: Number(c.req.query('days')), ...(c.req.query('schedule') ? { schedule: c.req.query('schedule') } : {}) })) satisfies ScheduleHistory))
   app.get('/v1/schedules/awaiting', async (c) => c.json({ schedules: await schedules.awaiting(c.get('identity')) } satisfies SchedulesResponse))
   app.get('/v1/schedules/:id', async (c) => c.json((await schedules.get(c.req.param('id'), c.get('identity'))) satisfies ActionSchedule))
-  app.put('/v1/schedules/:id', async (c) => c.json((await schedules.change(c.req.param('id'), scheduleSchema.parse(await c.req.json()), c.get('identity'))) satisfies ActionSchedule))
+  app.put('/v1/schedules/:id', async (c) => c.json((await schedules.change(c.req.param('id'), scheduleSchema.parse(await c.req.json()), c.get('identity'), { hand: c.env.surface === 'session' })) satisfies ActionSchedule))
   app.delete('/v1/schedules/:id', async (c) => {
     await schedules.remove(c.req.param('id'), c.get('identity'))
     return c.body(null, 204)
@@ -2248,7 +2249,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   })
   app.post('/v1/action-batches/:id/stop', async (c) => c.json((await batches.stop(c.req.param('id'), c.get('identity'))) satisfies ActionBatchSummary))
   const againSchema = z.object({ entities: z.array(refSchema).min(1).max(BATCH_MAX).optional(), states: z.array(z.enum(ACTION_RUN_STATES)).min(1).optional() }).refine((r) => !!r.entities !== !!r.states, 'Name the entities, or the states whose runs to ask again, not both') satisfies z.ZodType<BatchAgainRequest>
-  app.post('/v1/action-batches/:id/again', async (c) => c.json(await batches.again(c.req.param('id'), againSchema.parse(await c.req.json()), c.get('identity'), await viewOf(c))))
+  app.post('/v1/action-batches/:id/again', async (c) => c.json(await batches.again(c.req.param('id'), againSchema.parse(await c.req.json()), c.get('identity'), await viewOf(c), { hand: c.env.surface === 'session' })))
   // Change sets: many runs, each with its own action, entity, and inputs, asked together for one decision.
   const changeSetSchema = z.object({
     title: z.string().trim().min(1).max(200),
@@ -2344,7 +2345,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const { runs, more } = await actions.listRuns(await viewOf(c), { action: q.action, state: q.state, by: q.by, entity, limit: Number(q.limit) || undefined, tools: q.tools === 'true', byHand: q.scheduled === 'false', ...(group ? { alone: schedule ? 'batch' : group } : {}), ...(q.sets === 'apart' ? { sets: 'apart' as const } : {}), ...schedule })
     const shown = await actions.runsFor(c.get('identity'), view, runs)
     // Who asked for what has not ended, under their title and picture: a list draws their face there, and nobody's beside what is over.
-    const askers = (open: ActionRun[], others: { by: string }[] = []) => drawn(view, [...open.filter((r) => !isFinished(r.state)), ...others])
+    const askers = (open: ActionRun[], others: Pick<Ask, 'by' | 'through'>[] = []) => drawn(view, [...open.filter((r) => !isFinished(r.state)), ...others])
     if (!group) {
       return c.json({ runs: shown, more, ...(await askers(shown)) } satisfies ActionRunsResponse)
     }

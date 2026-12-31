@@ -38,7 +38,7 @@ import type { Identity } from '../shared/model.ts'
 import type { Reader } from './read.ts'
 import type { Blueprints } from './blueprints.ts'
 import { fetchTimed } from './metrics.ts'
-import { agentName, askWords } from '../shared/asker.ts'
+import { askerName, askWords } from '../shared/asker.ts'
 import { attachedInputs, changeInput, kindOf, plannedInput } from '../shared/input-kinds.ts'
 import { applierText, CHANGE_SENDER, CHECK_OUTPUT, routingLines, statementLines, type ChangeStatement } from '../shared/change.ts'
 import { cutBytes, endedBrief, markdownLines, runBrief, type NoticeBrief } from './notice-brief.ts'
@@ -371,7 +371,7 @@ export class NoticeForwarder {
     const finished = row.kind === 'action.finished' ? (typeof row.detail.state === 'string' ? row.detail.state : run.state) : null
     const kind = row.kind === 'action.requested' && row.detail.state === 'awaiting' ? 'action.awaiting_approval' : finished ? (finished === 'failed' ? 'action.failed' : finished === 'unknown' ? 'action.unknown' : 'action.succeeded') : row.kind
     const title = {
-      'action.requested': `${run.agent ? agentName(run.agent) : run.by} ran ${doing}${on}`,
+      'action.requested': `${askerName(run)} ran ${doing}${on}`,
       'action.awaiting_approval': `${doing}${on} ${again ? 'still waits' : 'waits'} for approval`,
       'action.approved': `${who} approved ${doing}${on}`,
       'action.declined': `${who} declined ${doing}${on}`,
@@ -555,7 +555,7 @@ export class NoticeForwarder {
     const event: NoticeEvent = {
       kind,
       key: `change:${row.id}`,
-      title: ended ? `${doing} on ${many(runs, 'thing')}: ${[n('failed') && `${n('failed').toLocaleString('en-US')} failed`, n('unknown') && `${n('unknown').toLocaleString('en-US')} not known`].filter(Boolean).join(', ') || 'all done'}` : `${asker.agent ? agentName(asker.agent) : batch.actor} ran ${doing} on ${many(runs, 'thing')}`,
+      title: ended ? `${doing} on ${many(runs, 'thing')}: ${[n('failed') && `${n('failed').toLocaleString('en-US')} failed`, n('unknown') && `${n('unknown').toLocaleString('en-US')} not known`].filter(Boolean).join(', ') || 'all done'}` : `${askerName({ by: batch.actor, ...asker })} ran ${doing} on ${many(runs, 'thing')}`,
       facts: facts.slice(0, 20),
       links: [{ title: 'Open the batch', url: `${this.config.publicUrl.replace(/\/+$/, '')}/actions/batches/${encodeURIComponent(batch.id)}` }],
       labels,

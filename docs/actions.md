@@ -2177,18 +2177,31 @@ sends the same header beside its own token and says whom it asks for with
 `requestedFor`.
 
 `byHand` is true on a run a person asked for in the web app, with no agent;
-it is null on a run older than the hub's record of it. Every row that says
-who asked, and the run's own page, draws it: a person's face alone asked by
-hand, and a small logo on the corner of the face, or of a machine's logo, is
-the agent that asked. In words, on the page, in a notice, and in the
-approvals inbox:
+it is null on a run older than the hub's record of it. `schedule` is the
+schedule that fired it, `event` the type of the event that started it, and
+`through` the product that asked in the person's name; `orrery` stands there
+where the hub itself asked, to publish a report or read a dataset. Every row
+that says who asked, and the run's own page, draws it: a person's face alone
+means that person, by hand, and nothing else. A small mark on the corner is
+what really asked for them. The words stand beside it or on a hover, and are
+the same in a notice and in the approvals inbox:
 
-| Who asked | How it reads |
-| --- | --- |
-| A person in the web app | `Ada, by hand in Orrery` |
-| Their agent | `Claude Code, for Ada` |
-| A machine, for a person | `Graft, for Ada` |
-| A machine, for a person, about an agent's work | `Gate, for Ada. Claude Code wrote the change` |
+| Who asked | The mark | How it reads |
+| --- | --- | --- |
+| A person in the web app | none | `Ada, by hand in Orrery` |
+| Their agent | its logo, or a small robot | `Claude Code, for Ada` |
+| A schedule of theirs | a clock | `a schedule, for Ada` |
+| An event, run as them | a bolt | `an event, for Ada` |
+| A product, in their name | its logo, or a window | `Graft, for Ada` |
+| The job of another run | a prompt | `the job of another run, for Ada` |
+| Something with their token that gave no name | a prompt | `a program that gave no name, for Ada` |
+| Asked before the hub kept how | a question mark | `Ada, before Orrery kept how` |
+| A machine, for a person | none: it stands as itself | `Graft, for Ada` |
+| A machine, for a person, about an agent's work | the agent's logo | `Gate, for Ada. Claude Code wrote the change` |
+
+A product's logo is the one picked for its key on the Sources page, else the
+one the icon set has under its name. A script that asks with its person's
+token names itself in `x-orrery-agent` to be more than a prompt.
 
 A person lists their agents under their name, **Your agents**
 (`GET /v1/me/agents`), and disconnects one there

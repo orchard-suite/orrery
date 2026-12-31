@@ -546,6 +546,7 @@ export class ChangeSets {
       // Its runs are asked together, so what one says of who asked is the set's.
       agent: runs[0]?.agent ?? null,
       byHand: runs[0]?.byHand ?? null,
+      askedByRun: runs[0]?.askedByRun ?? null,
       retries: row.retries,
       createdAt: row.created_at.toISOString(),
       decision: row.decision ?? (counts.awaiting || !row.sealed_at ? 'pending' : 'approved'),

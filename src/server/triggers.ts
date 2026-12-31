@@ -158,7 +158,7 @@ export class Triggers {
         const view = await this.deps.viewOf(person)
         const inputs = inputsFrom(action, event)
         // The person asks it, so every row it writes is theirs; the row names the sender that carried the event.
-        const run = await actingAs({ kind: 'user', name: person.name }, () => this.deps.actions.request(action.id, { inputs }, person, view, { via: 'tool', through: sender }))
+        const run = await actingAs({ kind: 'user', name: person.name }, () => this.deps.actions.request(action.id, { inputs }, person, view, { via: 'tool', through: sender, event: event.type }))
         this.deps.log.info('event started a run', { action: action.id, event: event.id, type: event.type, run: run.id, as: person.name, state: run.state, inputs: Object.keys(inputs) })
         return run
       })

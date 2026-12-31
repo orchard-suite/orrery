@@ -57,6 +57,9 @@ interface Row {
   action: string
   title: string
   owner: string
+  /** The agent that asked for the schedule, and whether its owner asked by hand. */
+  agent: string | null
+  by_hand: boolean | null
   target: ScheduleTarget
   inputs: Record<string, unknown>
   cadence: Cadence
@@ -278,15 +281,15 @@ export class Schedules {
   }
 
   /** Asks for a schedule as the reader's. One that repeats waits for approval; one that fires once fires at its moment. */
-  async request(input: ScheduleRequest, identity: Identity): Promise<ActionSchedule> {
+  async request(input: ScheduleRequest, identity: Identity, how: { hand?: boolean } = {}): Promise<ActionSchedule> {
     const { action, view } = await this.checked(input, identity)
     const load = await this.loadOf(action, input.target, input.inputs, input.cadence, view, identity)
     const hits = await this.hitsOf(input.target, action, identity, view)
     const id = randomBytes(6).toString('hex')
     const first = firstState(input.cadence)
     await this.deps.db.query(
-      `INSERT INTO action_schedules (id, action, title, owner, target, inputs, cadence, deliver, tell, state, load, next_at, hits) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-      [id, action.id, input.title, identity.name, JSON.stringify(input.target), JSON.stringify(input.inputs), JSON.stringify(input.cadence), JSON.stringify(input.deliver ?? []), input.tell ?? DEFAULT_TELL, first.state, JSON.stringify(load), first.next, JSON.stringify(hits)],
+      `INSERT INTO action_schedules (id, action, title, owner, target, inputs, cadence, deliver, tell, state, load, next_at, hits, agent, by_hand) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+      [id, action.id, input.title, identity.name, JSON.stringify(input.target), JSON.stringify(input.inputs), JSON.stringify(input.cadence), JSON.stringify(input.deliver ?? []), input.tell ?? DEFAULT_TELL, first.state, JSON.stringify(load), first.next, JSON.stringify(hits), identity.agent ?? null, !!how.hand && !identity.agent],
     )
     await record(this.deps.db, 'schedule.requested', this.firstTarget(action), null, identity.name, { schedule: id, action: action.id, title: input.title, when: cadenceWords(input.cadence), runs: load.runs, perDay: load.perDay, runnerSeconds: load.runnerSeconds })
     this.deps.events.emit({ type: 'schedules' })
@@ -298,9 +301,10 @@ export class Schedules {
    * Changes a schedule: what it runs, on what, when, or who hears. One that
    * repeats and fires differently waits for approval again; one that fires
    * once fires at its new moment. A change to its name or to who hears of
-   * what keeps it as it stands: what it adds to the platform is the same.
+   * what keeps it as it stands: what it adds to the platform is the same. An
+   * owner who changes how it fires asks for it anew, so it says how they did.
    */
-  async change(id: string, input: ScheduleRequest, identity: Identity): Promise<ActionSchedule> {
+  async change(id: string, input: ScheduleRequest, identity: Identity, how: { hand?: boolean } = {}): Promise<ActionSchedule> {
     const row = await this.held(id, identity)
     this.mayChange(row, identity)
     if (input.action !== row.action) throw new ScheduleError('A schedule runs one action; set up another for another action')
@@ -324,8 +328,8 @@ export class Schedules {
     const hits = await this.hitsOf(input.target, action, owner, view)
     const first = firstState(input.cadence)
     await this.deps.db.query(
-      `UPDATE action_schedules SET title = $2, target = $3, inputs = $4, cadence = $5, deliver = $6, tell = $7, load = $8, state = $9, decided_by = NULL, decided_at = NULL, note = NULL, next_at = $10, hits = $11, updated_at = now() WHERE id = $1`,
-      [id, input.title, JSON.stringify(input.target), JSON.stringify(input.inputs), JSON.stringify(input.cadence), JSON.stringify(input.deliver ?? []), input.tell ?? DEFAULT_TELL, JSON.stringify(load), first.state, first.next, JSON.stringify(hits)],
+      `UPDATE action_schedules SET title = $2, target = $3, inputs = $4, cadence = $5, deliver = $6, tell = $7, load = $8, state = $9, decided_by = NULL, decided_at = NULL, note = NULL, next_at = $10, hits = $11, agent = CASE WHEN owner = $12 THEN $13 ELSE agent END, by_hand = CASE WHEN owner = $12 THEN $14::boolean ELSE by_hand END, updated_at = now() WHERE id = $1`,
+      [id, input.title, JSON.stringify(input.target), JSON.stringify(input.inputs), JSON.stringify(input.cadence), JSON.stringify(input.deliver ?? []), input.tell ?? DEFAULT_TELL, JSON.stringify(load), first.state, first.next, JSON.stringify(hits), identity.name, identity.agent ?? null, !!how.hand && !identity.agent],
     )
     await record(this.deps.db, 'schedule.changed', this.firstTarget(action), null, identity.name, { schedule: id, action: action.id, when: cadenceWords(input.cadence), runs: load.runs, perDay: load.perDay })
     this.deps.log.info('schedule changed: it fires differently', { schedule: id, by: identity.name, state: first.state })
@@ -645,6 +649,8 @@ export class Schedules {
       action: r.action,
       title: r.title,
       owner: r.owner,
+      agent: r.agent,
+      byHand: r.by_hand,
       target: r.target,
       targetTitle,
       inputs: r.inputs,

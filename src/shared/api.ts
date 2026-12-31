@@ -1312,6 +1312,8 @@ export interface ActionBatchSummary {
   agent?: string | null
   /** Whether they asked by hand, in their own browser. Null for one asked before the hub kept it. */
   byHand?: boolean | null
+  /** The schedule that asked for it, when one did. A hub one release back sends none. */
+  schedule?: string | null
   asked: number
   refused: number
   counts: BatchCounts
@@ -1433,6 +1435,8 @@ export interface ChangeSetSummary {
   agent?: string | null
   /** Whether they asked by hand, in their own browser. Null for one asked before the hub kept it. */
   byHand?: boolean | null
+  /** The run whose job filled it, when one did. A hub one release back sends none. */
+  askedByRun?: string | null
   /** The set whose failed items this one asks again for. */
   retries: string | null
   /** Its runs start one at a time, in its order, each once the one before it succeeded (ORY-5029). */
@@ -2119,6 +2123,10 @@ export interface ActionSchedule {
   action: string
   title: string
   owner: string
+  /** The agent that asked for the schedule itself, as on a run. A hub one release back sends none. */
+  agent?: string | null
+  /** Whether its owner asked for it by hand, in their own browser. Null for one asked before the hub kept it. */
+  byHand?: boolean | null
   target: ScheduleTarget
   /** What the target is called: the entity's title, or the saved query's. */
   targetTitle: string | null

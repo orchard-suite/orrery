@@ -2253,6 +2253,10 @@ export interface ActionRun {
   agentNamed?: boolean
   /** Whether a person asked for it by hand, in their own browser. Null for one asked before the hub kept it. */
   byHand?: boolean | null
+  /** The product that asked in the person's name, or sent the event that started it; `orrery` where the hub asked, to publish a report or read a dataset. A hub one release back sends none. */
+  through?: string | null
+  /** The type of the event that started it. A hub one release back sends none. */
+  event?: string | null
   /**
    * Where the person who asked called from, as the hub read it from the request through the proxy header it trusts:
    * only on a run a person asked for themselves, signed in. A schedule's, a batch's, a product's, and a token's run hold none.
