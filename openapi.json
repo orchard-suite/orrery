@@ -6070,7 +6070,7 @@
     },
     "/v1/action-runs/{id}": {
       "get": {
-        "summary": "One run with its state, by, who asked, agent (the agent that asked for by, or, beside a machine, the one whose work it carries), agentNamed (true when that name is only the one it gave itself), byHand (whether by asked in the web app with no agent; null for a run older than the hub's record of it), schedule (the schedule that fired it, or null), event (the type of the event that started it, or null), through (the product that asked in by's name or sent the event, or null), people and machines (who by, requestedFor, and through name, as the caller may see them: {<address>: {title, icon}} and {<token name>: {icon}}), url (the page a person opens to read or decide it: hand out that, never one put together from the id), its log (each line {at, message, step?}), the steps its backend named ({name, at, icon?}), the outputs it ended with, its link, askedByRun (the run whose job asked for it, or null), work and why (what it is for, as whoever asked said it: a run a job asks for carries its own run's unless the ask says others), workFound ({items: [{blueprint, key, title, url, state, partOf, decidedIn}], unknown}, that work as the catalog holds it now and the caller may see it, and the names it found nothing for; absent while no work blueprint is named), heardAt (when the hub last heard from it while it ran), canDecide and askerDecides (on a run awaiting approval, whether the caller, and whether the person who asked, may decide it), canStop (on a job's run under way, whether the caller may stop it), suspends (on a job's run, whether its starter can suspend its job) and suspend (whether whoever asked wants it suspended), wroteBack: [{field, was, now}], what it wrote back on its entity once it succeeded, only fields the caller may see, plannedNames ({<id>: {title, entity, icon?, about?}}: what the catalog calls the things its plan could give only an id for, those the caller may see), statementDigest, the digest of the change statement a run of an action with a change input carries, routed, its route as its change.routed event says it ({judge?, route: {to, grants?, quorum?, by?, start?}, reasons?: [{effect?, part?, fence?, rule?, proof?}], drafts?: [{pack, route, reasons?}]}: the judge is absent when it gave no answer, a draft is what a pack not counting yet would have answered and never changes who is asked), and routeAsks, what the route asks beside the action's own approval ({grants, need}), or null. approvedBy lists each yes with the digest it was given for and what it counts for (action, route). A run is read at any time, by whoever may see it: nothing has to stay connected for it to go on. A job's own container reads its run here with the credential made for that run (orr_run_), which opens no other read. ?for=<address>, from a machine access token that holds actions.list, reads it as that person instead, judged by the rules alone: a product that waits on the run reads how it ended",
+        "summary": "One run with its state, by, who asked, agent (the agent that asked for by, or, beside a machine, the one whose work it carries), agentNamed (true when that name is only the one it gave itself), byHand (whether by asked in the web app with no agent; null for a run older than the hub's record of it), schedule (the schedule that fired it, or null), event (the type of the event that started it, or null), through (the product that asked in by's name or sent the event, or null), people and machines (who by, requestedFor, and through name, as the caller may see them: {<address>: {title, icon}} and {<token name>: {icon}}), url (the page a person opens to read or decide it: hand out that, never one put together from the id), explains (true when the reader may ask Sprout to explain it: POST /v1/action-runs/{id}/explain), its log (each line {at, message, step?}), the steps its backend named ({name, at, icon?}), the outputs it ended with, its link, askedByRun (the run whose job asked for it, or null), work and why (what it is for, as whoever asked said it: a run a job asks for carries its own run's unless the ask says others), workFound ({items: [{blueprint, key, title, url, state, partOf, decidedIn}], unknown}, that work as the catalog holds it now and the caller may see it, and the names it found nothing for; absent while no work blueprint is named), heardAt (when the hub last heard from it while it ran), canDecide and askerDecides (on a run awaiting approval, whether the caller, and whether the person who asked, may decide it), canStop (on a job's run under way, whether the caller may stop it), suspends (on a job's run, whether its starter can suspend its job) and suspend (whether whoever asked wants it suspended), wroteBack: [{field, was, now}], what it wrote back on its entity once it succeeded, only fields the caller may see, plannedNames ({<id>: {title, entity, icon?, about?}}: what the catalog calls the things its plan could give only an id for, those the caller may see), statementDigest, the digest of the change statement a run of an action with a change input carries, routed, its route as its change.routed event says it ({judge?, route: {to, grants?, quorum?, by?, start?}, reasons?: [{effect?, part?, fence?, rule?, proof?}], drafts?: [{pack, route, reasons?}]}: the judge is absent when it gave no answer, a draft is what a pack not counting yet would have answered and never changes who is asked), and routeAsks, what the route asks beside the action's own approval ({grants, need}), or null. approvedBy lists each yes with the digest it was given for and what it counts for (action, route). A run is read at any time, by whoever may see it: nothing has to stay connected for it to go on. A job's own container reads its run here with the credential made for that run (orr_run_), which opens no other read. ?for=<address>, from a machine access token that holds actions.list, reads it as that person instead, judged by the rules alone: a product that waits on the run reads how it ended",
         "security": [
           {
             "bearerAuth": []
@@ -6095,6 +6095,38 @@
           }
         ],
         "operationId": "getActionRunsById",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/action-runs/{id}/explain": {
+      "post": {
+        "summary": "Explain with Sprout, on a run that waits for approval and carries a plan: the story of the change, and what a yes and a no each lead to, written by Sprout in the estate's Vantage. Body {press?}. With press: true words are written when none still hold; without it only words that still hold are answered, and nothing is written. Answers {said: {lead, pick}, at, more}, or {ask}: the write under way, read with GET /v1/action-runs/{id}/explain/{ask}, or {more} alone when none hold. Asked as the person signed in, with their own sign-in, and told only what they may see of the run. 401 with signIn when a fresh sign-in is needed. 403 when this hub names no Vantage, the caller has no sign-in of their own to ask with, or Vantage does not open Sprout to them. 502 when Vantage does not answer: the run is read and decided as before",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "operationId": "postActionRunsExplainById",
+        "responses": {
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/action-runs/{id}/explain/{ask}": {
+      "get": {
+        "summary": "How one write of an explanation stands: {said, at, more}, {ask} while Sprout writes, or {failed: true}",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "operationId": "getActionRunsExplainByIdAsk",
         "responses": {
           "default": {
             "$ref": "#/components/responses/Error"

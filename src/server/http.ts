@@ -7,7 +7,7 @@ import { matchedRoutes, routePath } from 'hono/route'
 import { streamSSE } from 'hono/streaming'
 import { stringify as toYaml } from 'yaml'
 import { z } from 'zod'
-import type { JobSetRequest, ChangeSetApproval, ChangeSetRequest, ChangeSetResponse, ChangeSetSummary, ChangeSetsResponse, ActionInsights, DatasetsResponse, ReportsResponse, ActionSchedule, MyApprovals, ScheduleHistory, ScheduleRequest, SchedulesResponse, QueryAnswer, QueryRange, QueryResult, QuerySpec, SaveQueryRequest, SavedQueriesResponse, QueryAudiencesResponse, SavedQuery, AccessSettingsResponse, ActionBatchResponse, ActionBatchSummary, ActionBatchesResponse, BatchAgainRequest, BatchApproval, BatchPreview, BulkEditResponse, StreamHello, IconsResponse, MyPerson, PicturesResponse, ActionReport, EndRunRequest, JobAskResponse, ActionSummariesResponse, ActionSummary, ActionTriggered, ActionsTriggeredResponse, EventsTakenResponse, ActionRunResponse, ActionRunsResponse, AskersShown, ActionTargetsResponse, ActionsLayout, ActionsResponse, ActionView, AssignedCheckView, BlueprintsResponse, ModelLayout, ModelPlacement, ChangesResponse, EntitiesResponse, FindResponse, LoadResponse, Budgets as BudgetSet, EntityPageResponse, FindingsResponse, GridLayout, GridLayoutPatch, MineResponse, NotGreenCounts, PinsResponse, StarResponse, StarsResponse, RolesResponse, RunActionRequest, ScorecardResults, SummaryResponse, UsersResponse, WallResponse, ProtectedResourceInfo, SignInInfo, WhoAmIResponse, MapIndexResponse, MapResponse, WalkResponse, GroundIndexResponse, GroundItemResponse, GroundResponse, PreviewsResponse, ReturnRunRequest, ToolCallRequest, ToolCallResponse, ToolCaller, ToolsResponse, StarterRunsRequest, StarterRunsResponse, BackfillResponse, ReportEditionRead, ReportSectionRead } from '../shared/api.ts'
+import type { JobSetRequest, ChangeSetApproval, ChangeSetRequest, ChangeSetResponse, ChangeSetSummary, ChangeSetsResponse, ActionInsights, DatasetsResponse, ReportsResponse, ActionSchedule, MyApprovals, ScheduleHistory, ScheduleRequest, SchedulesResponse, QueryAnswer, QueryRange, QueryResult, QuerySpec, SaveQueryRequest, SavedQueriesResponse, QueryAudiencesResponse, SavedQuery, AccessSettingsResponse, ActionBatchResponse, ActionBatchSummary, ActionBatchesResponse, BatchAgainRequest, BatchApproval, BatchPreview, BulkEditResponse, StreamHello, IconsResponse, MyPerson, PicturesResponse, ActionReport, EndRunRequest, JobAskResponse, ActionSummariesResponse, ActionSummary, ActionTriggered, ActionsTriggeredResponse, EventsTakenResponse, ActionRunResponse, ExplainResponse, ActionRunsResponse, AskersShown, ActionTargetsResponse, ActionsLayout, ActionsResponse, ActionView, AssignedCheckView, BlueprintsResponse, ModelLayout, ModelPlacement, ChangesResponse, EntitiesResponse, FindResponse, LoadResponse, Budgets as BudgetSet, EntityPageResponse, FindingsResponse, GridLayout, GridLayoutPatch, MineResponse, NotGreenCounts, PinsResponse, StarResponse, StarsResponse, RolesResponse, RunActionRequest, ScorecardResults, SummaryResponse, UsersResponse, WallResponse, ProtectedResourceInfo, SignInInfo, WhoAmIResponse, MapIndexResponse, MapResponse, WalkResponse, GroundIndexResponse, GroundItemResponse, GroundResponse, PreviewsResponse, ReturnRunRequest, ToolCallRequest, ToolCallResponse, ToolCaller, ToolsResponse, StarterRunsRequest, StarterRunsResponse, BackfillResponse, ReportEditionRead, ReportSectionRead } from '../shared/api.ts'
 import type { Ask } from '../shared/asker.ts'
 import { MONTH_DAY_MAX, WEEKDAYS } from '../shared/cadence.ts'
 import { SCHEDULE_TELLS } from '../shared/schedule.ts'
@@ -23,6 +23,7 @@ import { withoutAttached } from '../shared/input-kinds.ts'
 import { AccessError, type Access } from './access.ts'
 import { ActionError, CLAIM_MAX, RUNNER_WIDTH_MAX, STARTER_SEEN_MAX, type Actions, type Lent } from './actions.ts'
 import { SignInAgain, type Behalf } from './behalf.ts'
+import { ExplainError, type Explains } from './explain.ts'
 import type { Batches } from './batches.ts'
 import { ChangeSetRefused, type ChangeSets } from './change-sets.ts'
 import { ScheduleError, zoneOr, type Schedules } from './schedules.ts'
@@ -173,6 +174,8 @@ export interface HttpDeps {
   oauth: OAuth
   /** Calls another API as a person: an agent connected through the hub's sign-in keeps their sign-in from it. */
   behalf?: Behalf
+  /** Asks the estate's Vantage for Sprout's words on a run that waits. */
+  explains: Explains
 }
 
 const writeInputSchema = z.object({
@@ -376,6 +379,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     if (error instanceof ChangeSetRefused) return c.json({ error: error.message, items: error.items }, error.status)
     // What a fresh sign-in would let through says where one starts, so the page sends the person there and back.
     if (error instanceof SignInAgain) return c.json({ error: error.message, signIn: config.AUTH_SIGN_IN_PATH }, 401)
+    if (error instanceof ExplainError) return c.json({ error: error.message }, error.status)
     if (error instanceof ActionError) return c.json(error.input === undefined ? { error: error.message } : { error: error.message, input: error.input }, error.status)
     if (error instanceof WriteError || error instanceof RunError || error instanceof SourceError || error instanceof AccessError || error instanceof IconError || error instanceof PictureError || error instanceof PinsFull || error instanceof WalkFull || error instanceof PreferenceError || error instanceof WelcomeError) return c.json({ error: error.message }, error.status)
     // A read of the past waits its turn behind a few others, and past them is turned away to ask again.
@@ -447,7 +451,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   })
 
   const auth = authenticate(config, sources, access, log, deps.idTokens, (token) => actions.runOfToken(token), deps.oauth)
-  oauthRoutes(app, { oauth: deps.oauth, config, auth, origin, log, ...(deps.behalf ? { keep: (person: string) => deps.behalf!.holdEach(person), delegates: deps.behalf.names() } : {}) })
+  oauthRoutes(app, { oauth: deps.oauth, config, auth, origin, log, ...(deps.behalf ? { keep: (person: string) => deps.behalf!.holdEach(person), delegates: deps.behalf.lasting() } : {}) })
   const { allow, ingest } = guards(db, log)
   const paths = ['/v1/*', '/mcp']
   // Every API call is counted under whoever made it, with its time and the bytes it answered with. A source's pushes
@@ -2371,7 +2375,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     if (!person) {
       const run = await seenRun(c, c.req.param('id'))
       const view = await viewOf(c)
-      return c.json({ ...(await withWork(run, view)), ...(await drawn(view, [run])) } satisfies ActionRunResponse)
+      return c.json({ ...(await withWork(run, view)), ...(await drawn(view, [run])), ...(deps.explains.offered(run, c.get('identity').name) ? { explains: true as const } : {}) } satisfies ActionRunResponse)
     }
     // A product that tracks work waiting on a run reads it as the person it reads for (Orchard decision 1019), and changes nothing.
     await machineHolds(c, 'actions.list')
@@ -2385,6 +2389,15 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     log.debug('run read for a person', { actor: actor(c), run: shown.id, state: shown.state })
     return c.json({ ...(await withWork(shown, them.view)), ...(await drawn(them.view, [shown])) } satisfies ActionRunResponse)
   })
+  // Sprout's words on a run that waits, asked of the estate's Vantage as the person reading (ORC-4030). It changes nothing
+  // here; only a press may have words written there, and they are told only what this person's own page shows them.
+  app.post('/v1/action-runs/:id/explain', async (c) => {
+    const { press } = z.object({ press: z.boolean().default(false) }).parse(await c.req.json().catch(() => ({})))
+    const run = await seenRun(c, c.req.param('id'))
+    const view = await viewOf(c)
+    return c.json((await deps.explains.explain({ ...(await withWork(run, view)), ...(await drawn(view, [run])) }, c.get('identity').name, press)) satisfies ExplainResponse)
+  })
+  app.get('/v1/action-runs/:id/explain/:ask', async (c) => c.json((await deps.explains.again(await seenRun(c, c.req.param('id')), c.get('identity').name, c.req.param('ask'))) satisfies ExplainResponse))
   // Who decides a run is the run's to say (`mayDecide` in actions.ts): a holder of actions.approve, or someone a rule trusts there without approval.
   app.post('/v1/action-runs/:id/approve', allow(null, 'action.approved', { deep: true }), async (c) => {
     await seenRun(c, c.req.param('id'))

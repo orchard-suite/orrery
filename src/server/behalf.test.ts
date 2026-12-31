@@ -150,6 +150,31 @@ beforeEach(() => {
 
 const ask = (email: string, opts?: { accessFor?: string | null; lapsed?: boolean }, action = 'unlock') => session(email, `/v1/actions/${action}/run`, { method: 'POST', ...body({ entity: { blueprint: 'account', key: 'ada' }, inputs: {} }) }, opts)
 
+describe('a delegate that takes the hub\'s own sign-in', () => {
+  const urls = [`https://desk.example.org/api/v1/approvals/`]
+  const own = (scope: string) => new Behalf({ desk: { scope, urls }, ops: { scope: 'api://ops/.default', urls } }, null, SecretBox.load(Buffer.alloc(32, 7).toString('base64'), '', createLogger('test')), () => Promise.reject(new Error('the issuer is never asked')), undefined, AUDIENCE)
+  const at = `${urls[0]}explain`
+
+  it('is handed the person\'s token as it is, with no trade and no identity of the pod', async () => {
+    for (const scope of [`api://${AUDIENCE}/${SCOPE}`, `${AUDIENCE}/${SCOPE}`]) {
+      expect(await askingAs('dev@example.org', 'their-token', () => own(scope).tokenFor('desk', 'dev@example.org', at))).toBe('their-token')
+    }
+    // A name that only begins like the hub's is someone else's.
+    await expect(askingAs('dev@example.org', 'their-token', () => own(`api://${AUDIENCE}-two/${SCOPE}`).tokenFor('desk', 'dev@example.org', at))).rejects.toThrow('no workload identity')
+  })
+
+  it('is called only inside the person\'s own request, at a place it lists', async () => {
+    const behalf = own(`api://${AUDIENCE}/${SCOPE}`)
+    await expect(behalf.tokenFor('desk', 'dev@example.org', at)).rejects.toThrow('only their own signed-in request')
+    await expect(askingAs('ada@example.org', 'hers', () => behalf.tokenFor('desk', 'dev@example.org', at))).rejects.toThrow('this request is from ada@example.org')
+    await expect(askingAs('dev@example.org', 'their-token', () => behalf.tokenFor('desk', 'dev@example.org', 'https://elsewhere.example.org/x'))).rejects.toThrow('may not be called')
+    // Nothing of it is kept for later: no run and no agent holds one.
+    expect(await askingAs('dev@example.org', 'their-token', () => behalf.hold('desk', 'dev@example.org'))).toBeNull()
+    expect(behalf.lasting()).toEqual(['ops'])
+    expect([behalf.place('desk', '/api/v1/approvals/explain'), behalf.place('desk', '/api/v1/items'), behalf.place('none', '/api/v1/approvals/explain')]).toEqual([at, null, null])
+  })
+})
+
 describe('a webhook called as the person who asked', () => {
   it('trades their own token for the API\'s and ends the run on the answer', async () => {
     const done = await run(await ask('dev@example.org'))

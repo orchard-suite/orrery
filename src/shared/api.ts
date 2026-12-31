@@ -1194,7 +1194,26 @@ export interface AskersShown {
 }
 
 /** One run as its page reads it: the run, and who asked. */
-export interface ActionRunResponse extends ActionRun, AskersShown {}
+export interface ActionRunResponse extends ActionRun, AskersShown {
+  /** The reader may have Sprout explain it: it waits with a plan, and the estate's Vantage may be asked as them. */
+  explains?: true
+}
+
+/** Words of Sprout's, with the work they name as links. */
+export type SproutSaid = (string | { title: string; url: string })[]
+
+/** Where Sprout's explanation of a run stands for its reader: written, being written, failed, or none that still holds. */
+export interface ExplainResponse {
+  /** The story of the change, and what a yes and a no each lead to. */
+  said?: { lead: SproutSaid; pick: SproutSaid }
+  /** When it was written. */
+  at?: string
+  /** Sprout is writing it: what the page asks again by. */
+  ask?: string
+  failed?: true
+  /** Where the reader asks Sprout more, in Vantage. */
+  more?: string
+}
 
 export interface ActionRunsResponse {
   runs: ActionRun[]

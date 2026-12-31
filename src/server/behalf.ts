@@ -17,6 +17,11 @@
 // the agent: that token only says which agent asks. Disconnecting the agent
 // ends what it holds.
 //
+// A delegate that takes the hub's own sign-in needs no trade: its scope names
+// the hub's own audience, as where one sign-in serves every app of an estate,
+// so the person's token is already made for it and is handed on as it is. It
+// is at hand only in the person's own request, so no run or agent holds one.
+//
 // Where a token may go is the deployment's to say, never an action's: an
 // action names a delegate from `AUTH_DELEGATES`, and the hub sends the token
 // only to a URL that delegate lists.
@@ -33,6 +38,11 @@ import type { WorkloadIdentity } from './workload.ts'
 export interface Delegate {
   scope: string
   urls: string[]
+}
+
+/** Whether a delegate takes the token people sign in to the hub with, since its scope is one of the hub's own audience. */
+export function takesOwnSignIn(delegate: Delegate, audience: string | null | undefined): boolean {
+  return !!audience && [`${audience}/`, `api://${audience}/`].some((own) => delegate.scope.startsWith(own))
 }
 
 /** A hub on a developer's machine may call an API beside it. */
@@ -107,6 +117,11 @@ export function needsOwnSignIn(person: string, what: string): void {
   throw new SignInAgain(`${what} needs your own sign-in, and the one your browser holds has lapsed: sign in again, then do it once more`)
 }
 
+/** Whether what needs `person`'s own token can be done in this request, or once they have signed in again. */
+export function hasOwnSignIn(person: string): boolean {
+  return [askingFor(), stale.getStore()].some((who) => who?.toLowerCase() === person.toLowerCase())
+}
+
 /** A request the person's own fresh sign-in would let through: answered 401 with where the login proxy starts one. */
 export class SignInAgain extends Error {}
 
@@ -144,18 +159,36 @@ export class Behalf {
   private readonly box: SecretBox
   private readonly fetchImpl: (url: string, init: RequestInit) => Promise<Response>
   private readonly now: () => number
+  /** Who the tokens people sign in with are made for (`AUTH_AUDIENCE`), or null where the hub takes none. */
+  private readonly audience: string | null
 
-  constructor(delegates: Record<string, Delegate>, identity: WorkloadIdentity | null, box: SecretBox, fetchImpl: (url: string, init: RequestInit) => Promise<Response> = (url, init) => fetchTimed('issuer', url, init), now: () => number = Date.now) {
+  constructor(delegates: Record<string, Delegate>, identity: WorkloadIdentity | null, box: SecretBox, fetchImpl: (url: string, init: RequestInit) => Promise<Response> = (url, init) => fetchTimed('issuer', url, init), now: () => number = Date.now, audience: string | null = null) {
     this.delegates = delegates
     this.identity = identity
     this.box = box
     this.fetchImpl = fetchImpl
     this.now = now
+    this.audience = audience
   }
 
   /** The names an action may give as `onBehalf`. */
   names(): string[] {
     return Object.keys(this.delegates)
+  }
+
+  private takesOwn(delegate: Delegate): boolean {
+    return takesOwnSignIn(delegate, this.audience)
+  }
+
+  /** The names whose calls outlast a request: a delegate that takes the hub's own sign-in is called only inside the person's own. */
+  lasting(): string[] {
+    return this.names().filter((name) => !this.takesOwn(this.delegates[name]!))
+  }
+
+  /** Where the deployment lets a delegate be called at `path`, or null where it names no such delegate or lists no such place. */
+  place(name: string, path: string): string | null {
+    const urls = this.delegates[name]?.urls ?? []
+    return urls.map((u) => new URL(path, u).href).find((at) => urls.some((prefix) => at.startsWith(prefix))) ?? null
   }
 
   /**
@@ -171,6 +204,7 @@ export class Behalf {
     const from = asking.getStore()
     if (!from) throw new BehalfError(`it runs as ${person}, and only their own signed-in approval can keep the right to run as them`)
     if (from.person.toLowerCase() !== person.toLowerCase()) throw new BehalfError(`it runs as ${person}, and this request is from ${from.person}`)
+    if (this.takesOwn(delegate)) return null
     const at = key(name, from.assertion)
     const had = this.held.get(at)
     if (had && this.now() < had.until) return had.sealed
@@ -194,7 +228,7 @@ export class Behalf {
   async holdEach(person: string): Promise<{ held: Record<string, string>; missed: Record<string, string> }> {
     const held: Record<string, string> = {}
     const missed: Record<string, string> = {}
-    for (const name of this.names()) {
+    for (const name of this.lasting()) {
       try {
         const sealed = await this.hold(name, person)
         if (sealed) held[name] = sealed
@@ -221,6 +255,7 @@ export class Behalf {
     if (held) return this.redeem(name, person, held)
     const from = asking.getStore()
     if (from && from.person.toLowerCase() === person.toLowerCase()) {
+      if (this.takesOwn(delegate)) return from.assertion
       const at = key(name, from.assertion)
       const kept = this.kept.get(at)
       if (kept && this.now() < kept.until) return kept.token
@@ -229,6 +264,7 @@ export class Behalf {
       return out.access_token
     }
     if (from) throw new BehalfError(`it runs as ${person}, and this request is from ${from.person}`)
+    if (this.takesOwn(delegate)) throw new BehalfError(`it runs as ${person}, and "${name}" is called with their own sign-in, so only their own signed-in request can start it`)
     const agent = agentHolds.getStore()
     if (agent) {
       if (agent.person.toLowerCase() !== person.toLowerCase()) throw new BehalfError(`it runs as ${person}, and the agent that asked is ${agent.person}'s`)
@@ -267,7 +303,7 @@ export class Behalf {
   private delegate(name: string): Delegate {
     const delegate = this.delegates[name]
     if (!delegate) throw new BehalfError(`this hub is not set up to call "${name}" as a person`)
-    if (!this.identity) throw new BehalfError('this hub has no workload identity to ask the issuer with')
+    if (!this.identity && !this.takesOwn(delegate)) throw new BehalfError('this hub has no workload identity to ask the issuer with')
     return delegate
   }
 

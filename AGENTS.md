@@ -1419,7 +1419,9 @@ never restate it.
     as the pod's workload identity. `auth.ts` puts that token on the request
     (`askingAs`): the machine port's own bearer, or on the session port the
     one the login proxy passes beside the ID token, which never says who is
-    calling. `tokenFor` is the only place one is traded: only inside that
+    calling. A delegate whose scope is of the hub's own audience
+    (`takesOwnSignIn`) is handed that token as it is, inside that request
+    alone, and no run or agent holds one for it. `tokenFor` is the only place one is traded: only inside that
     person's own request, and only for a URL the deployment's
     `AUTH_DELEGATES` lists. The one thing kept past a request is the
     grant a person's own signed-in approval gives a run that waits its turn

@@ -277,7 +277,7 @@ features:
   domain: self-service
   status: released
   surfaces:
-    api: ["POST /v1/action-runs/{id}/approve", "POST /v1/action-runs/{id}/decline", "POST /v1/action-runs/{id}/return", "GET /v1/mine/approvals", "GET /v1/access/approvals", "PUT /v1/access/approvals", "GET /v1/access/work", "PUT /v1/access/work"]
+    api: ["POST /v1/action-runs/{id}/approve", "POST /v1/action-runs/{id}/decline", "POST /v1/action-runs/{id}/return", "POST /v1/action-runs/{id}/explain", "GET /v1/action-runs/{id}/explain/{ask}", "GET /v1/mine/approvals", "GET /v1/access/approvals", "PUT /v1/access/approvals", "GET /v1/access/work", "PUT /v1/access/work"]
     jobs: [approval records]
     events: [Action Run Approved, Action Run Declined, Action Run Returned, Action Run Approval Given]
 - id: batches

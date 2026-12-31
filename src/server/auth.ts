@@ -93,13 +93,13 @@ export function authenticate(config: Config, sources: Sources, access: Access, l
     return { kind: 'user', name: user.email, admin, roles: admin ? [ADMIN_ROLE, ...user.roles] : user.roles, permissions: admin ? PERMISSION_IDS : access.permissionsOf(user.roles) }
   }
   /**
-   * The access token for the hub the login proxy passes beside the ID token, when it is this person's. It never says
-   * who is calling: the ID token did. It is only what the hub trades to call another API as them, so one that does
+   * The access token for the hub the login proxy passes beside the ID token, or beside its own identity headers, when it
+   * is this person's. It never says who is calling: the ID token or the headers did. It is only what the hub trades to call another API as them, so one that does
    * not verify, or names someone else, is left out and said in the log.
    */
   const ownToken = async (c: Context<AppEnv>, person: string): Promise<{ token: string } | { stale: true } | null> => {
     const token = c.req.header(ACCESS_TOKEN_HEADER)?.trim()
-    if (!token || !verified || !idTokens?.verifyAccess) return null
+    if (!token || !idTokens?.verifyAccess) return null
     // A login proxy that refreshes a session may pass a token for something else on every request until the person
     // signs in again, so each reason is said once a person, with what the token says it is for.
     const leftOut = (why: string, reason?: string) => {

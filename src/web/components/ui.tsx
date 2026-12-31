@@ -52,6 +52,11 @@ export function Button({ children, onClick, kind = 'ghost', disabled, type = 'bu
   )
 }
 
+/** One card whose lines each fold open, a rule between them: what a page says of itself before its own subject starts. */
+export function SlimCard({ children, className = '' }: { children: ReactNode; className?: string }) {
+  return <section className={`divide-y divide-ink-800 overflow-clip rounded-xl border border-ink-700 bg-ink-900/70 empty:hidden ${className}`}>{children}</section>
+}
+
 /** Copies a text, and says so for a moment. `what` says which one to a screen reader, where several sit together; `text` may be worked out only when asked for. */
 /** Saves a text as a file of this name, from the page. */
 export function DownloadButton({ text, file, what, className = '' }: { text: string | (() => string); file: string; what?: string; className?: string }) {

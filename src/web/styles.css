@@ -44,6 +44,8 @@
   /* A planet on the sky in zen mode, where the sky draws no status. */
   --color-calm: #8d99c4;
   --color-orbit: #7c9cff;
+  /* Sprout's own green, the same as in Vantage, in zen mode too: it says who speaks, never how a thing stands. */
+  --color-leaf: #5fd08a;
   --color-edge: #5f6473;
   /* The ring on what is open in an editor. */
   --color-edit: #ff8f3a;
@@ -179,6 +181,7 @@
     --color-danger-dim: #efc3be;
     --color-calm: #7682b0;
     --color-orbit: #475fce;
+    --color-leaf: #2f8a55;
     --color-edge: #8e95a3;
     --color-edit: #dc6a14;
     --color-ansi-magenta: #9c2f9c;

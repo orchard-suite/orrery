@@ -1284,6 +1284,13 @@ token may be sent to; an action that names a delegate with a URL it does not
 list fails without calling anything. So nobody who can write an action can
 send a person's token somewhere else.
 
+A delegate whose `scope` is one of the hub's own audience (`AUTH_AUDIENCE`,
+as `<audience>/<scope>` or `api://<audience>/<scope>`) takes the sign-in the
+person already has here, as where one app at the issuer serves every tool of
+an estate. Their token is then handed on as it is: nothing is traded, and the
+pod needs no workload identity. It is called only inside the person's own
+signed-in request, so a run that waits its turn and an agent hold none.
+
 The person's token is at hand only in their own request, so such a run starts
 only from a person's own signed-in request: the one that asks for it, signed
 in on the page or through an app that holds their access token for the hub,
@@ -2994,13 +3001,44 @@ curl -fsS -X PUT "$ORRERY_URL/v1/access/work" -H "Authorization: Bearer $TOKEN" 
 `key` says how a short name becomes a key. `state` and `url` name fields.
 The first relation of `partOf` that holds something says what the work is
 part of, and each of `decidedIn` what decided it. The run page and the page
-of a change set then open with a card: why it was asked, the work and how it
-stands, what it is part of, and what decided it, each name a link. The hub
-looks the names up as the page is read, as its reader, so the card is never
+of a change set then carry one slim line under their title: why it was asked,
+and a link to the work. It opens to how the work stands, what it is part of,
+and what decided it, each name a link. The hub
+looks the names up as the page is read, as its reader, so the line is never
 out of date and never shows work the reader may not see. A run that states
 a change, or that an agent asked for, says `No work named` when it names
 none, and one whose names the reader finds nothing for, `Work not found`. `GET /v1/action-runs/{id}` gives the same as `workFound`. With no work
-blueprint, the card holds only the words that were sent.
+blueprint, the line holds only the words that were sent.
+
+### Explain with Sprout
+
+A run that waits with a plan can carry a second line, `Explain with Sprout`.
+One press tells the change in plain words: the story behind it, what it does,
+what goes away, and what a yes and a no each lead to. It recommends neither.
+The changes on the page stay the record of what runs.
+
+Sprout is Vantage's. The hub asks the estate's Vantage for the words as the
+person who reads the page, and tells it only what that page shows them: the
+plan with each thing's own text and ids left out, why it was asked, who
+asked, and the names of the work. Vantage adds the story of the work as that
+person may see it there, writes the words, and keeps them until the change or
+the work moves, so a second reader waits for nothing.
+
+It is on when `AUTH_DELEGATES` names a delegate called `vantage` that lists
+Vantage's approvals address:
+
+```json
+{ "vantage": { "scope": "api://vantage/access_as_user", "urls": ["https://vantage.example.org/api/v1/approvals/"] } }
+```
+
+A person Vantage does not open Sprout to sees no line. With no such delegate
+nobody does. When Vantage does not answer, the panel says so and offers `Try
+again`, and the run is read and decided as before.
+
+- `POST /v1/action-runs/{id}/explain` with `{"press": true}` answers the
+  words, or `ask`, the write under way. Without `press` it answers only words
+  that still hold, and has none written.
+- `GET /v1/action-runs/{id}/explain/{ask}` answers how that write stands.
 
 ### Approvals as records
 
