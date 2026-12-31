@@ -27,6 +27,7 @@ import { incomingRows, type IncomingKind } from '../incoming.ts'
 import { TypeGlyph } from './FieldType.tsx'
 import { LevelPill } from './Scorecards.tsx'
 import { EntityIcon, fieldLock, RelationEditor, relationPatch, TITLE_DEF, ValueEditor } from './editors.tsx'
+import { Facts, PhoneTitle } from './PageTop.tsx'
 import { MenuItem, Popover } from './Popover.tsx'
 import { Badge, Button, Chip, Empty, ErrorNote, External, Kicker, Lamp, LAYER_LABEL, LAYER_STYLE, LEVEL_TEXT, Link, Panel, useNarrow } from './ui.tsx'
 import { isTrend, TrendChart } from './Trend.tsx'
@@ -78,6 +79,7 @@ export function EntityPage({ blueprint, entityKey }: { blueprint: string; entity
   const browse = useBrowse(ref)
   const swipe = useSwipe({ onNext: browse?.next ?? undefined, onPrevious: browse?.previous ?? undefined })
   const [more, setMore] = useState<HTMLElement | null>(null)
+  const [naming, setNaming] = useState<HTMLElement | null>(null)
   useHere(entity.data?.title)
   if (entity.isLoading) return <div className="py-12 text-sm text-ink-400">Loading…</div>
   if (!entity.data) return <Empty>No entity {blueprint}:{entityKey}. It may have been deleted and purged.</Empty>
@@ -90,8 +92,68 @@ export function EntityPage({ blueprint, entityKey }: { blueprint: string; entity
   const onEdit: OnEdit = (patch) => edit.mutate({ ref, patch })
   // A person with a photo is shown by it, large, beside their name.
   const portrait = isPhoto(e.icon)
+  // What it is, where it came from, and when, on one line.
+  const facts = (
+    <Facts className="text-ink-400 md:mt-0.5">
+      {!portrait && <EntityIcon e={e} layer={e.provenance.icon?.layer} canEdit={canEdit || ruleOpens(e, 'field', 'icon')} onEdit={onEdit} className="mr-1.5 inline-block size-4 align-[-3px]" />}
+      <Link to={{ page: 'inventory', blueprint }} className="font-medium text-ink-300 hover:text-ink-100">
+        {name(bp ?? blueprint)}
+      </Link>
+      {' · '}
+      <span className="font-mono text-[12px]">{e.key}</span>
+      {/* Said only when the model says what a person owns and this is the reader's. */}
+      {e.yours && <span className="text-ink-100"> · {e.yoursAs.length ? `Yours: ${e.yoursAs.join(', ')}` : 'Yours'}</span>}
+      {' · '}
+      {e.owner === 'ui' ? 'Made here' : 'From '}
+      {/* A reader who may not see sources gets the name with no link: the page behind it would refuse them. */}
+      {e.owner !== 'ui' && (seesSources ? <Link to={{ page: 'entity', blueprint: SOURCE_BLUEPRINT, key: e.owner }} className="text-ink-200 hover:underline">{e.owner}</Link> : <span className="text-ink-200">{e.owner}</span>)}
+      {e.scope && e.scope !== e.owner ? ` · scope ${e.scope}` : ''} · seen {ago(e.lastSeenAt)} · changed {ago(e.updatedAt)}
+    </Facts>
+  )
+  const mayRename = (canEdit || ruleOpens(e, 'field', 'title')) && e.provenance.title?.layer !== 'git'
+  const acts = (
+    <div className="flex items-center gap-2 max-md:overflow-x-auto max-md:[scrollbar-width:none] max-md:*:shrink-0 md:max-w-[60%] md:flex-wrap md:justify-end">
+      {/* A report's record and an edition's stand behind the page people read: each opens it first. */}
+      {blueprint === REPORT_BLUEPRINT && <Link to={{ page: 'report', key: entityKey }} className="btn btn-solid">Read the newest edition</Link>}
+      {blueprint === EDITION_BLUEPRINT && typeof e.fields.number === 'number' && <Link to={{ page: 'report', key: entityKey.slice(0, entityKey.lastIndexOf('/')), edition: e.fields.number }} className="btn btn-solid">Read this edition</Link>}
+      {blueprint === REPORT_BLUEPRINT && (e.actions ?? []).includes('orrery_report_edit') && <Link to={{ page: 'report-edit', key: entityKey }} className="flex items-center gap-1.5 btn btn-ghost"><Pencil aria-hidden className="size-3.5" /> Edit</Link>}
+      <EntityStar e={e} words />
+      <EntityActions entity={e} except={blueprint === REPORT_BLUEPRINT ? ['orrery_report_edit', 'orrery_report_restore'] : []} />
+      {links.map(({ url, icon, label }) => (
+        <External key={url} href={url} title={url} className="flex items-center gap-1.5 btn btn-ghost">
+          {icon && <Icon name={icon} className="size-3.5" />}
+          {label}
+        </External>
+      ))}
+      <button type="button" className="btn btn-ghost" aria-haspopup="menu" aria-expanded={!!more} onClick={(event) => setMore(event.currentTarget)}>
+        <Ellipsis className="size-4" aria-hidden />
+        More
+      </button>
+      {more && (
+        <Popover anchor={more} onClose={() => setMore(null)} width={240} menu label={`More for ${e.title}`} className="py-1">
+          {narrow && mayRename && <MenuItem onClick={() => (setNaming(more), setMore(null))}>Rename</MenuItem>}
+          <MenuItem onClick={() => (location.assign(asViewed(`/v1/export?blueprint=${encodeURIComponent(blueprint)}&key=${encodeURIComponent(entityKey)}&scope=all`)), setMore(null))}>Download as YAML</MenuItem>
+          {canEdit && shadowed.length > 0 && (
+            <MenuItem title={`Drop the UI copy of ${shadowed.join(', ')} now that git provides them`} onClick={() => (actions.cleanup.mutate(), setMore(null))}>
+              Clean up {shadowed.length} shadowed
+            </MenuItem>
+          )}
+          {canEdit && (e.hidden || e.owner !== 'ui') && (
+            <MenuItem title={e.hidden ? 'Show it in every view again' : 'A source owns this entity and would recreate it, so it can only be hidden'} onClick={() => (actions.hide.mutate(!e.hidden), setMore(null))}>
+              {e.hidden ? 'Unhide' : 'Hide from every view'}
+            </MenuItem>
+          )}
+          {canEdit && e.owner === 'ui' && (
+            <MenuItem danger onClick={() => (setMore(null), confirm(`Delete ${e.title}?`) && actions.remove.mutate())}>
+              Delete
+            </MenuItem>
+          )}
+        </Popover>
+      )}
+    </div>
+  )
   return (
-    <div {...spot('entity.page')} className="space-y-6 py-3 md:py-6" {...(narrow && browse ? swipe : {})}>
+    <div {...spot('entity.page')} className="space-y-6 py-4 md:py-6" {...(narrow && browse ? swipe : {})}>
       {browse && (
         <nav aria-label="Through the list" className="flex items-center gap-2 text-[13px] text-ink-400">
           <button type="button" className="btn btn-ghost" disabled={!browse.previous} onClick={() => browse.previous?.()}>
@@ -105,91 +167,50 @@ export function EntityPage({ blueprint, entityKey }: { blueprint: string; entity
           </button>
         </nav>
       )}
-      <header className="space-y-4">
+      <header className="space-y-2.5">
         <div className="flex min-w-0 items-start gap-5">
           {portrait && <EntityIcon e={e} layer={e.provenance.icon?.layer} canEdit={canEdit || ruleOpens(e, 'field', 'icon')} onEdit={onEdit} className="size-20 md:size-28" large />}
-          <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-x-2 text-[13px] text-ink-400">
-            {!portrait && <EntityIcon e={e} layer={e.provenance.icon?.layer} canEdit={canEdit || ruleOpens(e, 'field', 'icon')} onEdit={onEdit} className="size-4" />}
-            <Link to={{ page: 'inventory', blueprint }} className="py-1 font-medium text-ink-300 hover:text-ink-100">
-              {name(bp ?? blueprint)}
-            </Link>
-            <span aria-hidden>·</span>
-            <span className="font-mono text-[12px] break-all">{e.key}</span>
-            {/* Said only when the model says what a person owns and this is the reader's. */}
-            {e.yours && (
+          <div className="min-w-0 flex-1 space-y-2.5">
+            {narrow ? (
               <>
-                <span aria-hidden>·</span>
-                <span className="rounded-full border border-ink-600 px-2 text-[12px] font-medium text-ink-100">{e.yoursAs.length ? `Yours: ${e.yoursAs.join(', ')}` : 'Yours'}</span>
+                <PhoneTitle title={e.title} up={{ page: 'inventory', blueprint }} />
+                {facts}
               </>
+            ) : (
+              <div>
+                <div className="flex items-center justify-between gap-4">
+                  <div className="min-w-0 flex-1">
+                    <Title e={e} canEdit={canEdit} onEdit={onEdit} className="" textClass="font-serif text-[52px] leading-[1.05] tracking-[-0.01em] text-ink-50 break-words" />
+                  </div>
+                  {acts}
+                </div>
+                {facts}
+              </div>
+            )}
+            {!zen && (
+              <p className="flex items-start gap-2.5 text-[15px]">
+                <Lamp level={e.status.level} className="mt-1.5" />
+                <span className={e.status.level === 'green' ? 'text-ink-200' : LEVEL_TEXT[e.status.level]}>
+                  <span className="font-medium">{STATUS_WORD[e.status.level]}</span>
+                  {e.status.reasons.length > 0 && <span className="break-words">. {humanTimes(e.status.reasons.join('. '))}</span>}
+                </span>
+              </p>
+            )}
+            {(e.state !== 'active' || e.hidden || e.scorecards.length > 0) && (
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-ink-400">
+                {e.state !== 'active' && <Badge className="border-amber/60 text-amber">{e.state}</Badge>}
+                {e.hidden && <Badge className="border-amber/60 text-amber" title="Kept out of every view unless the view asks for hidden entities">hidden</Badge>}
+                {e.scorecards.map((s) => (
+                  <Link key={s.scorecard} to={{ page: 'scorecards', id: s.scorecard }} className="py-1" title={`${s.title}: ${s.levelName} of ${s.levels.join(' → ')}`}>
+                    <LevelPill name={`${s.title}: ${s.level < 0 ? 'No level' : s.levelName}`} index={s.level + 1} of={s.levels.length} />
+                  </Link>
+                ))}
+              </div>
             )}
           </div>
-          <Title e={e} canEdit={canEdit} onEdit={onEdit} className="mt-1" textClass="font-serif text-[38px] leading-[1.05] tracking-[-0.01em] text-ink-50 break-words md:text-[52px]" />
-          {!zen && (
-            <p className="mt-3 flex items-start gap-2.5 text-[15px]">
-              <Lamp level={e.status.level} className="mt-1.5" />
-              <span className={e.status.level === 'green' ? 'text-ink-200' : LEVEL_TEXT[e.status.level]}>
-                <span className="font-medium">{STATUS_WORD[e.status.level]}</span>
-                {e.status.reasons.length > 0 && <span className="break-words">. {humanTimes(e.status.reasons.join('. '))}</span>}
-              </span>
-            </p>
-          )}
-          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-ink-400">
-            {e.state !== 'active' && <Badge className="border-amber/60 text-amber">{e.state}</Badge>}
-            {e.hidden && <Badge className="border-amber/60 text-amber" title="Kept out of every view unless the view asks for hidden entities">hidden</Badge>}
-            {e.scorecards.map((s) => (
-              <Link key={s.scorecard} to={{ page: 'scorecards', id: s.scorecard }} className="py-1" title={`${s.title}: ${s.levelName} of ${s.levels.join(' → ')}`}>
-                <LevelPill name={`${s.title}: ${s.level < 0 ? 'No level' : s.levelName}`} index={s.level + 1} of={s.levels.length} />
-              </Link>
-            ))}
-          </div>
-          {/* Where it came from and when, as one quiet line. */}
-          <p className="mt-1 text-[13px] text-ink-400">
-            {e.owner === 'ui' ? 'Made here' : 'From '}
-            {/* A reader who may not see sources gets the name with no link: the page behind it would refuse them. */}
-            {e.owner !== 'ui' && (seesSources ? <Link to={{ page: 'entity', blueprint: SOURCE_BLUEPRINT, key: e.owner }} className="inline-block min-w-6 py-1 text-ink-200 hover:underline">{e.owner}</Link> : <span className="text-ink-200">{e.owner}</span>)}
-            {e.scope ? ` · scope ${e.scope}` : ''} · seen {ago(e.lastSeenAt)} · changed {ago(e.updatedAt)}
-          </p>
-          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {/* A report's record and an edition's stand behind the page people read: each opens it first. */}
-          {blueprint === REPORT_BLUEPRINT && <Link to={{ page: 'report', key: entityKey }} className="btn btn-solid">Read the newest edition</Link>}
-          {blueprint === EDITION_BLUEPRINT && typeof e.fields.number === 'number' && <Link to={{ page: 'report', key: entityKey.slice(0, entityKey.lastIndexOf('/')), edition: e.fields.number }} className="btn btn-solid">Read this edition</Link>}
-          {blueprint === REPORT_BLUEPRINT && (e.actions ?? []).includes('orrery_report_edit') && <Link to={{ page: 'report-edit', key: entityKey }} className="flex items-center gap-1.5 btn btn-ghost"><Pencil aria-hidden className="size-3.5" /> Edit</Link>}
-          <EntityStar e={e} words />
-          <EntityActions entity={e} except={blueprint === REPORT_BLUEPRINT ? ['orrery_report_edit', 'orrery_report_restore'] : []} />
-          {links.map(({ url, icon, label }) => (
-            <External key={url} href={url} title={url} className="flex items-center gap-1.5 btn btn-ghost">
-              {icon && <Icon name={icon} className="size-3.5" />}
-              {label}
-            </External>
-          ))}
-          <button type="button" className="btn btn-ghost" aria-haspopup="menu" aria-expanded={!!more} onClick={(event) => setMore(event.currentTarget)}>
-            <Ellipsis className="size-4" aria-hidden />
-            More
-          </button>
-          {more && (
-            <Popover anchor={more} onClose={() => setMore(null)} width={240} menu label={`More for ${e.title}`} className="py-1">
-              <MenuItem onClick={() => (location.assign(asViewed(`/v1/export?blueprint=${encodeURIComponent(blueprint)}&key=${encodeURIComponent(entityKey)}&scope=all`)), setMore(null))}>Download as YAML</MenuItem>
-              {canEdit && shadowed.length > 0 && (
-                <MenuItem title={`Drop the UI copy of ${shadowed.join(', ')} now that git provides them`} onClick={() => (actions.cleanup.mutate(), setMore(null))}>
-                  Clean up {shadowed.length} shadowed
-                </MenuItem>
-              )}
-              {canEdit && (e.hidden || e.owner !== 'ui') && (
-                <MenuItem title={e.hidden ? 'Show it in every view again' : 'A source owns this entity and would recreate it, so it can only be hidden'} onClick={() => (actions.hide.mutate(!e.hidden), setMore(null))}>
-                  {e.hidden ? 'Unhide' : 'Hide from every view'}
-                </MenuItem>
-              )}
-              {canEdit && e.owner === 'ui' && (
-                <MenuItem danger onClick={() => (setMore(null), confirm(`Delete ${e.title}?`) && actions.remove.mutate())}>
-                  Delete
-                </MenuItem>
-              )}
-            </Popover>
-          )}
-        </div>
+        {narrow && acts}
+        {naming && <ValueEditor anchor={naming} def={TITLE_DEF} value={e.title} textClass="text-base" onCommit={(value) => (onEdit({ fields: { title: value } }), setNaming(null))} onClose={() => setNaming(null)} />}
       </header>
       <ErrorNote error={edit.error ?? actions.cleanup.error ?? actions.remove.error ?? actions.hide.error} />
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-[minmax(0,1fr)_400px]">

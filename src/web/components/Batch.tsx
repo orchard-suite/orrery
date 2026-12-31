@@ -27,7 +27,8 @@ import { STATE_WORD } from './ActionRun.tsx'
 import { BAR, ORDER, batchTook } from './BatchLine.tsx'
 import { ScheduleDrawer, startCadence } from './Schedules.tsx'
 import { Drawer } from './Drawer.tsx'
-import { Button, Empty, ErrorNote, Kicker, Link, Panel, input } from './ui.tsx'
+import { Facts, PhoneTitle } from './PageTop.tsx'
+import { Button, Empty, ErrorNote, Kicker, Link, Panel, input, useNarrow } from './ui.tsx'
 import { useHere, useVisit } from '../trail.ts'
 
 /** The most names the drawer lists before it says how many more there are. */
@@ -246,25 +247,37 @@ function Header({ batch, action, title, icon }: { batch: ActionBatchResponse; ac
   const failed = batch.counts.failed ?? 0
   const open = (batch.counts.queued ?? 0) + (batch.counts.awaiting ?? 0)
   const waiting = batch.counts.awaiting ?? 0
+  const narrow = useNarrow()
+  const of = (
+    <Link to={{ page: 'actions', id: batch.action }} className="hover:underline">
+      {title}
+    </Link>
+  )
+  const asked = `Asked by ${who.said} · ${ago(batch.createdAt)}${batch.stoppedAt ? ` · stopped by ${batch.stoppedBy} ${ago(batch.stoppedAt)}` : batch.done ? ` · finished${batchTook(batch) ? ` in ${batchTook(batch)}` : ''}` : ' · running'}`
   return (
     <div className="flex flex-wrap items-start gap-3">
-      <Icon name={icon} className="mt-1 size-6 text-ink-300" />
-      <div className="min-w-0 flex-1 basis-64">
-        <Kicker>
-          <Link to={{ page: 'actions', id: batch.action }} className="hover:underline">
-            {title}
-          </Link>{' '}
-          · batch
-        </Kicker>
-        <h1 className="page-title">{batchHeading(batch)}</h1>
-        <p className="mt-1.5 flex items-center gap-3 text-[13px] text-ink-400" title={[batch.agent, batch.by].filter(Boolean).join(', for ')}>
-          <AskerMark who={who} />
-          <span>
-          Asked by {who.said} · {ago(batch.createdAt)}
-          {batch.stoppedAt ? ` · stopped by ${batch.stoppedBy} ${ago(batch.stoppedAt)}` : batch.done ? ` · finished${batchTook(batch) ? ` in ${batchTook(batch)}` : ''}` : ' · running'}
-          </span>
-        </p>
-      </div>
+      {narrow ? (
+        <>
+          <PhoneTitle title={batchHeading(batch)} up={{ page: 'actions', id: batch.action }} />
+          <Facts className="basis-full">
+            {of} · {asked}
+          </Facts>
+        </>
+      ) : (
+        <>
+          <Icon name={icon} className="mt-1 size-6 text-ink-300" />
+          <div className="min-w-0 flex-1 basis-64">
+            <Kicker>
+              {of} · batch
+            </Kicker>
+            <h1 className="page-title">{batchHeading(batch)}</h1>
+            <p className="mt-1.5 flex items-center gap-3 text-[13px] text-ink-400" title={[batch.agent, batch.by].filter(Boolean).join(', for ')}>
+              <AskerMark who={who} />
+              <span>{asked}</span>
+            </p>
+          </div>
+        </>
+      )}
       {(batch.canAct || (batch.canDecide && waiting > 0)) && (
         <div className="flex flex-wrap gap-2">
           {batch.canDecide && waiting > 0 && (

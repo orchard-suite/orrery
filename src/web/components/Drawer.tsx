@@ -20,7 +20,7 @@ const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), selec
  * it is `unsaved`. A `bare` drawer draws no header: its children bring
  * their own heading and close button, and `title` only names the dialog.
  */
-export function Drawer({ title, subtitle, icon, onClose, unsaved = false, width = 520, bare = false, children }: { title: string; subtitle?: ReactNode; icon?: ReactNode; onClose: () => void; unsaved?: boolean; width?: number; bare?: boolean; children: ReactNode }) {
+export function Drawer({ title, badge, subtitle, icon, onClose, unsaved = false, width = 520, bare = false, children }: { title: string; /** How the thing stands, beside its title. */ badge?: ReactNode; subtitle?: ReactNode; icon?: ReactNode; onClose: () => void; unsaved?: boolean; width?: number; bare?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
   const body = useRef<HTMLDivElement>(null)
   const titleId = useId()
@@ -65,6 +65,7 @@ export function Drawer({ title, subtitle, icon, onClose, unsaved = false, width 
             <div className="min-w-0 flex-1">
               <h2 id={titleId} className="text-lg font-semibold tracking-tight text-ink-100">
                 {title}
+                {badge && <span className="ml-2.5 inline-block align-middle">{badge}</span>}
               </h2>
               {subtitle && <div className="mt-0.5 text-sm text-ink-300">{subtitle}</div>}
             </div>

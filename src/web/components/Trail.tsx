@@ -5,7 +5,7 @@
 // step. Every one of them moves along the browser's own history (`go` in
 // `trail.ts`), so they never split from it or from each other.
 
-import { ArrowLeft, ChevronRight, Ellipsis, History } from 'lucide-react'
+import { ArrowLeft, ChevronLeft, ChevronRight, Ellipsis, History } from 'lucide-react'
 import { useState } from 'react'
 import { useBlueprintName } from '../api.ts'
 import { parseRoute } from '../../shared/routes.ts'
@@ -31,7 +31,7 @@ function BackButton({ trail, size }: { trail: Trail; size: 'desk' | 'phone' }) {
   const to = up && labelOf(up.step).label
   return (
     <button type="button" className={`grid ${size === 'phone' ? 'size-9' : 'size-7'} shrink-0 place-items-center rounded-md text-ink-300 hover:bg-ink-800 hover:text-ink-100 disabled:text-ink-500 disabled:hover:bg-transparent`} disabled={!up} aria-label={to ? `Back to ${to}` : 'Back'} title={to ? `Back to ${to}` : 'This is where the path starts'} onClick={() => up && go(-up.back)}>
-      <ArrowLeft className={size === 'phone' ? 'size-5' : 'size-4'} aria-hidden />
+      {size === 'phone' ? <ChevronLeft className="size-5" aria-hidden /> : <ArrowLeft className="size-4" aria-hidden />}
     </button>
   )
 }

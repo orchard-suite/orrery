@@ -12,7 +12,7 @@
 // page fills the window; every list scrolls inside itself.
 
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { ArrowLeft, ArrowRight, CircleCheck, CircleHelp, Layers, CircleX, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, CircleCheck, CircleHelp, Layers, CircleX, Ellipsis, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { parse as parseYaml, stringify as toYaml } from 'yaml'
 import type { Scorecard, ScorecardResults, ScorecardRow } from '../../shared/api.ts'
@@ -27,14 +27,14 @@ import { advises, atTop, groupLifts, lensOf, scopeWords, liftsOf, movement, read
 import { fixField } from '../fix.ts'
 import { Drawer } from './Drawer.tsx'
 import { FixMark } from './FixValue.tsx'
-import { PhoneBar } from './PhoneBar.tsx'
+import { BAR_ICON, Explain, OneRow, PhoneTitle } from './PageTop.tsx'
+import { MenuItem } from './Popover.tsx'
+import { MenuButton } from './ReportParts.tsx'
 import { Badge, Button, chipStyle, ErrorNote, input, Link, useDesk, useNarrow } from './ui.tsx'
 import { useEscape } from '../layers.ts'
-import { PAGE_ICON } from '../title.ts'
 import { useHere, useVisit } from '../trail.ts'
 
 /** The way up to every scorecard on a phone, drawn as its page, so it is never taken for Back. */
-const EveryScorecard = PAGE_ICON.scorecards
 
 /** A level's colour by its place on the ladder of `of` levels: no level (-1) apart, the top always the brightest. */
 export function levelColor(level: number, of: number): string {
@@ -653,70 +653,92 @@ function CardView({ card, reader, notYours, fix, blueprints, canAuthor, narrow, 
   const leadGroup = groupLifts(card.lifts)[0]
   const lead = leadGroup?.parts[0]
   const removeCard = () => confirm(`Remove scorecard ${sc.id}?`) && remove.mutate(sc.id, { onSuccess: () => navigate(to(null)) })
+  const mayEdit = canAuthor && sc.origin.kind === 'ui'
+  const explained = (
+    <>
+      {sc.description && <p>{sc.description}</p>}
+      <p>Its standing is how far up the ladder the entities stand on the whole: 0 when none reaches a level, 100 when all stand at the top.</p>
+      {!card.trendless && !(card.byDay && movement(card.byDay)) && <p>The trend fills in one day at a time.</p>}
+    </>
+  )
+  const chips = (
+    <>
+      {kinds.length === 1 ? (
+        <KindChip id={kinds[0]!} blueprints={blueprints} />
+      ) : (
+        <span className="inline-flex min-h-6 items-center gap-1 rounded-full border border-ink-700 bg-ink-850 px-2 py-0.5 text-[12px] font-medium text-ink-200">
+          <Layers className="size-3" aria-hidden />
+          {plural(kinds.length, 'kind')}
+        </span>
+      )}
+      {sc.origin.kind !== 'ui' && (
+        <Badge className="border-ink-700 text-ink-400" title={sc.origin.kind === 'git' ? sc.origin.file : `Put by source ${sc.origin.source}, which keeps it`}>
+          {sc.origin.kind === 'git' ? 'Git' : sc.origin.source}
+        </Badge>
+      )}
+      {/* Below a large window the board is out of sight, so its lens rides with the card. */}
+      <LensSwitch reader={reader} id={sc.id} className="ml-auto xl:hidden" />
+    </>
+  )
   const out = results.outOfScope
   return (
     <div className="flex h-full min-h-0 flex-col gap-4">
       {narrow && (
-        <PhoneBar>
-          <Link to={to(null)} className="grid size-9 shrink-0 place-items-center rounded-full text-ink-300" title="Every scorecard">
-            <EveryScorecard className="size-5" aria-hidden />
-            <span className="sr-only">Every scorecard</span>
-          </Link>
-          <span className="min-w-0 flex-1 truncate text-[17px] font-semibold tracking-tight">Scorecards</span>
-          {/* On a phone a card's own actions sit in the top bar, so its standing stays beside its verdict. */}
-          {canAuthor && sc.origin.kind === 'ui' && (
-            <>
-              <button type="button" onClick={onEdit} aria-haspopup="dialog" className="grid size-9 shrink-0 place-items-center rounded-full text-ink-300" title="Edit this scorecard">
-                <Pencil className="size-5" aria-hidden />
-                <span className="sr-only">Edit</span>
-              </button>
-              <button type="button" onClick={removeCard} className="grid size-9 shrink-0 place-items-center rounded-full text-ink-300" title="Remove this scorecard">
-                <Trash2 className="size-5" aria-hidden />
-                <span className="sr-only">Remove</span>
-              </button>
-            </>
+        <PhoneTitle title={sc.title} up={to(null)}>
+          <Explain about={sc.title} bar>
+            {explained}
+          </Explain>
+          {mayEdit && (
+            <MenuButton
+              label={`More for ${sc.title}`}
+              className={BAR_ICON}
+              items={(close) => (
+                <>
+                  <MenuItem onClick={() => (onEdit(), close())}>
+                    <Pencil className="size-3.5" aria-hidden /> Edit
+                  </MenuItem>
+                  <MenuItem danger onClick={() => (close(), removeCard())}>
+                    <Trash2 className="size-3.5" aria-hidden /> Remove
+                  </MenuItem>
+                </>
+              )}
+            >
+              <Ellipsis className="size-5" aria-hidden />
+            </MenuButton>
           )}
-        </PhoneBar>
+        </PhoneTitle>
       )}
       <header className="shrink-0">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {!narrow && (
-            <Link to={to(null)} className="btn btn-ghost mr-1 px-2 py-0.5 text-[12px] xl:hidden">
+        {narrow ? (
+          <OneRow>
+            <Trend byDay={card.byDay} standing={reading.standing} trendless={!!card.trendless} />
+            {chips}
+          </OneRow>
+        ) : (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <Link to={to(null)} className="btn btn-ghost px-2 py-0.5 text-[12px] xl:hidden">
               <ArrowLeft className="size-3.5" aria-hidden /> Every scorecard
             </Link>
-          )}
-          {kinds.length === 1 ? (
-            <KindChip id={kinds[0]!} blueprints={blueprints} />
-          ) : (
-            <span className="inline-flex min-h-6 items-center gap-1 rounded-full border border-ink-700 bg-ink-850 px-2 py-0.5 text-[12px] font-medium text-ink-200">
-              <Layers className="size-3" aria-hidden />
-              {plural(kinds.length, 'kind')}
+            <span className="flex min-w-0 items-center gap-1.5">
+              <h1 className="min-w-0 font-serif text-[38px] leading-[1.05] tracking-[-0.01em] text-ink-50">{sc.title}</h1>
+              <Explain about={sc.title}>{explained}</Explain>
             </span>
-          )}
-          {sc.origin.kind !== 'ui' && (
-            <Badge className="border-ink-700 text-ink-400" title={sc.origin.kind === 'git' ? sc.origin.file : `Put by source ${sc.origin.source}, which keeps it`}>
-              {sc.origin.kind === 'git' ? 'Git' : sc.origin.source}
-            </Badge>
-          )}
-          {/* Below a large window the board is out of sight, so its lens rides with the card. */}
-          <LensSwitch reader={reader} id={sc.id} className="ml-auto xl:hidden" />
-        </div>
-        <div className="mt-1.5 flex flex-wrap items-end gap-x-6 gap-y-3">
-          <h1 className="min-w-0 flex-1 basis-64 font-serif text-[32px] leading-[1.05] tracking-[-0.01em] text-ink-50 md:text-[38px]">{sc.title}</h1>
-          <Trend byDay={card.byDay} standing={reading.standing} trendless={!!card.trendless} />
-          {canAuthor && sc.origin.kind === 'ui' && !narrow && (
-            <div className="ml-auto flex gap-2">
-              <Button onClick={onEdit} opens="dialog">
-                <Pencil className="size-3.5" aria-hidden /> Edit
-              </Button>
-              <Button title="Remove this scorecard" onClick={removeCard}>
-                <Trash2 className="size-3.5" aria-hidden />
-                <span className="sr-only">Remove</span>
-              </Button>
-            </div>
-          )}
-        </div>
-        <p className="mt-2 max-w-4xl text-[14px] leading-relaxed text-pretty text-ink-200">
+            <span className="flex flex-1 items-center gap-1.5">{chips}</span>
+            <Trend byDay={card.byDay} standing={reading.standing} trendless={!!card.trendless} />
+            {mayEdit && (
+              <div className="flex gap-2">
+                <Button onClick={onEdit} opens="dialog">
+                  <Pencil className="size-3.5" aria-hidden /> Edit
+                </Button>
+                <Button title="Remove this scorecard" onClick={removeCard}>
+                  <Trash2 className="size-3.5" aria-hidden />
+                  <span className="sr-only">Remove</span>
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
+        <p className="mt-2 max-w-4xl text-[14px] max-md:mt-1 leading-relaxed text-pretty text-ink-200">
           {reading.none ? `${reading.none.toLocaleString()} of ${plural(reading.scored, 'entity', 'entities')} reach no level` : `All ${plural(reading.scored, 'entity', 'entities')} reach a level`}
           {`, and ${reading.top.toLocaleString()} stand at the top.`}
           {lead && lead.lifts > 0 && (
@@ -731,7 +753,6 @@ function CardView({ card, reader, notYours, fix, blueprints, canAuthor, narrow, 
           )}
         </p>
         {notYours && <p className="mt-1 max-w-4xl text-[13px] text-ink-300">Nothing of yours is scored here. This is how {reader.seesAll ? 'the estate' : 'what you can see'} stands.</p>}
-        {sc.description && <p className="mt-1 max-w-4xl text-[13px] text-ink-400">{sc.description}</p>}
         {parts.some((p) => p.where) && (
           <p className="mt-1 text-[12px] text-ink-400" title="Only entities that match the scope are scored; the rest have no level and are in no count.">
             {scopeWords(parts, blueprints, name)}
@@ -1039,24 +1060,17 @@ function Trend({ byDay, standing, trendless }: { byDay: (number | null)[] | null
   const path = points.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join('')
   const last = points.at(-1)
   return (
-    <div className="flex items-end gap-3">
-      <div>
-        <p className="label" title="How far up the ladder the entities stand on the whole: 0 when none reaches a level, 100 when all stand at the top.">
-          Standing of 100
-        </p>
-        <p className="mt-1 flex items-baseline gap-2">
-          <span className="text-[28px] leading-none font-semibold text-ink-50 tabular-nums">{Math.round(standing * 100)}</span>
-          {!trendless && <Moved moved={moved ?? null} className="" />}
-        </p>
-      </div>
-      {trendless ? null : points.length > 1 ? (
-        <svg viewBox={`0 0 ${w} ${h}`} className="h-11 w-[132px]" role="img" aria-label={`Standing over the last ${byDay!.length} days`}>
+    <div className="flex items-center gap-3 whitespace-nowrap">
+      <p className="flex items-baseline gap-2" title="How far up the ladder the entities stand on the whole: 0 when none reaches a level, 100 when all stand at the top.">
+        <span className="text-[24px] leading-7 font-semibold text-ink-50 tabular-nums">{Math.round(standing * 100)}</span>
+        <span className="text-[13px] text-ink-300">of 100{trendless ? '' : ', '}{!trendless && <Moved moved={moved ?? null} className="" />}</span>
+      </p>
+      {!trendless && points.length > 1 && (
+        <svg viewBox={`0 0 ${w} ${h}`} className="h-7 w-[84px]" role="img" aria-label={`Standing over the last ${byDay!.length} days`}>
           <line x1={0} x2={w} y1={h - 3} y2={h - 3} stroke="var(--color-grid)" />
-          <path d={path} fill="none" stroke="var(--color-orbit)" strokeWidth={1.75} strokeLinejoin="round" />
-          {last && <circle cx={last[0]} cy={last[1]} r={2.75} fill="var(--color-orbit)" />}
+          <path d={path} fill="none" stroke="var(--color-orbit)" strokeWidth={2.5} strokeLinejoin="round" />
+          {last && <circle cx={last[0]} cy={last[1]} r={3.5} fill="var(--color-orbit)" />}
         </svg>
-      ) : (
-        <p className="w-[132px] text-[12px] text-ink-400">The trend fills in one day at a time.</p>
       )}
     </div>
   )

@@ -201,7 +201,8 @@ const watchNarrow = (fn: () => void) => (narrowQuery?.addEventListener('change',
 
 /** True on a small screen. It changes when the window crosses the breakpoint. */
 export function useNarrow(): boolean {
-  return useSyncExternalStore(watchNarrow, () => narrowQuery?.matches ?? false)
+  const read = () => narrowQuery?.matches ?? false
+  return useSyncExternalStore(watchNarrow, read, read)
 }
 
 /**

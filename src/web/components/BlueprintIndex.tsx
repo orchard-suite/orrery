@@ -8,6 +8,7 @@
 // lines the catalog draws between its sections are drawn here too.
 
 import { ChevronDown, ChevronRight, EyeOff, FolderOpen, Search } from 'lucide-react'
+import { BarButton, Explain, PhoneTitle } from './PageTop.tsx'
 import { useState, type ReactNode } from 'react'
 import { UNGROUPED } from '../../shared/api.ts'
 import type { Blueprint } from '../../shared/model.ts'
@@ -21,8 +22,9 @@ import { Empty, input, Link } from './ui.tsx'
 /** A count of entities, in words. */
 export const entities = (n: number) => `${n} ${n === 1 ? 'entity' : 'entities'}`
 
-export function BlueprintIndex({ title, intro, all, counts, hidden = new Set(), to, details, actions, starred = [] }: { title: string; intro: string; all: Blueprint[]; counts: Record<string, number>; hidden?: ReadonlySet<string>; to: (id: string) => Route; details?: (b: Blueprint) => ReactNode; /** Buttons under the intro, such as a new blueprint. */ actions?: ReactNode; /** What the person starred, in their order: listed first. */ starred?: Blueprint[] }) {
+export function BlueprintIndex({ title, intro, all, counts, hidden = new Set(), to, details, actions, bar, starred = [] }: { title: string; intro: string; all: Blueprint[]; counts: Record<string, number>; hidden?: ReadonlySet<string>; to: (id: string) => Route; details?: (b: Blueprint) => ReactNode; /** Buttons under the intro, such as a new blueprint. */ actions?: ReactNode; /** The page's buttons in the phone's top bar. With them the title, the intro, and the search are there too, and the list starts at the top. */ bar?: ReactNode; /** What the person starred, in their order: listed first. */ starred?: Blueprint[] }) {
   const [find, setFind] = useState('')
+  const [seeking, setSeeking] = useState(false)
   const name = useBlueprintName()
   const folds = useFolds()
   const reveals = useReveals()
@@ -48,18 +50,30 @@ export function BlueprintIndex({ title, intro, all, counts, hidden = new Set(), 
   )
   const groups = [...new Set(all.map((b) => b.group ?? null))]
   return (
-    <div className="space-y-3 pt-2 pb-6">
-      <h1 className="page-title">{title}</h1>
-      <p className="text-sm text-ink-400">{intro}</p>
+    <div className={`space-y-3 pb-6 ${bar ? '' : 'pt-2'}`}>
+      {bar ? (
+        <PhoneTitle title={title}>
+          <Explain about={title} bar>
+            {intro}
+          </Explain>
+          <BarButton label="Find a blueprint" icon={Search} aria-expanded={seeking} onClick={() => (setSeeking(!seeking), setFind(''))} />
+          {bar}
+        </PhoneTitle>
+      ) : (
+        <>
+          <h1 className="page-title">{title}</h1>
+          <p className="text-sm text-ink-400">{intro}</p>
+        </>
+      )}
       {actions}
       {all.length === 0 ? (
         <Empty>No blueprints yet. Build one on the Model page.</Empty>
       ) : (
         <>
-          <div className="relative">
+          {(!bar || seeking) && <div className="relative">
             <Search className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-500" aria-hidden />
-            <input type="search" className={`${input} w-full py-2.5 pl-9 text-base`} aria-label="Find a blueprint" placeholder="Find a blueprint" value={find} onChange={(e) => setFind(e.target.value)} />
-          </div>
+            <input type="search" className={`${input} w-full py-2.5 pl-9 text-base`} aria-label="Find a blueprint" placeholder="Find a blueprint" value={find} autoFocus={seeking} onChange={(e) => setFind(e.target.value)} />
+          </div>}
           <ul className="-mx-3 divide-y divide-ink-800 border-y border-ink-800">
             {starred.some(found) && (
               <li>

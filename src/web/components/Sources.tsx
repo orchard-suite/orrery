@@ -5,7 +5,8 @@ import { ACTS_FOR, SOURCE_BLUEPRINT, SOURCE_CLASSES, TOOL_TIERS, parseEntityId, 
 import { useCan, useIsAdmin, useDeleteSecret, useDeleteSource, useIssueToken, useRefreshSource, usePickLogo, useRevokeToken, useRoles, useSaveSource, useSecrets, useSeesBlueprint, useSetSecret, useSource, useSources, useTokens } from '../api.ts'
 import { ago, when } from '../format.ts'
 import { navigate } from '../router.ts'
-import { Badge, Button, CopyButton, Empty, ErrorNote, input, Kicker, Lamp, Link, Panel } from './ui.tsx'
+import { Badge, Button, CopyButton, Empty, ErrorNote, input, Kicker, Lamp, Link, Panel, useNarrow } from './ui.tsx'
+import { Facts, PhoneTitle } from './PageTop.tsx'
 import { IconPicker } from './editors.tsx'
 import { AskerMark } from './Asker.tsx'
 import { Drawer } from './Drawer.tsx'
@@ -122,40 +123,56 @@ function SourceDetail({ source, keys, onIssue }: { source: Source; keys: TokenSu
   const [editing, setEditing] = useState(false)
   const s = detail.data?.source ?? source
   useHere(s.title || s.id)
+  const narrow = useNarrow()
+  const acts = (
+    <div className="flex gap-2">
+      {seesSources && (
+        <Link to={{ page: 'entity', blueprint: SOURCE_BLUEPRINT, key: s.id }} className="btn btn-ghost">
+          Entity
+        </Link>
+      )}
+      {s.class === 'git' && canRefresh && (
+        <Button onClick={() => refresh.mutate(s.id)} disabled={refresh.isPending}>
+          {refresh.isPending ? 'Pulling…' : 'Refresh now'}
+        </Button>
+      )}
+      {canManage && !ownedByHub(s) && <Button opens="dialog" onClick={() => setEditing(true)}>Edit</Button>}
+      {canManage && !ownedByHub(s) && (
+        <Button kind="danger" onClick={() => confirm(`Remove source ${s.id}?`) && remove.mutate(s.id, { onSuccess: () => navigate({ page: 'sources', id: null }) })}>
+          Remove
+        </Button>
+      )}
+    </div>
+  )
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-start gap-3">
-        <Lamp level={s.status} size="lg" className="mt-2" />
-        <div className="min-w-0 flex-1 basis-64">
-          <Kicker>
-            <span className="font-mono normal-case tracking-normal">{s.id}</span> · {s.class}
-          </Kicker>
-          <h1 className="mt-1 page-title">{s.title}</h1>
-          <div className="mt-1 font-mono text-[12px] text-ink-400">
-            {s.statusReason ?? 'healthy'} · last run {ago(s.lastRunAt)} · seen {ago(s.lastSeenAt)}
+      {narrow ? (
+        <div className="space-y-2.5">
+          <PhoneTitle title={s.title} up={{ page: 'sources', id: null }} lead={<Lamp level={s.status} className="mr-2.5" />} />
+          <Facts>
+            {s.id} · {s.class} · {(s.statusReason ?? 'healthy').replace(/^stale:.*/, 'stale')} · last run {ago(s.lastRunAt)} · seen {ago(s.lastSeenAt)}
             {s.cadence ? ` · expected every ${s.cadence}` : ''}
+            {s.description ? `\n${s.description}` : ''}
+          </Facts>
+          {acts}
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-start gap-3">
+          <Lamp level={s.status} size="lg" className="mt-2" />
+          <div className="min-w-0 flex-1 basis-64">
+            <Kicker>
+              <span className="font-mono normal-case tracking-normal">{s.id}</span> · {s.class}
+            </Kicker>
+            <h1 className="mt-1 page-title">{s.title}</h1>
+            <div className="mt-1 font-mono text-[12px] text-ink-400">
+              {s.statusReason ?? 'healthy'} · last run {ago(s.lastRunAt)} · seen {ago(s.lastSeenAt)}
+              {s.cadence ? ` · expected every ${s.cadence}` : ''}
+            </div>
+            {s.description && <p className="mt-2 max-w-3xl text-sm text-ink-300">{s.description}</p>}
           </div>
-          {s.description && <p className="mt-2 max-w-3xl text-sm text-ink-300">{s.description}</p>}
+          {acts}
         </div>
-        <div className="flex gap-2">
-          {seesSources && (
-            <Link to={{ page: 'entity', blueprint: SOURCE_BLUEPRINT, key: s.id }} className="btn btn-ghost">
-              Entity
-            </Link>
-          )}
-          {s.class === 'git' && canRefresh && (
-            <Button onClick={() => refresh.mutate(s.id)} disabled={refresh.isPending}>
-              {refresh.isPending ? 'Pulling…' : 'Refresh now'}
-            </Button>
-          )}
-          {canManage && !ownedByHub(s) && <Button opens="dialog" onClick={() => setEditing(true)}>Edit</Button>}
-          {canManage && !ownedByHub(s) && (
-            <Button kind="danger" onClick={() => confirm(`Remove source ${s.id}?`) && remove.mutate(s.id, { onSuccess: () => navigate({ page: 'sources', id: null }) })}>
-              Remove
-            </Button>
-          )}
-        </div>
-      </div>
+      )}
       <ErrorNote error={refresh.error ?? remove.error} />
       {refresh.data && refresh.data.errors.length > 0 && (
         <Panel className="px-4 py-2 text-[12px] text-amber">

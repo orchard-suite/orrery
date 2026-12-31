@@ -33,6 +33,7 @@ import { RunDrawer } from './ActionForm.tsx'
 import { BatchDrawer, useBatchActions } from './Batch.tsx'
 import { FieldPopover, NAME, specOf } from './FieldForm.tsx'
 import { TypeGlyph } from './FieldType.tsx'
+import { Explain } from './PageTop.tsx'
 import { PhoneBar } from './PhoneBar.tsx'
 import { StatusPicker, statusWords } from './StatusPicker.tsx'
 import { MenuItem, Popover, walk } from './Popover.tsx'
@@ -424,6 +425,11 @@ export function Grid({ bp, embedded = false, search: asked }: { bp: Blueprint; e
     </>
   )
 
+  const add = canEdit && (
+    <button onClick={() => setCreating(true)} className="flex items-center gap-1.5 btn btn-solid">
+      <Plus className="size-3.5" /> {narrow ? 'New' : bpName}
+    </button>
+  )
   return (
     <div className="flex h-full min-h-0 flex-col gap-2 pt-2 md:gap-3 md:pt-0">
       {!embedded && narrow ? (
@@ -474,33 +480,28 @@ export function Grid({ bp, embedded = false, search: asked }: { bp: Blueprint; e
           {more && bp.description && <p className="shrink-0 text-sm text-ink-400">{bp.description}</p>}
         </>
       ) : (
-        <div className="flex flex-wrap items-start gap-3">
-          {!embedded && <BlueprintIcon bp={bp} className="mt-1.5 size-5 text-ink-300" />}
-          <div className="min-w-0 flex-1">
-            {!embedded && (
+        !embedded && (
+          <div className="flex flex-wrap items-start gap-3">
+            <BlueprintIcon bp={bp} className="mt-1.5 size-5 text-ink-300" />
+            <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1">
                 <h1 className="page-title">{bpName}</h1>
                 <PinStar pin={{ kind: 'blueprint', id: bp.id }} name={bpName} />
+                {bp.description && <Explain about={bpName}>{bp.description}</Explain>}
               </div>
-            )}
-            {bp.description && !embedded && <p className="mt-1 max-w-3xl text-sm text-ink-300">{bp.description}</p>}
-            {!embedded && <p className="mt-1 text-[13px] text-ink-400">{shownCount}</p>}
-            {!embedded && bp.onlyYours && <p className="mt-1 text-[13px] text-ink-400">Only yours: you see the ones you own, and only some of what is kept about them.</p>}
-            {!embedded && bp.onlyAbout && !bp.onlyYours && <p className="mt-1 text-[13px] text-ink-400">Only the ones about what you can see.</p>}
-          </div>
-          <div className="flex items-center gap-2">
-            {!embedded && (
+              <p className="mt-1 text-[13px] text-ink-400">
+                {shownCount}
+                {bp.onlyYours ? ' · Only yours: you see the ones you own, and only some of what is kept about them.' : bp.onlyAbout ? ' · Only the ones about what you can see.' : ''}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
               <Link to={{ page: 'model', id: null, focus: bp.id }} title="Show this blueprint on the model" className="hidden btn btn-ghost md:block">
                 Model
               </Link>
-            )}
-            {canEdit && (
-              <button onClick={() => setCreating(true)} className="flex items-center gap-1.5 btn btn-solid">
-                <Plus className="size-3.5" /> {narrow ? 'New' : bpName}
-              </button>
-            )}
+              {add}
+            </div>
           </div>
-        </div>
+        )
       )}
 
       {narrow ? (
@@ -523,6 +524,7 @@ export function Grid({ bp, embedded = false, search: asked }: { bp: Blueprint; e
             <span className="order-last basis-full text-[12px] text-ink-400">{shownCount}</span>
             {/* The tools that change what the rows show wait in one sheet, so the rows keep the screen. */}
             {showLevels && <StatusPicker picked={levels} counts={levelCounts} onChange={setLevels} compact />}
+            {embedded && add}
             <Tool icon={<SlidersHorizontal className="size-3.5" />} label={toolsOn ? `Tools · ${toolsOn}` : 'Tools'} active={toolsOn > 0} onClick={() => setTools(true)} />
             {tools && (
               <Drawer title="Tools" subtitle={bpName} onClose={() => setTools(false)}>
@@ -593,6 +595,7 @@ export function Grid({ bp, embedded = false, search: asked }: { bp: Blueprint; e
           <a className="btn btn-ghost ml-auto" href={asViewed(`/v1/export?blueprint=${encodeURIComponent(bp.id)}&scope=all`)} title="Export as catalog YAML">
             <Download className="size-3.5" /> YAML
           </a>
+          {embedded && add}
         </div>
       )}
       {narrow ? (

@@ -10,7 +10,7 @@
 // once, through the same forms the model page uses. What a person may not
 // change reads the same, with nothing to tap, and says why.
 
-import { ArrowRight, ChevronRight, Import, Lock, Plus, Search, Settings2, Workflow } from 'lucide-react'
+import { ArrowRight, ChevronRight, Ellipsis, Import, Lock, Plus, Search, Settings2, Workflow } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { AGGREGATION_FNS, type AggregationDef, type Blueprint, type FieldType } from '../../shared/model.ts'
 import { useBlueprintName, useBlueprints, useCan, useIsAdmin, useSaveBlueprint } from '../api.ts'
@@ -25,7 +25,9 @@ import { BlueprintIndex, entities } from './BlueprintIndex.tsx'
 import { Drawer } from './Drawer.tsx'
 import { FieldPopover, specOf, withType } from './FieldForm.tsx'
 import { Orbit, type OrbitNode } from './Orbit.tsx'
-import { Popover } from './Popover.tsx'
+import { BAR_ICON, BarButton } from './PageTop.tsx'
+import { MenuItem, Popover } from './Popover.tsx'
+import { MenuButton } from './ReportParts.tsx'
 import { Button, ErrorNote, input, Link } from './ui.tsx'
 import { useVisit } from '../trail.ts'
 
@@ -105,22 +107,28 @@ export function ModelWalk({ id }: { id: string | null }) {
           counts={counts}
           to={(to) => ({ page: 'model', id: to })}
           details={(b) => `${entities(counts[b.id] ?? 0)} · ${Object.keys(b.fields).length} properties · ${Object.keys(b.relations).length} relations`}
-          actions={
-            <div className="flex flex-wrap gap-2">
-              {canAuthor && (
-                <>
-                  <Button kind="solid" opens="dialog" onClick={() => setOpen({ what: 'new' })}>
-                    <Plus className="size-4" aria-hidden /> New blueprint
-                  </Button>
-                  <Button opens="dialog" onClick={() => setOpen({ what: 'import' })}>
-                    <Import className="size-4" aria-hidden /> Import
-                  </Button>
-                </>
-              )}
-              <Button opens="dialog" onClick={() => setOpen({ what: 'rules' })}>
-                <Workflow className="size-4" aria-hidden /> Rules
-              </Button>
-            </div>
+          bar={
+            <>
+              <MenuButton
+                label="More for the model"
+                className={BAR_ICON}
+                items={(close) => (
+                  <>
+                    {canAuthor && (
+                      <MenuItem onClick={() => (setOpen({ what: 'import' }), close())}>
+                        <Import className="size-4" aria-hidden /> Import
+                      </MenuItem>
+                    )}
+                    <MenuItem onClick={() => (setOpen({ what: 'rules' }), close())}>
+                      <Workflow className="size-4" aria-hidden /> Rules
+                    </MenuItem>
+                  </>
+                )}
+              >
+                <Ellipsis className="size-5" aria-hidden />
+              </MenuButton>
+              {canAuthor && <BarButton label="New blueprint" icon={Plus} solid aria-haspopup="dialog" onClick={() => setOpen({ what: 'new' })} />}
+            </>
           }
         />
         {drawers}

@@ -25,11 +25,11 @@ import { navigate } from '../router.ts'
 import { useHere } from '../trail.ts'
 import { RunDrawer } from './ActionForm.tsx'
 import { Drawer } from './Drawer.tsx'
-import { PhoneBar } from './PhoneBar.tsx'
+import { Facts, PhoneTitle } from './PageTop.tsx'
 import { MenuItem } from './Popover.tsx'
 import { Change, MenuButton, Spark, ToneMark, wayOf } from './ReportParts.tsx'
 import { EntityStar } from './Star.tsx'
-import { ErrorNote, Fold, Link } from './ui.tsx'
+import { ErrorNote, Fold, Link, useNarrow } from './ui.tsx'
 
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
 
@@ -183,6 +183,7 @@ function Head({ data, entity, run, ahead }: { data: ReportPageData; entity: Enti
   const { report, reader, canChange, schedules } = data
   const home = homeOf(report)
   const { offered, action, known } = useOffered(entity)
+  const narrow = useNarrow()
   const rest = offered.filter((a) => !PLACED.includes(a.id))
   const rhythm = RHYTHMS.find((r) => r.id === rhythmOf({ schedules }))!
   const live = schedules.find((s) => s.state === 'active')
@@ -209,24 +210,30 @@ function Head({ data, entity, run, ahead }: { data: ReportPageData; entity: Enti
   const previewing = action(PREVIEW)
   return (
     <header className="rr-head">
-      <PhoneBar>
-        <span className="min-w-0 flex-1 truncate text-[17px] font-semibold tracking-tight">{report.title}</span>
-        {!reader && <MenuButton label="Share" className="btn btn-ghost rr-icon shrink-0" items={share}><Share2 aria-hidden className="size-4" /></MenuButton>}
-        {!reader && <MenuButton label={`More for ${report.title}`} className="btn btn-ghost rr-icon shrink-0" items={more}><MoreHorizontal aria-hidden className="size-4" /></MenuButton>}
-      </PhoneBar>
+      {narrow && (
+        <PhoneTitle title={report.title} up={{ page: 'reports' }}>
+          {!reader && <MenuButton label="Share" className="btn btn-ghost rr-icon shrink-0" items={share}><Share2 aria-hidden className="size-4" /></MenuButton>}
+          {!reader && <MenuButton label={`More for ${report.title}`} className="btn btn-ghost rr-icon shrink-0" items={more}><MoreHorizontal aria-hidden className="size-4" /></MenuButton>}
+        </PhoneTitle>
+      )}
       <div className="rr-titles">
-        <p className="rr-kicker">
+        {!narrow && <h1>{report.title}</h1>}
+        <Facts className="rr-facts">
           {home ? <Link to={{ page: 'entity', blueprint: home.blueprint, key: home.key }}>{home.title ?? home.key}</Link> : reader ? 'Shared with you' : null}
-          {!reader && <>{home ? ' · ' : ''}{rhythm.id === 'demand' ? (data.editions.length ? 'Published on demand' : 'Not published yet') : `${rhythm.name} report`}{report.fields.closed === true ? ' · Closed to its home' : ''}</>}
-        </p>
-        <h1>{report.title}</h1>
-        {!reader && (
-          <p className="rr-meta">
-            <span><Clock aria-hidden />{live ? `${live.when[0]!.toUpperCase()}${live.when.slice(1)}${live.nextAt ? ` · next ${untilWords(live.nextAt)}` : ''}` : schedules.length ? `${schedules[0]!.when}, ${schedules[0]!.state === 'paused' ? 'paused' : 'waiting for approval'}` : 'No schedule'}</span>
-            <span><Users aria-hidden />{recipients === 1 ? 'One recipient' : `${recipients} recipients`}{readers ? ` · ${readers === 1 ? 'one reader' : `${readers} readers`}` : ''}</span>
-            <span>Version {String(report.fields.version ?? '–')}</span>
-          </p>
-        )}
+          {!reader &&
+            [
+              home ? '' : null,
+              rhythm.id === 'demand' ? (data.editions.length ? 'Published on demand' : 'Not published yet') : `${rhythm.name} report`,
+              report.fields.closed === true ? 'Closed to its home' : null,
+              live ? `${live.when[0]!.toUpperCase()}${live.when.slice(1)}` : schedules.length ? `${schedules[0]!.when}, ${schedules[0]!.state === 'paused' ? 'paused' : 'waiting for approval'}` : 'No schedule',
+              live?.nextAt ? `next ${untilWords(live.nextAt)}` : null,
+              recipients === 1 ? 'One recipient' : `${recipients} recipients`,
+              readers ? (readers === 1 ? 'one reader' : `${readers} readers`) : null,
+              `Version ${String(report.fields.version ?? '–')}`,
+            ]
+              .filter((x) => x !== null)
+              .join(' · ')}
+        </Facts>
       </div>
       {!reader && known && (
         <div className="rr-actions">
