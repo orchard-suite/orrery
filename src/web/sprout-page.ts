@@ -29,6 +29,9 @@ export const runAddress = (web: string, id: string): string => `${web}${href({ p
 /** The addresses Sprout may open from any page. */
 export const OPENS = '/entities/<kind>/<key> a thing; /inventory/<kind>?q=<words>&filter=[{"field":"team","op":"eq","value":"x"}] a list; /actions/<id>?entity=<kind>:<key>&input.<name>=<value> a form filled in'
 
+/** The hub's own pages, which Sprout may open from any other. */
+export const PLACES = ['/reports', '/actions', '/actions/schedules', '/actions/insights', '/now', '/ground', '/map', '/scorecards', '/model', '/inventory', '/query', '/activity', '/favorites', '/load', '/sources', '/access', '/security'] as const
+
 /** The same form, filled in: its own address, and the names its inputs go by. */
 function formOpens(action: NonNullable<SproutPageWords['action']>): string {
   const target = action.blueprint ? 'entity=<kind>:<key>&' : ''
@@ -81,5 +84,5 @@ export function declOf(route: Route, words: SproutPageWords): PageDecl {
   // The table holds one line for every page, each for that page's own route.
   const declare = DECLARED[route.page] as Declare<Route['page']>
   const { things = [], filters = {}, opens = OPENS } = declare(route, words)
-  return { things: things.map((t) => ({ ...t, title: t.title ?? words.title })), acts: ['go', 'mark', 'panel', 'filter', 'open'], filters, opens }
+  return { things: things.map((t) => ({ ...t, title: t.title ?? words.title })), acts: ['go', 'mark', 'panel', 'filter', 'open'], filters, opens, places: PLACES }
 }
