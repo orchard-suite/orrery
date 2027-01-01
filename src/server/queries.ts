@@ -13,7 +13,7 @@ import { randomBytes } from 'node:crypto'
 import { plannedInput } from '../shared/input-kinds.ts'
 import { plannedText, readPlanned } from '../shared/planned.ts'
 import { CHANGE_COLUMNS, isChangeColumn, ROUTE_WORDS, RUN_COLUMNS, RUNS_SOURCE, STATE_CHANGE, type ChangeSpan, type ChangesRead, type GridClause, type QueryAnswer, type QueryAnswerGroup, type QueryAudiencesResponse, type QueryColumn, type QueryRange, type ReadRange, type QueryColumnSpec, type QueryResult, type QueryRow, type QuerySpec, type QueryView, type SaveQueryRequest, type SavedQuery } from '../shared/api.ts'
-import { askedView, cellMeets, cellOrder, cells, columnBudget, columnFormat, columnKind, columnLight, columnLink, gather, groupId, groupsOf, hopsOf, keptRows, keyOf, labelOf, META_COLUMNS, metaIn, pathColumn, shape, sortRows, tallyOf, textOf, titleOf, viewProblem, type AnswerGroup, type ColumnKind, type Part, type Tally } from '../shared/answer.ts'
+import { askedView, cellMeets, cellOrder, cells, columnBudget, columnColors, columnFormat, columnKind, columnLight, columnLink, gather, groupId, groupsOf, hopsOf, keptRows, keyOf, labelOf, META_COLUMNS, metaIn, pathColumn, shape, sortRows, tallyOf, textOf, titleOf, viewProblem, type AnswerGroup, type ColumnKind, type Part, type Tally } from '../shared/answer.ts'
 import { sheetMoney } from '../shared/currency.ts'
 import { askerValue, FilterError, forAsker, matches, namesAsker, neighbourWheres, parsePath, stable, whereSets, type Asker } from '../shared/filter.ts'
 import { datasetOf, SOURCE_STANDING, ENTITY_STATES, entityId, isDerived, parseEntityId, TITLE_FIELD, type ActionRun, type Blueprint, type Entity, type EntityRef, type EntityState, type Filter, type Identity, type RelatedRef } from '../shared/model.ts'
@@ -962,8 +962,9 @@ export class Queries {
       const link = columnLink(c, bps)
       const light = columnLight(c, columns, bps)
       const budget = columnBudget(c, columns, bps)
+      const colors = columnColors(c, bps)
       const kind = kinds[i]
-      return { ...c, ...(kind ? { kind } : {}), ...(format ? { format } : {}), ...(link ? { link } : {}), ...(light ? { light } : {}), ...(budget ? { budget } : {}) }
+      return { ...c, ...(kind ? { kind } : {}), ...(format ? { format } : {}), ...(link ? { link } : {}), ...(light ? { light } : {}), ...(budget ? { budget } : {}), ...(colors ? { colors } : {}) }
     })
   }
 
