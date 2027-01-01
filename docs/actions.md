@@ -2918,6 +2918,65 @@ and either is refused there with `409`. A caller names only themselves in
 whole save alike; the person named must have signed in and be one who may
 run the action.
 
+#### A number that crosses its budget
+
+The hub makes one event itself: `orrery.light.moved`, each time the light of
+a budget moves from one value to another (Orchard decision 1015, point 3;
+`docs/modelling.md`, The ground). An action names it as it names any other,
+and a run starts within a few seconds of the move, on the same path and
+under the same approvals. So a review opens when a number goes off track:
+
+```yaml
+id: open_review
+title: Open a review
+description: Asks the work tracker for a review of a service whose errors went over budget.
+inputs:
+  event: { type: string, required: true }      # light-<id>, the same each time this move is told
+  entity: { type: string, required: true }
+  title: { type: string, required: true }
+  value: { type: number, required: true }
+  max: { type: number }
+  team: { type: string }                       # a field of the service
+backend:
+  type: webhook
+  url: https://work.example.org/api/requests
+  secretRef: work-token
+  body:
+    id: "{{ inputs.event }}"
+    title: "{{ inputs.title }} went over its error budget"
+    about: "{{ inputs.entity }}"
+    errors: "{{ inputs.value }}"
+    budget: "{{ inputs.max }}"
+    team: "{{ inputs.team }}"
+on:
+  - event: orrery.light.moved
+    where: { blueprint: service, number: errors, to: off_track }
+    as: ada@example.com
+```
+
+| The event's data | What it holds |
+| --- | --- |
+| `entity`, `blueprint`, `key`, `title` | the entity: `entity` is `<blueprint>/<key>`, the event's `subject` too |
+| `number`, `light` | the field that is judged, and the field that holds its light |
+| `from`, `to` | the two lights: `on_track`, `look`, or `off_track` |
+| `value`, `max`, `min` | the number and its bounds as the entity holds them when the run is asked. A bound the budget does not set is left out |
+
+`where` tests these, and no other field of the entity. Any other input the
+action declares that is a field of the entity is filled from its value; an
+input with one of the names above is always the event's. Everything is read
+as the person in `as` sees it. A field they may not see leaves its input
+empty. When they may not see the entity, its timeline, the number, or its
+light, which reads the bounds too, no run starts, and the hub's log says why.
+
+A number that stays off track starts nothing more; one that comes back and
+goes off again starts a second run. A light that comes or goes with its
+number or its bound has not moved. One change can move many lights, such as
+a new bound on a blueprint, and each starts its own run. A light that moved
+before the hub did this, or while no action named the event, starts nothing
+later. There is nothing to set up, and no sender may post the event: `POST
+/v1/ingest/events` refuses every type that starts `orrery.light.` with
+`400`.
+
 ### Every schedule in the catalog
 
 The hub keeps every schedule that is still a job as an entity of its own

@@ -55,6 +55,7 @@ export type Task =
   | 'approvals.events'
   | 'runs.events'
   | 'entities.events'
+  | 'lights.events'
   | 'posture'
   | 'posture.people'
   | 'posture.handmade'

@@ -74,6 +74,12 @@ interface Ear {
 /** The most of a revealed answer the hub hands back: room for a page of rows, held only by the request that asked. */
 export const TOLD_MAX = 512_000
 
+/** The event a run is kept to, so the same one starts no second run (`Triggers.once`). */
+export interface EventClaim {
+  event: string
+  type: string
+}
+
 export class ActionError extends Error {
   readonly status: 400 | 403 | 404 | 409
   /** The input the error is about, when it is about one. */
@@ -1393,12 +1399,12 @@ export class Actions {
    * `how.event` is the type of the event that started it.
    */
   /** `how.hand` says a person asked in their own browser, where an action only an agent runs is refused (`refuseByHand`). `how.listener` is the request held open for a revealed answer. */
-  async request(id: string, body: RunActionRequest, identity: Identity, view?: View, how: { via?: 'form' | 'tool'; through?: string; address?: string; hand?: boolean; askedBy?: string; event?: string; listener?: Listener } = {}): Promise<ActionRun> {
+  async request(id: string, body: RunActionRequest, identity: Identity, view?: View, how: { via?: 'form' | 'tool'; through?: string; address?: string; hand?: boolean; askedBy?: string; event?: string; claim?: EventClaim; listener?: Listener } = {}): Promise<ActionRun> {
     const { via = 'form', through, address } = how
     const action = this.require(id)
     if (how.hand) await this.refuseByHand(action, identity)
     await this.admit(action, identity, via, through)
-    return this.ask(action, body, identity, view, { through, ...(address && !through ? { address } : {}), ...(how.askedBy ? { askedBy: how.askedBy } : {}), ...(how.hand ? { hand: true } : {}), ...(how.event ? { event: how.event } : {}), ...(how.listener ? { listener: how.listener } : {}) })
+    return this.ask(action, body, identity, view, { through, ...(address && !through ? { address } : {}), ...(how.askedBy ? { askedBy: how.askedBy } : {}), ...(how.hand ? { hand: true } : {}), ...(how.event ? { event: how.event } : {}), ...(how.claim ? { claim: how.claim } : {}), ...(how.listener ? { listener: how.listener } : {}) })
   }
 
   /**
@@ -1443,10 +1449,11 @@ export class Actions {
   /**
    * Writes the run an identity asked for, once something let them ask: an
    * action's access, or a tool's tier. `through` names the caller that asked
-   * in the person's name, and `event` the type of the event that asked it. A tool's run never waits, and is not held to the
-   * action's rules: its tier was the check.
+   * in the person's name, and `event` the type of the event that asked it. `claim` is the event the
+   * run is kept to, written with the run. A tool's run never waits, and is not
+   * held to the action's rules: its tier was the check.
    */
-  private async ask(action: Action, body: RunActionRequest, identity: Identity, view: View | undefined, how: { through?: string; tool?: boolean; address?: string; askedBy?: string; hand?: boolean; event?: string; listener?: Listener }): Promise<ActionRun> {
+  private async ask(action: Action, body: RunActionRequest, identity: Identity, view: View | undefined, how: { through?: string; tool?: boolean; address?: string; askedBy?: string; hand?: boolean; event?: string; claim?: EventClaim; listener?: Listener }): Promise<ActionRun> {
     const { entity, inputs, kept, listed, differs, tiers, requestedFor, requesterDecides, approvers, revisedRun, runId, requestedAt, scope, waits, selfHeld, needed: asks, judged } = await this.judge(action, body, identity, view, how)
     const revises = revisedRun?.id ?? null
     const about = aboutOf(aboutFrom(body, revisedRun))
@@ -1526,6 +1533,7 @@ export class Actions {
         how.event ?? null,
         waits ? this.printOf(action) : null,
       ])
+      if (how.claim) await client.query('INSERT INTO action_event_runs (action, event, run, type) VALUES ($1, $2, $3, $4)', [action.id, how.claim.event, runId, how.claim.type])
       // The row says who really called, the tier a tool reached with, and what the run asked to be granted, each only when there is one.
       const told = { ...(how.through ? { via: how.through } : {}), ...(requestedFor ? { requestedFor } : {}), ...(requesterDecides ? { requesterDecides } : {}), ...(action.tool ? { tool: action.tool.tier } : {}), ...(tiers.length ? { tiers } : {}), ...(revises ? { revises } : {}), ...(differs.length ? { differs: differs.map((d) => d.input) } : {}), ...(listed.length ? { current: kept } : {}) }
       await record(client, 'action.requested', entity, null, identity.name, { action: action.id, run: runId, inputs: withoutAttached(action.inputs, inputs), state, ...told })
