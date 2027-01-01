@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { QueryColumn, QueryRow } from './api.ts'
-import { cellMeets, columnBudget, columnFormat, columnKind, columnLight, columnLink, kindIn, keptRows, metaIn, pathColumn, pathEnd, shape, spread, viewProblem, type ColumnKind, type Readable } from './answer.ts'
+import { cellMeets, columnBudget, columnColors, columnFormat, columnKind, columnLight, columnLink, kindIn, keptRows, metaIn, pathColumn, pathEnd, shape, spread, viewProblem, type ColumnKind, type Readable } from './answer.ts'
 
 const team: Readable = { id: 'team', fields: { name: { type: 'string' } }, relations: { department: { target: 'department', many: false } } }
 const department: Readable = { id: 'department', fields: { cost: { type: 'number' } }, relations: {} }
@@ -219,6 +219,17 @@ describe('a column shown as money', () => {
   it('reads the field at the end of a path', () => {
     expect(columnFormat({ from: { app: 'r:team@spend' } }, blueprints)).toEqual(usd)
     expect(columnFormat({ from: { app: 'r:team' } }, blueprints)).toBeUndefined()
+  })
+})
+
+describe('a column whose field colours its values', () => {
+  const deploy: Readable = { id: 'deploy', fields: { failed: { type: 'boolean', colors: { true: 'red', false: 'green' } }, note: { type: 'string' } }, relations: {} }
+  const job: Readable = { id: 'job', fields: { failed: { type: 'boolean', colors: { true: 'red', false: 'grey' } } }, relations: {} }
+
+  it('says each value\'s colour, and leaves out one two blueprints colour differently', () => {
+    expect(columnColors({ from: { deploy: 'failed' } }, [deploy, job])).toEqual({ true: 'red', false: 'green' })
+    expect(columnColors({ from: { deploy: 'failed', job: 'failed' } }, [deploy, job])).toEqual({ true: 'red' })
+    expect(columnColors({ from: { deploy: 'note' } }, [deploy, job])).toBeUndefined()
   })
 })
 

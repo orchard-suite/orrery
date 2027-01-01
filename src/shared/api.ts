@@ -1,6 +1,6 @@
 import type { RunAbout, RunWork, WorkSetting } from './run-work.ts'
 import type { LayoutColumn } from './columns.ts'
-import type { AccessGrant, DatasetColumn, FILTER_OPS, ScorecardOrigin, FieldFormat, FieldType, FoldMark, ActionInputDef, ActionRun, ActionRunState, ActionTrigger, ActionView, Blueprint, Change, Entity, EntityDetail, EntityRef, EntityState, Filter, Finding, Home, Identity, PersonSetting, PersonShown, Pin, RelationRule, RoleDef, Run, RunError, Source, StatusLevel, ToolTier, User } from './model.ts'
+import type { AccessGrant, DatasetColumn, FILTER_OPS, ScorecardOrigin, FieldFormat, FieldType, FoldMark, ActionInputDef, ActionRun, ActionRunState, ActionTrigger, ActionView, Blueprint, Change, Entity, EntityDetail, EntityRef, EntityState, Filter, Finding, Home, Identity, PersonSetting, PersonShown, Pin, RelationRule, RoleDef, Run, RunError, Source, StatusLevel, ToolTier, User, ValueColor } from './model.ts'
 import type { CustomIconType } from './icons.ts'
 import type { OutputValue, ReportedLine } from './run-marks.ts'
 import type { BatchEstimate } from './estimate.ts'
@@ -2050,8 +2050,8 @@ export interface QueryAnswer {
   /** How many each source matched, by blueprint, as read, before the view. */
   counts: Record<string, number>
   /** Each column, with what its cells hold and how its numbers are shown where every blueprint that fills it agrees, and whether its cells are links. */
-  /** A light says so, and names the column of the number it judges where the answer holds it (`columnLight`); a number with a budget says it (`columnBudget`). */
-  columns: (QueryColumn & { kind?: FieldType | 'relation'; format?: FieldFormat; link?: { icon?: string | false }; light?: { of?: string }; budget?: { max?: number | { column: string }; min?: number | { column: string } } })[]
+  /** A light says so, and names the column of the number it judges where the answer holds it (`columnLight`); a number with a budget says it (`columnBudget`); a column whose field colours its values says each one's colour (`columnColors`). */
+  columns: (QueryColumn & { kind?: FieldType | 'relation'; format?: FieldFormat; link?: { icon?: string | false }; light?: { of?: string }; budget?: { max?: number | { column: string }; min?: number | { column: string } }; colors?: Record<string, ValueColor> })[]
   /** How many rows the view keeps. */
   kept: number
   rows: QueryRow[]

@@ -7,7 +7,7 @@
 import { CHANGE_COLUMNS, isChangeColumn, RUN_COLUMNS, RUNS_SOURCE, type GridClause, type QueryColumn, type QueryRow, type QuerySort, type QueryTotal, type QueryView } from './api.ts'
 import { clauseValue } from './clauses.ts'
 import { askerValue, compare, holds, orderable, parsePath, stable, type Asked } from './filter.ts'
-import type { Blueprint, FieldDef, FieldFormat, FieldType } from './model.ts'
+import type { Blueprint, FieldDef, FieldFormat, FieldType, ValueColor } from './model.ts'
 
 /** What a query reads of a blueprint to know its columns. */
 export type Readable = Pick<Blueprint, 'id' | 'fields' | 'relations'>
@@ -169,6 +169,24 @@ export function columnFormat(column: Pick<QueryColumn, 'from'>, blueprints: read
     first = false
   }
   return format
+}
+
+/**
+ * The colour each value of a column is shown in, by value, as its field
+ * declares it (`colors`), so a chart drawn anywhere means by a colour what the
+ * catalog's own chips mean. Blueprints that fill the column add to each other;
+ * a value two of them colour differently is left out, since it has no one
+ * meaning there. Undefined where no field declares any.
+ */
+export function columnColors(column: Pick<QueryColumn, 'from'>, blueprints: readonly Readable[]): Record<string, ValueColor> | undefined {
+  const colors = new Map<string, ValueColor | null>()
+  for (const [bp, id] of Object.entries(column.from)) {
+    const readable = blueprints.find((b) => b.id === bp)
+    const def = readable ? defIn(readable, id, blueprints) : undefined
+    for (const [value, color] of Object.entries(def?.colors ?? {})) colors.set(value, colors.has(value) && colors.get(value) !== color ? null : color)
+  }
+  const agreed = [...colors].filter((c): c is [string, ValueColor] => c[1] !== null)
+  return agreed.length ? Object.fromEntries(agreed) : undefined
 }
 
 /**
