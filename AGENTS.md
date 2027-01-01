@@ -553,9 +553,10 @@ never restate it.
     `events.send` (a source gets it from its `events` grant) starts one run
     of each action it meets, an ordinary run asked as the entry's `as`
     person, as a schedule's firing is its owner's. `action_event_runs` keeps
-    each by its action and the event's id, claimed in a transaction held
-    while the run is asked, so a delivery again, even at the same moment,
-    answers that run and starts nothing. A product that asks a run with
+    each by its action and the event's id, written in the transaction that
+    writes the run (`claim`) under a lock held while it is asked, so a
+    delivery again, even at the same moment or after a hub that stopped
+    halfway, answers that run and starts nothing. A product that asks a run with
     `for` names its own `event` id and is held to one run by the same
     claim (`Triggers.once`). Who an entry names is the namer's
     word for them: a caller names only themselves, unless an admin or a
@@ -644,7 +645,13 @@ never restate it.
     names by a list of names: `run-events.ts` (`RUN_EVENTS`, the runs that
     ended) and `entity-events.ts` (`ENTITY_EVENTS`, the entities that
     changed) each give it only their kinds and what a row names. A new
-    event of that shape is a spec there, never a second forwarder. A run
+    event of that shape is a spec there, never a second forwarder.
+    `light-events.ts` tells no product: it hands each `entity.light` row to
+    `Triggers.take` as an `orrery.light.moved` event, from a mark of its own,
+    on the leader. What the event says is read through the view of the
+    person the entry names (`seen`), and a person who may not see it starts
+    nothing. The door for posted events refuses every `orrery.light.` type,
+    so never make one anywhere else. A run
     that `revises` another is the next round of the same ask, and the rounds
     of one ask are one record (`roundsOf` in `actions.ts` is the one walk of
     them): a round that revises a run still waiting supersedes it. A

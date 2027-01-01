@@ -122,6 +122,7 @@ export interface Hub {
   works: Works
   scheduleRecords: ScheduleRecords
   safePaths: SafePaths
+  triggers: Triggers
   /** Everyone enrolled, as the hub judges each now. */
   people: () => Identity[]
   events: Events
@@ -390,7 +391,7 @@ export async function createHub(config: Config, version: string, opts: { reset?:
       }),
     catchUp,
   })
-  return { people, app, watch, db, works, walks: walking, blueprints, standards, conventions, welcome, preferences, entities, reader, rules, runs, sources, writes, load, cardinality, budgets, previews, holds, access, findings, git, scorecards, history, values, past, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, scheduleRecords, safePaths, events, visibility, lists, icons, pictures, log, webDir: existsSync(webDir) ? webDir : null, deriver, tick, catchUp, bridge,
+  return { people, app, watch, db, works, walks: walking, blueprints, standards, conventions, welcome, preferences, entities, reader, rules, runs, sources, writes, load, cardinality, budgets, previews, holds, access, findings, git, scorecards, history, values, past, alerts, checks, actions, batches, changeSets, queries, schedules, reports, datasets, approvals, scheduleRecords, safePaths, triggers, events, visibility, lists, icons, pictures, log, webDir: existsSync(webDir) ? webDir : null, deriver, tick, catchUp, bridge,
     drain: () => {
       draining = true
     },

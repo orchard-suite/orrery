@@ -2044,10 +2044,10 @@ unavailable. For the short time both serve, each is safe beside the other:
   termination grace period longer than both. A login proxy in the same pod
   needs a `preStop` sleep longer than the drain, so it outlives the hub.
 - **One hub runs the background work.** Git sync, the built-in checks, the
-  lifecycle pass, action watching, and the Annals and dispatch forwarders run
-  on the hub holding a Postgres advisory lock. The old hub lets go as it
-  stops; the new one takes the lock, reads again everything it keeps in
-  memory, and tells every browser to read again. Its first
+  lifecycle pass, action watching, the budget lights that start actions, and the
+  Annals and dispatch forwarders run on the hub holding a Postgres advisory
+  lock. The old hub lets go as it stops; the new one takes the lock, reads
+  again everything it keeps in memory, and tells every browser to read again. Its first
   background passes then run one after another, so a hub that has just
   taken the lead is not doing all its work at once beside the people it
   serves.
@@ -2480,7 +2480,9 @@ source}`, and no other source may put over it or remove it.
 Agents see the actions they may run through `list_actions` and run one with
 `run_action`. An action may also name the events that start it (`on`): a
 broker posts them to `POST /v1/ingest/events`, and each starts one run, asked
-for the person the action names, once however often it is delivered. The
+for the person the action names, once however often it is delivered. The hub
+makes one such event itself, `orrery.light.moved`, when a number crosses its
+budget, so an action can open a review then. The
 permissions are `actions.report`, `actions.approve`, `actions.manage`,
 `actions.list`, `actions.ask`, and `events.send`; every request, refusal,
 approval, send-back, and finish is an activity row. `docs/actions.md` has the

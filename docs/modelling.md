@@ -1728,7 +1728,8 @@ rest, and worth setting before anyone looks.
   field. A cost judged for this period and the last is two numbers, each
   with its budget and its light. A light that moves from one value to
   another is an `entity.light` row in the activity log, which the hub's
-  forwarders carry.
+  forwarders carry, and an `orrery.light.moved` event that can start an
+  action (`docs/actions.md`, A number that crosses its budget).
 
   ```yaml
   fields:

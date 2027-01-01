@@ -14,6 +14,7 @@ import { DispatchChanges } from './dispatch-changes.ts'
 import { WaitsEvents } from './waits-events.ts'
 import { RunEvents } from './run-events.ts'
 import { EntityEvents } from './entity-events.ts'
+import { LightEvents } from './light-events.ts'
 import { identityFromEnv, tokenSource } from './workload.ts'
 import { createLogger } from './log.ts'
 import { observeFields, observeProcess, startMetrics, timed } from './metrics.ts'
@@ -105,6 +106,9 @@ if (entityTargets.length) {
   const changed = new EntityEvents({ db: hub.db, log: createLogger('entity-events') }, entityTargets.map((t) => ({ url: t.url, token: tokenSource(identity, t.scope), source: t.source ?? `app:${identity.clientId}` })))
   jobs.add('entity events', config.ENTITY_EVENTS_EVERY_SECONDS * 1000, () => timed('entities.events', () => changed.pass()).catch((error) => log.warn('entity events not sent; they go on the next pass', { error })))
 } else log.info('entity events off', { reason: 'ENTITY_EVENTS unset' })
+// A budget light that moved starts the actions that name it, here in the hub: no setting turns it on, and with no such action its rows are passed over unread.
+const lights = new LightEvents({ db: hub.db, triggers: hub.triggers, reader: hub.reader, blueprints: hub.blueprints, log: createLogger('light-events') })
+jobs.add('light events', 5000, () => timed('lights.events', () => lights.pass()).catch((error) => log.warn('budget lights not handed on; they go on the next pass', { error })))
 
 const stopWork = async () => {
   await jobs.stop()

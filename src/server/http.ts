@@ -24,7 +24,7 @@ import { ACTION_RUN_STATES, BATCH_MAX, HELD_MAX_MS, CHANGE_SET_MAX, ENTITY_STATE
 import { parsePeriod, PERIOD_EXAMPLES, type Period } from '../shared/period.ts'
 import { withoutAttached } from '../shared/input-kinds.ts'
 import { AccessError, type Access } from './access.ts'
-import { ActionError, CLAIM_MAX, RUNNER_WIDTH_MAX, STARTER_SEEN_MAX, type Actions, type Lent } from './actions.ts'
+import { ActionError, CLAIM_MAX, RUNNER_WIDTH_MAX, STARTER_SEEN_MAX, type Actions, type EventClaim, type Lent } from './actions.ts'
 import { SignInAgain, type Behalf } from './behalf.ts'
 import { ExplainError, type Explains } from './explain.ts'
 import type { Batches } from './batches.ts'
@@ -61,6 +61,7 @@ import { resultSchema, type Checks } from './checks.ts'
 import type { Scorecards } from './scorecards.ts'
 import { partFilters, partsOf } from '../shared/scorecard.ts'
 import { tiersSchema, triggerSchema } from '../shared/action-spec.ts'
+import { LIGHT_EVENTS } from './light-events.ts'
 import type { Logger } from './log.ts'
 import { createMcpHandler } from './mcp.ts'
 import type { Askers } from './askers.ts'
@@ -2048,7 +2049,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
       await machineHolds(c, 'actions.ask')
       const them = await standIn(person, true, c.get('identity'))
       if (!them.view.seesAction(action)) throw new Hidden(`Unknown action "${action.id}"`)
-      const ask = () => spokenFor(them.person, () => actions.request(action.id, body, them.person, them.view, { via: 'tool', through: actor(c) }))
+      const ask = (claim?: EventClaim) => spokenFor(them.person, () => actions.request(action.id, body, them.person, them.view, { via: 'tool', through: actor(c), ...(claim ? { claim } : {}) }))
       if (!event) return c.json(asked(await ask()), 201)
       // Asked again for the event it asked for before, it answers the run that stands. The id is the product's own, so it is kept apart from an event the hub is sent and from another product's.
       const { run, repeat } = await deps.triggers.once(action.id, `${actor(c)}:${event}`, 'asked', ask)
@@ -3217,6 +3218,13 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
       const issues = parsed[bad]!.error!.issues.map((i) => `${i.path.join('.') || 'event'}: ${i.message}`).join('; ')
       log.warn('events refused: none taken', { actor: actor(c), events: list.length, index: bad, reason: issues })
       return c.json({ error: `events[${bad}]: ${issues}`, index: bad }, 400)
+    }
+    // The hub makes the events of its own lights, and trusts what they say: a sender never posts one.
+    const own = parsed.findIndex((p) => p.data!.type.startsWith(LIGHT_EVENTS))
+    if (own >= 0) {
+      const reason = `type ${parsed[own]!.data!.type}: the hub alone makes the ${LIGHT_EVENTS}* events, of its own lights`
+      log.warn('events refused: none taken', { actor: actor(c), events: list.length, index: own, reason })
+      return c.json({ error: `events[${own}]: ${reason}`, index: own }, 400)
     }
     const caller = c.get('identity')
     const taken = await deps.triggers.take(parsed.map((p) => p.data!), caller.source ?? caller.name)

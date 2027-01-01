@@ -11,7 +11,7 @@
 import { z } from 'zod'
 import type { EventRefusal, EventRun, EventsTakenResponse } from '../shared/api.ts'
 import type { Action, ActionRun, ActionTrigger, Identity } from '../shared/model.ts'
-import { ActionError, type Actions } from './actions.ts'
+import { ActionError, type Actions, type EventClaim } from './actions.ts'
 import { actingAs } from './activity.ts'
 import type { Db } from './db.ts'
 import type { Logger } from './log.ts'
@@ -71,6 +71,13 @@ export function inputsFrom(action: Pick<Action, 'inputs'>, event: CloudEvent): R
   return inputs
 }
 
+/**
+ * An event of the hub's own as the person an entry names sees it: its data
+ * for what the action's inputs ask, read through their view. Throws `Hidden`,
+ * with why, when they may not see what the event says.
+ */
+export type SeenEvent = (event: CloudEvent, action: Action, view: View) => CloudEvent
+
 /** Why an event could not start a run of one action. Nothing is kept for it. */
 class NotStarted extends Error {}
 
@@ -98,8 +105,13 @@ export class Triggers {
     })
   }
 
-  /** Takes the events `sender` posted, in order: each starts a run of every action it meets, once. */
-  async take(events: CloudEvent[], sender: string): Promise<EventsTakenResponse> {
+  /**
+   * Takes the events `sender` posted, in order: each starts a run of every
+   * action it meets, once. `seen` is for the hub's own events alone: what each
+   * says to the person a run is asked for. A failure that is no refusal stops
+   * after the event it came on, once every other action it meets was asked.
+   */
+  async take(events: CloudEvent[], sender: string, seen?: SeenEvent): Promise<EventsTakenResponse> {
     const taken: EventsTakenResponse = { events: events.length, runs: [], refused: [] }
     for (const event of events) {
       const met = this.deps.actions.list().flatMap((action) => {
@@ -109,10 +121,16 @@ export class Triggers {
       })
       const runs: EventRun[] = []
       const refused: EventRefusal[] = []
+      const failed: unknown[] = []
       for (const { action, trigger } of met) {
-        const answer = await this.start(action, trigger, event, sender)
-        if ('error' in answer) refused.push(answer)
-        else runs.push(answer)
+        try {
+          const answer = await this.start(action, trigger, event, sender, seen)
+          if ('error' in answer) refused.push(answer)
+          else runs.push(answer)
+        } catch (error) {
+          this.deps.log.error('event failed to start a run of an action it names', { action: action.id, event: event.id, type: event.type, error })
+          failed.push(error)
+        }
       }
       const repeats = runs.filter((r) => r.repeat).length
       recordEvents('started', runs.length - repeats)
@@ -122,6 +140,7 @@ export class Triggers {
       const facts = { sender, type: event.type, id: event.id, source: event.source, runs: runs.map((r) => r.run), repeats, refused: refused.map((r) => r.action) }
       if (met.length) this.deps.log.info('event taken: it started what names it', facts)
       else this.deps.log.info('event taken: no action names it', facts)
+      if (failed.length) throw failed[0]
       taken.runs.push(...runs)
       taken.refused.push(...refused)
     }
@@ -130,35 +149,36 @@ export class Triggers {
 
   /**
    * The run `ask` starts for one action and one event's id, or the run started
-   * for them before. The row is claimed before the run is asked, in a
-   * transaction that holds it: the same event at the same time waits on it,
-   * and finds the run once it commits. A run that is refused takes its claim
-   * back with it.
+   * for them before. The same event at the same time waits its turn, and
+   * finds the run. `ask` hands the claim on to the run it asks, which writes
+   * it in the transaction that writes the run: a hub that stops in between
+   * never leaves a run nobody finds, and a run that is refused claims nothing.
    */
-  async once(action: string, event: string, type: string, ask: () => Promise<ActionRun>): Promise<{ run: string; repeat: boolean }> {
+  async once(action: string, event: string, type: string, ask: (claim: EventClaim) => Promise<ActionRun>): Promise<{ run: string; repeat: boolean }> {
     return this.deps.db.tx(async (client) => {
-      const claimed = await client.query(`INSERT INTO action_event_runs (action, event, run, type) VALUES ($1, $2, '', $3) ON CONFLICT (action, event) DO NOTHING`, [action, event, type])
-      if (!claimed.rowCount) {
-        const run = (await client.query<{ run: string }>('SELECT run FROM action_event_runs WHERE action = $1 AND event = $2', [action, event])).rows[0]!.run
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`event:${action}:${event}`])
+      const run = (await client.query<{ run: string }>('SELECT run FROM action_event_runs WHERE action = $1 AND event = $2', [action, event])).rows[0]?.run
+      if (run) {
         this.deps.log.info('event delivered again: the run it started stands', { action, event, type, run })
         return { run, repeat: true }
       }
-      const run = await ask()
-      await client.query('UPDATE action_event_runs SET run = $3 WHERE action = $1 AND event = $2', [action, event, run.id])
-      return { run: run.id, repeat: false }
+      const asked = await ask({ event, type })
+      // An ask answered by a run that already stood wrote no run, so its claim is written here.
+      await client.query('INSERT INTO action_event_runs (action, event, run, type) VALUES ($1, $2, $3, $4) ON CONFLICT (action, event) DO NOTHING', [action, event, asked.id, type])
+      return { run: asked.id, repeat: false }
     })
   }
 
   /** One run of `action` for `event`, or the run it started before. */
-  private async start(action: Action, trigger: ActionTrigger, event: CloudEvent, sender: string): Promise<EventRun | EventRefusal> {
+  private async start(action: Action, trigger: ActionTrigger, event: CloudEvent, sender: string, seen?: SeenEvent): Promise<EventRun | EventRefusal> {
     try {
-      const started = await this.once(action.id, event.id, event.type, async () => {
+      const started = await this.once(action.id, event.id, event.type, async (claim) => {
         const person = this.deps.identityFor(trigger.as)
         if (!person) throw new NotStarted(`${trigger.as}, whom the action's on names, no longer signs in to the hub`)
         const view = await this.deps.viewOf(person)
-        const inputs = inputsFrom(action, event)
+        const inputs = inputsFrom(action, seen ? seen(event, action, view) : event)
         // The person asks it, so every row it writes is theirs; the row names the sender that carried the event.
-        const run = await actingAs({ kind: 'user', name: person.name }, () => this.deps.actions.request(action.id, { inputs }, person, view, { via: 'tool', through: sender, event: event.type }))
+        const run = await actingAs({ kind: 'user', name: person.name }, () => this.deps.actions.request(action.id, { inputs }, person, view, { via: 'tool', through: sender, event: event.type, claim }))
         this.deps.log.info('event started a run', { action: action.id, event: event.id, type: event.type, run: run.id, as: person.name, state: run.state, inputs: Object.keys(inputs) })
         return run
       })
