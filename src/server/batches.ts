@@ -416,7 +416,7 @@ export class Batches {
    * Approves every run of a batch that waits for approval, as one decision:
    * each run is approved as it would be alone, judged on its own entity, and
    * one the approver may not decide is left waiting and counted with why. A
-   * run made as a person runs as the approver, from this request's sign-in.
+   * run made as a person still runs as whoever asked.
    * `given` is what the approver gives for the inputs the action asks of
    * whoever approves: each run takes the same values.
    */
@@ -445,12 +445,12 @@ export class Batches {
     return { approved, voted, refused }
   }
 
-  /** Whether a reader may see a batch: who asked for it, an admin, or someone the action lets run and who may see its blueprint. */
+  /** Whether a reader may see a batch: who asked for it, an admin, or someone the action lets run or approve and who may see its blueprint. */
   private async sees(row: BatchRow, identity: Identity, view: View): Promise<boolean> {
     if (row.actor === identity.name || identity.admin || view.all) return true
     const action = this.deps.actions.get(row.action)
     if (!action || !view.seesAction(action) || !view.seesSome(row.blueprint)) return false
-    return this.deps.actions.mayRun(identity, action)
+    return (await this.deps.actions.mayRun(identity, action)) || this.deps.actions.approves(identity, action)
   }
 
   /**

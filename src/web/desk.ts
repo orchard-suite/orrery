@@ -73,13 +73,17 @@ export interface Progress {
 }
 
 /** How far a run is, from its newest step and its action's usual time. */
-export function progressOf(r: Pick<ActionRun, 'state' | 'steps' | 'startedAt' | 'decidedAt' | 'createdAt' | 'retryAt' | 'attempt'>, usualSeconds: number | null | undefined, now: number): Progress {
+export function progressOf(r: Pick<ActionRun, 'state' | 'steps' | 'startedAt' | 'decidedAt' | 'createdAt' | 'retryAt' | 'attempt'> & Partial<Pick<ActionRun, 'readyAt'>>, usualSeconds: number | null | undefined, now: number): Progress {
   const since = (iso: string) => Math.max(0, now - Date.parse(iso))
   if (r.state === 'queued') {
     const due = r.retryAt ? Date.parse(r.retryAt) - now : 0
     if (due > 0) {
       const word = r.attempt > 1 ? 'Will try again' : 'Starts later'
       return { word, waits: true, time: `in ${span(due)}`, share: 0, long: false, said: `${word} in ${span(due)}` }
+    }
+    if (r.readyAt) {
+      const time = span(since(r.readyAt))
+      return { word: 'Ready to start', waits: true, time, share: 0, long: false, said: `Ready for whoever asked to start it, for ${time}` }
     }
     const time = span(since(r.decidedAt ?? r.createdAt))
     return { word: 'Waiting its turn', waits: true, time, share: 0, long: false, said: `Waiting its turn for ${time}` }

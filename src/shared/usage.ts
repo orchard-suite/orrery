@@ -68,6 +68,8 @@ export const CHANGE_EVENTS: Record<ChangeKind, string | null> = {
   'action.declined': 'Action Run Declined',
   'action.returned': 'Action Run Returned',
   'action.cancelled': 'Action Run Cancelled',
+  'action.ready': null,
+  'action.started': 'Action Run Started',
   'action.finished': 'Action Run Finished',
   'action.suspended': 'Action Run Suspended',
   'action.resumed': 'Action Run Resumed',

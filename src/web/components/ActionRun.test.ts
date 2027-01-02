@@ -7,7 +7,7 @@ import type { ActionBatchSummary, ActionRunsResponse, ActionsResponse, ScheduleD
 import type { ActionRun, ActionView } from '../../shared/model.ts'
 import type { ChangeStatement } from '../../shared/change.ts'
 import { keys } from '../api.ts'
-import { ActionRunPage, RowDecide, RunsPanel, ToldAnswer } from './ActionRun.tsx'
+import { ActionRunPage, RowDecide, RunsPanel, staysWords, ToldAnswer } from './ActionRun.tsx'
 
 const awaiting = (id: string, action: string): ActionRun => ({ id, action, entity: null, inputs: {}, by: 'user@example.com', state: 'awaiting', label: null, link: null, summary: null, log: [], steps: [], outputs: {}, claimedBy: null, decidedBy: null, decidedAt: null, tiers: [], revises: null, note: null, attempt: 1, retryAt: null, images: [], canDecide: true, createdAt: '2026-01-05T15:00:00Z', startedAt: null, finishedAt: null })
 
@@ -158,12 +158,14 @@ describe('a secret answer', () => {
     expect(html).toBe(shown('1'))
   })
 
-  it('is approved on its own page, never from a list', () => {
+  it('is approved on its own page by whoever asked, who is shown it there, and from a list by anyone else', () => {
     const client = new QueryClient()
+    client.setQueryData(keys.whoami, { identity: { kind: 'user', name: ME, admin: false, roles: [], permissions: [] }, version: '0.0.0', telemetry: false } satisfies WhoAmIResponse)
     client.setQueryData(keys.actions, { actions: [view('issue', { backend: { type: 'webhook', url: '', finish: 'reveal', secret: true } }), view('deploy')] } satisfies ActionsResponse)
-    const row = (action: string) => renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(RowDecide, { run: awaiting('r1', action), what: action })))
+    const row = (action: string, by = ME) => renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(RowDecide, { run: { ...awaiting('r1', action), by }, what: action })))
     expect(row('issue')).toMatch(/<a href="\/actions\/runs\/r1"[^>]*>Decide on its page, where its answer shows once<\/a>/)
     expect(row('issue')).not.toContain('Approve')
+    expect(row('issue', 'other@example.com')).toContain('Approve')
     expect(row('deploy')).toContain('Approve')
   })
 })
@@ -451,5 +453,19 @@ describe('a plan that gave only an id for a thing', () => {
     const html = page({})
     expect(html).toContain('Name not found')
     expect(html).not.toContain('/entities/')
+  })
+})
+
+describe('whose a run stays once someone else approves it', () => {
+  const backend = { type: 'webhook' as const, url: 'https://hooks.example.com/run', onBehalf: 'directory' }
+
+  it('says it runs as whoever asked, and to whom alone its secret is shown', () => {
+    const secret = { backend: { ...backend, finish: 'reveal' as const, secret: true as const } }
+    expect(staysWords(mine('r1'), secret, true)).toBe('It runs as you, whoever approves it. Its secret is shown to you alone.')
+    expect(staysWords(mine('r1'), secret, false)).toBe(`It runs as ${ME}, whoever approves it. Its secret is shown to them alone.`)
+  })
+
+  it('says nothing of a run that is called as nobody', () => {
+    expect(staysWords(mine('r1'), { backend: { type: 'webhook', url: backend.url } }, false)).toBeNull()
   })
 })

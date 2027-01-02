@@ -96,9 +96,11 @@ The catalog is fixed at its source, never worked around:
   person asked for that outcome, and report the run's id and result.
 - A run that waits for approval answers `approve`, a link. Give the person
   that link and say who must approve it; never ask them to do the work by
-  hand instead. An action that calls an API as a person (its log says "it
-  runs as whoever approves it") runs as the approver, once they approve it
-  signed in on that page. A batch that waits is approved at once on its own
+  hand instead. Whoever approves it, the run is still your person's: it runs
+  as them, and a secret it answers is shown to them alone. One that answers
+  `start` waits for them to start it on its page: give them that link. When
+  they want it later than now, such as at the end of a last working day, send
+  `start`, and it is approved first and starts then. A batch that waits is approved at once on its own
   page, its `url`: give that link, not each run's.
 - Every run that waits is one the person may approve. When a new run takes
   the place of one that still waits, name the old one as `revises`, or take

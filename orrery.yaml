@@ -266,12 +266,12 @@ features:
   domain: self-service
   status: released
   surfaces:
-    api: ["GET /v1/actions", "GET /v1/actions/{id}", "GET /v1/actions/{id}/targets", "POST /v1/actions/{id}/run", "GET /v1/action-runs", "GET /v1/action-runs/{id}", "GET /v1/action-runs/{id}/outputs/{name}", "POST /v1/action-runs/{id}/withdraw"]
+    api: ["GET /v1/actions", "GET /v1/actions/{id}", "GET /v1/actions/{id}/targets", "POST /v1/actions/{id}/run", "GET /v1/action-runs", "GET /v1/action-runs/{id}", "GET /v1/action-runs/{id}/outputs/{name}", "POST /v1/action-runs/{id}/withdraw", "POST /v1/action-runs/{id}/start"]
     pages: [Self-service, Action Run]
     tools: [list_actions, run_action, withdraw_run, get_action_run]
     commands: [orrery actions, orrery action, orrery run, orrery watch, orrery runs]
     jobs: [action watch, action retries, action turns, action retention]
-    events: [Action Form Opened, Action Run Requested, Action Run Cancelled, Action Run Finished, Action Run Wrote Back]
+    events: [Action Form Opened, Action Run Requested, Action Run Cancelled, Action Run Started, Action Run Finished, Action Run Wrote Back]
 - id: sprout-panel
   title: Sprout beside every page
   domain: self-service

@@ -201,12 +201,13 @@ describe('a webhook called as the person who asked', () => {
     expect(done.log.at(-1)!.message).toContain('Support')
   })
 
-  it('calls nothing when the request carries no token of theirs', async () => {
-    const done = await run(await ask('dev@example.org', { accessFor: null }))
-    expect(done.state).toBe('failed')
-    expect(done.log.at(-1)!.message).toContain('only their own signed-in request, their own signed-in approval, or an agent they connected while signed in can start it')
+  it('calls nothing when the request carries no token of theirs, and waits for them to start it', async () => {
+    const left = await run(await ask('dev@example.org', { accessFor: null }))
+    expect(left).toMatchObject({ state: 'queued', readyAt: expect.any(String) })
+    expect(left.log.at(-1)!.message).toContain('ready for dev@example.org to start on its page')
     expect(calls).toHaveLength(0)
     expect(grants).toHaveLength(0)
+    expect((await run(await start('dev@example.org', left.id))).state).toBe('succeeded')
   })
 
   it('never uses a token that names someone else, and sends them to sign in again', async () => {
@@ -467,8 +468,11 @@ async function tool(bearer: string, name: string, args: Record<string, unknown>)
   return JSON.parse(said.result.content[0]!.text) as Record<string, unknown>
 }
 const approve = (email: string, runId: string, opts?: { accessFor?: string | null; lapsed?: boolean }) => session(email, `/v1/action-runs/${runId}/approve`, { method: 'POST', ...body({}) }, opts)
-const asked = async (): Promise<string> => {
-  const said = await tool(agentKey, 'run_action', { action: 'gated', entity: 'account:ada' })
+const start = (email: string, runId: string, opts?: { accessFor?: string | null; lapsed?: boolean; roles?: string[] }) => session(email, `/v1/action-runs/${runId}/start`, { method: 'POST', ...body({}) }, opts)
+/** Dev's agent asks. By default with a token the hub made, which carries no sign-in of dev's; `signed` asks with one that does. */
+const signed = async () => asked(await access('dev@example.org'))
+const asked = async (bearer = agentKey): Promise<string> => {
+  const said = await tool(bearer, 'run_action', { action: 'gated', entity: 'account:ada' })
   expect(said.state).toBe('awaiting')
   return said.run as string
 }
@@ -482,7 +486,7 @@ describe('an answer that is a secret', () => {
     expect((await secret()).status).toBe(200)
   })
 
-  it('is asked for by an agent, and given only to its person, on the page they approve it on', async () => {
+  it('is asked for by an agent, and given only to its person, on its page', async () => {
     for (const bearer of [agentKey, await access('dev@example.org')]) {
       calls.length = 0
       const said = await issued(bearer)
@@ -491,10 +495,6 @@ describe('an answer that is a secret', () => {
       expect(said.next).toContain('The person you act for may approve it themselves')
       expect(said.next).toContain('never given to you')
       expect(calls).toHaveLength(0)
-      // The person's own token is no page of theirs: an agent holds one.
-      const machine = await hub.app.request(`/v1/action-runs/${id}/approve`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${await access('dev@example.org')}` }, ...body({}) }, { surface: 'machine' })
-      expect(machine.status).toBe(409)
-      expect(await machine.text()).toContain(`/actions/runs/${id}`)
       // Nobody else is given it: another who may run the action, or one who holds actions.approve.
       for (const other of ['other@example.org', 'lead@example.org']) expect((await approve(other, id)).status).toBe(403)
       expect(calls).toHaveLength(0)
@@ -503,6 +503,16 @@ describe('an answer that is a secret', () => {
       expect(calls).toHaveLength(1)
       expect(JSON.stringify(await tool(bearer, 'get_action_run', { id }))).not.toContain('hidden-password')
     }
+    // The person's own token is no page of theirs, since an agent holds one: a yes given with it shows nothing, and the page still starts it.
+    const id = (await issued()).run as string
+    const onMachine = async (act: string) => hub.app.request(`/v1/action-runs/${id}/${act}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${await access('dev@example.org')}` }, ...body({}) }, { surface: 'machine' })
+    calls.length = 0
+    expect(await run(await onMachine('approve'))).toMatchObject({ state: 'queued', readyAt: expect.any(String) })
+    const refused = await onMachine('start')
+    expect(refused.status).toBe(409)
+    expect(await refused.text()).toContain(`/actions/runs/${id}`)
+    expect(calls).toHaveLength(0)
+    expect(await run(await start('dev@example.org', id))).toMatchObject({ state: 'succeeded', told: apiBody, toldSecret: ['password'] })
     expect(await holding('hidden-password')).toEqual([])
   })
 
@@ -526,13 +536,38 @@ describe('an answer that is a secret', () => {
     expect(await holding('hidden-password')).toEqual([])
   })
 
-  it('keeps an action\'s own approval: whoever gives it is given the answer', async () => {
+  it('is shown to whoever asked, never to the one who approved it', async () => {
     expect((await secret({}, { approval: true })).status).toBe(200)
     const own = await run(await ask('dev@example.org', undefined, 'issue'))
     expect(own).toMatchObject({ state: 'awaiting', heldFor: 'others' })
-    const done = await run(await approve('lead@example.org', own.id))
+    const yes = await run(await approve('lead@example.org', own.id))
+    expect(yes).toMatchObject({ state: 'queued', readyAt: expect.any(String), decidedBy: 'lead@example.org' })
+    expect(yes.told).toBeUndefined()
+    expect(calls).toHaveLength(0)
+    // Nobody else starts it: not the one who approved it, and no admin.
+    for (const [who, roles] of [['lead@example.org', ['User']], ['admin@example.org', ['Admin']]] as const) expect((await start(who, own.id, { roles: [...roles] })).status).toBe(403)
+    const shown = await run(await session('dev@example.org', `/v1/action-runs/${own.id}`))
+    expect(shown.canStart).toBe(true)
+    expect((await run(await session('lead@example.org', `/v1/action-runs/${own.id}`))).canStart).toBeUndefined()
+    const done = await run(await start('dev@example.org', own.id))
     expect(done).toMatchObject({ state: 'succeeded', told: apiBody })
-    expect(done.log.at(-1)!.message).toBe('webhook answered 200; the answer was given to lead@example.org and not kept')
+    expect(done.log.at(-1)!.message).toBe('webhook answered 200; the answer was given to dev@example.org and not kept')
+    expect(assertionOf(grants.at(-1)!)).toBe('dev@example.org')
+    // Started once, it is started no more.
+    expect((await start('dev@example.org', own.id)).status).toBe(409)
+    expect(await holding('hidden-password')).toEqual([])
+  })
+
+  it('tells only whoever asked that it is ready, and is given up when they never start it', async () => {
+    expect((await secret({}, { approval: true })).status).toBe(200)
+    const own = await run(await ask('dev@example.org', undefined, 'issue'))
+    await approve('lead@example.org', own.id)
+    expect((await hub.db.query(`SELECT 1 FROM changes WHERE kind = 'action.ready' AND detail->>'run' = $1`, [own.id])).rowCount).toBe(1)
+    await hub.db.query(`UPDATE action_runs SET ready_at = now() - interval '8 days' WHERE id = $1`, [own.id])
+    await hub.actions.expire()
+    const over = (await hub.actions.getRun(own.id))!
+    expect(over.state).toBe('cancelled')
+    expect(over.log.at(-1)!.message).toContain('dev@example.org did not start it within')
   })
 
   it('joins no change set, and is marked where an agent lists it', async () => {
@@ -548,8 +583,8 @@ describe('a run made as a person that waits for approval', () => {
   it('is asked by an agent with a token the hub made, and waits with the link to approve it', async () => {
     const said = await tool(agentKey, 'run_action', { action: 'gated', entity: 'account:ada' })
     expect(said).toMatchObject({ state: 'awaiting', approve: `http://localhost:8080/actions/runs/${said.run as string}` })
-    expect(said.next).toContain('runs as whoever approves it')
-    expect((said.log as string[])[0]).toBe('requested by agent, the agent of dev@example.org; waiting for approval; it runs as whoever approves it')
+    expect(said.next).toContain('runs as the person you act for, whoever approves it')
+    expect((said.log as string[])[0]).toBe('requested by agent, the agent of dev@example.org; waiting for approval; it runs as dev@example.org')
     expect(calls).toHaveLength(0)
   })
 
@@ -566,37 +601,92 @@ describe('a run made as a person that waits for approval', () => {
     expect(calls).toHaveLength(0)
   })
 
-  it('runs as the approver, from their own signed-in approval', async () => {
-    const id = await asked()
+  it('runs as whoever asked, from the sign-in their request left it, whoever approves it', async () => {
+    const id = await signed()
     const res = await approve('lead@example.org', id)
     expect(res.status).toBe(200)
     const done = await run(res)
     expect(done).toMatchObject({ state: 'succeeded', by: 'dev@example.org', decidedBy: 'lead@example.org' })
     expect(calls).toHaveLength(1)
     expect(calls[0]!.headers.authorization).toBe('Bearer for-api://ops/.default')
-    expect(assertionOf(grants.at(-1)!)).toBe('lead@example.org')
-    expect(done.log.map((l) => l.message)).toContain('approved by lead@example.org; it runs as lead@example.org, from their own signed-in approval')
+    expect(grants.filter((g) => g.get('assertion')).every((g) => assertionOf(g) === 'dev@example.org')).toBe(true)
+    expect(done.log.map((l) => l.message)).toContain('approved by lead@example.org; it runs as dev@example.org')
     const row = await hub.db.query<{ detail: { runsAs?: string } }>(`SELECT detail FROM changes WHERE kind = 'action.approved' AND detail->>'run' = $1`, [id])
-    expect(row.rows[0]!.detail.runsAs).toBe('lead@example.org')
+    expect(row.rows[0]!.detail.runsAs).toBe('dev@example.org')
   })
 
-  it('refuses an approver who may not run it here themselves, and leaves it waiting', async () => {
+  it('waits for whoever asked to start it when their request left no sign-in, and runs as them then', async () => {
     const id = await asked()
-    const res = await approve('outsider@example.org', id)
-    expect(res.status).toBe(403)
-    expect(((await res.json()) as { error: string }).error).toBe('This run is made as whoever approves it, and only someone who may run "Unlock an account" here themselves approves it')
+    expect(await run(await approve('lead@example.org', id))).toMatchObject({ state: 'queued', readyAt: expect.any(String) })
     expect(calls).toHaveLength(0)
-    expect((await run(await approve('lead@example.org', id))).state).toBe('succeeded')
+    expect((await start('lead@example.org', id)).status).toBe(403)
+    expect((await run(await start('dev@example.org', id))).state).toBe('succeeded')
+    expect(grants.every((g) => assertionOf(g) === 'dev@example.org')).toBe(true)
   })
 
-  it('refuses an approval that carries no sign-in of the approver, and leaves it waiting', async () => {
-    const id = await asked()
-    const res = await approve('lead@example.org', id, { accessFor: null })
-    expect(res.status).toBe(403)
-    expect(await res.text()).toContain('approve it on the run\'s page')
-    expect((await run(await session('lead@example.org', `/v1/action-runs/${id}`))).state).toBe('awaiting')
+  it('is approved by someone who may not run it there themselves, with no sign-in of theirs', async () => {
+    const id = await signed()
+    const done = await run(await approve('outsider@example.org', id, { accessFor: null }))
+    expect(done).toMatchObject({ state: 'succeeded', decidedBy: 'outsider@example.org' })
+    expect(calls).toHaveLength(1)
+  })
+
+  it('is not approved once whoever asked may no longer run it', async () => {
+    expect((await admin('/v1/actions/leaving', { method: 'PUT', ...body(unlock({}, { approval: true, access: { grants: [{ values: ['dev@example.org'] }] } })) })).status).toBe(200)
+    const held = await run(await ask('dev@example.org', undefined, 'leaving'))
+    expect((await admin('/v1/actions/leaving', { method: 'PUT', ...body(unlock({}, { approval: true, access: { grants: [{ values: ['other@example.org'] }] } })) })).status).toBe(200)
+    const res = await approve('lead@example.org', held.id)
+    expect(res.status).toBe(409)
+    expect(await res.text()).toContain('dev@example.org may no longer run')
     expect(calls).toHaveLength(0)
-    expect((await run(await approve('lead@example.org', id))).state).toBe('succeeded')
+  })
+
+  it('takes only the people its action names as approvers, who need no right to run it, its asker among them', async () => {
+    const named = (who: string[], extra: Record<string, unknown> = {}) => admin('/v1/actions/named', { method: 'PUT', ...body(unlock({}, { approval: true, approvers: [{ values: who }], access: { grants: [{ values: ['dev@example.org'] }] }, ...extra })) })
+    expect((await named(['outsider@example.org', 'dev@example.org'])).status).toBe(200)
+    const first = await run(await ask('dev@example.org', undefined, 'named'))
+    expect(await run(await session('dev@example.org', `/v1/action-runs/${first.id}`))).toMatchObject({ state: 'awaiting', askerDecides: true })
+    // Neither a holder of actions.approve, who cannot see it, nor an admin stands in for them.
+    expect((await approve('lead@example.org', first.id)).status).toBe(404)
+    expect((await session('admin@example.org', `/v1/action-runs/${first.id}/approve`, { method: 'POST', ...body({}) }, { roles: ['Admin'] })).status).toBe(403)
+    expect((await run(await session('outsider@example.org', `/v1/action-runs/${first.id}`))).canDecide).toBe(true)
+    expect((await run(await approve('outsider@example.org', first.id))).state).toBe('succeeded')
+    const second = await run(await ask('dev@example.org', undefined, 'named'))
+    expect(await run(await approve('dev@example.org', second.id))).toMatchObject({ state: 'succeeded', decidedBy: 'dev@example.org' })
+    expect((await named(['outsider@example.org', 'dev@example.org'], { selfApproval: false })).status).toBe(200)
+    const third = await run(await ask('dev@example.org', undefined, 'named'))
+    expect((await approve('dev@example.org', third.id)).status).toBe(403)
+    // An action nobody approves names nobody to.
+    expect((await admin('/v1/actions/named', { method: 'PUT', ...body(unlock({}, { approvers: [{ values: ['lead@example.org'] }] })) })).status).toBe(400)
+  })
+
+  it('is approved before the start it was asked with, and runs as whoever asked when that comes', async () => {
+    const soon = new Date(Date.now() + 3_600_000).toISOString()
+    const put = (start: string) => session('dev@example.org', '/v1/actions/gated/run', { method: 'POST', ...body({ entity: { blueprint: 'account', key: 'ada' }, inputs: {}, start }) })
+    for (const bad of ['tomorrow', new Date(Date.now() - 1000).toISOString(), new Date(Date.now() + 400 * 86_400_000).toISOString()]) expect((await put(bad)).status).toBe(400)
+    const held = await run(await put(soon))
+    expect(held).toMatchObject({ state: 'awaiting', startAt: soon })
+    expect(await run(await approve('lead@example.org', held.id))).toMatchObject({ state: 'queued', retryAt: soon })
+    await hub.actions.retryDue()
+    await hub.actions.turns()
+    expect(calls).toHaveLength(0)
+    assertionsEnded = true
+    await hub.db.query(`UPDATE action_runs SET start_at = now() - interval '1 second', retry_at = now() - interval '1 second' WHERE id = $1`, [held.id])
+    await hub.actions.retryDue()
+    await vi.waitFor(async () => expect((await hub.actions.getRun(held.id))!.state).toBe('succeeded'))
+    expect(calls).toHaveLength(1)
+  })
+
+  it('is called off at its start once whoever asked may no longer run it', async () => {
+    const save = (who: string) => admin('/v1/actions/later', { method: 'PUT', ...body(unlock({}, { access: { grants: [{ values: [who] }] } })) })
+    expect((await save('dev@example.org')).status).toBe(200)
+    const put = await run(await session('dev@example.org', '/v1/actions/later/run', { method: 'POST', ...body({ entity: { blueprint: 'account', key: 'ada' }, inputs: {}, start: new Date(Date.now() + 3_600_000).toISOString() }) }))
+    expect(put.state).toBe('queued')
+    expect((await save('other@example.org')).status).toBe(200)
+    await hub.db.query(`UPDATE action_runs SET start_at = now() - interval '1 second', retry_at = now() - interval '1 second' WHERE id = $1`, [put.id])
+    await hub.actions.retryDue()
+    expect((await hub.actions.getRun(put.id))!.state).toBe('cancelled')
+    expect(calls).toHaveLength(0)
   })
 
   it('is never started by an approval made with a token the hub made, even the approver\'s own', async () => {
@@ -608,8 +698,8 @@ describe('a run made as a person that waits for approval', () => {
     expect(calls).toHaveLength(0)
   })
 
-  it('runs every run of a batch as the approver, on one approval', async () => {
-    const res = await hub.app.request('/v1/actions/gated/batch', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${agentKey}` }, ...body({ entities: [{ blueprint: 'account', key: 'ada' }, { blueprint: 'account', key: 'bob' }] }) }, { surface: 'machine' })
+  it('runs every run of a batch as whoever asked, on one approval', async () => {
+    const res = await hub.app.request('/v1/actions/gated/batch', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${await access('dev@example.org')}` }, ...body({ entities: [{ blueprint: 'account', key: 'ada' }, { blueprint: 'account', key: 'bob' }] }) }, { surface: 'machine' })
     expect(res.status).toBe(201)
     const batch = ((await res.json()) as { id: string }).id
     expect(calls).toHaveLength(0)
@@ -621,28 +711,24 @@ describe('a run made as a person that waits for approval', () => {
     const runs = await hub.db.query<{ actor: string; decided_by: string; state: string; log: { message: string }[] }>('SELECT actor, decided_by, state, log FROM action_runs WHERE batch = $1', [batch])
     for (const r of runs.rows) {
       expect(r).toMatchObject({ actor: 'dev@example.org', decided_by: 'lead@example.org', state: 'succeeded' })
-      expect(r.log.map((l) => l.message)).toContain('approved by lead@example.org; it runs as lead@example.org, from their own signed-in approval')
+      expect(r.log.map((l) => l.message)).toContain('approved by lead@example.org; it runs as dev@example.org')
     }
   })
 })
 
 describe('a change set of runs made as a person', () => {
-  it('runs every run as the approver, on one signed-in approval, and on none without it', async () => {
-    const said = await tool(agentKey, 'propose_changes', { title: 'Unlock both', note: 'They asked on the desk', items: [{ action: 'gated', entity: 'account:ada' }, { action: 'unlock', entity: 'account:bob' }] })
+  it('runs every run as whoever asked, on one approval that carries no sign-in', async () => {
+    const said = await tool(await access('dev@example.org'), 'propose_changes', { title: 'Unlock both', note: 'They asked on the desk', items: [{ action: 'gated', entity: 'account:ada' }, { action: 'unlock', entity: 'account:bob' }] })
     expect(said).toMatchObject({ decision: 'pending', changes: 2 })
-    expect(said.next).toContain('run as whoever approves them')
+    expect(said.next).toContain('run as the person you act for')
     const set = said.set as string
     expect(calls).toHaveLength(0)
-    const unsigned = await session('lead@example.org', `/v1/change-sets/${set}/approve`, { method: 'POST', ...body({}) }, { accessFor: null })
-    expect(unsigned.status).toBe(403)
-    expect(await unsigned.text()).toContain('approve it on its page')
-    expect(calls).toHaveLength(0)
-    const approved = await session('lead@example.org', `/v1/change-sets/${set}/approve`, { method: 'POST', ...body({}) })
+    const approved = await session('lead@example.org', `/v1/change-sets/${set}/approve`, { method: 'POST', ...body({}) }, { accessFor: null })
     expect(approved.status).toBe(200)
     expect(await approved.json()).toMatchObject({ approved: 2, voted: 0 })
     expect(calls.map((c) => c.url).sort()).toEqual(['/users/ada/unlock', '/users/bob/unlock'])
     expect(calls.every((c) => c.headers.authorization === 'Bearer for-api://ops/.default')).toBe(true)
-    expect(grants.every((g) => assertionOf(g) === 'lead@example.org')).toBe(true)
+    expect(grants.filter((g) => g.get('assertion')).every((g) => assertionOf(g) === 'dev@example.org')).toBe(true)
     const runs = await hub.db.query<{ actor: string; decided_by: string; state: string }>('SELECT actor, decided_by, state FROM action_runs WHERE change_set = $1 ORDER BY set_index', [set])
     expect(runs.rows).toEqual([
       { actor: 'dev@example.org', decided_by: 'lead@example.org', state: 'succeeded' },
@@ -658,24 +744,18 @@ describe('a sign-in whose token for the hub has lapsed', () => {
     return (await res.json()) as { error: string; signIn?: string }
   }
 
-  it('sends the approver of a change set to sign in again, and approves nothing until they do', async () => {
-    const said = await tool(agentKey, 'propose_changes', { title: 'Unlock both again', note: 'Asked twice', items: [{ action: 'gated', entity: 'account:ada' }, { action: 'unlock', entity: 'account:bob' }] })
-    const set = said.set as string
-    const lapsed = await refused(await session('lead@example.org', `/v1/change-sets/${set}/approve`, { method: 'POST', ...body({}) }, { lapsed: true }))
-    expect(lapsed).toEqual({ error: 'Approving this change set needs your own sign-in, and the one your browser holds has lapsed: sign in again, then do it once more', signIn: '/oauth2/start' })
-    expect(calls).toHaveLength(0)
-    const runs = await hub.db.query<{ state: string }>('SELECT state FROM action_runs WHERE change_set = $1', [set])
-    expect(runs.rows.every((r) => r.state === 'awaiting')).toBe(true)
-    const approved = await session('lead@example.org', `/v1/change-sets/${set}/approve`, { method: 'POST', ...body({}) })
-    expect(await approved.json()).toMatchObject({ approved: 2, voted: 0 })
+  it('asks nothing of an approver, who lends the run nothing', async () => {
+    const id = await signed()
+    expect((await run(await approve('lead@example.org', id, { lapsed: true }))).state).toBe('succeeded')
   })
 
-  it('sends the approver of one run to sign in again, and leaves it waiting', async () => {
+  it('sends whoever asked to sign in again before they start or approve their own, and leaves it waiting', async () => {
     const id = await asked()
-    expect((await refused(await approve('lead@example.org', id, { lapsed: true }))).signIn).toBe('/oauth2/start')
-    expect((await run(await session('lead@example.org', `/v1/action-runs/${id}`))).state).toBe('awaiting')
+    expect((await run(await approve('lead@example.org', id))).state).toBe('queued')
+    expect((await refused(await start('dev@example.org', id, { lapsed: true }))).error).toBe('Starting this run needs your own sign-in, and the one your browser holds has lapsed: sign in again, then do it once more')
+    expect((await run(await session('dev@example.org', `/v1/action-runs/${id}`))).canStart).toBe(true)
     expect(calls).toHaveLength(0)
-    expect((await run(await approve('lead@example.org', id))).state).toBe('succeeded')
+    expect((await run(await start('dev@example.org', id))).state).toBe('succeeded')
   })
 
   it('sends a person asking for a run made as them to sign in again, and starts none', async () => {
@@ -694,9 +774,9 @@ describe('a sign-in whose token for the hub has lapsed', () => {
 describe('a change set of runs made as a person that wait their turn', () => {
   const items = (n: number) => Array.from({ length: n }, (_, i) => ({ action: 'paced', entity: `account:${i % 2 ? 'bob' : 'ada'}`, inputs: { n: String(i + 1) } }))
   const states = async (set: string) => (await hub.db.query<{ state: string; decided_by: string; behalf_grant: string | null }>('SELECT state, decided_by, behalf_grant FROM action_runs WHERE change_set = $1 ORDER BY set_index', [set])).rows
-  /** Proposes the set as dev's agent, approves it as lead with the API holding its first answer, then ends the approval's own token before the rest start. */
+  /** Proposes the set as dev's agent, approves it as lead with the API holding its first answer, then ends the token dev's agent asked with before the rest start. */
   const approvedThenEnded = async (n: number): Promise<string> => {
-    const said = await tool(agentKey, 'propose_changes', { title: 'Unlock in turn', items: items(n) })
+    const said = await tool(await access('dev@example.org'), 'propose_changes', { title: 'Unlock in turn', items: items(n) })
     expect(said).toMatchObject({ decision: 'pending', changes: n })
     const set = said.set as string
     let open!: () => void
@@ -706,8 +786,8 @@ describe('a change set of runs made as a person that wait their turn', () => {
     // The first holds its turn; the rest wait it, past the approval.
     const queued = (await states(set)).filter((r) => r.state === 'queued')
     expect(queued).toHaveLength(n - 1)
-    // Each holds the grant lead's approval left it, sealed, never as the issuer gave it.
-    if (!noRefresh) expect(queued.every((r) => !!r.behalf_grant && !r.behalf_grant.includes('lead@example.org'))).toBe(true)
+    // Each holds the grant dev's request left it, sealed, never as the issuer gave it.
+    expect(queued.every((r) => !!r.behalf_grant && !r.behalf_grant.includes('dev@example.org'))).toBe(true)
     assertionsEnded = true
     open()
     apiGate = null
@@ -718,7 +798,7 @@ describe('a change set of runs made as a person that wait their turn', () => {
     expect((await admin('/v1/actions/paced', { method: 'PUT', ...body(unlock({}, { approval: true, concurrency: 1, inputs: { n: { type: 'string' } }, access: { grants: [{ values: ['dev@example.org', 'lead@example.org'] }] } })) })).status).toBe(200)
   })
 
-  it('runs every item as the approver, though the approval\'s token ended before the later ones started', async () => {
+  it('runs every item as whoever asked, though their request\'s token ended before the later ones started', async () => {
     shortLived = true
     const set = await approvedThenEnded(4)
     await vi.waitFor(async () => {
@@ -728,63 +808,65 @@ describe('a change set of runs made as a person that wait their turn', () => {
     expect((await states(set)).every((r) => r.decided_by === 'lead@example.org' && r.behalf_grant === null)).toBe(true)
     expect(calls).toHaveLength(4)
     expect(calls.every((c) => c.headers.authorization === 'Bearer for-api://ops/.default')).toBe(true)
-    // The later runs asked for their tokens with the grant lead's approval left them, and with nothing else.
+    // The later runs asked for their tokens with the grant dev's request left them, and with nothing else.
     const redeemed = grants.filter((g) => g.get('grant_type') === 'refresh_token')
     expect(redeemed.length).toBeGreaterThanOrEqual(2)
-    expect(redeemed.every((g) => /^refresh-\d+-lead@example\.org$/.test(g.get('refresh_token') ?? '') && g.get('scope') === 'api://ops/.default')).toBe(true)
+    expect(redeemed.every((g) => /^refresh-\d+-dev@example\.org$/.test(g.get('refresh_token') ?? '') && g.get('scope') === 'api://ops/.default')).toBe(true)
   })
 
-  it('asks again for the items that failed, and runs them as whoever approves the new set', async () => {
-    noRefresh = true
-    shortLived = true
+  it('leaves the items it holds no sign-in for to whoever asked, each in its turn', async () => {
+    const said = await tool(agentKey, 'propose_changes', { title: 'Unlock in turn', items: items(2) })
+    const set = said.set as string
+    expect((await session('lead@example.org', `/v1/change-sets/${set}/approve`, { method: 'POST', ...body({}) })).status).toBe(200)
+    await hub.actions.turns()
+    const ready = (await hub.db.query<{ id: string }>(`SELECT id FROM action_runs WHERE change_set = $1 AND ready_at IS NOT NULL`, [set])).rows
+    expect(ready).toHaveLength(2)
+    for (const { id } of ready) expect((await start('dev@example.org', id)).status).toBe(200)
+    await vi.waitFor(async () => {
+      await hub.actions.turns()
+      expect((await states(set)).map((r) => r.state)).toEqual(['succeeded', 'succeeded'])
+    }, { timeout: 15_000, interval: 100 })
+    expect(calls).toHaveLength(2)
+  })
+
+  it('asks again for the items that failed, and runs them as whoever asks for the new set', async () => {
+    apiAnswer = 500
     const set = await approvedThenEnded(3)
     await vi.waitFor(async () => {
       await hub.actions.turns()
-      expect((await states(set)).map((r) => r.state)).toEqual(['succeeded', 'failed', 'failed'])
+      expect((await states(set)).map((r) => r.state)).toEqual(['failed', 'failed', 'failed'])
     }, { timeout: 15_000, interval: 100 })
-    const failed = await hub.db.query<{ log: { message: string }[] }>(`SELECT log FROM action_runs WHERE change_set = $1 AND state = 'failed'`, [set])
-    for (const r of failed.rows) expect(r.log.at(-1)!.message).toMatch(/AADSTS500133|own signed-in request, their own signed-in approval/)
     assertionsEnded = false
-    noRefresh = false
-    const shown = (await (await session('dev@example.org', `/v1/change-sets/${set}`)).json()) as { canRetry: boolean }
-    expect(shown.canRetry).toBe(true)
-    const again = await hub.app.request(`/v1/change-sets/${set}/retry`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${agentKey}` }, ...body({}) }, { surface: 'machine' })
+    apiAnswer = 200
+    expect(((await (await session('dev@example.org', `/v1/change-sets/${set}`)).json()) as { canRetry: boolean }).canRetry).toBe(true)
+    const again = await session('dev@example.org', `/v1/change-sets/${set}/retry`, { method: 'POST', ...body({}) })
     expect(again.status).toBe(201)
     const retry = ((await again.json()) as { id: string }).id
-    expect((await states(retry)).map((r) => r.state)).toEqual(['awaiting', 'awaiting'])
+    expect((await states(retry)).map((r) => r.state)).toEqual(['awaiting', 'awaiting', 'awaiting'])
     calls.length = 0
-    const approved = await session('lead@example.org', `/v1/change-sets/${retry}/approve`, { method: 'POST', ...body({}) })
-    expect(approved.status).toBe(200)
+    expect((await session('lead@example.org', `/v1/change-sets/${retry}/approve`, { method: 'POST', ...body({}) })).status).toBe(200)
     await vi.waitFor(async () => {
       await hub.actions.turns()
-      expect((await states(retry)).map((r) => r.state)).toEqual(['succeeded', 'succeeded'])
+      expect((await states(retry)).map((r) => r.state)).toEqual(['succeeded', 'succeeded', 'succeeded'])
     }, { timeout: 15_000, interval: 100 })
-    expect((await states(retry)).every((r) => r.decided_by === 'lead@example.org')).toBe(true)
-    expect(calls).toHaveLength(2)
+    expect(calls).toHaveLength(3)
   })
 })
 
-describe('a run made as a person that nobody but its asker could approve', () => {
-  // Only the admin may run it, so nobody else may approve it into running as them: lead holds actions.approve but may not run it.
+describe('a run made as a person that nobody but its asker may run', () => {
+  // Only the admin may run it. lead holds actions.approve, and needs no right to run it to say yes.
   const solo = (extra: Record<string, unknown> = {}) => unlock({}, { approval: true, selfApproval: false, batch: { max: 5 }, access: { grants: [{ values: ['admin@example.org'] }] }, ...extra })
 
   beforeAll(async () => {
     expect((await admin('/v1/actions/solo', { method: 'PUT', ...body(solo()) })).status).toBe(200)
   })
 
-  it('is refused as it is asked, where the action keeps its asker from approving, saying what would let someone approve it', async () => {
-    const res = await admin('/v1/actions/solo/run', { method: 'POST', ...body({ entity: { blueprint: 'account', key: 'ada' }, inputs: {} }) })
-    const said = await res.text()
-    expect(said).toContain('This run would wait for an approval nobody can give. Nobody but you could approve it')
-    expect(said).toContain('selfApproval: false')
-    expect((await hub.db.query(`SELECT 1 FROM action_runs WHERE action = 'solo'`)).rowCount).toBe(0)
-  })
-
-  it('turns down every run of a batch nobody could approve, and asks none', async () => {
-    const res = await admin('/v1/actions/solo/batch', { method: 'POST', ...body({ entities: [{ blueprint: 'account', key: 'ada' }, { blueprint: 'account', key: 'bob' }] }) })
-    expect(res.status).toBe(400)
-    expect(await res.text()).toContain('an approval nobody can give')
-    expect((await hub.db.query(`SELECT 1 FROM action_runs WHERE action = 'solo'`)).rowCount).toBe(0)
+  it('is approved by another, where the action keeps its asker from approving, and still runs as its asker', async () => {
+    const held = await run(await admin('/v1/actions/solo/run', { method: 'POST', ...body({ entity: { blueprint: 'account', key: 'ada' }, inputs: {} }) }))
+    expect(held).toMatchObject({ state: 'awaiting' })
+    expect((await session('admin@example.org', `/v1/action-runs/${held.id}/approve`, { method: 'POST', ...body({}) }, { roles: ['Admin'] })).status).toBe(403)
+    expect((await run(await approve('lead@example.org', held.id))).state).toBe('succeeded')
+    expect(grants.filter((g) => g.get('assertion')).every((g) => assertionOf(g) === 'admin@example.org')).toBe(true)
   })
 
   it('lets its asker approve it, signed in, when the action says nothing of self approval, and runs it as them', async () => {
@@ -821,15 +903,17 @@ describe('an approval record of a run made as a person', () => {
 
   it('names who may approve it, and judges them again when the action changes', async () => {
     const id = await asked()
+    const gated = (extra: Record<string, unknown> = {}) => unlock({}, { approval: true, batch: { max: 5 }, access: { rules: [{ grants: [{ values: ['dev@example.org', 'lead@example.org'] }] }, { grants: [{ values: ['outsider@example.org'] }], where: { field: '$key', op: 'eq', value: 'bob' } }] }, ...extra })
+    const approvers = async () => (await recordOf(id)).relations.approvers?.map((r) => r.key).sort()
     await hub.approvals.pass()
-    expect((await recordOf(id)).relations.approvers?.map((r) => r.key).sort()).toEqual(['admin', 'lead'])
-    // lead may no longer run it, so may no longer approve it into running as them.
-    expect((await admin('/v1/actions/gated', { method: 'PUT', ...body(unlock({}, { approval: true, batch: { max: 5 }, access: { grants: [{ values: ['dev@example.org'] }] } })) })).status).toBe(200)
+    expect(await approvers()).toEqual(['admin', 'lead'])
+    // Named approvers are the whole of who decides it: no admin beside them, and its asker once named.
+    expect((await admin('/v1/actions/gated', { method: 'PUT', ...body(gated({ approvers: [{ values: ['lead@example.org', 'dev@example.org'] }] })) })).status).toBe(200)
     await hub.approvals.pass()
-    expect((await recordOf(id)).relations.approvers?.map((r) => r.key)).toEqual(['admin'])
-    expect((await admin('/v1/actions/gated', { method: 'PUT', ...body(unlock({}, { approval: true, batch: { max: 5 }, access: { rules: [{ grants: [{ values: ['dev@example.org', 'lead@example.org'] }] }, { grants: [{ values: ['outsider@example.org'] }], where: { field: '$key', op: 'eq', value: 'bob' } }] } })) })).status).toBe(200)
+    expect(await approvers()).toEqual(['dev', 'lead'])
+    expect((await admin('/v1/actions/gated', { method: 'PUT', ...body(gated()) })).status).toBe(200)
     await hub.approvals.pass()
-    expect((await recordOf(id)).relations.approvers?.map((r) => r.key).sort()).toEqual(['admin', 'lead'])
+    expect(await approvers()).toEqual(['admin', 'lead'])
   })
 
   it('says why it was asked as Markdown and part by part, a plan thing by thing', async () => {
@@ -849,39 +933,27 @@ describe('an approval record of a run made as a person', () => {
     expect((await recordOf(named.run as string)).fields.reason).toBe(`Asked by: agent, for dev@example.org\n\nEnvironment: prod\n\nPlanned: Lets ${title} read reports.`)
   })
 
-  it('is approved from its row as the person who pressed Approve, signed in, and runs as them', async () => {
-    const id = await asked()
+  it('is approved from its row, with no sign-in of the approver, and runs as whoever asked', async () => {
+    const id = await signed()
     await hub.approvals.pass()
-    const decided = await run(await decideFrom('lead@example.org', id))
+    const decided = await run(await decideFrom('lead@example.org', id, { accessFor: null }))
     expect(decided.state).toBe('succeeded')
     const done = await run(await session('lead@example.org', `/v1/action-runs/${id}`))
     expect(done).toMatchObject({ state: 'succeeded', by: 'dev@example.org', decidedBy: 'lead@example.org' })
     expect(calls).toHaveLength(1)
     const row = await hub.db.query<{ detail: { runsAs?: string } }>(`SELECT detail FROM changes WHERE kind = 'action.approved' AND detail->>'run' = $1`, [id])
-    expect(row.rows[0]!.detail.runsAs).toBe('lead@example.org')
+    expect(row.rows[0]!.detail.runsAs).toBe('dev@example.org')
   })
 
-  it('tells a portal reading for its approver that approving it needs their own sign-in, and a signed-in reader nothing', async () => {
+  it('asks a portal for no sign-in of the approver, who lends the run nothing', async () => {
     const id = await asked()
     await hub.approvals.pass()
     await hub.access.saveRole('portal', { title: 'Portal', permissions: ['actions.list', 'actions.ask'] }, { admin: true, permissions: [] })
     const portal = (await hub.sources.issueToken('access', 'portal', { role: 'portal' })).token
-    const actionsOf = (mine: MyApprovals) => mine.rows!.find((r) => r.key === `orrery/run/${id}`)!.actions
     const read = await hub.app.request('/v1/mine/approvals?for=lead@example.org&rows=50', { headers: { authorization: `Bearer ${portal}` } }, { surface: 'machine' })
-    expect(actionsOf((await read.json()) as MyApprovals)).toMatchObject([{ id: 'approve_record', ownSignIn: true }])
-    const own = actionsOf((await (await session('lead@example.org', '/v1/mine/approvals?rows=50')).json()) as MyApprovals)
-    expect(own).toHaveLength(1)
-    expect(own[0]!.ownSignIn).toBeUndefined()
-  })
-
-  it('says where to approve it when the press carries no sign-in of theirs, and leaves it waiting', async () => {
-    const id = await asked()
-    await hub.approvals.pass()
-    const decided = await run(await decideFrom('lead@example.org', id, { accessFor: null }))
-    expect(decided.state).toBe('failed')
-    expect(decided.log.at(-1)!.message).toContain(`approve it on the run's page, http://localhost:8080/actions/runs/${id}`)
-    expect((await run(await session('lead@example.org', `/v1/action-runs/${id}`))).state).toBe('awaiting')
-    expect(calls).toHaveLength(0)
+    const actions = ((await read.json()) as MyApprovals).rows!.find((r) => r.key === `orrery/run/${id}`)!.actions
+    expect(actions).toMatchObject([{ id: 'approve_record' }])
+    expect(actions[0]!.ownSignIn).toBeUndefined()
   })
 })
 
@@ -932,9 +1004,22 @@ describe('an agent connected through the hub\'s own sign-in', () => {
   it('calls nothing for an agent its person connected without a sign-in to keep', async () => {
     const agent = await connect('dev@example.org', { accessFor: null })
     const said = await tool(agent.token, 'run_action', { action: 'unlock', entity: 'account:ada' })
-    expect(said.state).toBe('failed')
+    expect(said).toMatchObject({ state: 'queued', start: `http://localhost:8080/actions/runs/${said.run as string}` })
     expect((said.log as string[]).at(-1)).toContain('the agent that asked holds no sign-in of theirs for "ops": connect the agent again')
     expect(calls).toHaveLength(0)
+  })
+
+  it('leaves its sign-in with a run that waits, which runs as them once another approves it', async () => {
+    shortLived = true
+    const agent = await connect('dev@example.org')
+    const id = await asked(agent.token)
+    expect((await hub.db.query(`SELECT 1 FROM action_runs WHERE id = $1 AND behalf_grant IS NOT NULL`, [id])).rowCount).toBe(1)
+    expect((await run(await approve('lead@example.org', id, { accessFor: null }))).state).toBe('succeeded')
+    expect(calls).toHaveLength(1)
+    // A run withdrawn keeps nothing.
+    const other = await asked(agent.token)
+    await tool(agent.token, 'withdraw_run', { id: other })
+    expect((await hub.db.query(`SELECT 1 FROM action_runs WHERE id = ANY($1) AND behalf_grant IS NOT NULL`, [[id, other]])).rowCount).toBe(0)
   })
 
   it('stops calling as the person once the agent is disconnected', async () => {
@@ -1013,7 +1098,7 @@ describe('the delegates a hub is set up with', () => {
     expect(await askingAs('A@example.org', 'tok-a', () => behalf.tokenFor('ops', 'a@example.org', url))).toBe('t1')
     expect(await askingAs('b@example.org', 'tok-b', () => behalf.tokenFor('ops', 'b@example.org', url))).toBe('t2')
     await expect(askingAs('b@example.org', 'tok-b', () => behalf.tokenFor('ops', 'a@example.org', url))).rejects.toBeInstanceOf(BehalfError)
-    await expect(behalf.tokenFor('ops', 'a@example.org', url)).rejects.toThrow(/own signed-in request, their own signed-in approval/)
+    await expect(behalf.tokenFor('ops', 'a@example.org', url)).rejects.toThrow(/own signed-in request, or an agent they connected/)
     await expect(askingAs('a@example.org', 'tok-a', () => behalf.tokenFor('nope', 'a@example.org', url))).rejects.toThrow(/not set up/)
   })
 
@@ -1039,7 +1124,7 @@ describe('the delegates a hub is set up with', () => {
       return new Response(JSON.stringify({ access_token: `t${asked.length}`, expires_in: 120, ...(form.get('scope')?.includes('offline_access') || form.get('grant_type') === 'refresh_token' ? { refresh_token: `refresh-${asked.length}` } : {}) }))
     }, () => clock)
     const url = 'https://ops.example.org/x'
-    await expect(behalf.hold('ops', 'a@example.org')).rejects.toThrow(/own signed-in approval/)
+    await expect(behalf.hold('ops', 'a@example.org')).rejects.toThrow(/own signed-in request/)
     const held = (await askingAs('a@example.org', 'tok-a', () => behalf.hold('ops', 'a@example.org')))!
     expect(asked[0]!.get('scope')).toBe('s offline_access')
     // A '-' is never in the box's base64, so this cannot match by chance.

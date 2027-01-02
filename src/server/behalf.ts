@@ -4,10 +4,11 @@
 // proving itself with the pod's workload identity, never a secret. The API
 // then sees the person, decides as it would for them anywhere, and logs them.
 //
-// A run that waits its turn after the approval that started it keeps the
-// issuer's refresh-capable grant from that approval, sealed, and asks for a
-// fresh token with it when its turn comes (`hold`). It is taken off the run as
-// the run is handed on, so a retry or a schedule never finds one.
+// A run that waits (for an approval, for its start, or for its turn) keeps the
+// issuer's refresh-capable grant from the request that asked for it, sealed,
+// and asks for a fresh token with it when it starts (`hold`). It is always the
+// asker's: whoever approves a run lends it nothing. It is taken off the run as
+// the run is handed on, so a schedule never finds one.
 //
 // An agent a person connects through the hub's own sign-in (ORY-2006) keeps,
 // from that signed-in approval, the issuer's grant for each delegate
@@ -15,7 +16,8 @@
 // it while the agent's request is under way (`heldByAgent`), so the call is
 // still made from the person's own sign-in, never from the token the hub made
 // the agent: that token only says which agent asks. Disconnecting the agent
-// ends what it holds.
+// ends what it holds. A run it asked that still waits keeps its own copy, and
+// withdrawing the run ends that.
 //
 // A delegate that takes the hub's own sign-in needs no trade: its scope names
 // the hub's own audience, as where one sign-in serves every app of an estate,
@@ -128,6 +130,9 @@ export class SignInAgain extends Error {}
 /** Why the hub cannot call as a person. The message is said in the run's log. */
 export class BehalfError extends Error {}
 
+/** Why the hub cannot call as a person now, where their own signed-in request could: the person can start the run themselves. */
+export class NotSignedIn extends BehalfError {}
+
 /** Whether a URL lies at or under one a delegate lists: the same origin, and its path whole segments of it. */
 function under(url: string, listed: string): boolean {
   const at = new URL(url)
@@ -139,7 +144,7 @@ function under(url: string, listed: string): boolean {
 /** A token is not handed out this close to its end. */
 const MARGIN_MS = 60_000
 
-/** What a run holds from the signed-in approval that started it: whose it is, the delegate it is for, and the issuer's refresh-capable grant. */
+/** What a run holds from the signed-in request that asked for it: whose it is, the delegate it is for, and the issuer's refresh-capable grant. */
 interface Held {
   person: string
   name: string
@@ -200,18 +205,21 @@ export class Behalf {
   }
 
   /**
-   * A grant a run keeps from `person`'s own signed-in approval, sealed: what
-   * lets the hub ask for a fresh token in their name when the run's turn
-   * comes, however long it waits. It is the issuer's refresh-capable grant,
+   * A grant a run keeps from `person`'s own signed-in request, sealed: what
+   * lets the hub ask for a fresh token in their name when the run starts,
+   * however long it waits. It is the issuer's refresh-capable grant,
    * never an access token alone, and lasts as long as the issuer lets it.
-   * Null when the issuer gives none that lasts. Refused, as `tokenFor` is,
-   * unless the request under way is that person's own.
+   * Where an agent they connected while signed in asks, it is the one that
+   * agent holds. Null when the issuer gives none that lasts. Refused, as
+   * `tokenFor` is, unless the request under way is that person's own.
    */
   async hold(name: string, person: string): Promise<string | null> {
     const delegate = this.delegate(name)
     const from = asking.getStore()
-    if (!from) throw new BehalfError(`it runs as ${person}, and only their own signed-in approval can keep the right to run as them`)
-    if (from.person.toLowerCase() !== person.toLowerCase()) throw new BehalfError(`it runs as ${person}, and this request is from ${from.person}`)
+    const agent = agentHolds.getStore()
+    if (!from && agent && agent.person.toLowerCase() === person.toLowerCase() && agent.grants[name]) return agent.grants[name]
+    if (!from) throw new NotSignedIn(`it runs as ${person}, and only their own signed-in request can keep the right to run as them`)
+    if (from.person.toLowerCase() !== person.toLowerCase()) throw new NotSignedIn(`it runs as ${person}, and this request is from ${from.person}`)
     if (this.takesOwn(delegate)) return null
     const at = key(name, from.assertion)
     const had = this.held.get(at)
@@ -252,14 +260,14 @@ export class Behalf {
   /**
    * A token for the delegate's API in `person`'s name, to send to `url`.
    * Refused unless the request under way is that person's own and carries
-   * their token, the run holds a grant from their own signed-in approval
+   * their token, the run holds a grant from their own signed-in request
    * (`held`, from `hold`), or the agent asking holds one from their own
    * signed-in approval of it (`heldByAgent`), and the delegate lists the URL.
    */
   async tokenFor(name: string, person: string, url: string, held?: string | null): Promise<string> {
     const delegate = this.delegate(name)
     if (!delegate.urls.some((listed) => under(url, listed))) throw new BehalfError(`"${name}" may not be called at ${new URL(url).origin}`)
-    // A grant the run holds comes first: the request it runs inside may be an approval long over, whose token has ended.
+    // A grant the run holds comes first: the request it runs inside may be someone else's approval, or one long over, whose token has ended.
     if (held) return this.redeem(name, person, held)
     const from = asking.getStore()
     if (from && from.person.toLowerCase() === person.toLowerCase()) {
@@ -271,16 +279,16 @@ export class Behalf {
       this.keep(at, out)
       return out.access_token
     }
-    if (from) throw new BehalfError(`it runs as ${person}, and this request is from ${from.person}`)
-    if (this.takesOwn(delegate)) throw new BehalfError(`it runs as ${person}, and "${name}" is called with their own sign-in, so only their own signed-in request can start it`)
+    if (from) throw new NotSignedIn(`it runs as ${person}, and this request is from ${from.person}`)
+    if (this.takesOwn(delegate)) throw new NotSignedIn(`it runs as ${person}, and "${name}" is called with their own sign-in, so only their own signed-in request can start it`)
     const agent = agentHolds.getStore()
     if (agent) {
-      if (agent.person.toLowerCase() !== person.toLowerCase()) throw new BehalfError(`it runs as ${person}, and the agent that asked is ${agent.person}'s`)
+      if (agent.person.toLowerCase() !== person.toLowerCase()) throw new NotSignedIn(`it runs as ${person}, and the agent that asked is ${agent.person}'s`)
       const sealed = agent.grants[name]
       if (sealed) return this.redeem(name, person, sealed, (next) => agent.keep(name, next))
-      throw new BehalfError(`it runs as ${person}, and the agent that asked holds no sign-in of theirs for "${name}": connect the agent again while signed in to the hub in the browser, and it holds one`)
+      throw new NotSignedIn(`it runs as ${person}, and the agent that asked holds no sign-in of theirs for "${name}": connect the agent again while signed in to the hub in the browser, and it holds one`)
     }
-    throw new BehalfError(`it runs as ${person}, and only their own signed-in request, their own signed-in approval, or an agent they connected while signed in can start it: not a schedule, a retry, or a token the hub made`)
+    throw new NotSignedIn(`it runs as ${person}, and only their own signed-in request, or an agent they connected while signed in, can start it: not a schedule, or a token the hub made`)
   }
 
   /**
@@ -293,13 +301,16 @@ export class Behalf {
     try {
       grant = JSON.parse(this.box.open(sealed)) as Held
     } catch {
-      throw new BehalfError(`it runs as ${person}, and the grant kept from their approval cannot be read: this hub's secret key is not the one that sealed it`)
+      throw new NotSignedIn(`it runs as ${person}, and the grant kept from their request cannot be read: this hub's secret key is not the one that sealed it`)
     }
     if (grant.person.toLowerCase() !== person.toLowerCase() || grant.name !== name) throw new BehalfError(`it runs as ${person}, and the grant it holds is ${grant.person}'s, for "${grant.name}"`)
     const at = key(name, 'refresh', grant.refresh)
     const kept = this.kept.get(at)
     if (kept && this.now() < kept.until) return kept.token
-    const out = await this.ask(name, person, { grant_type: 'refresh_token', refresh_token: grant.refresh, scope: this.delegate(name).scope })
+    const out = await this.ask(name, person, { grant_type: 'refresh_token', refresh_token: grant.refresh, scope: this.delegate(name).scope }).catch((error: unknown) => {
+      // The issuer ended what was kept (a changed password, a sign-out): a fresh sign-in of theirs still can.
+      throw error instanceof BehalfError ? new NotSignedIn(error.message) : error
+    })
     this.keep(at, out)
     if (turned && out.refresh_token && out.refresh_token !== grant.refresh) {
       this.keep(key(name, 'refresh', out.refresh_token), out)

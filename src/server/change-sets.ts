@@ -33,7 +33,7 @@ import { CHANGE_SET_MAX, entityId, type ActionRun, type ActionRunState, type Ide
 import { aboutFrom, aboutOfSet } from '../shared/run-work.ts'
 import { namedPlans, withoutAttached } from '../shared/input-kinds.ts'
 import { record } from './activity.ts'
-import { ActionError, NEVER_STARTED, madeAsPerson, type Actions, type JudgedRun } from './actions.ts'
+import { ActionError, NEVER_STARTED, type Actions, type JudgedRun } from './actions.ts'
 import { askingFor, needsOwnSignIn } from './behalf.ts'
 import type { Db } from './db.ts'
 import type { Events } from './events.ts'
@@ -189,17 +189,11 @@ export class ChangeSets {
   /**
    * Approves every run of a set that waits, in the set's order, as one
    * decision: each as it would be approved alone. Nothing is approved unless
-   * the approver may decide every run of it; a run made as a person runs as
-   * them, from this request's own sign-in.
+   * the approver may decide every run of it; a run made as a person still
+   * runs as whoever asked.
    */
   async approve(id: string, identity: Identity, view: View, note?: string): Promise<ChangeSetApproval> {
     const { row, waiting } = await this.deciding(id, identity, view)
-    const people = waiting.filter((r) => { const a = this.deps.actions.get(r.action); return !!a && !!madeAsPerson(a) })
-    if (people.length && askingFor()?.toLowerCase() !== identity.name.toLowerCase()) {
-      this.deps.log.warn('change set approval refused: some of its runs are made as whoever approves them, and the approval carries no sign-in of theirs', { set: id, by: identity.name, asPerson: people.length })
-      needsOwnSignIn(identity.name, 'Approving this change set')
-      throw new ActionError(`${people.length} of its changes are made as whoever approves them, from their own signed-in approval, and this approval carries no sign-in of yours: approve it on its page, ${this.deps.actions.setUrl(id)}`, 403)
-    }
     let approved = 0
     let voted = 0
     for (const run of waiting) {

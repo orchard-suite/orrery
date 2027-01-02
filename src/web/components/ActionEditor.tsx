@@ -20,6 +20,7 @@ import { clausesOf, fieldRenamed, filterOf } from '../../shared/clauses.ts'
 import { Icon } from '../icons.tsx'
 import { navigate } from '../router.ts'
 import { ActionForm } from './ActionForm.tsx'
+import { ValuesInput } from './AccessEditor.tsx'
 import { Conditions } from './Clauses.tsx'
 import { IconPicker } from './editors.tsx'
 import { HomePicker, HomeRef } from './HomePicker.tsx'
@@ -306,8 +307,9 @@ function SpecForm({ raw, fixedId, blueprints, groups, admin, people, set, change
       </Section>
 
       <Section title="Before it runs">
-        <Check label="Each run waits for an approval" hint="The run waits until a person who holds the approve permission approves it. The person who asked may approve it, unless the box below says otherwise." checked={raw.approval === true} onChange={(v) => set(['approval'], v)} />
+        <Check label="Each run waits for an approval" hint="The run waits until someone approves it: a person who holds the approve permission, or the people named below. The run still belongs to whoever asked. They may approve it, unless the box below says otherwise." checked={raw.approval === true} onChange={(v) => set(['approval'], v)} />
         {raw.approval === true && <Check label="Someone other than the person who asked approves it" hint="For a change that needs a second person. The run still shows who asked and who approved." checked={raw.selfApproval === false} onChange={(v) => set(['selfApproval'], v ? false : undefined)} error={issueAt(['selfApproval'])} />}
+        {raw.approval === true && <Approvers value={raw.approvers} admin={admin} onChange={(v) => set(['approvers'], v)} error={issueAt(['approvers'])} />}
         {(raw.judge === true || statesChange(raw)) && <Check label="The judge routes each run" hint="Each run's change statement goes to the estate's judge before it is queued. Its route only adds people to whoever this action already asks: a route of no one starts the run at once only when the action and its rules ask no one. With no answer from the judge, the run goes to people." checked={raw.judge === true} onChange={(v) => set(['judge'], v || undefined)} error={issueAt(['judge'])} />}
         <Check label="Ask for a check first" hint="The form shows the person everything they filled in before it is sent. For an action that is hard to undo." checked={raw.confirm === true} onChange={(v) => set(['confirm'], v)} />
         <Check label="Run only from its rows" hint="No tile on the Self-service page: people run it from a row, an entity's page, or a tick of several, such as approving a record in an inbox." checked={raw.listed === false} onChange={(v) => set(['listed'], v ? false : undefined)} error={issueAt(['listed'])} />
@@ -572,10 +574,10 @@ function SpecForm({ raw, fixedId, blueprints, groups, admin, people, set, change
             <div className="flex flex-wrap gap-3">
               <Pick label="Method" value={str(backend.method) || 'POST'} onChange={(v) => set(['backend', 'method'], v === 'POST' ? undefined : v)} options={[{ value: 'GET', label: 'GET' }, { value: 'POST', label: 'POST' }, { value: 'PUT', label: 'PUT' }, { value: 'DELETE', label: 'DELETE' }]} />
               <Text label="Secret" hint="A hub secret, sent as a bearer token." value={str(backend.secretRef)} onChange={(v) => set(['backend', 'secretRef'], v || undefined)} mono error={issueAt(['backend', 'secretRef'])} />
-              <Text label="As the person" hint="A delegate this hub is set up with. The call then carries the token of whoever asked, not a secret." value={str(backend.onBehalf)} onChange={(v) => set(['backend', 'onBehalf'], v || undefined)} mono />
+              <Text label="As the person" hint="A delegate this hub is set up with. The call then carries the token of whoever asked, not a secret, whoever approves the run." value={str(backend.onBehalf)} onChange={(v) => set(['backend', 'onBehalf'], v || undefined)} mono />
             </div>
-            <Pick label="The run ends" value={str(backend.finish) || 'report'} onChange={(v) => set(['backend', 'finish'], v === 'answer' || v === 'reveal' ? v : undefined)} options={[{ value: 'report', label: 'When the backend reports' }, { value: 'answer', label: 'On the answer' }, { value: 'reveal', label: 'On the answer, shown once' }]} hint="On the answer: a 2xx succeeds the run, for an API that reports nothing after. Shown once: the answer is given to whoever starts the run and never kept." />
-            {(backend.finish === 'reveal' || backend.secret !== undefined) && <Check label="The answer is a secret" hint="No agent is given it. A run an agent asks for waits for its person, who reads the answer on the run's page as they approve it, hidden until they ask to see it." checked={backend.secret !== undefined} onChange={(v) => set(['backend', 'secret'], v || undefined)} error={issueAt(['backend', 'secret'])} />}
+            <Pick label="The run ends" value={str(backend.finish) || 'report'} onChange={(v) => set(['backend', 'finish'], v === 'answer' || v === 'reveal' ? v : undefined)} options={[{ value: 'report', label: 'When the backend reports' }, { value: 'answer', label: 'On the answer' }, { value: 'reveal', label: 'On the answer, shown once' }]} hint="On the answer: a 2xx succeeds the run, for an API that reports nothing after. Shown once: the answer is given to whoever asked for the run and never kept." />
+            {(backend.finish === 'reveal' || backend.secret !== undefined) && <Check label="The answer is a secret" hint="No agent is given it. A run an agent asks for waits for its person, who reads the answer on the run's page, hidden until they ask to see it." checked={backend.secret !== undefined} onChange={(v) => set(['backend', 'secret'], v || undefined)} error={issueAt(['backend', 'secret'])} />}
             {Array.isArray(backend.secret) && <YamlOnly what="The names of the answer's secret fields" />}
             <div className="flex flex-wrap gap-3">
               <Text label="Wait for the answer" hint={`${backend.finish === 'reveal' ? 'Such as 2m, and 10m at most. 30s when empty.' : 'Such as 15m. 15m when empty.'} A run with no answer by then ends with its outcome unknown.`} value={str(backend.timeout)} onChange={(v) => set(['backend', 'timeout'], v || undefined)} mono error={issueAt(['backend', 'timeout'])} />
@@ -735,6 +737,31 @@ function ruleAsk(kind: InputKind, rule: InputRule): { label: string; hint?: stri
   if (rule === 'minLength' || rule === 'maxLength') return { label: `${floor ? 'Fewest' : 'Most'} ${kind.picks ? 'picked' : 'characters'}`, number: true }
   if (kind.bounds === 'number') return { label: floor ? 'Least' : 'Most', number: true }
   return { label: floor ? 'Earliest' : 'Latest', hint: kind.bounds === 'instant' ? `A moment with an offset, as 2026-03-10T14:30:00Z. ${DAYS}` : DAYS }
+}
+
+/** Who approves the action's runs, by address. Approvers named by what a person belongs to are changed in the YAML tab. */
+function Approvers({ value, admin, onChange, error }: { value: unknown; admin: boolean; onChange: (v: { values: string[] }[] | undefined) => void; error?: string }) {
+  const id = useId()
+  const grants = Array.isArray(value) ? (value as { path?: unknown; field?: unknown; values?: unknown }[]) : []
+  const people = grants.flatMap((g) => (Array.isArray(g?.values) ? g.values.map(String) : []))
+  if (grants.some((g) => g?.path || g?.field)) return <YamlOnly what={`Approved only by ${people.join(', ')}`} />
+  if (!admin) return people.length ? <p className="text-[13px] text-ink-400">Approved only by {people.join(', ')}. Only an admin changes this.</p> : null
+  return (
+    <div className="space-y-1 text-sm">
+      <label htmlFor={id} className="text-ink-200">
+        Who approves it
+      </label>
+      <ValuesInput id={id} describedBy={`${id}-hint`} values={people} placeholder="name@example.org, …" onChange={(values) => onChange(values.length ? [{ values }] : undefined)} />
+      <span id={`${id}-hint`} className="block text-[12px] text-ink-400">
+        Only these people approve it, and the first yes is enough. They need no right to run it. Empty: anyone with the approve permission.
+      </span>
+      {error && (
+        <span role="alert" className="block text-[12px] text-red">
+          {error}
+        </span>
+      )}
+    </div>
+  )
 }
 
 function YamlOnly({ what }: { what: string }) {
@@ -986,7 +1013,7 @@ export function Reference() {
           <b className="text-ink-100">Templates</b>: any string may hold <code>{'{{ entity.fields.x }}'}</code>, <code>{'{{ inputs.y }}'}</code>, <code>{'{{ run.id }}'}</code>, <code>{'{{ by.name }}'}</code>, <code>{'{{ by.address }}'}</code>.
         </li>
         <li>
-          <b className="text-ink-100">Before it runs</b>: <code>approval: true</code> waits for an approval, which the person who asked may give, and <code>selfApproval: false</code> makes it someone else's; <code>judge: true</code> sends each run's change statement to the estate's judge, whose route adds people to whoever the action already asks; <code>confirm: true</code> shows the person what they filled in first; <code>form: false</code> leaves the action no form, so only its tool starts it; <code>serial: [input, …]</code> makes runs on the same entity with the same values of those inputs one line: a newer request replaces one not started yet, and only one runs at a time. <code>concurrency: n</code> lets at most <code>n</code> runs of the action be in flight at once, on any entity and across every batch: the rest wait their turn, oldest first, and nothing is replaced.
+          <b className="text-ink-100">Before it runs</b>: <code>approval: true</code> waits for an approval, which the person who asked may give, and <code>selfApproval: false</code> makes it someone else's; <code>approvers: [{'{ values: [name@example.org] }'}]</code> names the only people who approve it, who need no right to run it; <code>judge: true</code> sends each run's change statement to the estate's judge, whose route adds people to whoever the action already asks; <code>confirm: true</code> shows the person what they filled in first; <code>form: false</code> leaves the action no form, so only its tool starts it; <code>serial: [input, …]</code> makes runs on the same entity with the same values of those inputs one line: a newer request replaces one not started yet, and only one runs at a time. <code>concurrency: n</code> lets at most <code>n</code> runs of the action be in flight at once, on any entity and across every batch: the rest wait their turn, oldest first, and nothing is replaced.
         </li>
         <li>
           <b className="text-ink-100">Started by an event</b>: <code>on: [{'{ event, where, as }'}]</code> names the CloudEvents types that start a run of a global action, what each event's data must hold, and the person each run is asked for, judged as their own ask.

@@ -598,7 +598,6 @@ export class Approvals {
     // A request that carries the person's own sign-in runs anything as them; one that does not (a portal reading for them) cannot.
     const signedIn = askingFor()?.toLowerCase() === identity.name.toLowerCase()
     return Promise.all(entities.map(async (e) => {
-      const asApprover = !signedIn && offered.some((a) => isApprove(a)) && (await this.madeAsApprover(e.key))
       const asks = offered.some((a) => isApprove(a)) ? await this.deps.actions.approverAsks(e.key) : {}
       return {
         key: e.key,
@@ -612,20 +611,11 @@ export class Approvals {
           // An approve also asks what the run it decides asks of whoever approves it, so one card holds the values and the yes.
           const ownInputs = Object.entries(a.inputs).filter(([, def]) => def.value === undefined)
           const inputs = Object.fromEntries([...(isApprove(a) ? Object.entries(asks).filter(([name]) => !(name in a.inputs)) : []), ...ownInputs])
-          const ownSignIn = !signedIn && (!!madeAsPerson(a) || (asApprover && isApprove(a)))
+          const ownSignIn = !signedIn && !!madeAsPerson(a)
           return [{ id: a.id, title: a.title, description: a.description ?? '', approval: on.approval, inputs, ...(ownSignIn ? { ownSignIn: true as const } : {}) }]
         }),
       }
     }))
-  }
-
-  /** Whether approving this record starts something made as whoever approves it: a run, or a run of a set, called as a person. */
-  private async madeAsApprover(key: string): Promise<boolean> {
-    const of = approvalOf(key)
-    const asPerson = (r: ActionRun) => { const a = this.deps.actions.get(r.action); return !!a && !!madeAsPerson(a) }
-    if (of?.kind === 'run') { const rounds = await this.deps.actions.roundsOf(of.id); return !!rounds && asPerson(rounds.latest) }
-    if (of?.kind === 'set') { const told = await this.deps.sets.told(of.id); return !!told && told.runs.some((r) => r.state === 'awaiting' && asPerson(r)) }
-    return false
   }
 
   /** Writes a record as the hub, with the fields and relations its blueprint declares. False when the hub refused it. */

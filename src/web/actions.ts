@@ -80,11 +80,12 @@ export function whyHidden(a: Pick<Action, 'form' | 'listed' | 'agents' | 'origin
 export const listedActions = <A extends Pick<Action, 'form' | 'listed' | 'agents' | 'origin'>>(all: A[]): A[] => all.filter((a) => whyHidden(a) === null)
 
 /** On whom a run that has not started waits, or null for one that has. `action` is the run's, when the reader has it. */
-export function waits(r: Pick<ActionRun, 'state' | 'by' | 'approvalsNeeded' | 'approvedBy'> & Partial<Pick<ActionRun, 'routeAsks' | 'retryAt' | 'attempt'>>, action: Pick<Action, 'backend'> | undefined, me: string): string | null {
+export function waits(r: Pick<ActionRun, 'state' | 'by' | 'approvalsNeeded' | 'approvedBy'> & Partial<Pick<ActionRun, 'routeAsks' | 'retryAt' | 'startAt' | 'readyAt' | 'attempt'>>, action: Pick<Action, 'backend'> | undefined, me: string): string | null {
   if (r.state === 'awaiting' && r.routeAsks) return `Waits for approval: ${owedWords(owedOf(r))}`
   if (r.state === 'awaiting') return (r.approvalsNeeded ?? 1) > 1 ? `Waits for approval: ${(r.approvedBy ?? []).length} of ${r.approvalsNeeded}` : 'Waits for approval'
-  if (r.state === 'queued' && r.retryAt && (r.attempt ?? 1) === 1) return `Starts no earlier than ${when(r.retryAt)}, as its route says`
+  if (r.state === 'queued' && r.retryAt && (r.attempt ?? 1) === 1) return `Starts no earlier than ${when(r.retryAt)}, as ${r.startAt && Date.parse(r.startAt) === Date.parse(r.retryAt) ? 'whoever asked said' : 'its route says'}`
   if (r.state !== 'queued') return null
+  if (r.readyAt) return r.by === me ? 'Waits for you to start it' : 'Waits for whoever asked to start it'
   if (action?.backend.type === 'caller') return r.by === me ? 'Waits for you to start it' : 'Waits for whoever asked to start it'
   if (action?.backend.type === 'runner') return `Queued for ${action.backend.runner}`
   if (action?.backend.type === 'job') return `Queued for ${action.backend.starter} to start its job`
@@ -155,7 +156,9 @@ export function happened(r: ActionRun, action: (Pick<Action, 'approval'> & Parti
     const ran = (r.finishedAt ? Date.parse(r.finishedAt) : now) - started
     out.push(finished ? { label: `Ran for ${duration(ran)}`, status: 'done', part: 'ran' } : { label: 'Running', status: 'now', detail: `for ${duration(ran)}`, part: 'ran' })
     for (const [i, step] of stepTimes(r, now).entries()) out.push({ label: step.name, status: step.status, detail: step.status === 'now' ? `${duration(step.ms)} so far` : duration(step.ms), under: true, step: i, ...(step.icon ? { icon: step.icon } : {}) })
-  } else if (r.state === 'queued') out.push({ label: 'Queued', status: 'now', detail: `Waiting to be picked up, ${duration(now - queued)} so far` })
+  } else if (r.state === 'queued' && r.readyAt) out.push({ label: 'Ready to start', status: 'now', detail: `Waiting for ${r.by} to start it, ${duration(now - Date.parse(r.readyAt))} so far` })
+  else if (r.state === 'queued' && r.retryAt && (r.attempt ?? 1) === 1) out.push({ label: 'Starts later', status: 'now', detail: `No earlier than ${when(r.retryAt)}` })
+  else if (r.state === 'queued') out.push({ label: 'Queued', status: 'now', detail: `Waiting to be picked up, ${duration(now - queued)} so far` })
   else out.push({ label: 'Started', status: finished ? 'skipped' : 'waiting', detail: finished ? 'Never started' : undefined })
   if (r.state === 'succeeded') out.push({ label: 'Succeeded', status: 'done', at: r.finishedAt })
   else if (r.state === 'failed') out.push({ label: 'Failed', status: 'failed', at: r.finishedAt })

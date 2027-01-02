@@ -1115,6 +1115,8 @@ export const CHANGE_KINDS = [
   'action.declined',
   'action.returned',
   'action.cancelled',
+  'action.ready',
+  'action.started',
   'action.finished',
   'action.suspended',
   'action.resumed',
@@ -1595,11 +1597,11 @@ export type ActionBackend =
    * Sends the rendered `body`, or the run payload when there is none. `secretRef` names a hub secret sent as a bearer
    * token. `onBehalf` names a delegate the hub is set up with instead: the call then carries a token the issuer made
    * for that API in a person's name, so the API decides and logs as it would for them. Such a run
-   * starts only from a person's own signed-in request and runs as them: the asker's, or, for a run that waits for
-   * approval, the approval that starts it, so it runs as that approver. `finish: answer` ends the run on the answer: a 2xx
+   * always runs as whoever asked for it, from their own signed-in request or what that request left the run; one that
+   * has neither waits for them to start it (`readyAt`). An approval lends it nothing. `finish: answer` ends the run on the answer: a 2xx
    * succeeds it, for an API that does the work before it answers and reports nothing after. `finish: reveal` ends it
-   * the same way for an answer that is given once: it goes to whoever started the run, on the answer to their own
-   * request to run or to approve it, and is never kept. `secret` marks such an answer, whole (`true`) or by the names
+   * the same way for an answer that is given once: it goes to whoever asked for the run, on the answer to their own
+   * request to run, approve, or start it, and is never kept. `secret` marks such an answer, whole (`true`) or by the names
    * of its fields, as one no agent is given (`secretAnswer`): an agent's run waits for a person, and the page hides it. `query` is rendered and added to the URL, each value encoded; one that renders
    * to nothing is left out. A `GET` carries no body. `timeout` is how long the hub waits for the answer (15m when
    * left out, never past how long a run may go unheard from); a call that gets none in time ends the run as `unknown`.
@@ -1832,6 +1834,14 @@ export interface Action {
    * one approver; turn it off once there is a second.
    */
   selfApproval?: boolean
+  /**
+   * Who approves its runs, as grants judged on each person's own entity; `{ values: ['<address>'] }` names one person.
+   * Only someone they let in decides a run, whoever else holds `actions.approve`, and they need no right to run the
+   * action: the run is still its asker's. The first yes is enough unless there is a `quorum`. Its asker decides their
+   * own when they are among them, unless `selfApproval` is false. A run that names its own approvers, or that a rule
+   * holds for its asker alone, is decided by those instead.
+   */
+  approvers?: AccessGrant[]
   /** The form shows the person everything they filled in, to check, before the run is asked for. For an action that is hard to undo. */
   confirm?: boolean
   /** false: no form anywhere. Only a tool starts it, on the machine port; its runs and approvals show as any other's. */
@@ -2219,8 +2229,14 @@ export interface ActionRun {
   statementDigest?: string
   /** The names of the pictures it reported, each read alone at `/v1/action-runs/{id}/outputs/{name}`; `outputs` holds the rest. */
   images: string[]
-  /** While a failed try waits to be tried again: when the next try is due. */
+  /** When it starts next, while it waits for a moment: the next try of one that failed, or the start of one put off. */
   retryAt: string | null
+  /** The earliest it may start, as whoever asked said. Null for one that starts as soon as it may; a hub one release back sends none. */
+  startAt?: string | null
+  /** When it came to wait for whoever asked to start it on its page, signed in: only their own request can carry it out, or be shown its answer. Null otherwise; a hub one release back sends none. */
+  readyAt?: string | null
+  /** On a run that waits for whoever asked to start it: whether the reader is that person. */
+  canStart?: boolean
   /** What whoever decided it wrote: why they approved or declined it, or what to change when they sent it back. */
   note: string | null
   /**

@@ -52,7 +52,8 @@ interface Problem {
 
 /** A sentence from what a check said: its first word gets a capital when it is a plain word, never when it is an id or a key. */
 /** Who approves a run of the action that waits, as the action and the person's own permission to approve say. */
-function whoApproves(action: Pick<Action, 'selfApproval'>, decides: boolean): string {
+function whoApproves(action: Pick<Action, 'selfApproval' | 'approvers'>, decides: boolean): string {
+  if (action.approvers?.length) return 'One of the people who approve this says yes before it runs.'
   return action.selfApproval !== false && decides ? 'It waits for an approval, which you may give yourself.' : 'Someone else approves it before it runs.'
 }
 
@@ -512,7 +513,7 @@ export function ActionForm({ action, entity, start, layout = 'page', preview = f
         {onCancel && <Button onClick={onCancel}>Cancel</Button>}
         {waits && <span className="text-[12px] text-ink-400">{whoApproves(action, decides)}</span>}
       </div>
-      {scheduling && <ScheduleDrawer request={scheduling} onClose={() => setScheduling(null)} />}
+      {scheduling && <ScheduleDrawer request={scheduling} waits={waits} onClose={() => setScheduling(null)} />}
     </form>
   )
 }
