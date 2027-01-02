@@ -24,7 +24,7 @@ import type { ChangeJudgeClient } from './judge.ts'
 import { recordActionRun, type RunnerReading } from './metrics.ts'
 import { approvalOf } from './approvals.ts'
 import type { Blueprints } from './blueprints.ts'
-import { BehalfError, askingFor, needsOwnSignIn, type Behalf } from './behalf.ts'
+import { BehalfError, NotSignedIn, askingFor, needsOwnSignIn, type Behalf } from './behalf.ts'
 import { SecretRefused, type Checks } from './checks.ts'
 import { originOf, refusedCall } from './outbound.ts'
 import type { Db, Queryable } from './db.ts'
@@ -294,6 +294,10 @@ interface RunRow {
   attempt: number
   final: boolean
   retry_at: Date | null
+  /** The earliest it may start, as its asker said. */
+  start_at: Date | null
+  /** When it came to wait for its asker to start it themselves. */
+  ready_at: Date | null
   schedule: string | null
   images: string[] | null
   refresh: Record<string, unknown> | null
@@ -1181,7 +1185,7 @@ export class Actions {
       const action = this.get(run.action)
       if (!action || !view.seesAction(action)) return false
       if (run.by === identity.name || run.decidedBy === identity.name || can(identity, 'actions.manage')) return true
-      if (!runs.has(action.id)) runs.set(action.id, await this.deps.mayRun(identity, action))
+      if (!runs.has(action.id)) runs.set(action.id, (await this.deps.mayRun(identity, action)) || (await this.approves(identity, action)))
       return runs.get(action.id)!
     }
   }
@@ -1189,13 +1193,13 @@ export class Actions {
   /**
    * The runs one reader may see. A run on an entity the view hides is never
    * among them. An admin, a machine token, and a source see the rest. A person
-   * sees a run of an action they see and may run or manage, a run they asked
+   * sees a run of an action they see and may run, approve, or manage, a run they asked
    * for or decided, and a run awaiting approval they may decide. A run whose
    * action is gone is shown to a person never. Each run awaiting approval says
    * whether this reader may decide it.
    */
   async runsFor(identity: Identity, view: View, list: ActionRun[]): Promise<ActionRun[]> {
-    const shown = await Promise.all(view.runs(list).map(async (run) => (run.state === 'awaiting' ? { ...run, canDecide: await this.mayDecide(identity, view, run), askerDecides: await this.askerDecides(run) } : run.state === 'running' && this.stoppable(run) ? { ...run, canStop: run.by === identity.name || identity.admin } : run)))
+    const shown = await Promise.all(view.runs(list).map(async (run) => (run.state === 'awaiting' ? { ...run, canDecide: await this.mayDecide(identity, view, run), askerDecides: await this.askerDecides(run) } : run.readyAt && run.by === identity.name && !identity.agent ? { ...run, canStart: true } : run.state === 'running' && this.stoppable(run) ? { ...run, canStop: run.by === identity.name || identity.admin } : run)))
     if (view.all) return this.titled(shown, view)
     const reads = this.reads(identity, view)
     const out: ActionRun[] = []
@@ -1470,10 +1474,11 @@ export class Actions {
   private async ask(action: Action, body: RunActionRequest, identity: Identity, view: View | undefined, how: { through?: string; tool?: boolean; address?: string; askedBy?: string; hand?: boolean; event?: string; claim?: EventClaim; listener?: Listener }): Promise<ActionRun> {
     const { entity, inputs, kept, listed, differs, tiers, requestedFor, requesterDecides, approvers, revisedRun, runId, requestedAt, scope, waits, selfHeld, needed: asks, judged } = await this.judge(action, body, identity, view, how)
     const revises = revisedRun?.id ?? null
+    const startAt = startOf(body.start, revisedRun, identity)
     const about = aboutOf(aboutFrom(body, revisedRun))
     // A run of the line not started yet that asked for exactly this, by the same person, is the answer: asking again does not ask twice.
     const unstarted = action.serial ? await this.inLine(action, entity, inputs, ['awaiting', 'queued']) : []
-    const same = unstarted.find((r) => r.by === identity.name && (r.agent ?? null) === (identity.agent ?? null) && (r.requestedFor ?? null) === requestedFor && !!r.requesterDecides === requesterDecides && stable(r.inputs) === stable(inputs) && stable(r.tiers) === stable(tiers))
+    const same = unstarted.find((r) => r.by === identity.name && (r.agent ?? null) === (identity.agent ?? null) && (r.requestedFor ?? null) === requestedFor && !!r.requesterDecides === requesterDecides && (r.startAt ?? null) === (startAt?.toISOString() ?? null) && stable(r.inputs) === stable(inputs) && stable(r.tiers) === stable(tiers))
     if (same) {
       // Asked again with its work or its reason said, or said another way, the run that stands is told them.
       const said = aboutOf(aboutFrom(body, same))
@@ -1486,8 +1491,8 @@ export class Actions {
       this.deps.log.info('action asked again: the run not started yet stands', { action: action.id, run: same.id, by: identity.name, state: same.state })
       return same
     }
-    // A run made as its asker, started now, calls with their own token: one their browser lets lapse is a fresh sign-in away.
-    if (!waits && madeAsPerson(action) && !how.through) needsOwnSignIn(identity.name, 'Running this')
+    // A run made as its asker calls with their own token, now or from what this request leaves it: one their browser lets lapse is a fresh sign-in away.
+    if (madeAsPerson(action) && !how.through) needsOwnSignIn(identity.name, 'Running this')
     const state: ActionRunState = waits ? 'awaiting' : 'queued'
     // A rule that says self holds the run for its asker's own yes; a tier it asks for is granted only by someone who holds it, so that run waits for others.
     // Approvers a product named decide it instead, and never its asker.
@@ -1504,16 +1509,18 @@ export class Actions {
       this.deps.log.debug('action run waits for someone who may approve it', { action: action.id, by: identity.name, entity: entity?.id ?? null, decider: decider.by })
     }
     const who = `${askerWords(identity)}${how.through ? ` through ${how.through}` : ''}${requestedFor ? ` for ${requestedFor}` : ''}`
-    const requested = { at: requestedAt.toISOString(), message: waits ? `requested by ${who}; waiting for approval${madeAsPerson(action) ? '; it runs as whoever approves it' : ''}` : `requested by ${who}` }
+    const requested = { at: requestedAt.toISOString(), message: `requested by ${who}${waits ? '; waiting for approval' : ''}${waits && madeAsPerson(action) ? `; it runs as ${identity.name}` : ''}${startAt ? `; it starts no earlier than ${startAt.toISOString()}` : ''}` }
     const noted = differs.map((d) => ({ at: requestedAt.toISOString(), message: `input "${d.input}" differs from what the hub filled in for whoever asked: ${asText(d.filled)} filled in, ${asText(d.sent)} sent` }))
     const stated = await this.statementOf(action, inputs, waits ? waiting : null, judged)
     // A change whose approver gives values is stated once they are in: its events wait for that yes, or for the run to end without it.
     const later = !!stated && waits && approverInputs(action.inputs).length > 0
     // The judge's verdict is written on the run in words, a pass with why as much as a hold.
     if (judged && stated) noted.push({ at: requestedAt.toISOString(), message: verdictText(judged.answer, judged.fences, judged.own, stated.statement) })
+    // What lets the run call as its asker once this request is over, for one that does not start inside it.
+    const grant = madeAsPerson(action) && (waits || startAt || action.concurrency) ? await this.holdFor(action, identity.name, runId) : null
     // The run, the row that says it was asked, and its change events are written together: what was stated is never lost to a run that failed to be written, nor the run to its events.
     await this.deps.db.tx(async (client) => {
-      await client.query('INSERT INTO action_runs (id, action, blueprint, key, inputs, actor, state, log, created_at, tiers, revises, approvals_needed, held_for, approvers, requested_for, by_address, current, statement_digest, routed, route_asks, agent, requester_decides, change_later, asked_by_run, work, why, agent_named, by_hand, asked_through, event, asked_print) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31)', [
+      await client.query('INSERT INTO action_runs (id, action, blueprint, key, inputs, actor, state, log, created_at, tiers, revises, approvals_needed, held_for, approvers, requested_for, by_address, current, statement_digest, routed, route_asks, agent, requester_decides, change_later, asked_by_run, work, why, agent_named, by_hand, asked_through, event, asked_print, behalf_grant, start_at, retry_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34)', [
         runId,
         action.id,
         entity?.blueprint ?? null,
@@ -1545,7 +1552,10 @@ export class Actions {
         // A run a job asked for names that run instead.
         how.askedBy ? null : (how.through ?? null),
         how.event ?? null,
-        waits ? this.printOf(action) : null,
+        waits || startAt ? this.printOf(action) : null,
+        grant,
+        startAt,
+        waits ? null : startAt,
       ])
       if (how.claim) await client.query('INSERT INTO action_event_runs (action, event, run, type) VALUES ($1, $2, $3, $4)', [action.id, how.claim.event, runId, how.claim.type])
       // The row says who really called, the tier a tool reached with, and what the run asked to be granted, each only when there is one.
@@ -1562,7 +1572,7 @@ export class Actions {
     for (const old of replaced) await this.cancel(old, `replaced by run ${runId}, asked by ${identity.name}`, identity.name)
     if (replaced.length) this.deps.log.info('older runs of the line replaced', { action: action.id, run: runId, replaced: replaced.map((r) => r.id) })
     else if (action.serial) this.deps.log.debug('no run of the line waits to be replaced', { action: action.id, run: runId })
-    return waits ? this.requireRun(runId) : this.handOn(runId, scope, how.listener)
+    return waits || startAt ? this.requireRun(runId) : this.handOn(runId, scope, how.listener)
   }
 
   /**
@@ -1572,6 +1582,8 @@ export class Actions {
    */
   private async judge(action: Action, body: RunActionRequest, identity: Identity, view: View | undefined, how: { through?: string; tool?: boolean; address?: string; hand?: boolean }): Promise<Judged> {
     const id = action.id
+    // A run made as a person is made as whoever asks for it, and a machine that asks as itself is nobody to be made as.
+    if (madeAsPerson(action) && identity.kind !== 'user') throw new ActionError(`Action "${id}" is made as the person who asks for it, and ${identity.name} is a machine that asks as itself: name the person it asks for in "for"`, 409)
     let entity: Entity | null = null
     let waits = !how.tool && !!action.approval
     let selfHeld = false
@@ -1632,7 +1644,7 @@ export class Actions {
       this.deps.log.info('action run a product asks as itself names approvers: it waits for them', { action: id, by: identity.name })
       waits = true
     }
-    // A secret answer is a person's alone: unless they asked by their own hand, the run waits for the yes of whoever it was asked for, who is given it.
+    // A secret answer is its asker's alone: unless they asked by their own hand, the run waits for their yes, and they are given it.
     if (!waits && secretAnswer(action) && (!how.hand || identity.agent)) {
       this.deps.log.info('action run waits for a person: its answer is a secret, and it was not asked by hand', { action: id, by: identity.name, agent: identity.agent ?? null })
       waits = true
@@ -1840,15 +1852,16 @@ export class Actions {
     if (undecided) this.deps.log.warn('batch: runs nobody could approve turned down', { action: action.id, batch, by: identity.name, undecided })
     else this.deps.log.debug('batch: every run that waits has someone who may approve it', { action: action.id, batch })
     if (!rows.length) throw new ActionError(refused.length ? `It may run on none of the ${refused.length} picked: ${refused[0]!.reason}` : 'Nothing is picked', 400)
-    if (madeAsPerson(action) && rows.some((r) => r.state === 'queued')) needsOwnSignIn(identity.name, 'Running these')
+    if (madeAsPerson(action)) needsOwnSignIn(identity.name, 'Running these')
+    const grant = madeAsPerson(action) && (action.concurrency || rows.some((r) => r.state === 'awaiting')) ? await this.holdFor(action, identity.name, batch) : null
     // One statement for every run, and one line in each log: a batch of thousands is asked in a moment.
-    const said = (state: ActionRunState) => JSON.stringify([{ at: at.toISOString(), message: state === 'awaiting' ? `requested by ${askerWords(identity)} in batch ${batch}; waiting for approval${madeAsPerson(action) ? '; it runs as whoever approves it' : ''}` : `requested by ${askerWords(identity)} in batch ${batch}` }])
+    const said = (state: ActionRunState) => JSON.stringify([{ at: at.toISOString(), message: state === 'awaiting' ? `requested by ${askerWords(identity)} in batch ${batch}; waiting for approval${madeAsPerson(action) ? `; it runs as ${identity.name}` : ''}` : `requested by ${askerWords(identity)} in batch ${batch}` }])
     for (let i = 0; i < rows.length; i += 1000) {
       const part = rows.slice(i, i + 1000)
       await this.deps.db.query(
-        `INSERT INTO action_runs (id, action, blueprint, key, inputs, actor, state, log, created_at, tiers, batch, approvals_needed, held_for, agent, agent_named, by_hand, asked_print)
-         SELECT id, $1, blueprint, key, inputs::jsonb, $2, state, log::jsonb, $3, '[]'::jsonb, $4, CASE WHEN state = 'awaiting' THEN $11::int ELSE 1 END, held, $13, $14, $15, CASE WHEN state = 'awaiting' THEN $16::text END FROM unnest($5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[], $12::text[]) AS t(id, blueprint, key, state, log, inputs, held)`,
-        [action.id, identity.name, at, batch, part.map((r) => r.id), part.map((r) => r.entity.blueprint), part.map((r) => r.entity.key), part.map((r) => r.state), part.map((r) => said(r.state)), part.map((r) => JSON.stringify(r.inputs)), needed(action), part.map((r) => r.held), identity.agent ?? null, !!identity.agentNamed, hand && !identity.agent, this.printOf(action)],
+        `INSERT INTO action_runs (id, action, blueprint, key, inputs, actor, state, log, created_at, tiers, batch, approvals_needed, held_for, agent, agent_named, by_hand, asked_print, behalf_grant)
+         SELECT id, $1, blueprint, key, inputs::jsonb, $2, state, log::jsonb, $3, '[]'::jsonb, $4, CASE WHEN state = 'awaiting' THEN $11::int ELSE 1 END, held, $13, $14, $15, CASE WHEN state = 'awaiting' THEN $16::text END, $17 FROM unnest($5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[], $12::text[]) AS t(id, blueprint, key, state, log, inputs, held)`,
+        [action.id, identity.name, at, batch, part.map((r) => r.id), part.map((r) => r.entity.blueprint), part.map((r) => r.entity.key), part.map((r) => r.state), part.map((r) => said(r.state)), part.map((r) => JSON.stringify(r.inputs)), needed(action), part.map((r) => r.held), identity.agent ?? null, !!identity.agentNamed, hand && !identity.agent, this.printOf(action), grant],
       )
     }
     // A run that waits is told to its deciders as any other is; a run that goes straight to its runner is the batch's to tell.
@@ -1943,7 +1956,7 @@ export class Actions {
       let runsAll = true
       for (const id of new Set(waiting.map((r) => r.action))) {
         const action = this.get(id)
-        if (!action || !(await this.deps.mayRun(person, action))) runsAll = false
+        if (!action || !(action.approvers?.length || (await this.deps.mayRun(person, action)))) runsAll = false
       }
       if (runsAll && (await this.decidesAll(person, await this.deps.seenBy(person), waiting, set))) named.push(person.name)
     }
@@ -1985,11 +1998,11 @@ export class Actions {
     for (const i of items) stated.push(await this.statementOf(i.action, i.inputs, this.setWaiting(set, i, identity, held), i.judged, set))
     for (const [index, i] of items.entries()) {
       const at = i.requestedAt.toISOString()
-      const requested = { at, message: `requested by ${who} in change set ${set}; waiting for its approval${madeAsPerson(i.action) ? '; it runs as whoever approves it' : ''}` }
+      const requested = { at, message: `requested by ${who} in change set ${set}; waiting for its approval${madeAsPerson(i.action) ? `; it runs as ${identity.name}` : ''}` }
       const noted = i.differs.map((d) => ({ at, message: `input "${d.input}" differs from what the hub filled in for whoever asked: ${asText(d.filled)} filled in, ${asText(d.sent)} sent` }))
       const ofRun = stated[index]
       if (i.judged && ofRun) noted.push({ at, message: verdictText(i.judged.answer, i.judged.fences, i.judged.own, ofRun.statement) })
-      await client.query('INSERT INTO action_runs (id, action, blueprint, key, inputs, actor, state, log, created_at, tiers, approvals_needed, held_for, current, change_set, set_index, statement_digest, routed, route_asks, agent, asked_by_run, work, why, agent_named, by_hand, asked_through, asked_print) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)', [
+      await client.query('INSERT INTO action_runs (id, action, blueprint, key, inputs, actor, state, log, created_at, tiers, approvals_needed, held_for, current, change_set, set_index, statement_digest, routed, route_asks, agent, asked_by_run, work, why, agent_named, by_hand, asked_through, asked_print, behalf_grant) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)', [
         i.runId,
         i.action.id,
         i.entity?.blueprint ?? null,
@@ -2016,6 +2029,7 @@ export class Actions {
         hand && !identity.agent,
         askedBy ? null : (through ?? null),
         this.printOf(i.action),
+        madeAsPerson(i.action) ? await this.holdFor(i.action, identity.name, i.runId) : null,
       ])
       const told = { ...(through ? { via: through } : {}), ...(i.differs.length ? { differs: i.differs.map((d) => d.input) } : {}), ...(i.listed.length ? { current: i.kept } : {}) }
       await record(client, 'action.requested', i.entity, null, identity.name, { action: i.action.id, run: i.runId, inputs: withoutAttached(i.action.inputs, i.inputs), state: 'awaiting', set, ...told })
@@ -2148,11 +2162,11 @@ export class Actions {
    * that kept it from starting.
    */
   private async start(run: ActionRun, claimedBy: string | null, inOrder = false, claimer: 'runner' | 'starter' = 'runner'): Promise<{ started: true } | { waits: string } | { state: ActionRunState }> {
-    // A run its route names a start for never starts before it, whoever would start it.
-    const from = run.routed?.route.to === 'people' ? run.routed.route.start : undefined
-    if (from && Date.parse(from) > Date.now()) {
-      this.deps.log.info('action run waits for the start its route names', { run: run.id, action: run.action, start: from })
-      return { waits: `its route lets it start no earlier than ${from}` }
+    // A run with a start still to come never starts before it, whoever would start it.
+    const later = laterStart(run)
+    if (later) {
+      this.deps.log.info('action run waits for its start', { run: run.id, action: run.action, start: later.at.toISOString(), by: later.by })
+      return { waits: startWords(later) }
     }
     if (!(await this.asAsked(run))) return { state: 'cancelled' }
     // A run of an ordered change set starts only once every run before it in the set succeeded (ORY-5029).
@@ -2181,7 +2195,7 @@ export class Actions {
         const flying = (await client.query<{ n: number }>(`SELECT count(*)::int AS n FROM action_runs WHERE action = $1 AND state = 'running' AND id <> $2`, [run.action, run.id])).rows[0]?.n ?? 0
         if (flying >= action.concurrency) return { waits: `${flying} of its runs are in flight, the most it runs at once` }
         if (inOrder) {
-          const first = (await client.query<{ id: string }>(`SELECT id FROM action_runs WHERE action = $1 AND state = 'queued' AND retry_at IS NULL ORDER BY ${TURN_ORDER} LIMIT 1`, [run.action])).rows[0]?.id
+          const first = (await client.query<{ id: string }>(`SELECT id FROM action_runs WHERE action = $1 AND state = 'queued' AND retry_at IS NULL AND ready_at IS NULL ORDER BY ${TURN_ORDER} LIMIT 1`, [run.action])).rows[0]?.id
           if (first && first !== run.id) return { waits: `run "${first}" was queued before it and starts first` }
         }
       }
@@ -2248,7 +2262,7 @@ export class Actions {
        WHERE r.change_set = $1 AND s.ordered AND r.state <> 'succeeded' ORDER BY r.set_index LIMIT 1`,
       [set],
     )).rows[0]
-    if (!row || row.state !== 'queued' || row.retry_at) return
+    if (!row || row.state !== 'queued' || row.retry_at || row.ready_at) return
     const run = this.toRun(row)
     const backend = this.get(run.action)?.backend
     if (!backend || backend.type === 'runner' || backend.type === 'caller' || backend.type === 'job') return void this.deps.events.emit({ type: 'action_run', id: run.id })
@@ -2366,8 +2380,6 @@ export class Actions {
     const action = this.get(run.action)
     // The person a product asked a run for never decides it, whoever else would, unless the product said they may: then they are judged as anyone else.
     if (this.forThem(run, identity) && !run.requesterDecides) return { why: 'This run was asked for you, and the person it is for never decides it' }
-    // A run made as a person is made as whoever approves it, so only someone who could run it here themselves approves it into running as them.
-    if (action && madeAsPerson(action) && !((await this.deps.mayRun(identity, action)) && (!run.entity || (await this.targets(identity, view, action, [run.entity])).has(entityId(run.entity))))) return { why: `This run is made as whoever approves it, and only someone who may run "${action.title}" here themselves approves it` }
     const counts: ApprovalPart[] = []
     const ownWhy = owed.action > 0 ? await this.ownUndecidable(identity, view, run, action) : null
     if (owed.action > 0 && !ownWhy) counts.push('action')
@@ -2382,6 +2394,11 @@ export class Actions {
     }
     if (counts.length) return { counts }
     return { why: ownWhy ?? routeWhy ?? `It waits for ${owedWords(owed)}, and yours would count for none of it` }
+  }
+
+  /** Whether an action names an identity among its approvers, as it stands now. */
+  async approves(identity: Pick<Identity, 'name'>, action: Pick<Action, 'approvers'>): Promise<boolean> {
+    return !!action.approvers?.length && this.deps.grantsLetIn(identity.name, action.approvers)
   }
 
   /** Why one identity may not give the action's own approval of a run, or null when they may: see `undecidable`. */
@@ -2407,6 +2424,8 @@ export class Actions {
     // A run asked before the hub kept whom it waits for is held for its asker where their rule says self.
     const legacySelf = run.heldFor == null && own && (await targetOf())?.approval === 'self'
     if (asked && !legacySelf && action?.selfApproval === false) return `"${action.title}" is approved by someone other than the person who asked for it`
+    // An action that names its approvers is approved by them alone: they need no right to run it, and nothing overrides them.
+    if (action?.approvers?.length) return (await this.approves(identity, action)) ? this.lacksTiers(identity, view, run) : `Only someone "${action.title}" names as an approver decides it`
     if (!can(identity, 'actions.approve')) {
       const target = await targetOf()
       if (!(target && (target.approval === false || legacySelf))) return 'Only someone who may run this action here without approval, or who holds actions.approve, decides it'
@@ -2419,11 +2438,11 @@ export class Actions {
    * enrolled may: judged for each person as `undecidable` judges them when
    * they press Approve. A run that waits for nobody never starts, so it is
    * refused as it is asked, saying what would let someone decide it. Approvers
-   * a product named are its own word on who decides, so such a run waits for
-   * them however few of them have signed in yet.
+   * a product or the action named are its own word on who decides, so such a
+   * run waits for them however few of them have signed in yet.
    */
   private async undecided(run: Waiting, pool: Identity[], first?: string): Promise<{ by: string | null } | { why: string }> {
-    if (run.approvers?.length) return { by: null }
+    if (run.approvers?.length || (run.heldFor !== 'self' && this.get(run.action)?.approvers?.length)) return { by: null }
     // The one found for the run before is asked first, so a batch finds its decider at the first try for every run but one.
     const people = [...pool].sort((a, b) => Number(b.name === first) - Number(a.name === first))
     for (const person of people) if (!(await this.undecidable(person, await this.deps.seenBy(person), run))) return { by: person.name }
@@ -2455,8 +2474,8 @@ export class Actions {
     if (!action || run.state !== 'awaiting') return []
     const named: string[] = []
     for (const person of this.deps.people()) {
-      // Approvers a product named, and the people its route names, decide it whether or not the action lets them run it; otherwise a rule must.
-      if (!run.approvers?.length && !run.routeAsks && !(await this.deps.mayRun(person, action))) continue
+      // Approvers a product or the action named, and the people its route names, decide it whether or not the action lets them run it; otherwise a rule must.
+      if (!run.approvers?.length && !action.approvers?.length && !run.routeAsks && !(await this.deps.mayRun(person, action))) continue
       if (!(await this.undecidable(person, await this.deps.seenBy(person), run))) named.push(person.name)
     }
     this.deps.log.debug(named.length ? 'run has deciders by rule' : 'no rule names a decider of the run', { run: run.id, action: run.action, deciders: named })
@@ -2512,18 +2531,13 @@ export class Actions {
    * both), and the inputs it gave. The yes that leaves nothing owed starts the
    * run, or, when its route names a start still to come, queues it for then.
    * For a run whose change waits for its approver's values, that yes states
-   * the change over the full inputs, and binds to that statement. `listener`
-   * is the approver's own page, held open for an answer that is revealed: a
-   * run with such an answer is approved nowhere else.
+   * the change over the full inputs, and binds to that statement. A yes lends
+   * the run nothing: it runs as whoever asked for it, whoever approves.
+   * `listener` is the approver's own page, held open for an answer that is
+   * revealed, which is told there only when they are the asker.
    */
   async approve(id: string, identity: Identity, view?: View, note?: string, set?: string, digest?: string, given: Record<string, unknown> = {}, listener?: Listener): Promise<ActionRun> {
     const run = await this.decidable(id, identity, view, set)
-    const decides = this.get(run.action)
-    if (decides && revealsAnswer(decides) && !listener) {
-      // The approval's own request is given the answer, so one that could not show it starts nothing.
-      this.deps.log.info('run approval refused: its answer is shown once, and this approval could not show it', { run: id, action: run.action, by: identity.name })
-      throw new ActionError(`This run answers once, on the page it is approved on: approve it there, ${this.runUrl(id)}`, 409)
-    }
     if (!(await this.asAsked(run))) throw new ActionError(`Run "${id}" was called off: ${CHANGED_SINCE}`, 409)
     const action = this.get(run.action)
     const changeName = changeInput(action?.inputs ?? {})
@@ -2544,19 +2558,25 @@ export class Actions {
     // Whether the approver asked it themselves: never so of a person deciding what their agent asked, where the hub lets them (ORY-2002).
     const own = this.asked(run, identity)
     const at = new Date()
-    // A run made as a person starts as whoever gives the approval that makes it enough, with their own sign-in: one that carries none leaves it waiting.
-    const asThem = !!action && !!madeAsPerson(action)
-    const signedIn = askingFor()?.toLowerCase() === identity.name.toLowerCase()
-    // What lets the run call as the approver when its turn comes, if it waits behind others of its action: kept from this request alone.
-    const grant = action && asThem && signedIn ? await this.holdFor(action, identity.name, id) : null
-    // The earliest its route lets it start: a run made enough before then is queued for then, and handed on when it comes.
-    const start = run.routed?.route.to === 'people' && run.routed.route.start ? new Date(run.routed.route.start) : null
-    const later = start && start.getTime() > at.getTime() ? start : null
+    const asPerson = !!action && !!madeAsPerson(action)
+    const asker = run.by === identity.name
+    if (action && asPerson) {
+      const cannot = await this.noLonger(run, action)
+      if (cannot) {
+        this.deps.log.warn('run approval refused: whoever asked may no longer run it', { run: id, action: run.action, by: identity.name, asker: run.by, reason: cannot })
+        throw new ActionError(`This run is made as ${run.by}, and ${cannot}`, 409)
+      }
+      if (asker && !(await this.holdsGrant(id))) needsOwnSignIn(identity.name, 'Approving this run')
+    }
+    // An asker who approves their own run leaves it a fresh grant; anyone else leaves the one it was asked with.
+    const grant = action && asPerson && asker && askingFor()?.toLowerCase() === identity.name.toLowerCase() ? await this.holdFor(action, identity.name, id) : null
+    // A run made enough before the start its asker or its route names is queued for then, and handed on when it comes.
+    const later = laterStart(run, at)
     const gave = Object.keys(gives.values)
     // One approval adds a name, and the one that leaves nothing owed starts the run. Under a lock on the row, so two people approving
     // at once are two names, never the same count twice, and exactly one of them starts it.
     type Owed = Record<ApprovalPart, number>
-    type Vote = { gone: string } | { again: Owed } | { adds: Owed } | { unsigned: true } | { missing: string } | { unstated: string } | { names: Approval[]; enough: boolean; left: Owed; counts: ApprovalPart[] }
+    type Vote = { gone: string } | { again: Owed } | { adds: Owed } | { missing: string } | { unstated: string } | { names: Approval[]; enough: boolean; left: Owed; counts: ApprovalPart[] }
     const voted = await this.deps.db.tx(async (client): Promise<Vote> => {
       const held = (await client.query<RunRow>('SELECT * FROM action_runs WHERE id = $1 FOR UPDATE', [id])).rows[0]
       if (!held || held.state !== 'awaiting') return { gone: held?.state ?? 'gone' }
@@ -2576,7 +2596,6 @@ export class Actions {
         const missing = asked.find((name) => action!.inputs[name]!.required && inputEmpty(action!.inputs[name]!, inputs[name]))
         if (missing) return { missing }
       }
-      if (enough && asThem && !signedIn) return { unsigned: true }
       // A change stated before its approver gave its values is stated again over the full inputs, so what is approved is what runs.
       let bound = held.statement_digest
       if (enough && held.change_later && changeName && run.entity) {
@@ -2590,8 +2609,8 @@ export class Actions {
       names.push({ by: identity.name, at: at.toISOString(), ...(bound ? { digest: bound } : {}), for: counts, ...(gave.length ? { gave } : {}) })
       const stillLater = held.change_later && !enough
       await client.query(
-        `UPDATE action_runs SET approved_by = $2::jsonb, inputs = $3::jsonb, statement_digest = $4, change_later = $5${enough ? `, state = 'queued', decided_by = $6, decided_at = $7, note = $8, behalf_grant = $9, retry_at = $10` : ''} WHERE id = $1`,
-        [id, JSON.stringify(names), JSON.stringify(inputs), bound, stillLater, ...(enough ? [identity.name, at, note?.trim() || null, grant, later] : [])],
+        `UPDATE action_runs SET approved_by = $2::jsonb, inputs = $3::jsonb, statement_digest = $4, change_later = $5${enough ? `, state = 'queued', decided_by = $6, decided_at = $7, note = $8, behalf_grant = coalesce($9, behalf_grant), retry_at = $10` : ''} WHERE id = $1`,
+        [id, JSON.stringify(names), JSON.stringify(inputs), bound, stillLater, ...(enough ? [identity.name, at, note?.trim() || null, grant, later?.at ?? null] : [])],
       )
       if (held.change_later && enough && bound && held.routed) {
         // The change is stated now, with its route as it was asked, and every yes it was given, each bound to the statement that runs.
@@ -2612,11 +2631,6 @@ export class Actions {
       this.deps.log.error('run approval refused: the change stated over the approver\'s values breaks the contract', { run: id, action: run.action, by: identity.name, reason: voted.unstated })
       throw new ActionError(`Action "${run.action}" cannot state its change over what you gave: ${voted.unstated}`, 409, changeName ?? undefined)
     }
-    if ('unsigned' in voted) {
-      this.deps.log.warn('run approval refused: the run is made as whoever approves it, and the approval carries no sign-in of theirs', { run: id, action: run.action, by: identity.name, signedInAs: askingFor() })
-      needsOwnSignIn(identity.name, 'Approving this run')
-      throw new ActionError(`This run is made as whoever approves it, from their own signed-in approval, and this approval carries no sign-in of yours: approve it on the run's page, ${this.runUrl(id)}`, 403)
-    }
     const need = run.approvalsNeeded ?? 1
     const routeNeed = run.routeAsks?.need ?? 0
     const counted = voted.counts.includes('route') && routeNeed ? (voted.counts.includes('action') && need ? ', for the action and its route' : ', for its route') : ''
@@ -2636,15 +2650,73 @@ export class Actions {
     const others = voted.names.slice(0, -1).map((n) => n.by)
     const theirs = this.forThem(run, identity)
     const restated = digestNow && run.statementDigest && digestNow !== run.statementDigest ? `; its change is stated over what was given, ${digestNow}` : ''
-    await this.update(id, {}, `approved by ${identity.name}${own ? ', who asked for it' : ''}${theirs ? ', the person it was asked for' : ''}${counted}${others.length ? `; ${voted.names.length} of ${total}, with ${others.join(', ')}` : ''}${run.tiers.length ? `; granted ${run.tiers.join(', ')}` : ''}${asThem ? `; it runs as ${identity.name}, from their own signed-in approval` : ''}${gaveWords}${restated}${said}`)
-    await record(this.deps.db, 'action.approved', run.entity, null, identity.name, { action: run.action, run: id, requestedBy: run.by, ...(run.agent ? { requestedByAgent: run.agent } : {}), selfApproved: own, ...(theirs ? { requesterDecided: true } : {}), ...(total > 1 ? { approvedBy: voted.names.map((n) => n.by), needed: need } : {}), ...(run.routeAsks ? { routeNeeded: routeNeed } : {}), ...(run.tiers.length ? { tiers: run.tiers } : {}), ...(asThem ? { runsAs: identity.name } : {}), ...bound, ...gaveDetail, ...setOf(run) })
-    this.deps.log.info(own ? 'action run approved by whoever asked for it' : theirs ? 'action run approved by the person it was asked for' : 'action run approved', { run: id, action: run.action, by: identity.name, tiers: run.tiers, needed: need, routeNeeded: routeNeed, runsAs: asThem ? identity.name : null })
+    await this.update(id, {}, `approved by ${identity.name}${own ? ', who asked for it' : ''}${theirs ? ', the person it was asked for' : ''}${counted}${others.length ? `; ${voted.names.length} of ${total}, with ${others.join(', ')}` : ''}${run.tiers.length ? `; granted ${run.tiers.join(', ')}` : ''}${asPerson ? `; it runs as ${run.by}` : ''}${gaveWords}${restated}${said}`)
+    await record(this.deps.db, 'action.approved', run.entity, null, identity.name, { action: run.action, run: id, requestedBy: run.by, ...(run.agent ? { requestedByAgent: run.agent } : {}), selfApproved: own, ...(theirs ? { requesterDecided: true } : {}), ...(total > 1 ? { approvedBy: voted.names.map((n) => n.by), needed: need } : {}), ...(run.routeAsks ? { routeNeeded: routeNeed } : {}), ...(run.tiers.length ? { tiers: run.tiers } : {}), ...(asPerson ? { runsAs: run.by } : {}), ...bound, ...gaveDetail, ...setOf(run) })
+    this.deps.log.info(own ? 'action run approved by whoever asked for it' : theirs ? 'action run approved by the person it was asked for' : 'action run approved', { run: id, action: run.action, by: identity.name, tiers: run.tiers, needed: need, routeNeeded: routeNeed, runsAs: asPerson ? run.by : null })
     if (later) {
-      await this.update(id, {}, `its route lets it start no earlier than ${later.toISOString()}: queued until then`)
-      this.deps.log.info('approved run waits for the start its route names', { run: id, action: run.action, start: later.toISOString() })
+      await this.update(id, {}, `${startWords(later)}: queued until then`)
+      this.deps.log.info('approved run waits for its start', { run: id, action: run.action, start: later.at.toISOString(), by: later.by })
       return this.requireRun(id)
     }
+    const scope = await this.scopeOf(await this.requireRun(id))
+    if (asker && listener) return this.handOn(id, scope, listener)
+    await this.dispatch(await this.requireRun(id), scope)
+    return this.requireRun(id)
+  }
+
+  /**
+   * Starts a run that waits for whoever asked for it (`park`): from their own
+   * signed-in request, on its page, which is held open for an answer that is
+   * shown once. Nobody else starts it, an admin and its approver included.
+   */
+  async startOwn(id: string, identity: Identity, listener: Listener | undefined): Promise<ActionRun> {
+    const run = await this.requireRun(id)
+    if (run.by !== identity.name || identity.agent) {
+      this.deps.log.warn('run start refused: only whoever asked for it starts it', { run: id, action: run.action, by: identity.name, agent: identity.agent ?? null })
+      throw new ActionError(`Only ${run.by} starts this run, signed in, on its page`, 403)
+    }
+    if (!listener) throw new ActionError(`This run is started on its page: ${this.runUrl(id)}`, 409)
+    if (run.state !== 'queued' || !run.readyAt) throw new ActionError(`Run "${id}" does not wait for you to start it`, 409)
+    const action = this.require(run.action)
+    if (!(await this.asAsked(run))) throw new ActionError(`Run "${id}" was called off: ${CHANGED_SINCE}`, 409)
+    const cannot = await this.noLonger(run, action)
+    if (cannot) throw new ActionError(`This run is made as ${run.by}, and ${cannot}`, 403)
+    needsOwnSignIn(identity.name, 'Starting this run')
+    const grant = madeAsPerson(action) && action.concurrency ? await this.holdFor(action, identity.name, id) : null
+    const taken = await this.deps.db.query(`UPDATE action_runs SET ready_at = NULL, behalf_grant = coalesce($2, behalf_grant) WHERE id = $1 AND state = 'queued' AND ready_at IS NOT NULL`, [id, grant])
+    if (!taken.rowCount) throw new ActionError(`Run "${id}" was started or ended just now`, 409)
+    await this.update(id, {}, `started by ${identity.name}, who asked for it`)
+    await record(this.deps.db, 'action.started', run.entity, null, identity.name, { action: run.action, run: id, requestedBy: run.by, ...setOf(run) })
+    this.deps.log.info('run started by whoever asked for it', { run: id, action: run.action, by: identity.name })
     return this.handOn(id, await this.scopeOf(await this.requireRun(id)), listener)
+  }
+
+  /**
+   * Leaves a run for whoever asked for it to start: it may start, and only
+   * their own signed-in request can carry it out or be shown its answer. It
+   * stays queued, holds no turn, and nothing but `startOwn` hands it on.
+   */
+  private async park(run: ActionRun, why: string): Promise<void> {
+    const at = new Date()
+    const parked = await this.deps.db.query(`UPDATE action_runs SET state = 'queued', started_at = NULL, retry_at = NULL, behalf_grant = NULL, ready_at = $2, log = log || $3::jsonb WHERE id = $1 AND state IN ('queued', 'running')`, [run.id, at, JSON.stringify([{ at: at.toISOString(), message: `ready for ${run.by} to start on its page: ${why}` }])])
+    if (!parked.rowCount) return void this.deps.log.info('action run not left for its asker to start: it had ended', { run: run.id, action: run.action })
+    this.deps.events.emit({ type: 'action_run', id: run.id })
+    await record(this.deps.db, 'action.ready', run.entity, null, null, { action: run.action, run: run.id, requestedBy: run.by, ...setOf(run) })
+    this.deps.log.info('action run waits for whoever asked for it to start it', { run: run.id, action: run.action, by: run.by, reason: why })
+    this.freed(run.action)
+  }
+
+  /** Why whoever asked for a run may not run its action there any more, or null while they may. */
+  private async noLonger(run: Pick<ActionRun, 'by' | 'entity'>, action: Action): Promise<string | null> {
+    const asker = this.deps.identityFor(run.by)
+    if (!asker) return `${run.by} no longer signs in to the hub`
+    const may = run.entity ? (await this.targets(asker, await this.deps.seenBy(asker), action, [run.entity])).has(entityId(run.entity)) : await this.deps.mayRun(asker, action)
+    return may ? null : `${run.by} may no longer run "${action.title}" here`
+  }
+
+  /** Whether a run keeps its asker's grant. */
+  private async holdsGrant(id: string): Promise<boolean> {
+    return !!(await this.deps.db.query('SELECT 1 FROM action_runs WHERE id = $1 AND behalf_grant IS NOT NULL', [id])).rowCount
   }
 
   /**
@@ -2721,22 +2793,22 @@ export class Actions {
   }
 
   /**
-   * The sealed grant a run made as a person keeps from its approver's own
-   * signed-in approval, so it still calls as them when its turn comes after
-   * the approval has ended. Null when the issuer gives none that lasts: the
-   * run then calls as them only while this request is under way.
+   * The sealed grant a run made as a person keeps from its asker's own
+   * signed-in request, so it still calls as them when it starts after that
+   * request has ended. Null when there is none that lasts: the run then waits
+   * for them to start it (`park`).
    */
   private async holdFor(action: Action, person: string, run: string): Promise<string | null> {
     const name = madeAsPerson(action)
     if (!name) return null
     try {
       const held = await this.deps.behalf.hold(name, person)
-      if (held) this.deps.log.info('run keeps the right to call as its approver until it starts', { run, action: action.id, runsAs: person, delegate: name })
-      else this.deps.log.warn('run keeps no right to call as its approver: the issuer gave no grant that lasts, so it calls as them only while the approval is under way', { run, action: action.id, runsAs: person, delegate: name })
+      if (held) this.deps.log.info('run keeps the right to call as its asker until it starts', { run, action: action.id, runsAs: person, delegate: name })
+      else this.deps.log.warn('run keeps no right to call as its asker: the issuer gave no grant that lasts', { run, action: action.id, runsAs: person, delegate: name })
       return held
     } catch (error) {
       if (!(error instanceof BehalfError)) throw error
-      this.deps.log.warn('run keeps no right to call as its approver: the issuer refused a grant that lasts', { run, action: action.id, runsAs: person, delegate: name, reason: error.message })
+      this.deps.log.warn('run keeps no right to call as its asker: no grant that lasts was given', { run, action: action.id, runsAs: person, delegate: name, reason: error.message })
       return null
     }
   }
@@ -3429,8 +3501,8 @@ export class Actions {
     // A run waiting for whoever asked to start it, and never started, is given up the same way: nothing will ever pick it up.
     // One waiting its turn behind another of its line is not idle: its time counts from when the line was last free.
     const callers = this.cache.filter((a) => a.backend.type === 'caller').map((a) => a.id)
-    // A run its route lets start only later is idle from then, not from its approval.
-    const queued = callers.length ? await this.deps.db.query<RunRow>(`SELECT * FROM action_runs WHERE state = 'queued' AND action = ANY($1) AND greatest(coalesce(decided_at, created_at), coalesce((routed->'route'->>'start')::timestamptz, '-infinity')) < $2`, [callers, cutoff]) : { rows: [] }
+    // A run that may start only later is idle from then, not from its approval.
+    const queued = callers.length ? await this.deps.db.query<RunRow>(`SELECT * FROM action_runs WHERE state = 'queued' AND action = ANY($1) AND greatest(coalesce(decided_at, created_at), coalesce((routed->'route'->>'start')::timestamptz, '-infinity'), coalesce(start_at, '-infinity')) < $2`, [callers, cutoff]) : { rows: [] }
     let given = 0
     for (const row of queued.rows) {
       const run = this.toRun(row)
@@ -3443,7 +3515,12 @@ export class Actions {
       if (await this.cancel(run, `not started within ${this.deps.timeoutMinutes} minutes of its approval; given up`, null)) given++
     }
     if (!given) this.deps.log.debug('no approved run waits too long for whoever asked to start it')
-    return late + given
+    // One left for its asker to start is given up once they had time enough to come back to it.
+    const ready = await this.deps.db.query<RunRow>(`SELECT * FROM action_runs WHERE state = 'queued' AND ready_at < $1`, [new Date(Date.now() - READY_MS)])
+    let lapsed = 0
+    for (const row of ready.rows) if (await this.cancel(this.toRun(row), `${row.actor} did not start it within ${spoken(READY_MS)}; given up`, null)) lapsed++
+    if (lapsed) this.deps.log.info('runs left for their askers to start given up', { lapsed })
+    return late + given + lapsed
   }
 
   /**
@@ -3746,11 +3823,8 @@ export class Actions {
       return
     }
     if (backend.type === 'webhook' && backend.finish === 'reveal' && !ear) {
-      // Nobody is waiting on this hand-off to be given the answer, so the backend is not asked for it.
-      await this.update(run.id, { state: 'failed', finishedAt: new Date() }, `its answer is given only to ${runsAs(run)}, on the request that starts the run: not later, and not as one of many`)
-      await this.finished(run, null, null, { action: action.id, run: run.id, state: 'failed', reason: 'nobody to reveal to' }, 'failed')
-      this.deps.log.warn('action run failed: its answer is revealed, and no request waits for it', { run: run.id, action: action.id, by: run.by })
-      return
+      // Whoever asked is not here to be given the answer, so the backend is not asked for it until they are.
+      return this.park(run, 'its answer is shown once, to them alone')
     }
     if (action.concurrency) {
       const turn = await this.start(run, null, true)
@@ -3761,12 +3835,13 @@ export class Actions {
       if ('state' in turn) return void this.deps.log.debug('action run not handed on: another pass started or ended it', { run: run.id, action: action.id, state: turn.state })
     }
     let req: Awaited<ReturnType<Actions['build']>>
-    const as = runsAs(run)
+    const as = run.by
     const grant = madeAsPerson(action) ? await this.takeGrant(run.id) : null
     try {
       req = await this.build(backend, scope, as, grant)
     } catch (error) {
       if (error instanceof SecretRefused || error instanceof UrlRefused) return await this.neverCalled(run, action, error.message)
+      if (error instanceof NotSignedIn) return await this.park(run, error.message)
       if (!(error instanceof BehalfError)) throw error
       await this.update(run.id, { state: 'failed', finishedAt: new Date() }, error.message)
       await this.finished(run, null, null, { action: action.id, run: run.id, state: 'failed', reason: 'not as the person' }, 'failed')
@@ -4325,7 +4400,7 @@ export class Actions {
 
   /**
    * Hands on every run that is due: one whose next try has come, or one
-   * approved before the start its route names, once that start has come. A
+   * that waited for the start its asker or its route names, once it has come. A
    * runner's, or a job's, becomes one to claim, and any other backend is
    * handed it. A run cancelled while it waited is not touched. How many it
    * handed on.
@@ -4335,7 +4410,13 @@ export class Actions {
     for (const row of due.rows) {
       const run = this.toRun(row)
       const action = this.get(run.action)
-      this.deps.log.info(run.attempt > 1 ? 'action run next try due' : 'action run due: the start its route names has come', { run: run.id, action: run.action, attempt: run.attempt })
+      this.deps.log.info(run.attempt > 1 ? 'action run next try due' : 'action run due: its start has come', { run: run.id, action: run.action, attempt: run.attempt })
+      const cannot = run.startAt && run.attempt === 1 && action ? await this.noLonger(run, action) : null
+      if (cannot) {
+        this.deps.log.warn('action run called off at its start: whoever asked may no longer run it', { run: run.id, action: run.action, by: run.by, reason: cannot })
+        await this.cancel(run, `called off as it was due: ${cannot}`, null)
+        continue
+      }
       if (!action || action.backend.type === 'runner' || action.backend.type === 'job') {
         this.deps.events.emit({ type: 'action_run', id: run.id })
         continue
@@ -4362,9 +4443,7 @@ export class Actions {
     const seconds = Math.round((Date.now() - Date.parse(run.createdAt)) / 1000)
     const action = this.get(run.action)
     const ended = typeof detail.state === 'string' ? detail.state : outcome === 'failed' ? 'failed' : 'succeeded'
-    // A run that ended keeps no right to call as anyone.
-    await this.deps.db.query('UPDATE action_runs SET behalf_grant = NULL WHERE id = $1 AND behalf_grant IS NOT NULL', [run.id])
-    // Nor does its job keep its credential, but for a run the hub only stopped hearing from: that job may be alive, and still says what it does.
+    // Its job keeps no credential, but for a run the hub only stopped hearing from: that job may be alive, and still says what it does.
     if (ended !== 'unknown' || detail.gone) await this.deps.db.query('UPDATE action_runs SET job_token = NULL WHERE id = $1 AND job_token IS NOT NULL', [run.id])
     await this.settleWriteBack(run.id, action, ended)
     const started = (await this.getRun(run.id))?.startedAt ?? run.startedAt
@@ -4402,7 +4481,7 @@ export class Actions {
       do {
         this.pumping.set(id, false)
         for (;;) {
-          const row = (await this.deps.db.query<RunRow>(`SELECT * FROM action_runs WHERE action = $1 AND state = 'queued' AND retry_at IS NULL ORDER BY ${TURN_ORDER} LIMIT 1`, [id])).rows[0]
+          const row = (await this.deps.db.query<RunRow>(`SELECT * FROM action_runs WHERE action = $1 AND state = 'queued' AND retry_at IS NULL AND ready_at IS NULL ORDER BY ${TURN_ORDER} LIMIT 1`, [id])).rows[0]
           if (!row) break
           const run = this.toRun(row)
           let scope: Scope
@@ -4434,7 +4513,7 @@ export class Actions {
   async turns(): Promise<number> {
     const capped = this.cache.filter((a) => a.concurrency && a.backend.type !== 'runner' && a.backend.type !== 'caller' && a.backend.type !== 'job').map((a) => a.id)
     if (!capped.length) return 0
-    const waiting = await this.deps.db.query<{ action: string }>(`SELECT DISTINCT action FROM action_runs WHERE state = 'queued' AND retry_at IS NULL AND action = ANY($1)`, [capped])
+    const waiting = await this.deps.db.query<{ action: string }>(`SELECT DISTINCT action FROM action_runs WHERE state = 'queued' AND retry_at IS NULL AND ready_at IS NULL AND action = ANY($1)`, [capped])
     for (const { action } of waiting.rows) await this.pump(action)
     return waiting.rows.length
   }
@@ -4544,6 +4623,8 @@ export class Actions {
    */
   private async waitsOn(run: Waiting, set?: string): Promise<ChangeGrant[]> {
     if (run.approvers?.length) return run.approvers
+    const standing = run.heldFor === 'self' ? undefined : this.get(run.action)?.approvers
+    if (standing?.length) return standing
     const names: string[] = []
     for (const who of await this.deps.deciding()) if (!(await this.undecidable(who, await this.deps.seenBy(who), run, set))) names.push(who.name)
     this.deps.log.debug(names.length ? 'change routed to the people who may decide its run' : 'change routed to people, and nobody may decide its run now', { run: run.id, action: run.action, deciders: names.length })
@@ -4658,7 +4739,7 @@ export class Actions {
     }
     add = { ...add, outputs: plain, dropped: [...(add.dropped ?? []), ...pictures.map(([n]) => n)] }
     await db.query(
-      `UPDATE action_runs SET state = coalesce($2, state), label = coalesce($3, label), link = coalesce($4, link), summary = coalesce($5, summary), claimed_by = coalesce($6, claimed_by), started_at = coalesce($7, started_at), finished_at = coalesce($8, finished_at), decided_by = coalesce($10, decided_by), decided_at = coalesce($11, decided_at), watch_url = coalesce($12, watch_url), log = log || $9::jsonb, steps = steps || $13::jsonb, outputs = (outputs - $15::text[]) || $14::jsonb, note = coalesce($16, note), heard_at = coalesce($17, heard_at), carried_by = CASE WHEN $19 THEN $18 ELSE carried_by END WHERE id = $1`,
+      `UPDATE action_runs SET state = coalesce($2, state), label = coalesce($3, label), link = coalesce($4, link), summary = coalesce($5, summary), claimed_by = coalesce($6, claimed_by), started_at = coalesce($7, started_at), finished_at = coalesce($8, finished_at), decided_by = coalesce($10, decided_by), decided_at = coalesce($11, decided_at), watch_url = coalesce($12, watch_url), log = log || $9::jsonb, steps = steps || $13::jsonb, outputs = (outputs - $15::text[]) || $14::jsonb, note = coalesce($16, note), heard_at = coalesce($17, heard_at), carried_by = CASE WHEN $19 THEN $18 ELSE carried_by END, behalf_grant = CASE WHEN $2 IN ('succeeded', 'failed', 'unknown', 'declined', 'cancelled', 'returned') THEN NULL ELSE behalf_grant END WHERE id = $1`,
       [id, patch.state ?? null, patch.label ?? null, patch.link ?? null, patch.summary ?? null, patch.claimed_by ?? null, patch.startedAt ?? null, patch.finishedAt ?? null, JSON.stringify(add.log), patch.decided_by ?? null, patch.decidedAt ?? null, patch.watch_url ?? null, JSON.stringify(add.steps ?? []), JSON.stringify(add.outputs ?? {}), add.dropped ?? [], patch.note ?? null, patch.heardAt ?? null, patch.carried_by ?? null, 'carried_by' in patch],
     )
   }
@@ -4703,15 +4784,38 @@ export function madeAsPerson(action: Pick<Action, 'backend'>): string | null {
   return action.backend.type === 'webhook' ? (action.backend.onBehalf ?? null) : null
 }
 
+/** How long a run waits for whoever asked for it to start it. */
+const READY_MS = 7 * 86_400_000
+
+/** The longest a run may be put off. */
+const START_AHEAD_MS = 366 * 86_400_000
+
 /**
- * The person a run of an action made as a person is called as: whoever gave
- * the approval that started it, else whoever asked. Either way it is called
- * only from that person's own signed-in request, or from the grant their own
- * signed-in approval left on the run until it starts (`tokenFor` in
- * behalf.ts), so nothing later (a retry, a schedule) can call as them.
+ * The start a run is asked with, checked: a moment still to come, a year
+ * ahead at most, named by a person or for one. A new round of a run that was
+ * put off keeps its start while that is still to come, unless it names another.
  */
-export function runsAs(run: Pick<ActionRun, 'by' | 'decidedBy'>): string {
-  return run.decidedBy ?? run.by
+function startOf(asked: string | undefined, before: ActionRun | null, identity: Pick<Identity, 'kind'>): Date | null {
+  if (asked === undefined) return before?.startAt && Date.parse(before.startAt) > Date.now() ? new Date(before.startAt) : null
+  const at = new Date(asked)
+  if (Number.isNaN(at.getTime())) throw new ActionError('start is a moment, as an ISO 8601 time with its zone, such as 2026-03-01T17:00:00-06:00')
+  if (at.getTime() <= Date.now()) throw new ActionError('start is a moment still to come: leave it out to start as soon as it may')
+  if (at.getTime() > Date.now() + START_AHEAD_MS) throw new ActionError('A run is put off a year at most')
+  if (identity.kind !== 'user') throw new ActionError('start is named by a person, or by a product that asks in a person\'s name')
+  return at
+}
+
+/** The start a run still waits for, and who named it: the later of its asker's and its route's. Null once neither is to come. */
+function laterStart(run: Pick<ActionRun, 'startAt' | 'routed'>, now = new Date()): { at: Date; by: 'asker' | 'route' } | null {
+  const starts = [
+    ...(run.startAt ? [{ at: new Date(run.startAt), by: 'asker' as const }] : []),
+    ...(run.routed?.route.to === 'people' && run.routed.route.start ? [{ at: new Date(run.routed.route.start), by: 'route' as const }] : []),
+  ].filter((s) => s.at > now)
+  return starts.sort((a, b) => b.at.getTime() - a.at.getTime())[0] ?? null
+}
+
+function startWords(later: { at: Date; by: 'asker' | 'route' }): string {
+  return later.by === 'route' ? `its route lets it start no earlier than ${later.at.toISOString()}` : `it was asked to start no earlier than ${later.at.toISOString()}`
 }
 
 /** How many people must approve a run of this action before it starts: its quorum, else one. */
@@ -4775,6 +4879,8 @@ function runOf(r: RunRow): ActionRun {
     ...(r.why ? { why: r.why } : {}),
     attempt: r.attempt ?? 1,
     retryAt: r.retry_at?.toISOString() ?? null,
+    startAt: r.start_at?.toISOString() ?? null,
+    readyAt: r.state === 'queued' ? (r.ready_at?.toISOString() ?? null) : null,
     schedule: r.schedule ?? null,
     images: r.images ?? [],
     ...(r.wrote_back?.length ? { wroteBack: r.wrote_back } : {}),
@@ -4816,7 +4922,7 @@ function fitting(held: RunLine[], lines: RunLine[]): RunLine[] {
 }
 
 /** Every column of a run but its log, as `listEnded` reads them. A new column fails the build here until it is named. */
-const LISTED: Record<Exclude<keyof RunRow, 'log'>, true> = { id: true, action: true, blueprint: true, key: true, inputs: true, actor: true, state: true, label: true, link: true, summary: true, steps: true, outputs: true, claimed_by: true, carried_by: true, decided_by: true, decided_at: true, created_at: true, started_at: true, finished_at: true, heard_at: true, watch_url: true, tiers: true, revises: true, note: true, approvals_needed: true, approved_by: true, held_for: true, approvers: true, requested_for: true, requester_decides: true, agent: true, agent_named: true, by_hand: true, asked_through: true, event: true, by_address: true, current: true, batch: true, change_set: true, set_index: true, asked_by_run: true, work: true, why: true, job_template: true, attempt: true, final: true, retry_at: true, schedule: true, images: true, refresh: true, wrote_back: true, statement_digest: true, change_ended_at: true, change_later: true, routed: true, route_asks: true, suspends: true, suspend: true }
+const LISTED: Record<Exclude<keyof RunRow, 'log'>, true> = { id: true, action: true, blueprint: true, key: true, inputs: true, actor: true, state: true, label: true, link: true, summary: true, steps: true, outputs: true, claimed_by: true, carried_by: true, decided_by: true, decided_at: true, created_at: true, started_at: true, finished_at: true, heard_at: true, watch_url: true, tiers: true, revises: true, note: true, approvals_needed: true, approved_by: true, held_for: true, approvers: true, requested_for: true, requester_decides: true, agent: true, agent_named: true, by_hand: true, asked_through: true, event: true, by_address: true, current: true, batch: true, change_set: true, set_index: true, asked_by_run: true, work: true, why: true, job_template: true, attempt: true, final: true, retry_at: true, start_at: true, ready_at: true, schedule: true, images: true, refresh: true, wrote_back: true, statement_digest: true, change_ended_at: true, change_later: true, routed: true, route_asks: true, suspends: true, suspend: true }
 const LISTED_COLUMNS = Object.keys(LISTED).join(', ')
 /** The most runs one answer lists by end: a page is at most 500, and the hour it stops in is listed whole. */
 const ENDED_MOST = 2000

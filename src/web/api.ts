@@ -1350,7 +1350,7 @@ export function useDeleteAction() {
 export function useRunAction() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: ({ id, entity, inputs }: { id: string; entity?: EntityRef; inputs: Record<string, unknown> }) => timeWait(startRun(`/v1/actions/${enc(id)}/run`, { entity, inputs }, () => void client.invalidateQueries({ queryKey: ['action-run'] }))),
+    mutationFn: ({ id, entity, inputs, start }: { id: string; entity?: EntityRef; inputs: Record<string, unknown>; start?: string }) => timeWait(startRun(`/v1/actions/${enc(id)}/run`, { entity, inputs, ...(start ? { start } : {}) }, () => void client.invalidateQueries({ queryKey: ['action-run'] }))),
     onSuccess: () => void client.invalidateQueries({ queryKey: ['action-runs'] }),
   })
 }
@@ -1458,6 +1458,8 @@ export function useDecideRun(id: string, digest?: string) {
   return {
     // What the run asks of whoever approves it goes with the yes.
     approve: useSingle(useMutation({ mutationFn: (yes?: { note?: string; inputs?: Record<string, unknown> }) => startRun(`/v1/action-runs/${enc(id)}/approve`, { ...(yes?.note ? { note: yes.note } : {}), ...(digest ? { digest } : {}), ...(yes?.inputs && Object.keys(yes.inputs).length ? { inputs: yes.inputs } : {}) }, settle), onSuccess: decided, onSettled: settle })),
+    // A run that waits for whoever asked for it: theirs to start, and its answer, when it has one, comes here.
+    start: useSingle(useMutation({ mutationFn: () => startRun(`/v1/action-runs/${enc(id)}/start`, {}, settle), onSuccess: decided, onSettled: settle })),
     decline: useSingle(useMutation({ mutationFn: (reason: string) => call<ActionRun>(`/v1/action-runs/${enc(id)}/decline`, { method: 'POST', body: JSON.stringify({ reason }) }), onSuccess: decided, onSettled: settle })),
     sendBack: useSingle(useMutation({ mutationFn: (note: string) => call<ActionRun>(`/v1/action-runs/${enc(id)}/return`, { method: 'POST', body: JSON.stringify({ note }) }), onSuccess: decided, onSettled: settle })),
     withdraw: useSingle(useMutation({ mutationFn: () => call<ActionRun>(`/v1/action-runs/${enc(id)}/withdraw`, { method: 'POST', body: '{}' }), onSuccess: decided, onSettled: settle })),

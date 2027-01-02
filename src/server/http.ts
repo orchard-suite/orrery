@@ -247,6 +247,7 @@ const runActionSchema = z.object({
   inputs: z.record(z.string(), z.unknown()).default({}),
   tiers: tiersSchema.optional(),
   revises: z.string().min(1).optional(),
+  start: z.string().trim().min(1).max(64).optional(),
   for: z.string().trim().min(1).max(320).optional(),
   approvers: z.array(grantSchema).min(1).max(20).optional(),
   requestedFor: z.string().trim().min(1).max(320).optional(),
@@ -1957,7 +1958,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
       else delete body.home
       // Who must say yes to an action that is there is an admin's to change, as who may run it is. A source's release changes its own.
       if (existing && origin.kind !== 'source') {
-        const asks = { approval: false, selfApproval: true, quorum: null, judge: false }
+        const asks = { approval: false, selfApproval: true, approvers: null, quorum: null, judge: false }
         for (const [part, unset] of Object.entries(asks) as [keyof typeof asks, unknown][]) if (stableJson(body[part] ?? unset) !== stableJson(existing[part] ?? unset)) throw new AdminOnly(`Only an admin changes who must say yes to an action (${part})`)
       }
     } else {
@@ -1971,6 +1972,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
         modelEdits.checkPolicyRefs({}, null, part)
       }
     }
+    if (Array.isArray(body.approvers)) modelEdits.checkGrants({}, null, { grants: body.approvers as AccessGrant[] })
     if (existing) await seenAction(c, c.req.param('id'))
     const named = [body.blueprint, ...Object.values((body.inputs ?? {}) as Record<string, { blueprint?: unknown; unique?: { blueprint?: unknown } }>).flatMap((i) => [i?.blueprint, i?.unique?.blueprint])].flatMap((b) => (Array.isArray(b) ? b : [b])).filter((b): b is string => typeof b === 'string')
     for (const b of named) seen(view, b)
@@ -2483,6 +2485,13 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     // Only a page a person has open can show an answer that is given once, so no other door is held for one.
     if (c.env.surface !== 'session') return c.json(await actions.approve(c.req.param('id'), identity, view, note, undefined, digest, inputs))
     return answerHeld(c, 200, (listener) => actions.approve(c.req.param('id'), identity, view, note, undefined, digest, inputs, listener), (run) => run)
+  })
+  // A run that waits for whoever asked for it: they start it here, and the request is held for an answer that is given once.
+  app.post('/v1/action-runs/:id/start', allow(null, 'action.started', { deep: true }), async (c) => {
+    await seenRun(c, c.req.param('id'))
+    const identity = c.get('identity')
+    if (c.env.surface !== 'session') return c.json(await actions.startOwn(c.req.param('id'), identity, undefined))
+    return answerHeld(c, 200, (listener) => actions.startOwn(c.req.param('id'), identity, listener), (run) => run)
   })
   app.post('/v1/action-runs/:id/decline', allow(null, 'action.declined', { deep: true }), async (c) => {
     await seenRun(c, c.req.param('id'))

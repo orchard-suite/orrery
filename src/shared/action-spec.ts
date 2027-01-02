@@ -175,6 +175,8 @@ export const actionSchema = z.object({
   /** true: each run's change statement goes to the estate's judge before the run is queued, and the judge's route adds people to whoever the action already asks. */
   judge: z.literal(true).optional(),
   selfApproval: z.boolean().optional(),
+  /** Who approves its runs: only someone these grants let in, with no right to run it needed. */
+  approvers: z.array(grantSchema).min(1).max(20).optional(),
   confirm: z.boolean().optional(),
   /** false: no form anywhere. Only a tool starts it, on the machine port; its runs and approvals show as any other's. */
   form: z.boolean().optional(),
@@ -420,12 +422,13 @@ export function checkAction(input: unknown, blueprints?: Pick<Blueprint, 'id' | 
     }
   }
   if (spec.selfApproval !== undefined && !spec.approval && !spec.judge && !(spec.access?.rules ?? []).some((r) => r.approval)) issues.push({ path: ['selfApproval'], message: 'selfApproval: the action never waits for approval and hands nothing to the judge, so there is nothing to approve' })
+  if (spec.approvers && !spec.approval && !(spec.access?.rules ?? []).some((r) => r.approval === true)) issues.push({ path: ['approvers'], message: 'approvers: the action never waits for approval, so nobody is asked; set approval: true, or a rule with approval: true' })
   if (spec.access?.tiers?.length && !targets.length) issues.push({ path: ['access', 'tiers'], message: 'access: tiers are held on an entity, so the action needs a blueprint' })
   if (spec.tool) {
     if (spec.backend.type !== 'runner') issues.push({ path: ['backend', 'type'], message: 'tool: a tool runs on a runner, which holds the identity it runs as' })
     // Who may call a tool is whoever holds its tier, so it takes no rule, no approval, and no form of its own.
     // A dataset is the one tool with access of its own: who may read it in a query, beside whoever holds its tier.
-    for (const key of ['access', 'approval', 'judge', 'selfApproval', 'confirm', 'sections', 'walk'] as const) if (spec[key] !== undefined && !(key === 'access' && spec.dataset)) issues.push({ path: [key], message: `tool: a tool has no ${key}; whoever holds its tier on the entity may call it` })
+    for (const key of ['access', 'approval', 'judge', 'selfApproval', 'approvers', 'confirm', 'sections', 'walk'] as const) if (spec[key] !== undefined && !(key === 'access' && spec.dataset)) issues.push({ path: [key], message: `tool: a tool has no ${key}; whoever holds its tier on the entity may call it` })
     if (spec.form) issues.push({ path: ['form'], message: 'tool: a tool has no form' })
     if (spec.serial && spec.tool.tier !== 'act') issues.push({ path: ['serial'], message: 'serial: only a tool that acts runs one at a time' })
   }
@@ -470,16 +473,16 @@ export function checkAction(input: unknown, blueprints?: Pick<Blueprint, 'id' | 
     for (const [name, why] of unbatchable(spec.inputs)) issues.push({ path: ['inputs', name], message: `batch: input "${name}" ${why}, so it cannot be asked once for many` })
   }
   if (spec.backend.type === 'webhook' && spec.backend.onBehalf) {
-    // The person's token is at hand only in their own request, so nothing may hand the run on later. A run that waits for
-    // approval is made as whoever approves it, from their approval's own request (`runsAs` in the hub's actions).
+    // The call is made as whoever asks for the run, from their own request or the one grant it leaves the run, which is
+    // spent as the run is handed on: a try that failed has nothing to be tried again with.
     const why = 'the call is made as a person, from their own request'
     if (spec.backend.secretRef) issues.push({ path: ['backend', 'secretRef'], message: `backend: ${why}, so it carries their token and no secret` })
     if (spec.retry) issues.push({ path: ['retry'], message: `retry: ${why}, so the hub cannot try it again later` })
     if (spec.tool) issues.push({ path: ['tool'], message: `tool: ${why}, and a tool is called by an agent` })
   }
   if (spec.backend.type === 'webhook' && spec.backend.finish === 'reveal') {
-    // The answer is given to one person as they ask, or as they approve, so the call must be that person's own request and one of one.
-    if (!spec.backend.onBehalf) issues.push({ path: ['backend', 'finish'], message: 'backend: an answer that is revealed goes to the person who asks or approves, in their own request, so the call is made as them: name a delegate in onBehalf' })
+    // The answer is given to whoever asked, in a request of their own, so the call must be made as them and one of one.
+    if (!spec.backend.onBehalf) issues.push({ path: ['backend', 'finish'], message: 'backend: an answer that is revealed goes to the person who asks, in their own request, so the call is made as them: name a delegate in onBehalf' })
     if (spec.batch) issues.push({ path: ['batch'], message: 'batch: an answer that is revealed is given once, to one request, so the action has no batch' })
     if (spec.judge) issues.push({ path: ['judge'], message: 'judge: an answer that is revealed is given to the request that starts the run, and a route may start it later, when nobody waits for it' })
   } else if (spec.backend.type === 'webhook' && spec.backend.secret !== undefined) issues.push({ path: ['backend', 'secret'], message: 'backend: secret marks an answer that is shown once, so it goes with finish: reveal' })

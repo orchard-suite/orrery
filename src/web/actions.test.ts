@@ -85,6 +85,16 @@ describe('what a run waits on', () => {
     expect(waits(run({ state: 'queued', retryAt: '2026-01-06T02:00:00Z', attempt: 2 }), caller, 'user@example.com')).toBe('Waits for you to start it')
   })
 
+  it('is the start whoever asked set, for a run put off until then', () => {
+    expect(waits(run({ state: 'queued', retryAt: '2026-01-06T02:00:00Z', startAt: '2026-01-06T02:00:00Z' }), runner, 'user@example.com')).toMatch(/^Starts no earlier than .+, as whoever asked said$/)
+  })
+
+  it('is the person who asked, for an approved run that needs them there', () => {
+    const ready = run({ state: 'queued', readyAt: '2026-01-06T02:00:00Z' })
+    expect(waits(ready, action(), 'user@example.com')).toBe('Waits for you to start it')
+    expect(waits(ready, action(), 'approver@example.com')).toBe('Waits for whoever asked to start it')
+  })
+
   it('is the person who asked, for a run they start themselves', () => {
     expect(waits(run({ state: 'queued' }), caller, 'user@example.com')).toBe('Waits for you to start it')
     expect(waits(run({ state: 'queued' }), caller, 'approver@example.com')).toBe('Waits for whoever asked to start it')
@@ -126,6 +136,8 @@ describe('what happened to a run', () => {
       ['Started', 'waiting', '', false],
       ['Finished', 'waiting', '', false],
     ])
+    expect(said(run({ state: 'queued', readyAt: at(0) }), action(), Date.parse(at(0, 12)))[1]).toEqual(['Ready to start', 'now', 'Waiting for user@example.com to start it, 12s so far', false])
+    expect(said(run({ state: 'queued', retryAt: at(9), startAt: at(9) }), action(), Date.parse(at(0, 12)))[1]).toEqual(['Starts later', 'now', expect.stringMatching(/^No earlier than ./), false])
     expect(said(run({ state: 'queued' }), action(), Date.parse(at(0, 12))).slice(1)).toEqual([
       ['Queued', 'now', 'Waiting to be picked up, 12s so far', false],
       ['Finished', 'waiting', '', false],

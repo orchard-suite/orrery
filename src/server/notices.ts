@@ -45,7 +45,7 @@ import { cutBytes, endedBrief, markdownLines, runBrief, type NoticeBrief } from 
 import type { IconImage } from './icons.ts'
 import { markOf, moveMark, settledCeiling } from './log-mark.ts'
 import { outputText } from '../shared/run-marks.ts'
-import { parseEntityId, REPORT_BLUEPRINT, revealsAnswer, type ActionRun } from '../shared/model.ts'
+import { parseEntityId, REPORT_BLUEPRINT, type ActionRun } from '../shared/model.ts'
 import { inSentence } from '../shared/planned.ts'
 import { worthTelling } from '../shared/schedule.ts'
 
@@ -62,7 +62,7 @@ export interface NoticesConfig {
   remindHours: number
 }
 
-const KINDS = ['action.set_requested', 'action.set_approved', 'action.set_rejected', 'action.set_withdrawn', 'action.set_finished', 'action.requested', 'action.approved', 'action.declined', 'action.returned', 'action.cancelled', 'action.finished', 'action.batched', 'action.batch_finished', 'schedule.requested', 'schedule.changed', 'schedule.approved', 'schedule.declined', 'schedule.paused', 'schedule.fired', 'report.published', 'abuse.suspected']
+const KINDS = ['action.set_requested', 'action.set_approved', 'action.set_rejected', 'action.set_withdrawn', 'action.set_finished', 'action.requested', 'action.approved', 'action.declined', 'action.returned', 'action.cancelled', 'action.ready', 'action.finished', 'action.batched', 'action.batch_finished', 'schedule.requested', 'schedule.changed', 'schedule.approved', 'schedule.declined', 'schedule.paused', 'schedule.fired', 'report.published', 'abuse.suspected']
 type Weight = 'notice' | 'notify' | 'page'
 /**
  * The kinds of event this forwarder sends, as the desk's `PUT /v1/kinds` takes
@@ -78,6 +78,7 @@ export const DECLARED_KINDS: { kind: string; title: string; description: string;
   { kind: 'action.declined', title: 'Your run was declined', description: 'Someone declined a run you asked for, with the reason they gave.', weight: 'notify' },
   { kind: 'action.returned', title: 'Your run was sent back', description: 'Someone sent a run you asked for back with a note, to be asked again.', weight: 'notify' },
   { kind: 'action.cancelled', title: 'Your run was cancelled', description: 'A run you asked for was cancelled before it started.', weight: 'notice' },
+  { kind: 'action.ready', title: 'Your run waits for you to start it', description: 'A run you asked for may start, and only you can start it: it runs as you, or shows its answer once, to you.', weight: 'notify' },
   { kind: 'action.succeeded', title: 'Your run worked', description: 'A run you asked for succeeded, or one your schedule ran that asks to tell you of every result.', weight: 'notice' },
   { kind: 'action.failed', title: 'Your run failed', description: 'A run you asked for, or one your schedule ran, failed.', weight: 'notify' },
   { kind: 'action.unknown', title: 'Your run may not have worked', description: 'A run you asked for, or one your schedule ran, was handed on, and the hub stopped waiting before it heard how it ended: check what it did before running it again.', weight: 'notify' },
@@ -406,6 +407,7 @@ export class NoticeForwarder {
       'action.declined': `${who} declined ${doing}${on}`,
       'action.returned': `${who} sent ${doing}${on} back`,
       'action.cancelled': `${doing}${on} was cancelled`,
+      'action.ready': `${doing}${on} waits for you to start it`,
       'action.succeeded': `${doing}${on} succeeded`,
       'action.failed': `${doing}${on} failed`,
       'action.unknown': `${doing}${on} may not have worked`,
@@ -449,8 +451,7 @@ export class NoticeForwarder {
     if (kind === 'action.awaiting_approval') {
       const at = `/v1/action-runs/${encodeURIComponent(run.id)}`
       event.actions = [
-        // An answer shown once shows on the page the run is approved on, so such a run is approved there and not from a notice.
-        ...(action && revealsAnswer(action) ? [] : [{ title: 'Approve', path: `${at}/approve`, style: 'positive' as const, done: 'approved' }]),
+        { title: 'Approve', path: `${at}/approve`, style: 'positive', done: 'approved' },
         { title: 'Decline', path: `${at}/decline`, style: 'destructive', done: 'declined' },
       ]
     }
@@ -491,6 +492,8 @@ export class NoticeForwarder {
       return named.slice(0, TO_MAX).map((person) => ({ person }))
     }
     if (kind === 'action.requested') return []
+    // Only whoever asked can start it, and one started or ended before it was told is for nobody.
+    if (kind === 'action.ready') return run.readyAt && EMAIL.test(run.by) ? [{ person: run.by }] : []
     // A run a product asked as itself for a person is the product's: what became of it is told to nobody, and the person it is for hears only from the product.
     if (run.requestedFor) return []
     const ended = kind === 'action.succeeded' || kind === 'action.failed' || kind === 'action.unknown'

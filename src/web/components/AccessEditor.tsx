@@ -206,10 +206,12 @@ function clean(g: AccessGrant): AccessGrant {
 }
 
 /** Values typed comma separated. The text is kept as typed, so a comma stays while the next value is still empty. */
-function ValuesInput({ values, onChange, placeholder }: { values: string[]; onChange: (values: string[]) => void; placeholder: string }) {
+export function ValuesInput({ values, onChange, placeholder, id, describedBy }: { values: string[]; onChange: (values: string[]) => void; placeholder: string; id?: string; describedBy?: string }) {
   const [text, setText] = useState(() => values.join(', '))
   return (
     <input
+      id={id}
+      aria-describedby={describedBy}
       className={`${input} mt-1 w-full font-mono`}
       value={text}
       placeholder={placeholder}

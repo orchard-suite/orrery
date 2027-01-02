@@ -19,6 +19,11 @@ export interface ReleaseNote {
 /** Newest first. */
 export const NOTES: ReleaseNote[] = [
   {
+    after: '3.115.0',
+    title: 'Approving a run only says yes',
+    text: 'A run now always belongs to the person who asked for it. It runs as them, and a password it gives back goes to them, whoever approves it. So you can approve a run you could not do yourself. An action can also name its approvers. The first yes is enough. **Run later…** now asks for the approval right away and starts at the moment you picked. If a run needs you to start it, its page shows **Start it**.',
+  },
+  {
     after: '3.111.3',
     title: 'Secrets go only where you say',
     text: 'If you keep the hub’s secrets, each now lists the only places it may be sent. The places in use today are filled in for you. Find them on Sources, under **Check secrets**, and press **Places** to change them. A new secret goes nowhere until you name a place. Also, a run that waits for a yes is called off when its action is changed to do something else: ask for it again.',

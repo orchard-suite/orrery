@@ -28,6 +28,7 @@ actions:
       tag: { type: string, title: New tag, required: true, description: The tag to deploy, such as 0.9.13. }
     backend: { ... }
     approval: false                    # true holds the run until it is approved; its asker may approve it unless selfApproval: false
+    approvers: [{ values: [lead@example.org] }]  # the only people who approve it, who need no right to run it; left out, whoever may (Who asks, below)
     judge: true                        # an action with a change input: the estate's judge adds people to who is asked (Approval by the judge, below)
     confirm: false                     # true shows the person what they filled in, to check, before it is sent; always on for an input that changes a list (below)
     refreshes: [allowed_origins]       # fields of the entity it runs on that a run may write back once it succeeds (Writing back what a run changed, below)
@@ -1204,13 +1205,15 @@ request that started the run, as `told`, up to 512,000 characters, and the web
 app shows it on the run's page until the person leaves or reloads. The log
 says only that it was given, and to whom. So the call is made as the person
 (`onBehalf`, below), the action has no batch and joins no change set, and a
-run handed on by anything but the request that starts it fails without calling
-the API. A `GET` carries no body.
+run is carried out only inside a request of its asker's own. A `GET` carries
+no body.
 
-A run that waits for approval is started by the approval, so its answer goes
-to whoever approves it, on the run's page. An approval from anywhere else (a
-chat's button, a list, a record of the approvals blueprint, a token) is
-refused with the page's address, and the run keeps waiting.
+The answer goes to whoever asked for the run, and to nobody else. A run that
+waits for approval is asked by one person and may be approved by another: the
+yes starts nothing then, and the run waits for its asker, who presses **Start
+it** on its page and is shown the answer there (A run that waits for its
+asker, below). When they approve their own run on its page, that one press
+does both.
 
 #### An answer no agent is given
 
@@ -1238,7 +1241,7 @@ backend:
   reads the answer there. This holds whatever `AGENT_PERSON_DECIDES` says,
   since the run waits for that person's own yes.
 - An action that waits for approval anyway (`approval`, or a rule's) keeps
-  doing so, and whoever approves it is given the answer.
+  doing so, and its asker is given the answer, whoever approves it.
 - No agent is ever given it: not on the call that asked, and not later. The
   agent learns only how the run ended.
 - The page shows each field on its own row. A secret one shows as dots, always
@@ -1343,14 +1346,18 @@ as `<audience>/<scope>` or `api://<audience>/<scope>`) takes the sign-in the
 person already has here, as where one app at the issuer serves every tool of
 an estate. Their token is then handed on as it is: nothing is traded, and the
 pod needs no workload identity. It is called only inside the person's own
-signed-in request, so a run that waits its turn and an agent hold none.
+signed-in request, so a run that waits and an agent hold none: such a run
+waits for its asker to start it.
 
-The person's token is at hand only in their own request, so such a run starts
-only from a person's own signed-in request: the one that asks for it, signed
-in on the page or through an app that holds their access token for the hub,
-the approval that starts it, or the approval that connected the agent that
-asks for it (below). It cannot be tried again or be a tool, and
-the save refuses a definition that says so. Many at once works: each run is
+The run is always called as the person who asked for it. Their token is at
+hand only in their own request, so it is called from that request, signed in
+on the page or through an app that holds their access token for the hub; from
+what that request left the run, when it waits; or from the approval that
+connected the agent that asks for it (below). Where there is none of these, the
+run waits for them to start it. A machine that asks as itself is nobody to
+be called as, and is refused: it names the person in `for`. Such an action
+cannot be tried again or be a tool, and the save refuses a definition that
+says so. Many at once works: each run is
 called as the person who ticked them.
 
 #### Run by an agent, as the person who connected it
@@ -1371,24 +1378,23 @@ made never stands in for it.
   used. The token the hub made the agent only says which agent asks.
   Disconnecting the agent (Your agents) ends what it keeps with it. An agent
   connected before the hub kept this, or while the login proxy passed no
-  access token, holds none: its run fails with `the agent that asked holds
-  no sign-in of theirs for "ops": connect the agent again`, and connecting it
-  again in the browser mends it.
+  access token, holds none: its run waits for the person to start it, its log
+  says `the agent that asked holds no sign-in of theirs for "ops": connect
+  the agent again`, and connecting it again in the browser mends it.
 - **The issuer's own sign-in.** An MCP client that signs the person in at the
   identity provider itself, for the hub's scope (`AUTH_API_SCOPE`), calls
   `/mcp` with that access token. It is the person's own token, and the hub
   trades it on their behalf as it does a page's.
 
-A schedule, a retry, a personal key, and a token the hub made for a machine
-still cannot start one. The issuer must give the hub `offline_access` for the
-first way, as it must for a run that waits its turn.
+A schedule, a personal key, and a token the hub made hold no sign-in, so a run
+asked with one waits for its person to start it. The issuer must give the hub
+`offline_access` for the first way, as it must for a run that waits.
 
-#### Asked by an agent, run as the approver
+#### Approved by someone else, run as its asker
 
 Put `approval: true` beside `onBehalf` (or a rule with `approval: true`), and
-anyone the action lets in may ask for a run without a sign-in of their own:
-an agent through `run_action`, a token the hub made, a schedule, a batch. The
-run waits, and the approval that starts it runs it as the approver:
+the run waits for a yes. The yes is only a yes: the run is still its asker's,
+and is called as them.
 
 ```yaml
 approval: true
@@ -1400,63 +1406,58 @@ backend:
   body: {}
 ```
 
-- The run's log says so as it is asked: `requested by agent@example.org;
-  waiting for approval; it runs as whoever approves it`. `run_action` answers
-  the run with `approve`, the link to the run's page, for the agent to hand
-  to the person.
-- Only someone who may run the action on that entity themselves approves it:
-  its access and its rules, as for their own run. A holder of
-  `actions.approve` the rules do not let in there is refused, and the run
-  waits.
-- The approval that starts it must be the approver's own signed-in request,
-  on the run's page or the batch's. One made with a token the hub made, by an
-  agent, or with no access token of theirs is refused, and the run waits:
-  approve it on the page. When the page's own sign-in passes a token for the
-  hub that no longer verifies (a login proxy that refreshed the session may
-  pass one for another API), the hub answers `401` with `signIn`, where the
-  login proxy starts a fresh sign-in (`AUTH_SIGN_IN_PATH`); the page sends
-  the person through it and back to the same page, and they approve again. Under a quorum, the other votes need no sign-in;
-  the one that makes it enough does, and the run runs as that person.
-- The API is called with the approver's token, so it decides and logs as it
-  would for them. The run keeps who asked (`by`) and who it ran as
+- The run's log says so as it is asked: `requested by dev@example.org;
+  waiting for approval; it runs as dev@example.org`. `run_action` answers the
+  run with `approve`, the link to the run's page, for the agent to hand to
+  the person.
+- Whoever approves it needs no right to run it and no account in the system
+  it calls, and their approval needs no sign-in of its own: it may come from
+  a list, a portal, or a notice.
+- As it is asked, the hub asks the issuer for a grant that lasts (the
+  `offline_access` scope beside the delegate's), and keeps it on the run,
+  sealed with `SECRET_KEY`. An agent its person connected leaves the grant it
+  holds. When the run starts, at the approval, at its start, or at its turn
+  behind others of its action, the hub asks the issuer for a fresh token with
+  it. The run lets go of it as it is handed on, or when it ends: it is used
+  once. It lasts as long as the issuer lets that grant last.
+- An asker who may no longer run the action there is not called as: the
+  approval is refused with `409`, and a run put off is called off at its
+  start.
+- The API is called with the asker's token, so it decides and logs as it
+  would for them. The run keeps who asked (`by`) and who approved
   (`decidedBy`), the activity row names `runsAs`, and the log says
-  `approved by lead@example.org; it runs as lead@example.org, from their own
-  signed-in approval`.
+  `approved by lead@example.org; it runs as dev@example.org`.
 - A batch is approved once, with **Approve the waiting** on its page
   (`POST /v1/action-batches/{id}/approve`): every run of it that waits is
-  approved as it would be alone, and runs as the approver. One the approver
+  approved as it would be alone, and runs as whoever asked. One the approver
   may not decide stays waiting, counted with why. A batch's line in the
   runs list says how many of its runs wait and opens that page, and so does
   the page of each run in it.
-- **Approve** on a row of the approvals blueprint (a `decide` action) is the
-  approver's own signed-in approval when they press it on the page: the run
-  runs as them. Pressed with no access token of theirs, the decide run fails,
-  says to approve on the run's page, and the run waits.
-- An approver must be able to run the action there, so a run of an action
-  only its asker may run has nobody to approve it but them. The asker
-  approves their own run, signed in, and it runs as them, unless the action
-  says `selfApproval: false`.
-- A run approved this way keeps the right to run as the approver until it
-  starts, however long it waits its turn behind others of its action (its
-  `concurrency`, or a `serial` line). The approval asks the issuer for a
-  grant that lasts (the `offline_access` scope beside the delegate's), and
-  the hub keeps it on the run, sealed with `SECRET_KEY`. When the run's turn
-  comes, the hub asks the issuer for a fresh token with it. The run lets go of
-  it as it is handed on, or when it ends: it is used once. It lasts as long as
-  the issuer lets that grant last. If the issuer gives none, the hub logs it,
-  and a run that waits past the approval fails when its turn comes.
-- Nothing else proves a person's yes after their request ends, so nothing
-  reuses one. The hub never tries such a run again (`retry` is refused), and
-  a run asked again (a batch's failed ones, a change set's with **Retry**, a
-  new run) waits for a new approval, and runs as whoever gives it.
-- An answer that is revealed (`finish: reveal`) goes to the approver, on the
-  page they approve the run on, and nowhere else.
+- The hub never tries such a run again (`retry` is refused), and a run asked
+  again (a batch's failed ones, a change set's with **Retry**, a new run)
+  waits for a new approval, and runs as whoever asks again.
+
+#### A run that waits for its asker
+
+Some runs can be carried out only inside a request of their asker's own: one
+called as them that holds nothing of their sign-in, or that the issuer no
+longer takes what it holds for, and one whose answer is shown once. When such
+a run may start, it waits for them. It stays `queued`, `readyAt` says since
+when, it holds no turn of its action, and its asker alone is told
+(`action.ready`). They press **Start it** on its page (`POST
+/v1/action-runs/{id}/start`), signed in, and it is carried out as them there
+and then. Nobody else starts it, an admin and its approver included. When the
+page's own sign-in passes a token for the hub that no longer verifies (a
+login proxy that refreshed the session may pass one for another API), the hub
+answers `401` with `signIn`, where the login proxy starts a fresh sign-in
+(`AUTH_SIGN_IN_PATH`); the page sends the person through it and back. A run
+nobody starts within a week is cancelled, and its log says so.
 
 Setting it up at the issuer, once:
 
 - The hub's app is given the delegated permission on the API, consented by an
-  admin or pre-authorized by the API, and `offline_access`, so an approved run
-  that waits its turn can still run as its approver.
+  admin or pre-authorized by the API, and `offline_access`, so a run that waits
+  can still run as its asker.
 - The hub's pod runs with a workload identity that is that same app.
 - The login proxy asks for the hub's own scope beside `openid` and passes the
   access token on (`--pass-access-token` on oauth2-proxy), so the hub has a
@@ -2184,8 +2185,10 @@ changes from admins only, so nobody adds themselves to a team.
 | `actions.list` | list the actions a named person may run, `GET /v1/actions?for=<email>`, and read one with its form as they run it, `GET /v1/actions/<id>?for=<email>` (not found when they may not run it): for a portal that shows each person their own buttons. It reads as that person, changes nothing, and answers only what a button needs: id, title, description, icon, the icon to draw (`iconShown`), group, home (`{id, title}`, when the person may see it), blueprint, approval, and the last run |
 
 An action with `approval: true` holds every run in `awaiting` until someone
-other than the requester approves it; declining closes it. A holder of
-`actions.approve` decides any run. On an entity, so does anyone a rule lets
+approves it; declining closes it. A yes changes nothing about the run: it is
+still its asker's, runs as them, and answers them. A holder of
+`actions.approve` decides any run, unless its action names its approvers
+(below). On an entity, so does anyone a rule lets
 run the action there without approval: the people trusted to do it
 themselves vouch for someone else. Each run awaiting approval says whether
 the reader may decide it, as `canDecide`. The run keeps
@@ -2297,8 +2300,26 @@ asked: each person who signs in is judged as their Approve button would
 judge them, and when none may decide it the ask answers `409` with what
 would let someone (`selfApproval`, `actions.approve`, or a rule that runs it
 without approval). In a batch each such run is turned down with that reason,
-as one the rules turn down is. A run whose product named its `approvers`
-waits for them, signed in yet or not.
+as one the rules turn down is. A run whose product or action named its
+`approvers` waits for them, signed in yet or not.
+
+An action may name who approves its runs, apart from who may run it:
+
+```yaml
+approval: true
+approvers: [{ values: [lead@example.org, dev@example.org] }]
+```
+
+`approvers` is a list of grants, in the shape a rule's take. `values` alone
+names people by address; `{ path: teams, values: [platform-engineering] }`
+names everyone on that team. Only someone they let in decides a run of it:
+no admin and no holder of `actions.approve` by that alone. They need no right
+to run the action, and no access to what it calls or answers. The first yes
+starts it, unless the action has a `quorum`. An asker among them approves
+their own run, unless the action says `selfApproval: false`. Each of them is
+told that a run waits. A run a product names `approvers` for, and one held
+for its asker's own yes, are decided by those instead. Only an admin changes
+who approves an action that is there.
 
 A rule may say the same for the people it lets in: `approval: self` holds
 their runs until they approve them themselves, having read what they asked
@@ -2721,9 +2742,8 @@ or the agent's `propose_changes` tool, and decided on its page.
 - One approval (`POST /v1/change-sets/{id}/approve`) approves every run that
   waits, in the set's order, each as it would be approved alone. Nothing is
   approved unless the approver may decide every one. A run called as a person
-  (`onBehalf`) runs as the approver, from their own signed-in approval, so a
-  set holding one is approved on its page. A quorum asks each approver once
-  for the whole set. Approved runs keep to each action's `concurrency`, and
+  (`onBehalf`) runs as whoever asked for the set, whoever approves it. A
+  quorum asks each approver once for the whole set. Approved runs keep to each action's `concurrency`, and
   the runs of one action wait their turn in the order the set names them.
 - `reject` declines every run that waits; `withdraw`, by whoever asked or an
   admin, cancels every one while the set waits.
@@ -2840,9 +2860,15 @@ schedule: { min: 1d }
   it fires (but the rows left out), or every row a saved query matches when
   it fires. All but one entity, or none, fire as a batch, and need an action
   that runs on many.
-- A run put off asks nobody's approval: it fires at its moment as if its
-  owner ran it then, and each run is approved as any other would be. Once it
-  fired it is done, and **Run again now** fires it again.
+- One run of an action that waits for approval, or that is called as its
+  asker (`onBehalf`), is asked at once, with its start: `start` on the
+  request, an ISO 8601 time, kept on the run as `startAt`. It is approved
+  before its moment or after it, never starts sooner, and is called with what
+  its asker's request left it. `run_action` takes `start` as well. It is
+  withdrawn on its page until it starts.
+- Any other run put off asks nobody's approval: it fires at its moment as if
+  its owner ran it then, and each run is approved as any other would be. Once
+  it fired it is done, and **Run again now** fires it again.
 - One on repeat runs nothing until someone who decides approvals (an admin, or a holder of
   `actions.approve`) approves it, on the Schedules page or in **Needs my
   approval**. The schedule says the load it adds first: the runs each firing
@@ -3240,9 +3266,9 @@ that holds `actions.list`, judged as that person, and decides one by running
 its action with `for` and a token that holds `actions.ask`. A decision the
 hub takes only from the person's own sign-in is refused that way, and says
 where to make it. The list says so first: such an action carries
-`ownSignIn: true` (an action made as a person, or the approve of a record
-whose run is made as whoever approves it), so the portal draws it as a link
-to the record's `url` in place of a button.
+`ownSignIn: true` (an action made as a person), so the portal draws it as a
+link to the record's `url` in place of a button. Approving never does: a yes
+lends the run nothing of the approver's.
 
 A portal keeps what it read and asks again when the hub says it changed
 (Orchard decision 1013). With `APPROVALS_EVENTS` set, each write to a record
@@ -3416,8 +3442,8 @@ With `DISPATCH_URL` and `DISPATCH_TOKEN` set, the hub tells a dispatch desk
 about every run, as one event each: `action.requested` when a run is asked
 for and goes ahead, `action.awaiting_approval` when it waits,
 `action.approved`, `action.declined`, `action.returned`,
-`action.cancelled`, and `action.succeeded` or `action.failed` when it
-ends. A batch is told as one: `action.batched` when it is asked, and
+`action.cancelled`, `action.ready` when it waits for its asker to start it,
+and `action.succeeded` or `action.failed` when it ends. A batch is told as one: `action.batched` when it is asked, and
 `action.batch_succeeded` or `action.batch_failed` (some of its runs failed)
 when its last run ends. A schedule adds `schedule.awaiting_approval`,
 `schedule.approved`, `schedule.declined`, `schedule.failed` (a firing that
@@ -5306,8 +5332,8 @@ tells the person, and stops, and `get_action_run` reads the run's state,
 steps, log, outputs, and link at any time after, from any session. From a
 shell, `orrery run <action> --no-wait` asks and returns, and `orrery watch
 <run> --once` reads the run as it stands. For an action called as a person
-(`onBehalf` with `approval`), the run runs as whoever approves it there,
-signed in. An agent with a
+(`onBehalf` with `approval`), the run runs as the agent's person, whoever
+approves it. An agent with a
 person's key is that person; an agent with a machine token is named in a
 grant by the token's name.
 

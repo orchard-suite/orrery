@@ -3,7 +3,7 @@
 // pages show.
 
 import { AskAboutRun } from './Sprout.tsx'
-import { Check, ChevronRight, Flag, Hand, KeyRound, CircleDot, Circle, CircleHelp, Hourglass, Minus, RotateCcw, Square, Undo2, X } from 'lucide-react'
+import { Check, ChevronRight, Flag, Hand, KeyRound, CircleDot, Circle, CircleHelp, Hourglass, Minus, Play, RotateCcw, Square, Undo2, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { changeInput, kindOf, plannedInput } from '../../shared/input-kinds.ts'
 import { inSentence, isPlanned, withNames, type Planned } from '../../shared/planned.ts'
@@ -11,7 +11,7 @@ import { PlannedBar, PlannedChips, PlannedGroups, PlannedHeadline, WhereChip } f
 import { whyAsked, type ChangeStatement } from '../../shared/change.ts'
 import { ChangeStatementView, RouteView } from './ChangeStatement.tsx'
 import { runChanges } from '../../shared/list-change.ts'
-import { entityId, isFinished, owedOf, owedWords, revealsAnswer, type Action, type ActionView, type ActionInputDef, type ActionRun, type ActionRunState } from '../../shared/model.ts'
+import { entityId, isFinished, owedOf, owedWords, revealsAnswer, secretAnswer, type Action, type ActionView, type ActionInputDef, type ActionRun, type ActionRunState } from '../../shared/model.ts'
 import { happened, iconOf, pickedUp, inputShown, named, outputsOf, ranInputs, targetOf, trackOf, waits, wroteBackOf } from '../actions.ts'
 import { decidable, RUNS_PAGE, runImageUrl, useActionRun, useActionRuns, useActions, useApprovals, useBlueprints, useCan, useDecideRun, useScheduleApprovals, useSetApprovals, useViewingAs, useWhoAmI } from '../api.ts'
 import { holdsDiff } from '../diff.ts'
@@ -381,7 +381,7 @@ export function ActionRunPage({ id }: { id: string }) {
               <Approved approved={!!approver} planned={planned} holds={holds} changes={stated ? changes : null} plans={attached.length > 0 ? plans(true) : null} open={!r.startedAt} />
             )}
             {r.decidedBy && (r.state === 'returned' || r.note) && <DecisionNote run={r} />}
-            {r.state === 'queued' && !r.changeSet && <Withdraw run={r} />}
+            {r.state === 'queued' && (!r.changeSet || r.canStart) && <Withdraw run={r} action={action} />}
             <RunTrack parts={trackOf(happened(r, action, now))} now={now} onStep={(step) => setReveal({ step, at: Date.now() })} />
             {told !== undefined ? <ToldAnswer told={told} /> : waiting && <AnswerComing waiting={waiting} />}
             {(outputs.length > 0 || r.images.length > 0) && <Result run={r.id} outputs={outputs} images={r.images} />}
@@ -522,8 +522,8 @@ function TheRecord({ children }: { children: ReactNode }) {
 function StatePill({ run: r, now }: { run: ActionRun; now: number }) {
   const since = (at: string | null) => (at ? duration(now - new Date(at).getTime()) : null)
   const took = r.startedAt && r.finishedAt ? duration(new Date(r.finishedAt).getTime() - new Date(r.startedAt).getTime()) : null
-  const word = r.retryAt && r.state === 'queued' ? ((r.attempt ?? 1) > 1 ? 'Retrying' : 'Starts later') : r.state === 'awaiting' && r.canDecide ? 'Waiting for your approval' : cap(STATE_WORD[r.state])
-  const time = r.state === 'awaiting' ? since(r.createdAt) : r.state === 'running' ? since(r.startedAt) : took && `took ${took}`
+  const word = r.retryAt && r.state === 'queued' ? ((r.attempt ?? 1) > 1 ? 'Retrying' : 'Starts later') : r.readyAt ? 'Ready to start' : r.state === 'awaiting' && r.canDecide ? 'Waiting for your approval' : cap(STATE_WORD[r.state])
+  const time = r.state === 'awaiting' ? since(r.createdAt) : r.state === 'running' ? since(r.startedAt) : r.readyAt ? since(r.readyAt) : took && `took ${took}`
   return (
     <span className={`inline-flex items-center gap-2 rounded-full bg-current/12 px-2.5 py-0.5 text-[12px] font-medium ${RUN_STATE[r.state]}`}>
       <span aria-hidden className="size-1.5 rounded-full bg-current" />
@@ -589,10 +589,10 @@ function Record({ plain, action, titles, statement }: { plain: [string, unknown]
 
 export const STATE_WORD: Record<ActionRunState, string> = { awaiting: 'waiting for approval', queued: 'queued', running: 'running', succeeded: 'succeeded', failed: 'failed', unknown: 'outcome unknown', declined: 'declined', cancelled: 'cancelled', returned: 'sent back' }
 
-/** A run's state in a word, with the try it is on past its first: a run waiting for its next try is retrying, and one waiting for the start its route names starts later, not merely queued. */
-export function StateBadge({ run, large = false }: { run: Pick<ActionRun, 'state'> & Partial<Pick<ActionRun, 'attempt' | 'retryAt'>>; large?: boolean }) {
-  // A run held before its first try waits for the start its route names; one held after a failed try is retrying.
-  const word = run.retryAt && run.state === 'queued' ? ((run.attempt ?? 1) > 1 ? 'retrying' : 'starts later') : STATE_WORD[run.state]
+/** A run's state in a word, with the try it is on past its first: a run waiting for its next try is retrying, and one put off starts later, not merely queued. */
+export function StateBadge({ run, large = false }: { run: Pick<ActionRun, 'state'> & Partial<Pick<ActionRun, 'attempt' | 'retryAt' | 'readyAt'>>; large?: boolean }) {
+  // A run held before its first try waits for the start its asker or its route names; one held after a failed try is retrying.
+  const word = run.retryAt && run.state === 'queued' ? ((run.attempt ?? 1) > 1 ? 'retrying' : 'starts later') : run.readyAt ? 'ready to start' : STATE_WORD[run.state]
   return (
     <Badge className={`border-ink-600 ${large ? 'px-2 py-0.5 text-[12px]' : ''}`}>
       <span className={RUN_STATE[run.state]}>{word}</span>
@@ -884,6 +884,7 @@ function Decide({ run, action, reasons }: { run: ActionRun; action: Action | und
   const [given_, setGiven] = useState<Record<string, unknown>>(() => Object.fromEntries(gives.filter((n) => run.inputs[n] !== null && run.inputs[n] !== undefined).map((n) => [n, run.inputs[n]])))
   const refused = refusedInput(decide.approve.error, gives)
   const own = me.data?.identity.name === run.by
+  const stays = staysWords(run, action, own)
   const canApprove = !!run.canDecide && !viewing
   const need = run.approvalsNeeded ?? 1
   const given = run.approvedBy ?? []
@@ -918,6 +919,7 @@ function Decide({ run, action, reasons }: { run: ActionRun; action: Action | und
             Due {stamp(route.by)}
           </span>
         )}
+        {stays && <span className="basis-full">{stays}</span>}
         {run.routeAsks && <span>{`It waits for ${owedWords(owedOf(run))}`}</span>}
         {so && <span>{so}</span>}
         {!canApprove && gives.length > 0 && <span>{`Whoever approves gives ${gives.map((n) => `${action!.inputs[n]!.title ?? n}${action!.inputs[n]!.required ? ' (required)' : ''}`).join(', ')}`}</span>}
@@ -980,19 +982,44 @@ export function waitsWords(run: Pick<ActionRun, 'heldFor' | 'approvers'>, own: b
   return canApprove ? 'This run waits for your approval.' : 'This run waits for approval.'
 }
 
-/** For the person who asked, a run approved but not started yet can still be withdrawn. Nothing for anyone else. */
-function Withdraw({ run }: { run: ActionRun }) {
+/** What a run that is called as a person, or answers once, says beside its decision: whose it stays, whoever approves it. */
+export function staysWords(run: Pick<ActionRun, 'by' | 'startAt'>, action: Pick<Action, 'backend'> | undefined, own: boolean): string | null {
+  const parts = [
+    ...(action?.backend.type === 'webhook' && action.backend.onBehalf ? [`It runs as ${own ? 'you' : run.by}, whoever approves it.`] : []),
+    ...(action && revealsAnswer(action) ? [`Its ${secretAnswer(action) ? 'secret' : 'answer'} is shown to ${own ? 'you' : 'them'} alone.`] : []),
+    ...(run.startAt ? [`It starts no earlier than ${when(run.startAt)}.`] : []),
+  ]
+  return parts.length ? parts.join(' ') : null
+}
+
+/** For the person who asked, a run not started yet: started here when it waits for them, and withdrawn, save one of a change set, which is withdrawn whole. Nothing for anyone else. */
+function Withdraw({ run, action }: { run: ActionRun; action: Action | undefined }) {
   const viewing = useViewingAs()
   const me = useWhoAmI()
   const decide = useDecideRun(run.id)
   if (viewing || me.data?.identity.name !== run.by) return null
   return (
     <div className="flex flex-wrap items-center gap-3 text-sm text-ink-300">
-      Not started yet.
-      <Button kind="ghost" onClick={() => decide.withdraw.mutate()} disabled={decide.withdraw.isPending}>
-        Withdraw it
-      </Button>
-      <ErrorNote error={decide.withdraw.error} />
+      {run.canStart ? (
+        <>
+          <span>{action && revealsAnswer(action) ? `It is ready. Start it here, and its ${secretAnswer(action) ? 'secret' : 'answer'} shows on this page, to you alone.` : 'It is ready. It runs as you, so you start it.'}</span>
+          <Button kind="solid" onClick={() => decide.start.mutate()} disabled={decide.start.isPending}>
+            <span className="flex items-center gap-1.5">
+              <Play aria-hidden className="size-3.5" /> Start it
+            </span>
+          </Button>
+        </>
+      ) : run.retryAt && run.startAt ? (
+        `Starts ${when(run.retryAt)}.`
+      ) : (
+        'Not started yet.'
+      )}
+      {!run.changeSet && (
+        <Button kind="ghost" onClick={() => decide.withdraw.mutate()} disabled={decide.withdraw.isPending}>
+          Withdraw it
+        </Button>
+      )}
+      <ErrorNote error={decide.start.error ?? decide.withdraw.error} />
     </div>
   )
 }
@@ -1029,8 +1056,9 @@ function Stop({ run }: { run: ActionRun }) {
 export function RowDecide({ run, what, fill }: { run: ActionRun; what: string; fill?: boolean }) {
   const decide = useDecideRun(run.id, run.statementDigest)
   const action = useActions().data?.actions.find((a) => a.id === run.action)
-  // An answer shown once shows on the run's page, so such a run is approved there.
-  if (action && revealsAnswer(action))
+  const me = useWhoAmI().data?.identity.name
+  // An answer shown once shows on the run's page, to whoever asked, so they approve their own there.
+  if (action && revealsAnswer(action) && me === run.by)
     return (
       <Link to={{ page: 'action-run', id: run.id }} className="text-sm text-ink-100 underline hover:text-ink-50">
         Decide on its page, where its answer shows once

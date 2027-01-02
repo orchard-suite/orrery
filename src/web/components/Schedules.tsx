@@ -13,7 +13,7 @@ import { inputEmpty } from '../../shared/input-kinds.ts'
 import { roughly } from '../../shared/estimate.ts'
 import { DEFAULT_TELL, SCHEDULE_TELLS, TELL_WORDS, firesTheSame, type ScheduleTell } from '../../shared/schedule.ts'
 import { parseDuration } from '../../shared/model.ts'
-import { useActions, useAskSchedule, useScheduleControl } from '../api.ts'
+import { useActions, useAskSchedule, useRunAction, useScheduleControl } from '../api.ts'
 import { navigate } from '../router.ts'
 import { useChanged } from '../layers.ts'
 import { Drawer } from './Drawer.tsx'
@@ -44,9 +44,11 @@ function startRepeat(from: Cadence): Repeating {
  * cadence, which someone who decides approvals approves first. Its name and
  * who else hears of each result are asked too. What it runs, with what, and
  * on what come from the form it was opened from. An action that does not
- * allow schedules may still be put off once.
+ * allow schedules may still be put off once. One run of an action that waits
+ * for approval, or that is made as its asker, is asked now with its start, so
+ * it is approved before its moment and holds its asker's sign-in until then.
  */
-export function ScheduleDrawer({ request, id = null, onClose }: { request: ScheduleRequest; id?: string | null; onClose: () => void }) {
+export function ScheduleDrawer({ request, id = null, waits = false, onClose }: { request: ScheduleRequest; id?: string | null; /** Whether a run of it now would wait for approval. */ waits?: boolean; onClose: () => void }) {
   const [title, setTitle] = useState(request.title)
   const [cadence, setCadence] = useState<Cadence>(request.cadence)
   // What each way was set to, so a switch back keeps it.
@@ -65,6 +67,11 @@ export function ScheduleDrawer({ request, id = null, onClose }: { request: Sched
     .split(/[\s,;]+/)
     .map((p) => p.trim())
     .filter(Boolean)
+  const asPerson = action?.backend.type === 'webhook' && !!action.backend.onBehalf
+  const approved = waits || !!action?.approval
+  // Asked now, as one run with a start: its yes, and its asker's sign-in, are had before its moment.
+  const putOff = !id && once && (approved || asPerson) && !request.target.entities && !request.target.matching && !request.target.query
+  const run = useRunAction()
   const asks = action ? Object.entries(request.inputs).flatMap(([n, v]) => (!action.inputs[n] || inputEmpty(action.inputs[n]!, v) ? [] : [`${action.inputs[n]!.title ?? n}: ${inputShown(action.inputs[n], v)}`])) : []
   const switchTo = (way: 'once' | 'repeat') => {
     if (way === (once ? 'once' : 'repeat')) return
@@ -74,7 +81,10 @@ export function ScheduleDrawer({ request, id = null, onClose }: { request: Sched
   }
   // A change to its name or who hears keeps an approved schedule as it stands; only one that fires differently is asked again.
   const asksAgain = !once && (!id || !firesTheSame(request, { ...request, cadence }))
-  const send = () => ask.mutate({ id, request: { ...request, title: title.trim(), cadence, deliver: people, tell } }, { onSuccess: (s) => (onClose(), navigate({ page: 'action-schedules', id: s.id })) })
+  const send = () => {
+    if (putOff && cadence.every === 'once') return run.mutate({ id: request.action, entity: request.target.entity, inputs: request.inputs, start: new Date(cadence.on).toISOString() }, { onSuccess: (r) => (onClose(), navigate({ page: 'action-run', id: r.id })) })
+    ask.mutate({ id, request: { ...request, title: title.trim(), cadence, deliver: people, tell } }, { onSuccess: (s) => (onClose(), navigate({ page: 'action-schedules', id: s.id })) })
+  }
   const moment = cadence.every === 'once' ? new Date(cadence.on) : null
   return (
     <Drawer title={id ? 'Change the schedule' : 'Run it later'} subtitle={<p>It runs as you{asks.length ? ', with what you filled in' : ''}{request.target.entities ? `, on the ${request.target.entities.length.toLocaleString('en-US')} picked` : ''}.</p>} icon={<CalendarClock className="size-6" />} onClose={onClose} unsaved={changed}>
@@ -90,7 +100,7 @@ export function ScheduleDrawer({ request, id = null, onClose }: { request: Sched
         <div role="group" aria-label="How often" className="grid grid-cols-2 gap-2">
           {(
             [
-              ['once', 'Once', 'At a moment you pick. Nobody approves it first.'],
+              ['once', 'Once', !approved ? 'At a moment you pick. Nobody approves it first.' : putOff ? 'At a moment you pick. It is approved before then.' : 'At a moment you pick. Each run waits for approval then.'],
               ['repeat', 'On repeat', repeats ? 'Again and again. Someone who decides approvals approves it first.' : `"${action?.title ?? 'This action'}" does not repeat on a schedule.`],
             ] as const
           ).map(([way, label, note]) => {
@@ -138,6 +148,7 @@ export function ScheduleDrawer({ request, id = null, onClose }: { request: Sched
         ) : (
           <CadencePicker value={cadence} onChange={setCadence} minMs={minMs} />
         )}
+        {!putOff && <>
         <label className="block space-y-1 text-sm">
           <span className="text-ink-200">Name</span>
           <input className={`${input} w-full`} value={title} onChange={(e) => setTitle(e.target.value)} required maxLength={120} />
@@ -162,15 +173,16 @@ export function ScheduleDrawer({ request, id = null, onClose }: { request: Sched
           <input className={`${input} w-full`} placeholder="name@example.com, …" value={deliver} onChange={(e) => setDeliver(e.target.value)} />
           <span className="block text-[12px] text-ink-400">They hear what you hear. Name them by email.</span>
         </label>
+        </>}
         {asks.length > 0 && <p className="text-[13px] text-ink-300">With {asks.join(' · ')}</p>}
-        <ErrorNote error={ask.error} />
+        <ErrorNote error={putOff ? run.error : ask.error} />
         <div className="flex flex-wrap items-center gap-2">
-          <Button kind="solid" type="submit" disabled={!!problem || !title.trim() || ask.isPending}>
-            {ask.isPending ? 'Saving…' : moment ? `Run it ${moment.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : !asksAgain ? 'Save' : id ? 'Ask for approval again' : 'Ask for approval'}
+          <Button kind="solid" type="submit" disabled={!!problem || (!putOff && !title.trim()) || ask.isPending || run.isPending}>
+            {ask.isPending || run.isPending ? 'Saving…' : moment ? `${putOff && approved ? 'Ask to run it' : 'Run it'} ${moment.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : !asksAgain ? 'Save' : id ? 'Ask for approval again' : 'Ask for approval'}
           </Button>
           <Button onClick={onClose}>Cancel</Button>
         </div>
-        {problem ? <p className="text-[12px] text-amber">{problem}</p> : <p className="text-[12px] text-ink-400">It {once ? 'runs' : 'fires'} {cadenceWords(cadence)}.{once ? ' You can change it or run it sooner from Schedules until then.' : ''}</p>}
+        {problem ? <p className="text-[12px] text-amber">{problem}</p> : <p className="text-[12px] text-ink-400">It {once ? 'runs' : 'fires'} {cadenceWords(cadence)}.{putOff ? ' You can withdraw it on its page until then.' : once ? ' You can change it or run it sooner from Schedules until then.' : ''}</p>}
       </form>
     </Drawer>
   )
