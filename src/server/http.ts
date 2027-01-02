@@ -2026,6 +2026,16 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
   })
   // Whoever asked holds what they sent, so the answer leaves each attachment out, as a list of runs does: a plan can be a megabyte.
   const asked = (run: ActionRun): ActionRun => ({ ...run, inputs: withoutAttached(actions.get(run.action)?.inputs, run.inputs) })
+  /** Answers a request that starts a run, held open for an answer that is revealed: plainly when it is quick, else as a stream that ends with it. */
+  const answerHeld = (c: Context<AppEnv>, status: 200 | 201, work: (listener: Listener) => Promise<ActionRun>, shown: (run: ActionRun) => ActionRun) =>
+    held(c, c.req.header('accept')?.includes(EVENT_STREAM) ?? false, log, work, {
+      plain: (run) => c.json(shown(run), status),
+      opened: (run) => frameOf('run', shown(run)),
+      step: (step) => frameOf('progress', step),
+      idle: () => ': waiting\n\n',
+      last: (run) => frameOf('answer', { status, body: shown(run) }),
+      failed: () => frameOf('answer', { status: 500, body: { error: 'The hub failed as it answered: open the run to see how it ended' } }),
+    })
   // No permission gates a run: the action itself names who may run it, and the check inside records a refusal.
   app.post('/v1/actions/:id/run', allow(null, 'action.requested', { deep: true }), async (c) => {
     const action = await seenAction(c, c.req.param('id'))
@@ -2063,14 +2073,7 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     const view = await viewOf(c)
     const ask = (listener: Listener) => actions.request(action.id, body, identity, view, { via: c.env.surface === 'machine' ? 'tool' : 'form', hand: c.env.surface === 'session', listener, ...(address ? { address } : {}) })
     // Only a revealed answer is waited for here past a moment: a caller that takes a stream hears of the wait, and gets the answer on it.
-    return held(c, c.req.header('accept')?.includes(EVENT_STREAM) ?? false, log, ask, {
-      plain: (run) => c.json(asked(run), 201),
-      opened: (run) => frameOf('run', asked(run)),
-      step: (step) => frameOf('progress', step),
-      idle: () => ': waiting\n\n',
-      last: (run) => frameOf('answer', { status: 201, body: asked(run) }),
-      failed: () => frameOf('answer', { status: 500, body: { error: 'The hub failed as it answered: open the run to see how it ended' } }),
-    })
+    return answerHeld(c, 201, ask, asked)
   })
   // Queries: the catalog read whole across blueprints, each source through the reader's own view, as one table to look at, export, or act on.
   // How the answer is shown once read: conditions on its columns, the order, the groups, the totals, and the widths. Any column id may be named; one the answer does not hold is passed over.
@@ -2475,7 +2478,11 @@ export function createApp(deps: HttpDeps): Hono<AppEnv> {
     // A run that states a change is approved for the statement the approver was shown: its digest, when the caller sends it.
     // What the action asks of whoever approves comes with the yes, as inputs.
     const { note, digest, inputs } = z.object({ note: z.string().max(4000).optional(), digest: z.string().regex(/^sha256:[0-9a-f]{64}$/).optional(), inputs: z.record(z.string(), z.unknown()).optional() }).safeParse(await c.req.json().catch(() => ({}))).data ?? {}
-    return c.json(await actions.approve(c.req.param('id'), c.get('identity'), await viewOf(c), note, undefined, digest, inputs))
+    const identity = c.get('identity')
+    const view = await viewOf(c)
+    // Only a page a person has open can show an answer that is given once, so no other door is held for one.
+    if (c.env.surface !== 'session') return c.json(await actions.approve(c.req.param('id'), identity, view, note, undefined, digest, inputs))
+    return answerHeld(c, 200, (listener) => actions.approve(c.req.param('id'), identity, view, note, undefined, digest, inputs, listener), (run) => run)
   })
   app.post('/v1/action-runs/:id/decline', allow(null, 'action.declined', { deep: true }), async (c) => {
     await seenRun(c, c.req.param('id'))

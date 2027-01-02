@@ -5,8 +5,8 @@
 
 import type { Step } from '../shared/held.ts'
 
-/** What a backend answered, and whether the hub cut it to the most it hands back. */
-export type Told = { answer: string; cut: boolean }
+/** What a backend answered, whether the hub cut it to the most it hands back, and what of it is a secret: all of it, or these fields. */
+export type Told = { answer: string; cut: boolean; secret?: true | string[] }
 
 /** A run whose answer this tab still waits for, with the last step its backend told; or one whose connection dropped first, so its answer is lost. */
 export type Waiting = { step: Step | null; lost: boolean }
@@ -46,8 +46,8 @@ export const stopAwaiting = (run: string, lost = false): void => setWaiting(run,
 export const waitingFor = (run: string): Waiting | undefined => waiting.get(run)
 
 /** Holds what a run's backend answered, for the page that shows the run. */
-export function keepTold(run: string, answer: string, cut = false): void {
-  told.set(run, { answer, cut })
+export function keepTold(run: string, answer: string, cut = false, secret?: true | string[]): void {
+  told.set(run, { answer, cut, ...(secret ? { secret } : {}) })
   setWaiting(run, null)
 }
 
@@ -64,6 +64,37 @@ export function toldText(answer: string): string {
   } catch {
     return answer
   }
+}
+
+/** One value of an answer that holds a secret, by the name a person reads. */
+export type ToldRow = { name: string; value: string; hidden: boolean }
+
+/** Letters a field's name keeps together when it is read as words. */
+const SHORT = /^(id|url|api|ip|upn|pin|otp)$/i
+
+/** A field's name as a person reads it: `recoveryKey` is "Recovery key", `key_id` is "Key ID". */
+function fieldWords(field: string): string {
+  const words = field.replace(/([a-z0-9])([A-Z])/g, '$1 $2').split(/[\s_-]+/).filter(Boolean).map((w) => (SHORT.test(w) ? w.toUpperCase() : w.toLowerCase()))
+  const said = words.join(' ')
+  return said ? said[0]!.toUpperCase() + said.slice(1) : field
+}
+
+/**
+ * An answer that holds a secret, as rows: a JSON object by its fields, each
+ * hidden when it is named a secret, and anything else as one hidden row. An
+ * answer that lacks a field named a secret is not the one the action
+ * describes, so all of it is hidden.
+ */
+export function secretRows(answer: string, secret: true | string[]): ToldRow[] {
+  let value: unknown
+  try {
+    value = JSON.parse(answer)
+  } catch {
+    value = answer
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return [{ name: 'Secret', value: toldText(answer), hidden: true }]
+  const all = secret === true || secret.some((field) => !(field in value))
+  return Object.entries(value).map(([field, v]) => ({ name: fieldWords(field), value: cellText(v), hidden: all || secret.includes(field) }))
 }
 
 /** An answer laid out as a table: what a JSON answer with `columns` and `rows` holds, each cell as text. */

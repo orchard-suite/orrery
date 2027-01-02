@@ -1200,16 +1200,55 @@ read timeout, a cloud gateway's request timeout) must allow as long as the
 `finish: reveal` is for an answer that is a secret, such as a recovery key.
 The run ends the same way, but the answer is written nowhere: not in the run,
 its log, the activity log, an event, or a notice. It is on the answer to the
-request that asked for the run, as `told`, up to 512,000 characters, and the web
+request that started the run, as `told`, up to 512,000 characters, and the web
 app shows it on the run's page until the person leaves or reloads. The log
 says only that it was given, and to whom. So the call is made as the person
-(`onBehalf`, below), the action has no batch, and a run handed on by anything
-but the request that asked for it fails without calling the API. A `GET`
-carries no body.
+(`onBehalf`, below), the action has no batch and joins no change set, and a
+run handed on by anything but the request that starts it fails without calling
+the API. A `GET` carries no body.
+
+A run that waits for approval is started by the approval, so its answer goes
+to whoever approves it, on the run's page. An approval from anywhere else (a
+chat's button, a list, a record of the approvals blueprint, a token) is
+refused with the page's address, and the run keeps waiting.
+
+#### An answer no agent is given
+
+An agent that runs such an action is given the answer, which suits rows of
+data and not a password. `secret` marks an answer for people alone:
+
+```yaml
+backend:
+  type: webhook
+  url: https://people.example.org/accounts
+  onBehalf: people
+  finish: reveal
+  secret: [password]
+  body: { name: "{{ inputs.name }}" }
+```
+
+- `secret: true` marks the whole answer. A list marks fields of a JSON
+  answer, by name; an answer that lacks one of them, or is no JSON object, is
+  hidden whole.
+- A person who runs the action by hand in the web app is answered at once.
+- Asked for any other way (an agent's `run_action`, `orrery run`, a token, a
+  product, a schedule), the run waits for the approval of the person it was
+  asked for, and nobody else may give it. The agent fills in the form and
+  hands over the link; the person presses **Approve** on the run's page and
+  reads the answer there. This holds whatever `AGENT_PERSON_DECIDES` says,
+  since the run waits for that person's own yes.
+- An action that waits for approval anyway (`approval`, or a rule's) keeps
+  doing so, and whoever approves it is given the answer.
+- No agent is ever given it: not on the call that asked, and not later. The
+  agent learns only how the run ended.
+- The page shows each field on its own row. A secret one shows as dots, always
+  as many, with **Show**, **Hide**, and **Copy**, which copies it without
+  showing it.
+- `list_actions` marks such an action `secret: true`.
 
 #### A revealed answer that takes minutes
 
-The request that asked for the run holds it until the answer comes, so a
+The request that started the run holds it until the answer comes, so a
 revealed answer is waited for 30 seconds unless the action names a `timeout`,
 and 10 minutes at most (a save that names more is refused):
 
@@ -1248,7 +1287,7 @@ goes:
 
 | Who asked | What they get |
 | --- | --- |
-| A person in the web app | The run's page at once, with the step the backend is on. The answer comes to that tab alone, so the tab must stay open: the browser asks before it closes |
+| A person in the web app, as they run or approve | The run's page at once, with the step the backend is on. The answer comes to that tab alone, so the tab must stay open: the browser asks before it closes |
 | An agent's `run_action` | The call's answer as an event stream: `notifications/progress` every 15 seconds and at each step when the client sent a `progressToken`, else comments, then the result |
 | `orrery run` | Each step, then the answer, on the terminal |
 | `POST /v1/actions/{id}/run` with `Accept: text/event-stream` | `event: run` with the run as it started, `event: progress` for each step, comments, then `event: answer` with `{"status": 201, "body": <the run, with told>}` |
@@ -1410,8 +1449,8 @@ backend:
   reuses one. The hub never tries such a run again (`retry` is refused), and
   a run asked again (a batch's failed ones, a change set's with **Retry**, a
   new run) waits for a new approval, and runs as whoever gives it.
-  An answer that is revealed (`finish: reveal`) goes to the request that asks
-  for the run, so such an action cannot wait for approval.
+- An answer that is revealed (`finish: reveal`) goes to the approver, on the
+  page they approve the run on, and nowhere else.
 
 Setting it up at the issuer, once:
 
@@ -2419,7 +2458,7 @@ inputs:
 - An agent lists it with `list_actions` (each carries `agents: true`) and
   runs it with `run_action`, through the hub's own sign-in, a personal key,
   or the issuer's sign-in. `get_action_run` reads its runs, and an answer it
-  reveals goes to the agent's `run_action` call. A token on the machine port,
+  reveals goes to the agent's `run_action` call, unless it is a `secret`. A token on the machine port,
   a product that speaks for a person, a schedule, an event, and a report run
   it as any other action, and its runs' pages show as any other's.
 - Who may run it is still its `access`. It takes neither `people: true` nor

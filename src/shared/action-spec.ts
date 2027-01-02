@@ -96,7 +96,7 @@ function scriptIsTyped(command: string[]): boolean {
 }
 
 const backendSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('webhook'), url: z.string().min(1), method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']).optional(), query: z.record(z.string().min(1), z.string()).optional(), headers: z.record(z.string(), z.string()).optional(), secretRef: z.string().min(1).optional(), onBehalf: z.string().min(1).optional(), finish: z.enum(['answer', 'reveal']).optional(), timeout: z.string().optional(), body: z.unknown().optional() }),
+  z.object({ type: z.literal('webhook'), url: z.string().min(1), method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']).optional(), query: z.record(z.string().min(1), z.string()).optional(), headers: z.record(z.string(), z.string()).optional(), secretRef: z.string().min(1).optional(), onBehalf: z.string().min(1).optional(), finish: z.enum(['answer', 'reveal']).optional(), secret: z.union([z.literal(true), z.array(z.string().min(1).max(200)).min(1).max(20)]).optional(), timeout: z.string().optional(), body: z.unknown().optional() }),
   z.object({ type: z.literal('github_workflow'), owner: z.string().min(1), repo: z.string().min(1), workflow: z.string().min(1), ref: z.string().min(1).optional(), inputs: z.record(z.string(), z.string()).optional(), secretRef: z.string().min(1) }),
   z.object({ type: z.literal('runner'), runner: z.string().min(1), command: z.array(z.string()).min(1), env: z.record(z.string(), z.string()).optional(), timeout: z.string().optional() }),
   // Writes one entity of the catalog, as the named source, and succeeds the run: a request, a note, a decision recorded where people look.
@@ -478,12 +478,11 @@ export function checkAction(input: unknown, blueprints?: Pick<Blueprint, 'id' | 
     if (spec.tool) issues.push({ path: ['tool'], message: `tool: ${why}, and a tool is called by an agent` })
   }
   if (spec.backend.type === 'webhook' && spec.backend.finish === 'reveal') {
-    // The answer is given to one person as they ask, so the run must be that person's own request and one of one.
-    if (!spec.backend.onBehalf) issues.push({ path: ['backend', 'finish'], message: 'backend: an answer that is revealed goes to the person who asked, in their own request, so the call is made as them: name a delegate in onBehalf' })
+    // The answer is given to one person as they ask, or as they approve, so the call must be that person's own request and one of one.
+    if (!spec.backend.onBehalf) issues.push({ path: ['backend', 'finish'], message: 'backend: an answer that is revealed goes to the person who asks or approves, in their own request, so the call is made as them: name a delegate in onBehalf' })
     if (spec.batch) issues.push({ path: ['batch'], message: 'batch: an answer that is revealed is given once, to one request, so the action has no batch' })
-    if (spec.judge) issues.push({ path: ['judge'], message: 'judge: an answer that is revealed is given to the request that asks for the run, so the run cannot wait for the people a route names' })
-    if (spec.approval || (spec.access?.rules ?? []).some((r) => r.approval)) issues.push({ path: ['approval'], message: 'approval: an answer that is revealed is given to the request that asks for the run, so the run cannot wait for approval' })
-  }
+    if (spec.judge) issues.push({ path: ['judge'], message: 'judge: an answer that is revealed is given to the request that starts the run, and a route may start it later, when nobody waits for it' })
+  } else if (spec.backend.type === 'webhook' && spec.backend.secret !== undefined) issues.push({ path: ['backend', 'secret'], message: 'backend: secret marks an answer that is shown once, so it goes with finish: reveal' })
   if (spec.backend.type === 'webhook') {
     for (const name of Object.keys(spec.backend.headers ?? {})) if (PROXY_HEADER.test(name)) issues.push({ path: ['backend', 'headers', name], message: `backend: "${name}" says who is calling to whatever trusts the proxy in front of it, so no action sends it` })
   }
@@ -534,7 +533,7 @@ export function checkAction(input: unknown, blueprints?: Pick<Blueprint, 'id' | 
   }
   if (spec.concurrency !== undefined) {
     if (!(REPORTING as readonly string[]).includes(spec.backend.type)) issues.push({ path: ['concurrency'], message: `concurrency: a ${spec.backend.type} run is the hub's own and ends as it starts, so it never waits its turn; only a runner, a job, a webhook, a caller, or a workflow does` })
-    else if (spec.backend.type === 'webhook' && spec.backend.finish === 'reveal') issues.push({ path: ['concurrency'], message: 'concurrency: a revealed answer is given only on the request that asks for the run, so the run cannot wait its turn' })
+    else if (spec.backend.type === 'webhook' && spec.backend.finish === 'reveal') issues.push({ path: ['concurrency'], message: 'concurrency: a revealed answer is given only on the request that starts the run, so the run cannot wait its turn' })
   }
   if (spec.backend.type === 'report') issues.push(...reportIssues(spec.backend.verb, spec))
   if (spec.refreshes) issues.push(...refreshIssues(spec, targets, byId))

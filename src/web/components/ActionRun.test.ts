@@ -7,7 +7,7 @@ import type { ActionBatchSummary, ActionRunsResponse, ActionsResponse, ScheduleD
 import type { ActionRun, ActionView } from '../../shared/model.ts'
 import type { ChangeStatement } from '../../shared/change.ts'
 import { keys } from '../api.ts'
-import { ActionRunPage, RunsPanel } from './ActionRun.tsx'
+import { ActionRunPage, RowDecide, RunsPanel, ToldAnswer } from './ActionRun.tsx'
 
 const awaiting = (id: string, action: string): ActionRun => ({ id, action, entity: null, inputs: {}, by: 'user@example.com', state: 'awaiting', label: null, link: null, summary: null, log: [], steps: [], outputs: {}, claimedBy: null, decidedBy: null, decidedAt: null, tiers: [], revises: null, note: null, attempt: 1, retryAt: null, images: [], canDecide: true, createdAt: '2026-01-05T15:00:00Z', startedAt: null, finishedAt: null })
 
@@ -144,6 +144,27 @@ describe('a run in the runs panel', () => {
     const r = row(own([mine('r1', billing)], 'deploy'))
     expect(r).toMatch(/<a href="\/actions\/runs\/r1"[^>]*>Billing<\/a>/)
     expect(r).not.toContain('Deploy')
+  })
+})
+
+describe('a secret answer', () => {
+  it('opens hidden behind as many dots whatever its length, with a way to see it and to copy it', () => {
+    const shown = (key: string) => renderToStaticMarkup(createElement(ToldAnswer, { told: { answer: JSON.stringify({ keyId: 'EXAMPLE-ID', recoveryKey: key }), cut: false, secret: ['recoveryKey'] } }))
+    const html = shown('000000-111111')
+    expect(html).toContain('This answer is not kept. Copy it now if you need it.')
+    expect(html).toContain('EXAMPLE-ID')
+    expect(html).not.toContain('000000-111111')
+    expect(html).toMatch(/aria-label="Show Recovery key".*aria-label="Copy Recovery key"/s)
+    expect(html).toBe(shown('1'))
+  })
+
+  it('is approved on its own page, never from a list', () => {
+    const client = new QueryClient()
+    client.setQueryData(keys.actions, { actions: [view('issue', { backend: { type: 'webhook', url: '', finish: 'reveal', secret: true } }), view('deploy')] } satisfies ActionsResponse)
+    const row = (action: string) => renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(RowDecide, { run: awaiting('r1', action), what: action })))
+    expect(row('issue')).toMatch(/<a href="\/actions\/runs\/r1"[^>]*>Decide on its page, where its answer shows once<\/a>/)
+    expect(row('issue')).not.toContain('Approve')
+    expect(row('deploy')).toContain('Approve')
   })
 })
 

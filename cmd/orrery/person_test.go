@@ -420,6 +420,20 @@ func TestAnAnswerRevealedOnceGoesToTheTerminalAndNowhereElse(t *testing.T) {
 	}
 }
 
+func TestAnActionWithASecretAnswerIsAskedForWithNoTerminalAndWaits(t *testing.T) {
+	b := signedInBench(t, map[string]func(*http.Request) (int, any){
+		"GET /v1/actions/issue":      always(200, map[string]any{"id": "issue", "backend": map[string]any{"type": "webhook", "finish": "reveal", "secret": []string{"password"}}}),
+		"POST /v1/actions/issue/run": always(201, runOf("awaiting", map[string]any{"action": "issue"})),
+	})
+	b.cli.tty = func() (io.WriteCloser, error) { return nil, errors.New("no terminal") }
+	if err := b.run("run", "issue", "--no-wait"); codeOf(err) != 0 {
+		t.Fatal(err)
+	}
+	if b.hub.times("POST /v1/actions/issue/run") != 1 || !strings.Contains(b.out.String(), "awaiting") {
+		t.Fatalf("it asked %v and said %q", b.hub.asked, b.out.String())
+	}
+}
+
 func TestASlowAnswerRevealedOnceIsWaitedForOnAStream(t *testing.T) {
 	stream := ""
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -526,7 +526,8 @@ func (c *cli) runAction(p *person, action, entity string, pairs []string, f foll
 	defer cancel()
 	var defined struct {
 		Backend struct {
-			Finish string `json:"finish"`
+			Finish string          `json:"finish"`
+			Secret json.RawMessage `json:"secret"`
 		} `json:"backend"`
 	}
 	path := "/v1/actions/" + url.PathEscape(action)
@@ -534,9 +535,10 @@ func (c *cli) runAction(p *person, action, entity string, pairs []string, f foll
 		return err
 	}
 	// An answer the hub reveals is given once, to this request, and kept nowhere. It goes to the terminal itself and
-	// nowhere else, so with no terminal the run is not asked for at all.
+	// nowhere else, so with no terminal the run is not asked for at all. A secret one never comes here: its run waits,
+	// and whoever approves it reads the answer on the run's page.
 	var tty io.WriteCloser
-	if defined.Backend.Finish == "reveal" {
+	if defined.Backend.Finish == "reveal" && len(defined.Backend.Secret) == 0 {
 		if tty, err = c.tty(); err != nil {
 			return &exit{code: 1, message: fmt.Sprintf("%s answers with something shown once, to a terminal only, and there is no terminal here: run it from one", action)}
 		}

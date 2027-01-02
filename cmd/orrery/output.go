@@ -121,8 +121,9 @@ type actionShown struct {
 	Approval    bool            `json:"approval"`
 	Inputs      json.RawMessage `json:"inputs"`
 	Backend     struct {
-		Type   string `json:"type"`
-		Finish string `json:"finish"`
+		Type   string          `json:"type"`
+		Finish string          `json:"finish"`
+		Secret json.RawMessage `json:"secret"`
 	} `json:"backend"`
 	HomeShown *struct {
 		Title string `json:"title"`
@@ -171,7 +172,9 @@ func printAction(out io.Writer, raw json.RawMessage) error {
 		runsOn = "nothing: it takes no --entity"
 	}
 	ends := a.Backend.Type
-	if a.Backend.Finish == "reveal" {
+	if a.Backend.Finish == "reveal" && len(a.Backend.Secret) > 0 {
+		ends += ", and answers with a secret, shown to whoever approves the run, on its page"
+	} else if a.Backend.Finish == "reveal" {
 		ends += ", and answers with something shown once, to a terminal only"
 	}
 	if err := printPairs(out, [][2]string{{"action", a.ID}, {"title", a.Title}, {"what it does", a.Description}, {"runs on", runsOn}, {"needs approval", yesNo(a.Approval)}, {"you may run it", yesNo(whole.CanRun)}, {"handed to", ends}}); err != nil {

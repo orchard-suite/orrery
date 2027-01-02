@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { awaitTold, keepTold, onTold, stopAwaiting, toldOf, toldTable, toldText, waitingFor } from './told.ts'
+import { awaitTold, keepTold, onTold, secretRows, stopAwaiting, toldOf, toldTable, toldText, waitingFor } from './told.ts'
 
 describe('an answer revealed to a person', () => {
   it('lays a JSON answer out, and leaves any other as it came', () => {
@@ -19,6 +19,23 @@ describe('an answer revealed to a person', () => {
 
   it('reads nothing else as a table', () => {
     for (const answer of ['not json', '[1,2]', '{"rows":[]}', '{"columns":[],"rows":[]}', '{"columns":[1],"rows":[]}', '{"columns":["a"],"rows":[3]}']) expect(toldTable(answer)).toBeNull()
+  })
+})
+
+describe('an answer that holds a secret', () => {
+  it('hides the fields named a secret, and names each as a person reads it', () => {
+    expect(secretRows('{"keyId":"k-1","recovery_key":"000-111","note":null}', ['recovery_key'])).toEqual([
+      { name: 'Key ID', value: 'k-1', hidden: false },
+      { name: 'Recovery key', value: '000-111', hidden: true },
+      { name: 'Note', value: '', hidden: false },
+    ])
+  })
+
+  it('hides all of it when the whole answer is a secret, lacks a field named one, or is no object', () => {
+    expect(secretRows('{"a":"1","b":"2"}', true).every((r) => r.hidden)).toBe(true)
+    expect(secretRows('{"a":"1"}', ['password']).every((r) => r.hidden)).toBe(true)
+    expect(secretRows(JSON.stringify('Made.\nFirst password: 000'), true)).toEqual([{ name: 'Secret', value: 'Made.\nFirst password: 000', hidden: true }])
+    for (const answer of ['000-111', '["000-111"]', '{"password":"cut of']) expect(secretRows(answer, ['password'])).toMatchObject([{ name: 'Secret', hidden: true }])
   })
 })
 

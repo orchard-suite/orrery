@@ -4,14 +4,14 @@
 
 import { AskAboutRun } from './Sprout.tsx'
 import { Check, ChevronRight, Flag, Hand, KeyRound, CircleDot, Circle, CircleHelp, Hourglass, Minus, RotateCcw, Square, Undo2, X } from 'lucide-react'
-import { useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { changeInput, kindOf, plannedInput } from '../../shared/input-kinds.ts'
 import { inSentence, isPlanned, withNames, type Planned } from '../../shared/planned.ts'
 import { PlannedBar, PlannedChips, PlannedGroups, PlannedHeadline, WhereChip } from './Planned.tsx'
 import { whyAsked, type ChangeStatement } from '../../shared/change.ts'
 import { ChangeStatementView, RouteView } from './ChangeStatement.tsx'
 import { runChanges } from '../../shared/list-change.ts'
-import { entityId, isFinished, owedOf, owedWords, type Action, type ActionView, type ActionInputDef, type ActionRun, type ActionRunState } from '../../shared/model.ts'
+import { entityId, isFinished, owedOf, owedWords, revealsAnswer, type Action, type ActionView, type ActionInputDef, type ActionRun, type ActionRunState } from '../../shared/model.ts'
 import { happened, iconOf, pickedUp, inputShown, named, outputsOf, ranInputs, targetOf, trackOf, waits, wroteBackOf } from '../actions.ts'
 import { decidable, RUNS_PAGE, runImageUrl, useActionRun, useActionRuns, useActions, useApprovals, useBlueprints, useCan, useDecideRun, useScheduleApprovals, useSetApprovals, useViewingAs, useWhoAmI } from '../api.ts'
 import { holdsDiff } from '../diff.ts'
@@ -29,7 +29,7 @@ import { RunTrack } from './RunTrack.tsx'
 import { JsonView } from './JsonView.tsx'
 import { jsonOf } from '../json.ts'
 import { plain as plainText } from '../runlog.ts'
-import { onTold, toldOf, toldTable, toldText, waitingFor, type Told, type Waiting } from '../told.ts'
+import { onTold, secretRows, toldOf, toldTable, toldText, waitingFor, type Told, type ToldRow, type Waiting } from '../told.ts'
 import { Badge, Button, CopyButton, DownloadButton, Empty, ErrorNote, External, Kicker, Link, Panel, SlimCard, TabPanel, Tabs, input, useNow } from './ui.tsx'
 import { BatchRunRow } from './BatchLine.tsx'
 import { ScheduleCard } from './Schedules.tsx'
@@ -621,7 +621,74 @@ function AnswerComing({ waiting }: { waiting: Waiting }) {
   )
 }
 
-function ToldAnswer({ told }: { told: Told }) {
+export function ToldAnswer({ told }: { told: Told }) {
+  return told.secret ? <SecretAnswer told={told} secret={told.secret} /> : <OpenAnswer told={told} />
+}
+
+/** An answer that holds a secret: each value on its own row, and a secret one as dots until the person asks to see it. */
+function SecretAnswer({ told, secret }: { told: Told; secret: true | string[] }) {
+  const rows = useMemo(() => secretRows(told.answer, secret), [told.answer, secret])
+  return (
+    <section aria-label="Answer" className="rounded border border-edge bg-ink-900 p-3">
+      <h2 className="label mb-2">Answer</h2>
+      <p role="note" className="mb-2.5 text-[13px] text-ink-200">
+        This answer is not kept. Copy it now if you need it.
+      </p>
+      <dl className="divide-y divide-ink-800 rounded-sm border border-ink-800 bg-ink-950">
+        {rows.map((row, i) => (
+          <SecretRow key={i} row={row} />
+        ))}
+      </dl>
+      {told.cut && <p className="mt-2 text-xs text-ink-400">The backend answered more than Orrery hands back: this is its start.</p>}
+    </section>
+  )
+}
+
+/** A secret's dots: always as many, so they say nothing of its length. */
+const DOTS = '•'.repeat(12)
+
+function SecretRow({ row }: { row: ToldRow }) {
+  const [open, setOpen] = useState(false)
+  const [copied, setCopied] = useState<'done' | 'failed' | null>(null)
+  const timer = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+  const said = (how: 'done' | 'failed') => {
+    setCopied(how)
+    window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => setCopied(null), 1500)
+  }
+  const copy = () => void navigator.clipboard.writeText(row.value).then(() => said('done'), () => said('failed'))
+  const button = 'min-w-[64px] rounded border border-edge px-[10px] py-[6px] text-[13px] text-ink-100 hover:bg-ink-800'
+  return (
+    <div className="px-[12px] py-[10px]">
+      <dt className="mb-[4px] text-[12px] text-ink-400">{row.name}</dt>
+      <dd className="flex flex-wrap items-center gap-[8px]">
+        <span className="min-w-0 flex-[1_1_220px] font-mono text-[14px] break-words whitespace-pre-wrap text-ink-100">
+          {row.hidden && !open ? (
+            <>
+              <span aria-hidden>{DOTS}</span>
+              <span className="sr-only">Hidden</span>
+            </>
+          ) : (
+            row.value || 'None'
+          )}
+        </span>
+        {row.hidden && (
+          <span className="flex gap-[8px]">
+            <button type="button" className={button} aria-label={`${open ? 'Hide' : 'Show'} ${row.name}`} onClick={() => setOpen(!open)}>
+              {open ? 'Hide' : 'Show'}
+            </button>
+            <button type="button" className={button} aria-label={`Copy ${row.name}`} onClick={copy}>
+              <span aria-live="polite">{copied === 'done' ? 'Copied' : copied === 'failed' ? 'Not copied' : 'Copy'}</span>
+            </button>
+          </span>
+        )}
+      </dd>
+    </div>
+  )
+}
+
+function OpenAnswer({ told }: { told: Told }) {
   const text = toldText(told.answer)
   const table = useMemo(() => toldTable(told.answer), [told.answer])
   const [view, setView] = useState<'table' | 'text'>('table')
@@ -962,6 +1029,13 @@ function Stop({ run }: { run: ActionRun }) {
 export function RowDecide({ run, what, fill }: { run: ActionRun; what: string; fill?: boolean }) {
   const decide = useDecideRun(run.id, run.statementDigest)
   const action = useActions().data?.actions.find((a) => a.id === run.action)
+  // An answer shown once shows on the run's page, so such a run is approved there.
+  if (action && revealsAnswer(action))
+    return (
+      <Link to={{ page: 'action-run', id: run.id }} className="text-sm text-ink-100 underline hover:text-ink-50">
+        Decide on its page, where its answer shows once
+      </Link>
+    )
   // A run that asks its approver for values is decided on its page, where they are given with the yes.
   if (action && approverInputs(action.inputs).length)
     return (

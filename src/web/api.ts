@@ -91,18 +91,22 @@ async function answered(path: string, init?: RequestInit): Promise<Response> {
   return response
 }
 
+/** Holds what came with a run's answer for the run's page, and hands the run on without it. */
+function heard({ told, toldCut, toldSecret, ...run }: ActionRun): ActionRun {
+  if (told !== undefined) keepTold(run.id, told, toldCut === true, toldSecret)
+  return run
+}
+
 /**
- * Asks for a run. A quick one is answered whole. One whose revealed answer is
+ * Starts a run, by asking for it or approving it. A quick one is answered whole. One whose revealed answer is
  * slow is answered as it starts, so the person reads its page meanwhile, and
  * this tab keeps the request open behind it: the answer comes on it alone.
  * `settled` is called once nothing more comes.
  */
-async function askRun(path: string, body: unknown, settled: () => void): Promise<ActionRun> {
+async function startRun(path: string, body: unknown, settled: () => void): Promise<ActionRun> {
   const response = await answered(path, { method: 'POST', body: JSON.stringify(body), headers: { accept: `application/json, ${EVENT_STREAM}` } })
   if (!response.body || !isEventStream(response.headers.get('content-type'))) {
-    const run = (await response.json()) as ActionRun
-    if (run.told !== undefined) keepTold(run.id, run.told, run.toldCut === true)
-    return run
+    return heard((await response.json()) as ActionRun)
   }
   const frames = framesOf(response.body)
   const first = await frames.next().catch(() => null)
@@ -123,7 +127,7 @@ async function hearOut(run: string, frames: AsyncIterable<Frame>): Promise<void>
       const { status, body } = JSON.parse(data) as { status: number; body: ActionRun }
       if (status >= 400) break
       if (body.told === undefined) stopAwaiting(run)
-      else keepTold(run, body.told, body.toldCut === true)
+      else heard(body)
       return
     }
   } catch {
@@ -1346,7 +1350,7 @@ export function useDeleteAction() {
 export function useRunAction() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: ({ id, entity, inputs }: { id: string; entity?: EntityRef; inputs: Record<string, unknown> }) => timeWait(askRun(`/v1/actions/${enc(id)}/run`, { entity, inputs }, () => void client.invalidateQueries({ queryKey: ['action-run'] }))),
+    mutationFn: ({ id, entity, inputs }: { id: string; entity?: EntityRef; inputs: Record<string, unknown> }) => timeWait(startRun(`/v1/actions/${enc(id)}/run`, { entity, inputs }, () => void client.invalidateQueries({ queryKey: ['action-run'] }))),
     onSuccess: () => void client.invalidateQueries({ queryKey: ['action-runs'] }),
   })
 }
@@ -1453,7 +1457,7 @@ export function useDecideRun(id: string, digest?: string) {
   }
   return {
     // What the run asks of whoever approves it goes with the yes.
-    approve: useSingle(useMutation({ mutationFn: (yes?: { note?: string; inputs?: Record<string, unknown> }) => call<ActionRun>(`/v1/action-runs/${enc(id)}/approve`, { method: 'POST', body: JSON.stringify({ ...(yes?.note ? { note: yes.note } : {}), ...(digest ? { digest } : {}), ...(yes?.inputs && Object.keys(yes.inputs).length ? { inputs: yes.inputs } : {}) }) }), onSuccess: decided, onSettled: settle })),
+    approve: useSingle(useMutation({ mutationFn: (yes?: { note?: string; inputs?: Record<string, unknown> }) => startRun(`/v1/action-runs/${enc(id)}/approve`, { ...(yes?.note ? { note: yes.note } : {}), ...(digest ? { digest } : {}), ...(yes?.inputs && Object.keys(yes.inputs).length ? { inputs: yes.inputs } : {}) }, settle), onSuccess: decided, onSettled: settle })),
     decline: useSingle(useMutation({ mutationFn: (reason: string) => call<ActionRun>(`/v1/action-runs/${enc(id)}/decline`, { method: 'POST', body: JSON.stringify({ reason }) }), onSuccess: decided, onSettled: settle })),
     sendBack: useSingle(useMutation({ mutationFn: (note: string) => call<ActionRun>(`/v1/action-runs/${enc(id)}/return`, { method: 'POST', body: JSON.stringify({ note }) }), onSuccess: decided, onSettled: settle })),
     withdraw: useSingle(useMutation({ mutationFn: () => call<ActionRun>(`/v1/action-runs/${enc(id)}/withdraw`, { method: 'POST', body: '{}' }), onSuccess: decided, onSettled: settle })),

@@ -1413,6 +1413,16 @@ export function byHand(action: Pick<Action, 'agents'>, identity: Pick<Identity, 
   return action.agents === true && identity.kind === 'user' && !identity.agent
 }
 
+/** What of an action's answer is a secret no agent is given: all of it, these fields, or null for none. Only an answer shown once has any. */
+export function secretAnswer(action: Pick<Action, 'backend'>): true | string[] | null {
+  return action.backend.type === 'webhook' && action.backend.finish === 'reveal' ? (action.backend.secret ?? null) : null
+}
+
+/** Whether an action's answer is shown once, to whoever starts its run, and kept nowhere. */
+export function revealsAnswer(action: Pick<Action, 'backend'>): boolean {
+  return action.backend.type === 'webhook' && action.backend.finish === 'reveal'
+}
+
 export function can(identity: Pick<Identity, 'admin' | 'permissions'> | undefined | null, permission: Permission): boolean {
   return !!identity && (identity.admin || identity.permissions.includes(permission))
 }
@@ -1588,12 +1598,13 @@ export type ActionBackend =
    * starts only from a person's own signed-in request and runs as them: the asker's, or, for a run that waits for
    * approval, the approval that starts it, so it runs as that approver. `finish: answer` ends the run on the answer: a 2xx
    * succeeds it, for an API that does the work before it answers and reports nothing after. `finish: reveal` ends it
-   * the same way for an answer that is a secret: the answer goes to the person who asked, on the answer to their
-   * own request, and is never kept. `query` is rendered and added to the URL, each value encoded; one that renders
+   * the same way for an answer that is given once: it goes to whoever started the run, on the answer to their own
+   * request to run or to approve it, and is never kept. `secret` marks such an answer, whole (`true`) or by the names
+   * of its fields, as one no agent is given (`secretAnswer`): an agent's run waits for a person, and the page hides it. `query` is rendered and added to the URL, each value encoded; one that renders
    * to nothing is left out. A `GET` carries no body. `timeout` is how long the hub waits for the answer (15m when
    * left out, never past how long a run may go unheard from); a call that gets none in time ends the run as `unknown`.
    */
-  | { type: 'webhook'; url: string; method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; query?: Record<string, string>; headers?: Record<string, string>; secretRef?: string; onBehalf?: string; finish?: 'answer' | 'reveal'; timeout?: string; body?: unknown }
+  | { type: 'webhook'; url: string; method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; query?: Record<string, string>; headers?: Record<string, string>; secretRef?: string; onBehalf?: string; finish?: 'answer' | 'reveal'; secret?: true | string[]; timeout?: string; body?: unknown }
   /** A `workflow_dispatch` on GitHub, with `inputs` rendered. `secretRef` names a hub secret holding a token with Actions write on the repository. */
   | { type: 'github_workflow'; owner: string; repo: string; workflow: string; ref?: string; inputs?: Record<string, string>; secretRef: string }
   /** A job the runner source named claims and executes: `command` is argv, `timeout` a duration such as `10m`. */
@@ -2269,9 +2280,11 @@ export interface ActionRun {
   finishedAt: string | null
   /**
    * What the backend answered, for a webhook that ends on `finish: reveal`: only on the answer to the request
-   * that started the run. The hub keeps it nowhere, so no later read of the run has it.
+   * that started the run, by asking for it or approving it. The hub keeps it nowhere, so no later read of the run has it.
    */
   told?: string
+  /** What of `told` is hidden until the person asks to see it: all of it, or these fields. */
+  toldSecret?: true | string[]
   /** The answer was longer than the hub hands back, and `told` is its start. */
   toldCut?: true
 }
