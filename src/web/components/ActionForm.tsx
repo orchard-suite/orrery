@@ -9,7 +9,7 @@
 // and never sent, and a worked-out one is shown, never sent.
 
 import { ArrowLeft, ArrowRight, CalendarClock, Play, Plus, TriangleAlert, X } from 'lucide-react'
-import { Fragment, useEffect, useId, useMemo, useRef, useState, type FocusEvent, type ReactNode, type RefObject } from 'react'
+import { createContext, Fragment, useContext, useEffect, useId, useMemo, useRef, useState, type FocusEvent, type ReactNode, type RefObject } from 'react'
 import { narrowValue } from '../../shared/action-spec.ts'
 import { askedInputs, formSections, type FormSection } from '../../shared/asked.ts'
 import { checkInput, inputEmpty, kindOf, resolveDay } from '../../shared/input-kinds.ts'
@@ -27,7 +27,8 @@ import { Combobox, type ComboOption } from './Combobox.tsx'
 import { Drawer } from './Drawer.tsx'
 import { ListChangeView } from './ListChange.tsx'
 import { ScheduleDrawer, startCadence } from './Schedules.tsx'
-import type { ScheduleRequest, ScheduleTarget } from '../../shared/api.ts'
+import type { ActionSchedule, ScheduleRequest, ScheduleTarget } from '../../shared/api.ts'
+import type { Filling, Holding } from '../../shared/embed.ts'
 import { Button, ErrorNote, input } from './ui.tsx'
 
 /** What the form holds for each input: the raw value, and for an entity input the entities picked, so the scope below it can read their fields. */
@@ -97,11 +98,16 @@ const SEARCH_FROM = 8
  * headings over their inputs; with `walk`, the form shows one section at a
  * time as a step, each checked before the next, and the last step sends.
  *
+ * In a `chat` the form stands in a card of another product's page: its
+ * questions sit side by side where there is room, Enter in a box never sends
+ * it, and it takes more values from outside while it is open. A run that only
+ * waits for a yes is sent as it is read, with no second look.
+ *
  * With `onMany`, the form is filled once for many entities, a batch: it picks
  * no target, asks no input that narrows one (each entity fills its own), and
  * hands what it holds to `onMany` in place of running.
  */
-export function ActionForm({ action, entity, start, layout = 'page', preview = false, onCancel, onChanged, onDone, onMany, later }: { action: Shown; entity?: Entity | null; start?: RunStart; layout?: 'page' | 'drawer'; preview?: boolean; onCancel?: () => void; /** Told whether the person has changed what the form started with. */ onChanged?: (changed: boolean) => void; /** Given the run that was asked for and the inputs as the form sent them, in place of opening the run. */ onDone?: (run: ActionRun, sent: Record<string, unknown>) => void; /** Given the inputs as the form would send them, for a batch, in place of running. */ onMany?: (inputs: Record<string, unknown>) => void; /** What running it later runs on, and is called: by default what the form runs on. Null offers no later. */ later?: { target: ScheduleTarget; title: string } | null }) {
+export function ActionForm({ action, entity, start, layout = 'page', preview = false, onCancel, onChanged, onDone, onMany, later, fill, onHolds, onScheduled }: { action: Shown; entity?: Entity | null; start?: RunStart; layout?: 'page' | 'drawer' | 'chat'; /** Values put in from outside while the form is open; each new object is put in once. */ fill?: Filling | null; /** Told what the form holds and what it still needs, each time that moves. */ onHolds?: (holding: Holding) => void; /** Given the schedule it was put on, in place of opening it. */ onScheduled?: (schedule: ActionSchedule) => void; preview?: boolean; onCancel?: () => void; /** Told whether the person has changed what the form started with. */ onChanged?: (changed: boolean) => void; /** Given the run that was asked for and the inputs as the form sent them, in place of opening the run. */ onDone?: (run: ActionRun, sent: Record<string, unknown>) => void; /** Given the inputs as the form would send them, for a batch, in place of running. */ onMany?: (inputs: Record<string, unknown>) => void; /** What running it later runs on, and is called: by default what the form runs on. Null offers no later. */ later?: { target: ScheduleTarget; title: string } | null }) {
   const blueprints = useBlueprints()
   const blueprintName = useBlueprintName()
   const me = useWhoAmI()
@@ -154,6 +160,14 @@ export function ActionForm({ action, entity, start, layout = 'page', preview = f
   const act = () => {
     acted.current = true
   }
+  useEffect(() => {
+    if (!fill) return
+    const given = Object.entries(fill.inputs)
+    if (fill.entity !== undefined) setPick(fill.entity)
+    setValues((prev) => ({ ...prev, ...Object.fromEntries(given.map(([k, v]) => [k, { value: v ?? undefined }])) }))
+    setTouched((prev) => new Set([...prev, ...given.map(([k]) => k)]))
+    setReviewing(false)
+  }, [fill])
   useEffect(() => onChanged?.(changed), [changed, onChanged])
   // What the reader may run it on, narrowed by what was answered above the pick.
   const narrow = Object.fromEntries(narrowing.flatMap((n) => (inputEmpty(action.inputs[n]!, values[n]?.value) ? [] : [[n, values[n]!.value]])))
@@ -172,7 +186,8 @@ export function ActionForm({ action, entity, start, layout = 'page', preview = f
   // The inputs that change a list the entity holds: the run is checked against that list before it is sent, whatever the action says.
   const lists = names.filter((n) => inPlay.has(n) && editsList(action.inputs[n]))
   // A batch is confirmed on what it runs on, after the form.
-  const asks = !many && (waits || !!action.confirm || lists.length > 0)
+  const chat = layout === 'chat'
+  const asks = !many && ((waits && !chat) || !!action.confirm || lists.length > 0)
   const worked = (name: string): boolean => action.inputs[name]!.value !== undefined
   /** What an input holds as the hub will read it: worked out, taken from the target, or given. */
   const holds = (name: string): unknown => (worked(name) ? play.values[name] : valueOf(name))
@@ -233,6 +248,13 @@ export function ActionForm({ action, entity, start, layout = 'page', preview = f
     problems.push({ field: fieldId(still[0]!), message: `${labelOf(still[0]!)}: nothing would change`, here: 'This is the list as it is now, so nothing would change', missing: false })
   }
   const refused = refusedInput(run.error, asked)
+  // The question itself, as its field names it, and not what a field says of it.
+  const titleAt = (field: string) => (field === targetField ? targetLabel : labelOf(names.find((n) => fieldId(n) === field)!))
+  const holdingNow: Holding = { entity: targetId, inputs: sentInputs(), missing: problems.filter((p) => p.missing).map((p) => titleAt(p.field)), wrong: problems.filter((p) => !p.missing).map((p) => p.message) }
+  const holds_ = JSON.stringify(holdingNow)
+  useEffect(() => {
+    onHolds?.(JSON.parse(holds_) as Holding)
+  }, [holds_, onHolds])
   /** What a field says is wrong: what the hub refused, what is missing once the form was sent, and a value it does not take as soon as the person has left it. */
   const errorAt = (field: string, name?: string): string | null => {
     if (name && refused?.input === name) return refused.message
@@ -275,7 +297,9 @@ export function ActionForm({ action, entity, start, layout = 'page', preview = f
   }, [focusAt, reviewing])
 
   // What is sent is what was asked: nothing for an input not asked, whatever it held, nothing for one the hub works out, and for many, nothing each one fills itself.
-  const sentInputs = () => Object.fromEntries(names.filter((n) => inPlay.has(n) && !worked(n) && !(many && narrowing.includes(n))).map((n) => [n, valueOf(n) ?? null]))
+  function sentInputs(): Record<string, unknown> {
+    return Object.fromEntries(names.filter((n) => inPlay.has(n) && !worked(n) && !(many && narrowing.includes(n))).map((n) => [n, valueOf(n) ?? null]))
+  }
   const [scheduling, setScheduling] = useState<ScheduleRequest | null>(null)
   // Set while the form is checked to be run later, not now: what it holds is checked as for a run, then handed to the schedule drawer.
   const deferring = useRef(false)
@@ -356,16 +380,19 @@ export function ActionForm({ action, entity, start, layout = 'page', preview = f
       // What the hub refused is no longer what the input holds.
       if (refused?.input === name) run.reset()
     }
+    // In a chat a short word on a text box stands in the box itself, while it is empty.
+    const inBox = chat && hint && def.type === 'string' && !def.many && hint.length <= IN_BOX
     const left = () => setTouched((prev) => (prev.has(name) ? prev : new Set(prev).add(name)))
     return (
-      <Field key={name} id={fieldId(name)} label={labelOf(name)} hint={hint} error={errorAt(fieldId(name), name)} optional={!def.required} group={groupOf(def)} onLeave={left}>
-        {(aria) => <Input {...aria} name={name} label={labelOf(name)} def={def} scope={scope} picks={inputPicks(def, people)} today={today} value={values[name]?.value} onChange={set} />}
+      <Field key={name} id={fieldId(name)} label={labelOf(name)} hint={hint} hintInBox={!!inBox} error={errorAt(fieldId(name), name)} optional={!def.required} group={groupOf(def)} onLeave={left} wide={chat && takesRow(def)}>
+        {(aria) => <Input {...aria} name={name} label={labelOf(name)} def={def} scope={scope} picks={inputPicks(def, people)} today={today} value={values[name]?.value} onChange={set} empty={inBox ? hint : undefined} />}
       </Field>
     )
   }
 
   /** One group of inputs: under its heading when it has one. A group after another is ruled off from it. */
   const group = (g: FormSection, i: number) => {
+    if (chat && g.title === undefined) return <div key="rest" className={`${BESIDE} ${i === 0 ? '' : 'border-t border-ink-800 pt-4'}`}>{g.inputs.map(field)}</div>
     if (g.title === undefined) return i === 0 ? <Fragment key="rest">{g.inputs.map(field)}</Fragment> : <div key="rest" className="space-y-5 border-t border-ink-800 pt-5">{g.inputs.map(field)}</div>
     const headingId = `${formId}-section-${i}`
     return (
@@ -376,7 +403,7 @@ export function ActionForm({ action, entity, start, layout = 'page', preview = f
           </h3>
           {g.description && <p className="mt-0.5 text-[13px] text-ink-300">{g.description}</p>}
         </div>
-        {g.inputs.map(field)}
+        {chat ? <div className={BESIDE}>{g.inputs.map(field)}</div> : g.inputs.map(field)}
       </div>
     )
   }
@@ -391,130 +418,135 @@ export function ActionForm({ action, entity, start, layout = 'page', preview = f
   )
 
   const drawer = layout === 'drawer'
-  const runLabel = waits ? 'Ask to run' : 'Run'
+  const runLabel = chat ? 'Submit' : waits ? 'Ask to run' : 'Run'
   const stepHeadingId = `${formId}-step`
   return (
-    <form
-      noValidate
-      className={drawer ? 'flex min-h-full flex-col' : 'space-y-5'}
-      onPointerDownCapture={act}
-      onKeyDownCapture={(e) => e.key !== 'Escape' && e.key !== 'Tab' && act()}
-      onSubmit={(e) => {
-        e.preventDefault()
-        submit()
-      }}
-    >
-      <div className={drawer ? 'flex-1 space-y-5 px-5 py-5' : 'space-y-5'}>
-        {checked && stopping.length > 0 && (
-          <div ref={summary} tabIndex={-1} role="alert" aria-labelledby={`${formId}-problems`} className="rounded-sm border border-red-dim bg-red/5 px-4 py-3 outline-none">
-            <h3 id={`${formId}-problems`} className="text-sm font-semibold text-red">
-              {stopping.every((p) => p.missing) ? (stopping.length === 1 ? 'One thing is missing' : `${stopping.length} things are missing`) : stopping.length === 1 ? 'One thing to fix' : `${stopping.length} things to fix`}
-            </h3>
-            <ul className="mt-1.5 list-disc space-y-2 pl-5 text-sm">
-              {stopping.map((p) => (
-                <li key={p.field}>
-                  <a href={`#${p.field}`} className="inline-block py-1 text-red underline underline-offset-2" onClick={(e) => (e.preventDefault(), document.getElementById(p.field)?.focus())}>
-                    {p.message}
-                  </a>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-        {(failingNote || usualNote) && (
-          <div className="space-y-1 text-[13px]">
-            {failingNote && (
-              <p className="flex items-center gap-1.5 font-medium text-red">
-                <TriangleAlert aria-hidden className="size-3.5 shrink-0" />
-                <span className="sr-only">Warning: </span>
-                {failingNote}
-              </p>
-            )}
-            {usualNote && <p className="text-ink-400">{usualNote}</p>}
-          </div>
-        )}
-        {reviewing ? (
-          <Review heading={review} action={action} waits={waits ? whoApproves(action, decides) : null} target={target} names={names.filter((n) => inPlay.has(n))} values={values} valueOf={holds} labelOf={labelOf} lists={lists} changeOf={changeOf} meant={meant} onMeant={setMeant} />
-        ) : step ? (
-          <div role="group" aria-labelledby={stepHeadingId} className="space-y-5">
-            <div>
-              <h3 id={stepHeadingId} ref={stepHeading} tabIndex={-1} className="text-base font-semibold text-ink-100 outline-none">
-                <span className="block text-[13px] font-normal text-ink-300">
-                  Step {stepIndex + 1} of {steps.length}
-                </span>
-                {step.title}
+    <InChat value={chat}>
+      <form
+        noValidate
+        className={drawer ? 'flex min-h-full flex-col' : 'space-y-5'}
+        onPointerDownCapture={act}
+        onKeyDownCapture={(e) => e.key !== 'Escape' && e.key !== 'Tab' && act()}
+        // Enter ends a message in the chat around the form, so a person presses it by habit: in a box it never sends the form.
+        onKeyDown={chat ? (e) => e.key === 'Enter' && e.target instanceof HTMLInputElement && e.preventDefault() : undefined}
+        onSubmit={(e) => {
+          e.preventDefault()
+          submit()
+        }}
+      >
+        <div className={drawer ? 'flex-1 space-y-5 px-5 py-5' : 'space-y-5'}>
+          {checked && stopping.length > 0 && (
+            <div ref={summary} tabIndex={-1} role="alert" aria-labelledby={`${formId}-problems`} className="rounded-sm border border-red-dim bg-red/5 px-4 py-3 outline-none">
+              <h3 id={`${formId}-problems`} className="text-sm font-semibold text-red">
+                {stopping.every((p) => p.missing) ? (stopping.length === 1 ? 'One thing is missing' : `${stopping.length} things are missing`) : stopping.length === 1 ? 'One thing to fix' : `${stopping.length} things to fix`}
               </h3>
-              {step.description && <p className="mt-0.5 text-[13px] text-ink-300">{step.description}</p>}
+              <ul className="mt-1.5 list-disc space-y-2 pl-5 text-sm">
+                {stopping.map((p) => (
+                  <li key={p.field}>
+                    <a href={`#${p.field}`} className="inline-block py-1 text-red underline underline-offset-2" onClick={(e) => (e.preventDefault(), document.getElementById(p.field)?.focus())}>
+                      {p.message}
+                    </a>
+                  </li>
+                ))}
+              </ul>
             </div>
-            {stepIndex === 0 && onTarget && entity && narrowing.map(field)}
-            {step.target ? targetAsk : step.inputs.map(field)}
-          </div>
-        ) : (
-          <>
-            {onTarget && !entity && !many && targetAsk}
-            {onTarget && entity && narrowing.map(field)}
-            {many && narrowing.length > 0 && <p className="text-sm text-ink-400">Each one fills in {narrowing.map(labelOf).join(' and ')} itself.</p>}
-            {onTarget && !target && !many && rest.length > 0 && <p className="text-sm text-ink-400">The rest of the form follows what you pick.</p>}
-            {(!onTarget || target || many) && formSections(action, rest).map(group)}
-            {!names.length && !onTarget && <p className="text-sm text-ink-400">This action asks for nothing.</p>}
-          </>
-        )}
-        <ErrorNote error={refused ? null : run.error} />
-        {previewed && <p className="rounded-sm border border-ink-600 px-3 py-2 text-sm text-ink-300">This is a preview: nothing was sent.</p>}
-      </div>
-      <div className={drawer ? 'sticky bottom-0 flex flex-wrap items-center gap-2 border-t border-ink-700 bg-ink-900 px-5 py-3' : 'flex flex-wrap items-center gap-2'}>
-        {(reviewing || (walking && stepIndex > 0)) && (
-          <Button
-            onClick={() => {
-              // Back from the review is back to the step it was sent from; back from a step is the step before.
-              if (walking) moved.current = true
-              if (reviewing) return setReviewing(false)
-              setChecked(false)
-              go(stepIndex - 1)
-            }}
-          >
+          )}
+          {(failingNote || usualNote) && (
+            <div className="space-y-1 text-[13px]">
+              {failingNote && (
+                <p className="flex items-center gap-1.5 font-medium text-red">
+                  <TriangleAlert aria-hidden className="size-3.5 shrink-0" />
+                  <span className="sr-only">Warning: </span>
+                  {failingNote}
+                </p>
+              )}
+              {usualNote && <p className="text-ink-400">{usualNote}</p>}
+            </div>
+          )}
+          {reviewing ? (
+            <Review heading={review} action={action} waits={waits ? whoApproves(action, decides) : null} target={target} names={names.filter((n) => inPlay.has(n))} values={values} valueOf={holds} labelOf={labelOf} lists={lists} changeOf={changeOf} meant={meant} onMeant={setMeant} />
+          ) : step ? (
+            <div role="group" aria-labelledby={stepHeadingId} className="space-y-5">
+              <div>
+                <h3 id={stepHeadingId} ref={stepHeading} tabIndex={-1} className="text-base font-semibold text-ink-100 outline-none">
+                  <span className="block text-[13px] font-normal text-ink-300">
+                    Step {stepIndex + 1} of {steps.length}
+                  </span>
+                  {step.title}
+                </h3>
+                {step.description && <p className="mt-0.5 text-[13px] text-ink-300">{step.description}</p>}
+              </div>
+              {stepIndex === 0 && onTarget && entity && narrowing.map(field)}
+              {step.target ? targetAsk : chat ? <div className={BESIDE}>{step.inputs.map(field)}</div> : step.inputs.map(field)}
+            </div>
+          ) : (
+            <>
+              {onTarget && !entity && !many && targetAsk}
+              {onTarget && entity && narrowing.map(field)}
+              {many && narrowing.length > 0 && <p className="text-sm text-ink-400">Each one fills in {narrowing.map(labelOf).join(' and ')} itself.</p>}
+              {onTarget && !target && !many && rest.length > 0 && <p className="text-sm text-ink-400">The rest of the form follows what you pick.</p>}
+              {(!onTarget || target || many) && formSections(action, rest).map(group)}
+              {!names.length && !onTarget && <p className="text-sm text-ink-400">This action asks for nothing.</p>}
+            </>
+          )}
+          <ErrorNote error={refused ? null : run.error} />
+          {previewed && <p className="rounded-sm border border-ink-600 px-3 py-2 text-sm text-ink-300">This is a preview: nothing was sent.</p>}
+        </div>
+        <div className={drawer ? 'sticky bottom-0 flex flex-wrap items-center gap-2 border-t border-ink-700 bg-ink-900 px-5 py-3' : 'flex flex-wrap items-center gap-2'}>
+          {(reviewing || (walking && stepIndex > 0)) && (
+            <Button
+              onClick={() => {
+                // Back from the review is back to the step it was sent from; back from a step is the step before.
+                if (walking) moved.current = true
+                if (reviewing) return setReviewing(false)
+                setChecked(false)
+                go(stepIndex - 1)
+              }}
+            >
+              <span className="flex items-center gap-1.5">
+                <ArrowLeft className="size-3" /> Back
+              </span>
+            </Button>
+          )}
+          <Button kind="solid" type="submit" disabled={run.isPending || (reviewing && lists.length > 0 && !meant)} className={chat && !reviewing && stopping.length > 0 ? 'opacity-50' : ''}>
             <span className="flex items-center gap-1.5">
-              <ArrowLeft className="size-3" /> Back
+              {!reviewing && !lastStep ? (
+                <>
+                  Next <ArrowRight className="size-3" />
+                </>
+              ) : asks && !reviewing ? (
+                'Review'
+              ) : many ? (
+                <>
+                  See what it runs on <ArrowRight className="size-3" />
+                </>
+              ) : (
+                <>
+                  {!chat && <Play className="size-3" />} {run.isPending ? 'Sending…' : runLabel}
+                </>
+              )}
             </span>
           </Button>
-        )}
-        <Button kind="solid" type="submit" disabled={run.isPending || (reviewing && lists.length > 0 && !meant)}>
-          <span className="flex items-center gap-1.5">
-            {!reviewing && !lastStep ? (
-              <>
-                Next <ArrowRight className="size-3" />
-              </>
-            ) : asks && !reviewing ? (
-              'Review'
-            ) : many ? (
-              <>
-                See what it runs on <ArrowRight className="size-3" />
-              </>
-            ) : (
-              <>
-                <Play className="size-3" /> {run.isPending ? 'Sending…' : runLabel}
-              </>
-            )}
-          </span>
-        </Button>
-        {later !== null && !many && !preview && lastStep && !reviewing && (
-          <Button
-            opens="dialog"
-            onClick={() => {
-              deferring.current = true
-              submit()
-            }}
-          >
-            <span className="flex items-center gap-1.5">
-              <CalendarClock className="size-3" /> Run later…
-            </span>
-          </Button>
-        )}
-        {onCancel && <Button onClick={onCancel}>Cancel</Button>}
-        {waits && <span className="text-[12px] text-ink-400">{whoApproves(action, decides)}</span>}
-      </div>
-      {scheduling && <ScheduleDrawer request={scheduling} waits={waits} onClose={() => setScheduling(null)} />}
-    </form>
+          {later !== null && !many && !preview && lastStep && !reviewing && (
+            <Button
+              opens="dialog"
+              onClick={() => {
+                deferring.current = true
+                submit()
+              }}
+            >
+              <span className="flex items-center gap-1.5">
+                {!chat && <CalendarClock className="size-3" />} Run later…
+              </span>
+            </Button>
+          )}
+          {onCancel && <Button onClick={onCancel}>{chat ? 'Discard' : 'Cancel'}</Button>}
+          {chat && stopping.length > 0 && <span className="text-[12px] text-ink-400">Stays here until you submit or discard it.</span>}
+          {waits && <span className="text-[12px] text-ink-400">{whoApproves(action, decides)}</span>}
+        </div>
+        {scheduling && <ScheduleDrawer request={scheduling} waits={waits} onClose={() => setScheduling(null)} onAsked={chat ? (asked) => ('run' in asked ? onDone?.(asked.run, scheduling.inputs) : onScheduled?.(asked.schedule)) : undefined} />}
+      </form>
+    </InChat>
   )
 }
 
@@ -648,10 +680,11 @@ interface Aria {
  * field that is shown and not asked says which with `mark`, in place of
  * whether it must be answered.
  */
-function Field({ id, label, hint, error, optional, mark, group = null, onLeave, children }: { id: string; label: string; hint?: string; error: string | null; optional: boolean; mark?: string; group?: Group; onLeave?: () => void; children: (aria: Aria) => ReactNode }) {
+function Field({ id, label, hint, hintInBox = false, error, optional, mark, group = null, onLeave, wide = false, children }: { id: string; label: string; hint?: string; /** The control shows the hint itself, so it is only read aloud here. */ hintInBox?: boolean; error: string | null; optional: boolean; mark?: string; group?: Group; onLeave?: () => void; /** Takes a whole row where questions sit side by side. */ wide?: boolean; children: (aria: Aria) => ReactNode }) {
   const hintId = `${id}-hint`
   const errorId = `${id}-error`
   const legendId = `${id}-legend`
+  const inChat = useContext(InChat)
   const describedBy = [hint && hintId, error && errorId].filter(Boolean).join(' ') || undefined
   const title = (
     <>
@@ -662,9 +695,11 @@ function Field({ id, label, hint, error, optional, mark, group = null, onLeave, 
         <span className="ml-1.5 text-sm text-ink-400">(optional)</span>
       ) : (
         <>
-          <span aria-hidden="true" title="Required" className="ml-0.5 text-red">
-            *
-          </span>
+          {!inChat && (
+            <span aria-hidden="true" title="Required" className="ml-0.5 text-red">
+              *
+            </span>
+          )}
           {(group === 'checks' || group === 'rows') && <span className="sr-only"> (required)</span>}
         </>
       )}
@@ -673,7 +708,7 @@ function Field({ id, label, hint, error, optional, mark, group = null, onLeave, 
   const rest = (
     <>
       {hint && (
-        <p id={hintId} className="mb-1.5 text-[13px] text-ink-300">
+        <p id={hintId} className={hintInBox ? 'sr-only' : 'mb-1.5 text-[13px] text-ink-300'}>
           {hint}
         </p>
       )}
@@ -689,7 +724,7 @@ function Field({ id, label, hint, error, optional, mark, group = null, onLeave, 
       {children({ id, describedBy, invalid: !!error, required: !optional })}
     </>
   )
-  const edge = error ? 'border-l-2 border-red pl-3' : ''
+  const edge = `${error ? 'border-l-2 border-red pl-3' : ''} ${wide ? 'col-span-full' : ''}`.trim()
   // The question is left when the focus goes somewhere outside it.
   const onBlur = (e: FocusEvent<HTMLElement>) => {
     if (!e.currentTarget.contains(e.relatedTarget)) onLeave?.()
@@ -716,6 +751,21 @@ function Field({ id, label, hint, error, optional, mark, group = null, onLeave, 
   )
 }
 
+/** Whether the form stands in a chat's card: a question that must be answered carries no mark, and an empty pick says what it takes. */
+const InChat = createContext(false)
+
+/** The longest hint a text box shows inside itself. */
+const IN_BOX = 36
+
+/** How many choices an empty pick names, in place of asking for one of them. */
+const NAMED = 3
+
+/** Questions side by side, as many as there is room for. */
+const BESIDE = 'grid grid-cols-[repeat(auto-fit,minmax(min(220px,100%),1fr))] items-start gap-x-3.5 gap-y-3'
+
+/** Whether a question needs the width of the form: what is long to type, and a list. */
+const takesRow = (def: ActionInputDef): boolean => !!def.many || ['text', 'markdown', 'attachment', 'change', 'planned'].includes(def.type)
+
 /** How an input's control is grouped: a set of checkboxes, a set of radio buttons, a box a row of a list, or one control. */
 type Group = 'checks' | 'radios' | 'rows' | null
 
@@ -739,6 +789,8 @@ interface Ask extends Aria {
   today: string
   value: unknown
   onChange: (value: unknown, entities?: Entity[]) => void
+  /** What an empty text box says inside itself. */
+  empty?: string
 }
 
 /** The attributes that tie a control to its field's label, hint, and error. */
@@ -753,7 +805,7 @@ const textOf = (value: unknown): string => (typeof value === 'string' ? value : 
  * asked a row a value, by `ListEditor`.
  */
 const CONTROLS: Record<ActionInputType, (ask: Ask) => ReactNode> = {
-  string: (a) => <input {...attrs(a)} type="text" className={`${input} w-full`} value={textOf(a.value)} onChange={(e) => a.onChange(e.target.value || undefined)} />,
+  string: (a) => <input {...attrs(a)} type="text" className={`${input} w-full`} value={textOf(a.value)} onChange={(e) => a.onChange(e.target.value || undefined)} placeholder={a.empty} />,
   text: (a) => <textarea {...attrs(a)} className={`${input} min-h-28 w-full`} value={textOf(a.value)} onChange={(e) => a.onChange(e.target.value || undefined)} />,
   markdown: (a) => <textarea {...attrs(a)} className={`${input} min-h-28 w-full font-mono text-[12px]`} value={textOf(a.value)} onChange={(e) => a.onChange(e.target.value || undefined)} />,
   attachment: (a) => <textarea {...attrs(a)} className={`${input} min-h-28 w-full font-mono text-[12px]`} spellCheck={false} value={textOf(a.value)} onChange={(e) => a.onChange(e.target.value || undefined)} />,
@@ -1049,15 +1101,19 @@ function ChoiceButtons({ id, options, picked, many, required, onChange }: { id: 
   )
 }
 
+/** A few choices in words: "Daily, weekly or never". */
+const oneOf = (options: string[]): string => `${options.slice(0, -1).join(', ')} or ${options.at(-1)}`
+
 /** A pick over rendered values: a select for a few, a search for many. A value the new options do not hold is let go, so a stale pick never reaches the hub. */
 function EnumPick({ aria, options, value, onChange }: { aria: Attrs; options: string[]; value: string; onChange: (value: unknown) => void }) {
   useKept(options, value ? [value] : [], () => onChange(undefined))
+  const inChat = useContext(InChat)
   if (options.length > SEARCH_FROM) {
     return <Combobox id={aria.id} describedBy={aria['aria-describedby']} invalid={!!aria['aria-invalid']} required={!!aria['aria-required']} options={options.map((o) => ({ id: o, label: o }))} value={value || null} onChange={(v) => onChange(v ?? undefined)} />
   }
   return (
-    <select {...aria} className={`${input} w-full`} value={value} onChange={(e) => onChange(e.target.value || undefined)}>
-      <option value="">{options.length ? 'Pick one' : 'Nothing to pick from yet'}</option>
+    <select {...aria} className={`${input} w-full ${inChat && !value ? 'text-ink-400' : ''}`} value={value} onChange={(e) => onChange(e.target.value || undefined)}>
+      <option value="">{inChat && options.length > 1 && options.length <= NAMED ? oneOf(options) : options.length ? 'Pick one' : 'Nothing to pick from yet'}</option>
       {options.map((o) => (
         <option key={o} value={o}>
           {o}
@@ -1157,6 +1213,8 @@ function text(value: unknown): string {
 function EntityPick({ id, describedBy, invalid, required, blueprints, where, sort, show, current = [], value, onPick, lone = false }: Aria & { blueprints: string[]; where: Filter | undefined; sort?: string; show?: string[]; current?: string[]; value: Entity | string | null; onPick: (e: Entity | null) => void; lone?: boolean }) {
   const found = useActionOptions(blueprints, where, sort)
   const lineOf = useOptionLine(show)
+  const blueprintName = useBlueprintName()
+  const kind = useContext(InChat) && blueprints.length === 1 ? blueprintName(blueprints[0]!).toLowerCase() : null
   const options = found.data?.entities ?? []
   const picked = typeof value === 'string' ? value : value ? value.id : ''
   useEffect(() => {
@@ -1171,7 +1229,7 @@ function EntityPick({ id, describedBy, invalid, required, blueprints, where, sor
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [found.data, picked])
   const choices: ComboOption[] = options.map((e) => ({ id: e.id, label: e.title, line: lineOf(e), detail: e.title !== e.key ? e.key : undefined, note: inUse(e, current) ? 'running now' : undefined }))
-  return <Combobox id={id} describedBy={describedBy} invalid={invalid} required={required} options={choices} value={picked || null} loading={found.isLoading} onChange={(next) => onPick(options.find((o) => o.id === next) ?? null)} />
+  return <Combobox id={id} describedBy={describedBy} invalid={invalid} required={required} options={choices} value={picked || null} loading={found.isLoading} placeholder={kind ? `Find ${/^[aeiou]/.test(kind) ? 'an' : 'a'} ${kind}` : undefined} onChange={(next) => onPick(options.find((o) => o.id === next) ?? null)} />
 }
 
 /** An action's form in a drawer: what it does, what it runs on, and the form. */

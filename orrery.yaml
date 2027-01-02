@@ -267,7 +267,7 @@ features:
   status: released
   surfaces:
     api: ["GET /v1/actions", "GET /v1/actions/{id}", "GET /v1/actions/{id}/targets", "POST /v1/actions/{id}/run", "GET /v1/action-runs", "GET /v1/action-runs/{id}", "GET /v1/action-runs/{id}/outputs/{name}", "POST /v1/action-runs/{id}/withdraw", "POST /v1/action-runs/{id}/start"]
-    pages: [Self-service, Action Run]
+    pages: [Self-service, Action Run, Form in a chat]
     tools: [list_actions, run_action, withdraw_run, get_action_run]
     commands: [orrery actions, orrery action, orrery run, orrery watch, orrery runs]
     jobs: [action watch, action retries, action turns, action retention]

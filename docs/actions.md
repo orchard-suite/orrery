@@ -3205,6 +3205,35 @@ approves, or changes anything. With Vantage down, the panel says so and every
 page works as before. The wall screen, a print, and a page seen as someone
 else have no Sprout.
 
+### A form inside a chat
+
+With `VANTAGE_URL` set, Vantage may show an action's form in a card of its
+chat. The form is the hub's own page in a frame, so it has every kind of input
+the action has, and the run is the person's own: asked by their sign-in, held
+to what they may run, and approved there when they may approve it.
+
+| Page | Shows |
+|---|---|
+| `/embed/actions/<id>` | The action's form, then the run it asked for |
+| `/embed/runs/<id>` | A run as it stands |
+| `/embed/signed-in` | Where a sign-in opened from a card ends |
+
+`?look=dark` or `?look=light` says which look it wears. Only the hub at
+`VANTAGE_URL` may frame one, and opened on its own it goes to the ordinary
+page. The two talk in messages, in the form `src/shared/embed.ts` holds:
+
+- The frame says it is ready, and waits for a `fill`. The first is what the
+  form starts from; each later one is put in while the form is open, and an
+  input sent as null is emptied. What fills a form is never in its address.
+- It says what the form holds and what is still missing, each time that moves,
+  then the run it asked for and each state of it, or the schedule, or that the
+  person discarded it.
+- Nothing from outside submits, approves, starts, or withdraws. Each is a
+  button in the frame that the person presses.
+
+An answer marked `secret` is shown in the frame, in that page alone. It is in
+no message, so neither the chat nor an agent in it is given one.
+
 ### Approvals as records
 
 An estate that keeps one inbox of every approval its systems hold names the

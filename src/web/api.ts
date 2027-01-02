@@ -12,7 +12,7 @@ import type { EditsResponse, PolicyPreview, PostureChange, PosturePreview, Postu
 import type { AccessPolicy, PolicyState } from '../shared/policy.ts'
 import { recall, remember } from './kept.ts'
 import { noteServed } from './release.ts'
-import { SIGNED_OUT, signInAgain, signedOut } from './session.ts'
+import { SIGNED_OUT, handSignIn, signInAgain, signedOut } from './session.ts'
 import { session, timeWait } from './telemetry.ts'
 import { SESSION_HEADER } from '../shared/usage.ts'
 import type { PreferenceName, PreferenceValues } from '../shared/preferences.ts'
@@ -79,6 +79,7 @@ async function answered(path: string, init?: RequestInit): Promise<Response> {
     // A sign-in that lapsed for what the person did names where a fresh one starts; one that ended names nothing.
     const said = response.status === 401 ? ((await response.json().catch(() => null)) as { error?: string; signIn?: string } | null) : null
     const start = typeof said?.signIn === 'string' ? said.signIn : undefined
+    if (handSignIn(start)) throw new CallError('Sign in to Orrery first, then try again.', 401)
     // The page is about to be replaced, so this never settles: no error is shown on the way out.
     if (signInAgain({ storage: sessionStorage, reload: () => location.reload(), assign: (url) => location.assign(url), here: location.pathname + location.search, now: Date.now() }, start)) return new Promise<never>(() => {})
     throw new Error(start && said?.error ? said.error : SIGNED_OUT)

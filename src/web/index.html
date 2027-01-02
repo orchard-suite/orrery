@@ -8,7 +8,9 @@
     <script>
       var fire = false
       try {
-        if (localStorage.getItem('orrery.theme') === 'light') document.documentElement.dataset.theme = 'light'
+        // Inside another product's page, that page says which look.
+        var asked = location.pathname.indexOf('/embed/') === 0 ? new URLSearchParams(location.search).get('look') : null
+        if ((asked || localStorage.getItem('orrery.theme')) === 'light') document.documentElement.dataset.theme = 'light'
         fire = localStorage.getItem('orrery.fire') === 'on'
       } catch {}
       if (!fire) document.documentElement.dataset.zen = ''
