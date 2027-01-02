@@ -45,7 +45,7 @@ import { cutBytes, endedBrief, markdownLines, runBrief, type NoticeBrief } from 
 import type { IconImage } from './icons.ts'
 import { markOf, moveMark, settledCeiling } from './log-mark.ts'
 import { outputText } from '../shared/run-marks.ts'
-import { parseEntityId, REPORT_BLUEPRINT, type ActionRun } from '../shared/model.ts'
+import { parseEntityId, REPORT_BLUEPRINT, revealsAnswer, type ActionRun } from '../shared/model.ts'
 import { inSentence } from '../shared/planned.ts'
 import { worthTelling } from '../shared/schedule.ts'
 
@@ -449,7 +449,8 @@ export class NoticeForwarder {
     if (kind === 'action.awaiting_approval') {
       const at = `/v1/action-runs/${encodeURIComponent(run.id)}`
       event.actions = [
-        { title: 'Approve', path: `${at}/approve`, style: 'positive', done: 'approved' },
+        // An answer shown once shows on the page the run is approved on, so such a run is approved there and not from a notice.
+        ...(action && revealsAnswer(action) ? [] : [{ title: 'Approve', path: `${at}/approve`, style: 'positive' as const, done: 'approved' }]),
         { title: 'Decline', path: `${at}/decline`, style: 'destructive', done: 'declined' },
       ]
     }

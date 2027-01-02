@@ -502,7 +502,7 @@ never restate it.
     answer holds whatever handed the run on for `HOLD_MS` at most, then is
     waited for behind it, up to the action's `timeout` (`WEBHOOK_TIMEOUT`
     when it names none): never hold a request for a backend. A revealed answer
-    is the one exception: the request that asked holds it, for its `timeout`
+    is the one exception: the request that starts the run holds it, for its `timeout`
     (`REVEAL_WAIT_MS` when it names none), never past `REVEAL_MAX_MS` (a tool
     call's wait is held to `HELD_MAX_MS`). Such a wait is an event stream on
     every hop, in the one form `src/shared/held.ts` reads and writes: the
@@ -511,7 +511,12 @@ never restate it.
     there, plainly when quick and as a stream that is never silent when not.
     The answer and the backend's steps pass from one open connection to the
     other and are written nowhere; a request that closes closes the backend's.
-    A new door that asks for a revealed answer goes through `held`. The web
+    A new door that asks for a revealed answer goes through `held`. Such a run
+    is approved only from the approver's own page, whose request is given the
+    answer: `approve` refuses one with no `listener`, and only the session
+    port's route passes one. An answer marked `secret` is never an agent's:
+    `judge` holds every run of it not asked by hand for its person's own yes,
+    so a new way to ask passes `hand` only for a person at the page. The web
     app holds the request behind the run's page, and `src/web/told.ts` holds
     what came of it, in that tab alone. A call that gets
     no answer in time, whose connection closes after it went out, or that a
@@ -2574,7 +2579,7 @@ never restate it.
   other kind. A webhook carries a hub secret, or, where it names a
   delegate, the token of the person who asked and never the hub's own. An
   answer a webhook reveals (`finish: reveal`) is handed to the request that
-  asked for the run and written nowhere: never put it in a row, a log, an
+  starts the run, by asking or approving, and written nowhere: never put it in a row, a log, an
   event, or a notice. The one exception is the
   `record` backend: it writes one entity of the catalog, as the source the
   action names, through the same write a pusher makes, and never a value

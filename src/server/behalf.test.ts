@@ -263,7 +263,8 @@ describe('a webhook called as the person who asked', () => {
       return { status: res.status, text: await res.text() }
     }
     expect(await saved(unlock({ secretRef: 'x' }))).toMatchObject({ status: 400, text: expect.stringContaining('no secret') })
-    expect(await saved(unlock({ finish: 'reveal', method: 'GET', body: undefined }, { approval: true }))).toMatchObject({ status: 400, text: expect.stringContaining('cannot wait for approval') })
+    expect(await saved(unlock({ finish: 'reveal', method: 'GET', body: undefined }, { judge: true }))).toMatchObject({ status: 400, text: expect.stringContaining('nobody waits for it') })
+    expect(await saved(unlock({ secret: true }))).toMatchObject({ status: 400, text: expect.stringContaining('finish: reveal') })
     expect(await saved(unlock({}, { retry: { tries: 2, backoff: '10s' } }))).toMatchObject({ status: 400, text: expect.stringContaining('try it again later') })
   })
 
@@ -472,6 +473,76 @@ const asked = async (): Promise<string> => {
   return said.run as string
 }
 const assertionOf = (grant: URLSearchParams) => (JSON.parse(Buffer.from(grant.get('assertion')!.split('.')[1]!, 'base64url').toString()) as { email: string }).email
+
+describe('an answer that is a secret', () => {
+  const secret = (extra: Record<string, unknown> = {}, spec: Record<string, unknown> = {}) => admin('/v1/actions/issue', { method: 'PUT', ...body(unlock({ finish: 'reveal', secret: ['password'], url: `${apiUrl}/users/{{ entity.key }}/issue`, ...extra }, spec)) })
+  const issued = async (bearer = agentKey) => tool(bearer, 'run_action', { action: 'issue', entity: 'account:ada' })
+  beforeEach(async () => {
+    apiBody = '{"account":"ada","password":"hidden-password"}'
+    expect((await secret()).status).toBe(200)
+  })
+
+  it('is asked for by an agent, and given only to its person, on the page they approve it on', async () => {
+    for (const bearer of [agentKey, await access('dev@example.org')]) {
+      calls.length = 0
+      const said = await issued(bearer)
+      const id = said.run as string
+      expect(said).toMatchObject({ state: 'awaiting', approve: `http://localhost:8080/actions/runs/${id}` })
+      expect(said.next).toContain('The person you act for may approve it themselves')
+      expect(said.next).toContain('never given to you')
+      expect(calls).toHaveLength(0)
+      // The person's own token is no page of theirs: an agent holds one.
+      const machine = await hub.app.request(`/v1/action-runs/${id}/approve`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${await access('dev@example.org')}` }, ...body({}) }, { surface: 'machine' })
+      expect(machine.status).toBe(409)
+      expect(await machine.text()).toContain(`/actions/runs/${id}`)
+      // Nobody else is given it: another who may run the action, or one who holds actions.approve.
+      for (const other of ['other@example.org', 'lead@example.org']) expect((await approve(other, id)).status).toBe(403)
+      expect(calls).toHaveLength(0)
+      const done = await run(await approve('dev@example.org', id))
+      expect(done).toMatchObject({ state: 'succeeded', told: apiBody, toldSecret: ['password'], decidedBy: 'dev@example.org' })
+      expect(calls).toHaveLength(1)
+      expect(JSON.stringify(await tool(bearer, 'get_action_run', { id }))).not.toContain('hidden-password')
+    }
+    expect(await holding('hidden-password')).toEqual([])
+  })
+
+  it('goes straight to a person who asks by hand, and waits for one asked for any other way', async () => {
+    expect(await run(await ask('dev@example.org', undefined, 'issue'))).toMatchObject({ state: 'succeeded', told: apiBody, toldSecret: ['password'] })
+    const tooled = await run(await hub.app.request('/v1/actions/issue/run', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${await access('dev@example.org')}` }, ...body({ entity: { blueprint: 'account', key: 'ada' } }) }, { surface: 'machine' }))
+    expect(tooled).toMatchObject({ state: 'awaiting', heldFor: 'self' })
+    expect(tooled.told).toBeUndefined()
+    // The one who asked is the one who approves, even where they count as having asked it themselves.
+    expect(await run(await approve('dev@example.org', tooled.id))).toMatchObject({ state: 'succeeded', told: apiBody })
+  })
+
+  it('is approved the same way where the action runs on nothing, and streams to the page when it is slow', async () => {
+    expect((await secret({ url: `${apiUrl}/users/new`, secret: true }, { blueprint: undefined })).status).toBe(200)
+    const said = await tool(agentKey, 'run_action', { action: 'issue' })
+    expect(said.state).toBe('awaiting')
+    apiAnswers = (res) => void setTimeout(() => res.writeHead(200).end('hidden-password'), HOLD_MS + 300)
+    const page = await framesWith(await hub.app.request(`/v1/action-runs/${said.run as string}/approve`, { method: 'POST', headers: { accept: EVENT_STREAM, authorization: `Bearer ${await id('dev@example.org')}`, 'content-type': 'application/json', 'x-forwarded-access-token': await access('dev@example.org') }, ...body({}) }, { surface: 'session' }))
+    expect(page.frames.map((f) => f.event)).toEqual(['run', 'answer'])
+    expect(JSON.parse(page.frames[1]!.data)).toMatchObject({ status: 200, body: { state: 'succeeded', told: 'hidden-password', toldSecret: true } })
+    expect(await holding('hidden-password')).toEqual([])
+  })
+
+  it('keeps an action\'s own approval: whoever gives it is given the answer', async () => {
+    expect((await secret({}, { approval: true })).status).toBe(200)
+    const own = await run(await ask('dev@example.org', undefined, 'issue'))
+    expect(own).toMatchObject({ state: 'awaiting', heldFor: 'others' })
+    const done = await run(await approve('lead@example.org', own.id))
+    expect(done).toMatchObject({ state: 'succeeded', told: apiBody })
+    expect(done.log.at(-1)!.message).toBe('webhook answered 200; the answer was given to lead@example.org and not kept')
+  })
+
+  it('joins no change set, and is marked where an agent lists it', async () => {
+    const set = await tool(agentKey, 'propose_changes', { title: 'Issue one', items: [{ action: 'issue', entity: 'account:ada' }] })
+    expect(JSON.stringify(set)).toContain('ask for it alone')
+    const listed = (await tool(agentKey, 'list_actions', { blueprint: 'account' })) as unknown as { id: string; secret?: boolean; approval: boolean }[]
+    expect(listed.find((a) => a.id === 'issue')).toMatchObject({ secret: true, approval: true })
+    expect(listed.find((a) => a.id === 'unlock')!.secret).toBeUndefined()
+  })
+})
 
 describe('a run made as a person that waits for approval', () => {
   it('is asked by an agent with a token the hub made, and waits with the link to approve it', async () => {

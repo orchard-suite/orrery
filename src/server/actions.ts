@@ -15,7 +15,7 @@ import { changeInput, countError, INPUT_KINDS, inputEmpty, listOf, namedPlans, p
 import { askOf, carriedInputs } from '../shared/same-ask.ts'
 import { CHANGE_SENDER, CHECK_OUTPUT, DIFFERS_OUTPUT, readStatement, STATEMENT_FIELDS, verdictText, type ChangeGrant, type ChangeReason, type ChangeRouting, type ChangeStatement } from '../shared/change.ts'
 import { changes, editsList, heldList, runChanges } from '../shared/list-change.ts'
-import { ACTION_ICON, REVEAL_MAX_MS, REVEAL_WAIT_MS, byHand, reservedForPeople, type ActionAccess, JOB_CEILING, RESERVED_PREFIX, SCHEDULE_BLUEPRINT, namesSelf, TOOL_TIERS, actionTargets, can, entityId, isFinished, narrowingInputs, parseDuration, retryWait, type BatchWidth, parseEntityId, entityIdFor, inputPicks, type Action, type ActionBackend, type Home, type ActionInputDef, type ActionRun, type ActionRunState, type HeldFor, type AccessGrant, type Approval, type ApprovalPart, type RouteAsks, owedOf, owedWords, type ActionOrigin, type ActionStats, type ActionRule, type ActionTool, type ActionTrigger, type ActionView, type Entity, type EntityRef, type Filter, type Identity, type InputUnique, type Outcome, type Source, type ToolTier, type WroteBack } from '../shared/model.ts'
+import { ACTION_ICON, REVEAL_MAX_MS, REVEAL_WAIT_MS, byHand, reservedForPeople, revealsAnswer, secretAnswer, type ActionAccess, JOB_CEILING, RESERVED_PREFIX, SCHEDULE_BLUEPRINT, namesSelf, TOOL_TIERS, actionTargets, can, entityId, isFinished, narrowingInputs, parseDuration, retryWait, type BatchWidth, parseEntityId, entityIdFor, inputPicks, type Action, type ActionBackend, type Home, type ActionInputDef, type ActionRun, type ActionRunState, type HeldFor, type AccessGrant, type Approval, type ApprovalPart, type RouteAsks, owedOf, owedWords, type ActionOrigin, type ActionStats, type ActionRule, type ActionTool, type ActionTrigger, type ActionView, type Entity, type EntityRef, type Filter, type Identity, type InputUnique, type Outcome, type Source, type ToolTier, type WroteBack } from '../shared/model.ts'
 import { OUTPUTS_MAX, isImageOutput, readLines, type OutputValue, type RunLine, type RunStep } from '../shared/run-marks.ts'
 import { pathsOf, render, renderUrl, scopeEntity, UrlRefused, type Scope } from '../shared/template.ts'
 import { record } from './activity.ts'
@@ -71,7 +71,7 @@ interface Ear {
   listener: Listener | undefined
 }
 
-/** The most of a revealed answer the hub hands back: room for a page of rows, held only by the request that asked. */
+/** The most of a revealed answer the hub hands back: room for a page of rows, held only by the request that started the run. */
 export const TOLD_MAX = 512_000
 
 /** The event a run is kept to, so the same one starts no second run (`Triggers.once`). */
@@ -497,7 +497,7 @@ export function backendShown(backend: ActionBackend): ActionBackend {
   if (provenApart(backend)) return backend
   switch (backend.type) {
     case 'webhook':
-      return { type: 'webhook', url: '', ...(backend.method ? { method: backend.method } : {}), ...(backend.finish ? { finish: backend.finish } : {}), ...(backend.timeout ? { timeout: backend.timeout } : {}) }
+      return { type: 'webhook', url: '', ...(backend.method ? { method: backend.method } : {}), ...(backend.finish ? { finish: backend.finish } : {}), ...(backend.secret ? { secret: backend.secret } : {}), ...(backend.timeout ? { timeout: backend.timeout } : {}) }
     case 'runner':
       return { type: 'runner', runner: backend.runner, command: [], ...(backend.timeout ? { timeout: backend.timeout } : {}) }
     case 'record':
@@ -1393,6 +1393,20 @@ export class Actions {
    * not exist, so no action carries its values anywhere for them.
    */
   /**
+   * Hands a run on for a request that is held open for its answer, and answers
+   * the run with what its backend revealed, which is written nowhere.
+   */
+  private async handOn(id: string, scope: Scope, listener: Listener | undefined): Promise<ActionRun> {
+    let revealed: { answer: string; cut: boolean } | undefined
+    await this.dispatch(await this.requireRun(id), scope, { tell: (answer, cut) => void (revealed = { answer, cut }), listener })
+    const run = await this.requireRun(id)
+    if (!revealed) return run
+    const action = this.get(run.action)
+    const secret = action ? secretAnswer(action) : null
+    return { ...run, told: revealed.answer, ...(revealed.cut ? { toldCut: true as const } : {}), ...(secret ? { toldSecret: secret } : {}) }
+  }
+
+  /**
    * `how.via` says whether a form or a tool asked; `how.through` names the
    * product that asked in the person's name; `how.address` is where the
    * person called from, given only when they asked for themselves, signed in;
@@ -1548,11 +1562,7 @@ export class Actions {
     for (const old of replaced) await this.cancel(old, `replaced by run ${runId}, asked by ${identity.name}`, identity.name)
     if (replaced.length) this.deps.log.info('older runs of the line replaced', { action: action.id, run: runId, replaced: replaced.map((r) => r.id) })
     else if (action.serial) this.deps.log.debug('no run of the line waits to be replaced', { action: action.id, run: runId })
-    // An answer that is revealed is handed back on this request and written nowhere.
-    let revealed: { answer: string; cut: boolean } | undefined
-    if (!waits) await this.dispatch(await this.requireRun(runId), scope, { tell: (answer, cut) => void (revealed = { answer, cut }), listener: how.listener })
-    const run = await this.requireRun(runId)
-    return revealed === undefined ? run : { ...run, told: revealed.answer, ...(revealed.cut ? { toldCut: true as const } : {}) }
+    return waits ? this.requireRun(runId) : this.handOn(runId, scope, how.listener)
   }
 
   /**
@@ -1560,7 +1570,7 @@ export class Actions {
    * rule lets the asker run it there and whether it waits, the tiers it asks
    * for, and every input checked as its kind checks it. Throws what refuses it.
    */
-  private async judge(action: Action, body: RunActionRequest, identity: Identity, view: View | undefined, how: { through?: string; tool?: boolean; address?: string }): Promise<Judged> {
+  private async judge(action: Action, body: RunActionRequest, identity: Identity, view: View | undefined, how: { through?: string; tool?: boolean; address?: string; hand?: boolean }): Promise<Judged> {
     const id = action.id
     let entity: Entity | null = null
     let waits = !how.tool && !!action.approval
@@ -1621,6 +1631,12 @@ export class Actions {
     if (approvers && !waits && identity.kind === 'token') {
       this.deps.log.info('action run a product asks as itself names approvers: it waits for them', { action: id, by: identity.name })
       waits = true
+    }
+    // A secret answer is a person's alone: unless they asked by their own hand, the run waits for the yes of whoever it was asked for, who is given it.
+    if (!waits && secretAnswer(action) && (!how.hand || identity.agent)) {
+      this.deps.log.info('action run waits for a person: its answer is a secret, and it was not asked by hand', { action: id, by: identity.name, agent: identity.agent ?? null })
+      waits = true
+      selfHeld = identity.kind === 'user'
     }
     const revisedRun = how.tool ? null : await this.revised(action, entity, identity, body.revises)
     const runId = randomBytes(6).toString('hex')
@@ -1864,6 +1880,7 @@ export class Actions {
     const action = this.require(id)
     const asked = approverInputs(action.inputs)
     if (asked.length) throw new ActionError(`Action "${id}" asks whoever approves its run for ${asked.join(', ')}, and a change set is decided with one press that gives none: ask for it alone`, 400, asked[0])
+    if (revealsAnswer(action)) throw new ActionError(`Action "${id}" answers once, to whoever starts its run, and a change set starts many: ask for it alone`, 400)
     await this.admit(action, identity, how.via, how.through)
     return this.judge(action, { ...(item.entity ? { entity: item.entity } : {}), inputs: item.inputs }, identity, view, how.through ? { through: how.through } : {})
   }
@@ -2495,10 +2512,18 @@ export class Actions {
    * both), and the inputs it gave. The yes that leaves nothing owed starts the
    * run, or, when its route names a start still to come, queues it for then.
    * For a run whose change waits for its approver's values, that yes states
-   * the change over the full inputs, and binds to that statement.
+   * the change over the full inputs, and binds to that statement. `listener`
+   * is the approver's own page, held open for an answer that is revealed: a
+   * run with such an answer is approved nowhere else.
    */
-  async approve(id: string, identity: Identity, view?: View, note?: string, set?: string, digest?: string, given: Record<string, unknown> = {}): Promise<ActionRun> {
+  async approve(id: string, identity: Identity, view?: View, note?: string, set?: string, digest?: string, given: Record<string, unknown> = {}, listener?: Listener): Promise<ActionRun> {
     const run = await this.decidable(id, identity, view, set)
+    const decides = this.get(run.action)
+    if (decides && revealsAnswer(decides) && !listener) {
+      // The approval's own request is given the answer, so one that could not show it starts nothing.
+      this.deps.log.info('run approval refused: its answer is shown once, and this approval could not show it', { run: id, action: run.action, by: identity.name })
+      throw new ActionError(`This run answers once, on the page it is approved on: approve it there, ${this.runUrl(id)}`, 409)
+    }
     if (!(await this.asAsked(run))) throw new ActionError(`Run "${id}" was called off: ${CHANGED_SINCE}`, 409)
     const action = this.get(run.action)
     const changeName = changeInput(action?.inputs ?? {})
@@ -2619,8 +2644,7 @@ export class Actions {
       this.deps.log.info('approved run waits for the start its route names', { run: id, action: run.action, start: later.toISOString() })
       return this.requireRun(id)
     }
-    await this.dispatch(await this.requireRun(id), await this.scopeOf(await this.requireRun(id)))
-    return this.requireRun(id)
+    return this.handOn(id, await this.scopeOf(await this.requireRun(id)), listener)
   }
 
   /**
@@ -3678,7 +3702,7 @@ export class Actions {
    * Hands a queued run to its backend. A webhook or workflow that refuses it fails the run here; a runner's job, or a job's run, waits to be claimed.
    * A webhook's answer is waited for here for `HOLD_MS` at most: a slower one puts the run in `running` and is waited for
    * behind whatever handed it on, up to the action's timeout, so a batch never holds its calls back behind each other.
-   * `ear` takes an answer that is revealed, where the request under way is the one that asked for the run: the hand-off waits for
+   * `ear` takes an answer that is revealed, where the request under way is the one that starts the run, by asking or approving: the hand-off waits for
    * it whole, and a slow one is told to whoever holds that request.
    * An action with a `concurrency` takes its turn first: a run with no room stays `queued`, and `pump` hands it on later.
    * `quiet` leaves out the line that says it waits, for the pump, which asks again and again.
@@ -3723,7 +3747,7 @@ export class Actions {
     }
     if (backend.type === 'webhook' && backend.finish === 'reveal' && !ear) {
       // Nobody is waiting on this hand-off to be given the answer, so the backend is not asked for it.
-      await this.update(run.id, { state: 'failed', finishedAt: new Date() }, `its answer is given only to ${run.by}, on the request that asks for the run: not later, and not as one of many`)
+      await this.update(run.id, { state: 'failed', finishedAt: new Date() }, `its answer is given only to ${runsAs(run)}, on the request that starts the run: not later, and not as one of many`)
       await this.finished(run, null, null, { action: action.id, run: run.id, state: 'failed', reason: 'nobody to reveal to' }, 'failed')
       this.deps.log.warn('action run failed: its answer is revealed, and no request waits for it', { run: run.id, action: action.id, by: run.by })
       return
@@ -3833,9 +3857,9 @@ export class Actions {
         const answer = (await res.text()).trim()
         ear.tell(answer.slice(0, TOLD_MAX), answer.length > TOLD_MAX)
         const summary = `${req.what} answered ${res.status}`
-        await this.update(run.id, { state: 'succeeded', startedAt: sent, finishedAt: new Date(), summary }, `${summary}; the answer was given to ${run.by} and not kept`)
+        await this.update(run.id, { state: 'succeeded', startedAt: sent, finishedAt: new Date(), summary }, `${summary}; the answer was given to ${as} and not kept`)
         await this.finished(run, null, null, { action: action.id, run: run.id, state: 'succeeded', summary })
-        this.deps.log.info('action run finished by its backend\'s answer, revealed and not kept', { run: run.id, action: action.id, status: res.status, by: run.by })
+        this.deps.log.info('action run finished by its backend\'s answer, revealed and not kept', { run: run.id, action: action.id, status: res.status, by: run.by, to: as })
         return
       }
       if (backend.type === 'webhook' && backend.finish === 'answer') {
