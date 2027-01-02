@@ -647,7 +647,7 @@ function SecretAnswer({ told, secret }: { told: Told; secret: true | string[] })
 /** A secret's dots: always as many, so they say nothing of its length. */
 const DOTS = '•'.repeat(12)
 
-function SecretRow({ row }: { row: ToldRow }) {
+export function SecretRow({ row, beside = false }: { row: ToldRow; /** The name, the value, and its buttons stand on one line. */ beside?: boolean }) {
   const [open, setOpen] = useState(false)
   const [copied, setCopied] = useState<'done' | 'failed' | null>(null)
   const timer = useRef<number | undefined>(undefined)
@@ -660,10 +660,10 @@ function SecretRow({ row }: { row: ToldRow }) {
   const copy = () => void navigator.clipboard.writeText(row.value).then(() => said('done'), () => said('failed'))
   const button = 'min-w-[64px] rounded border border-edge px-[10px] py-[6px] text-[13px] text-ink-100 hover:bg-ink-800'
   return (
-    <div className="px-[12px] py-[10px]">
-      <dt className="mb-[4px] text-[12px] text-ink-400">{row.name}</dt>
-      <dd className="flex flex-wrap items-center gap-[8px]">
-        <span className="min-w-0 flex-[1_1_220px] font-mono text-[14px] break-words whitespace-pre-wrap text-ink-100">
+    <div className={beside ? 'flex flex-wrap items-center gap-x-[10px] gap-y-[2px]' : 'px-[12px] py-[10px]'}>
+      <dt className={beside ? 'w-[130px] text-[13px] text-ink-300' : 'mb-[4px] text-[12px] text-ink-400'}>{row.name}</dt>
+      <dd className={`flex flex-wrap items-center gap-[8px] ${beside ? 'min-w-0 flex-1' : ''}`}>
+        <span className="min-w-0 flex-[1_1_160px] font-mono text-[14px] break-words whitespace-pre-wrap text-ink-100">
           {row.hidden && !open ? (
             <>
               <span aria-hidden>{DOTS}</span>

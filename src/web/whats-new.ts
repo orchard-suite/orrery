@@ -19,6 +19,11 @@ export interface ReleaseNote {
 /** Newest first. */
 export const NOTES: ReleaseNote[] = [
   {
+    after: '3.116.0',
+    title: 'Forms can open inside your chat',
+    text: 'Vantage can now show a form from here inside a chat with Sprout, with what you said already filled in. You finish it there and press **Submit**. It runs as you, just as it does from here. If you may approve it, you can do that in the chat too. A password it gives back shows to you alone. Sprout never gets it.',
+  },
+  {
     after: '3.115.0',
     title: 'Approving a run only says yes',
     text: 'A run now always belongs to the person who asked for it. It runs as them, and a password it gives back goes to them, whoever approves it. So you can approve a run you could not do yourself. An action can also name its approvers. The first yes is enough. **Run later…** now asks for the approval right away and starts at the moment you picked. If a run needs you to start it, its page shows **Start it**.',

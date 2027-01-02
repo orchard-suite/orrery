@@ -511,10 +511,8 @@ never restate it.
     there, plainly when quick and as a stream that is never silent when not.
     The answer and the backend's steps pass from one open connection to the
     other and are written nowhere; a request that closes closes the backend's.
-    A new door that asks for a revealed answer goes through `held`. Such a run
-    is approved only from the approver's own page, whose request is given the
-    answer: `approve` refuses one with no `listener`, and only the session
-    port's route passes one. An answer marked `secret` is never an agent's:
+    A new door that asks for a revealed answer goes through `held`. The
+    answer goes to the run's asker alone, whoever approves it. An answer marked `secret` is never an agent's:
     `judge` holds every run of it not asked by hand for its person's own yes,
     so a new way to ask passes `hand` only for a person at the page. The web
     app holds the request behind the run's page, and `src/web/told.ts` holds
@@ -2280,6 +2278,11 @@ never restate it.
   keep every lamp, in the quiet colours: never mark one of theirs `calm`. A
   field's own coloured value is data: zen quiets its colour and never hides
   it.
+- `src/web/embed` is a form or a run as a whole page, for a card in Vantage's
+  chat. `src/shared/embed.ts` holds its addresses and the messages the two
+  send; what it is told is data, and no message submits or decides anything.
+  It draws the app's own form (`layout: 'chat'` on `ActionForm`), so a new
+  kind of input needs nothing here. A secret never goes in a message.
 - The web app meets WCAG 2.2 AA in both themes. The contrast each token
   keeps is written at the top of `styles.css`: text is `ink-500` or
   brighter, never `ink-600` or below, and a field's border is `edge`. The

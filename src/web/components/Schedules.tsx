@@ -12,7 +12,7 @@ import { HOUR_STEPS, MONTH_DAY_MAX, WEEKDAYS, cadenceProblem, cadenceWords, isOn
 import { inputEmpty } from '../../shared/input-kinds.ts'
 import { roughly } from '../../shared/estimate.ts'
 import { DEFAULT_TELL, SCHEDULE_TELLS, TELL_WORDS, firesTheSame, type ScheduleTell } from '../../shared/schedule.ts'
-import { parseDuration } from '../../shared/model.ts'
+import { parseDuration, type ActionRun } from '../../shared/model.ts'
 import { useActions, useAskSchedule, useRunAction, useScheduleControl } from '../api.ts'
 import { navigate } from '../router.ts'
 import { useChanged } from '../layers.ts'
@@ -48,7 +48,7 @@ function startRepeat(from: Cadence): Repeating {
  * for approval, or that is made as its asker, is asked now with its start, so
  * it is approved before its moment and holds its asker's sign-in until then.
  */
-export function ScheduleDrawer({ request, id = null, waits = false, onClose }: { request: ScheduleRequest; id?: string | null; /** Whether a run of it now would wait for approval. */ waits?: boolean; onClose: () => void }) {
+export function ScheduleDrawer({ request, id = null, waits = false, onClose, onAsked }: { request: ScheduleRequest; id?: string | null; /** Whether a run of it now would wait for approval. */ waits?: boolean; onClose: () => void; /** Given what was asked for, a run that starts later or a schedule, in place of opening its page. */ onAsked?: (asked: { run: ActionRun } | { schedule: ActionSchedule }) => void }) {
   const [title, setTitle] = useState(request.title)
   const [cadence, setCadence] = useState<Cadence>(request.cadence)
   // What each way was set to, so a switch back keeps it.
@@ -82,8 +82,8 @@ export function ScheduleDrawer({ request, id = null, waits = false, onClose }: {
   // A change to its name or who hears keeps an approved schedule as it stands; only one that fires differently is asked again.
   const asksAgain = !once && (!id || !firesTheSame(request, { ...request, cadence }))
   const send = () => {
-    if (putOff && cadence.every === 'once') return run.mutate({ id: request.action, entity: request.target.entity, inputs: request.inputs, start: new Date(cadence.on).toISOString() }, { onSuccess: (r) => (onClose(), navigate({ page: 'action-run', id: r.id })) })
-    ask.mutate({ id, request: { ...request, title: title.trim(), cadence, deliver: people, tell } }, { onSuccess: (s) => (onClose(), navigate({ page: 'action-schedules', id: s.id })) })
+    if (putOff && cadence.every === 'once') return run.mutate({ id: request.action, entity: request.target.entity, inputs: request.inputs, start: new Date(cadence.on).toISOString() }, { onSuccess: (r) => (onClose(), onAsked ? onAsked({ run: r }) : navigate({ page: 'action-run', id: r.id })) })
+    ask.mutate({ id, request: { ...request, title: title.trim(), cadence, deliver: people, tell } }, { onSuccess: (s) => (onClose(), onAsked ? onAsked({ schedule: s }) : navigate({ page: 'action-schedules', id: s.id })) })
   }
   const moment = cadence.every === 'once' ? new Date(cadence.on) : null
   return (

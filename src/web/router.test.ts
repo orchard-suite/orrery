@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { startFromSearch } from './router.ts'
+import { startFrom, startFromSearch } from './router.ts'
 
 describe('a prefilled action link', () => {
   const inputs = { reason: { type: 'string' }, days: { type: 'number' }, urgent: { type: 'boolean' }, people: { type: 'entity', many: true } }
@@ -27,5 +27,18 @@ describe('a prefilled action link', () => {
 
   it('leaves out what the action has no input for, and a number that is not one', () => {
     expect(startFromSearch('?input.role=Admin&input.days=lots&input.reason=', inputs)).toEqual({ inputs: {} })
+  })
+})
+
+describe('what a form starts from when another page hands it values', () => {
+  const inputs = { count: { type: 'number' }, notify: { type: 'boolean' }, hosts: { type: 'string', many: true }, lead: { type: 'person' }, app: { type: 'entity', blueprint: 'app' } }
+
+  it('takes each value as it is or typed out, and an entity by its bare key', () => {
+    expect(startFrom({ entity: 'web', inputs: { count: '3', notify: 'true', hosts: 'a.example.org', lead: 'ada', app: 'app:till' } }, inputs, 'app', 'human')).toEqual({ entity: 'app:web', inputs: { count: 3, notify: true, hosts: ['a.example.org'], lead: 'human:ada', app: 'app:till' } })
+    expect(startFrom({ inputs: { count: 3, notify: false } }, inputs)).toEqual({ inputs: { count: 3, notify: false } })
+  })
+
+  it('leaves out what the action does not ask and what it cannot read', () => {
+    expect(startFrom({ inputs: { other: 'x', count: 'many', hosts: [] } }, inputs)).toEqual({ inputs: {} })
   })
 })

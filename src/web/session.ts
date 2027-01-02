@@ -39,6 +39,18 @@ export function signInAgain(page: Page, start?: string): boolean {
   return true
 }
 
+/** Where a page that stands inside another one sends a person to sign in: the sign-in page refuses to be framed, so it opens in a tab of its own. */
+let apart: ((href: string) => void) | null = null
+export const signInApart = (open: ((href: string) => void) | null): void => void (apart = open)
+
+/** Hands a sign-in to the page around this one, where there is one: it comes back to a page that says to go back, and nothing typed here is lost. */
+export function handSignIn(start?: string): boolean {
+  if (!apart) return false
+  const back = '/embed/signed-in'
+  apart((start && freshSignIn(start, back)) || back)
+  return true
+}
+
 /** The login proxy's fresh sign-in that comes back to `here`, or null when `start` is no path on this host. */
 export function freshSignIn(start: string, here: string): string | null {
   if (!/^\/[^/\\]/.test(start)) return null

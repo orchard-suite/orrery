@@ -353,6 +353,12 @@
     min-height: 100vh;
     background-image: var(--sky);
   }
+  /* A form or a run inside another product's card: the card is its ground, and it is as tall as what it holds. */
+  :root[data-embed],
+  :root[data-embed] body {
+    min-height: 0;
+    background: none;
+  }
   ::selection {
     background: var(--color-amber);
     color: var(--color-ink-950);

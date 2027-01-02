@@ -14,20 +14,32 @@ import { href, parseRoute, type Route } from '../shared/routes.ts'
  */
 export function startFromSearch(search: string, inputs: Record<string, { type: string; many?: boolean; blueprint?: string | string[] }>, blueprint?: string | string[], person?: string | null): { entity?: string; inputs: Record<string, unknown> } {
   const q = new URLSearchParams(search)
+  const inputsGiven = Object.fromEntries(Object.entries(inputs).map(([name]) => [name, q.getAll(`input.${name}`).filter((v) => v !== '')]))
+  return startFrom({ entity: q.get('entity'), inputs: inputsGiven }, inputs, blueprint, person)
+}
+
+/**
+ * What a form starts from, out of values given as text or as the input holds
+ * them: a number or a boolean may be typed out, one value may stand for a
+ * list, and an entity may be its bare key. A value an input cannot be read
+ * from is left out, and so is an input the action does not have.
+ */
+export function startFrom(given: { entity?: string | null; inputs: Record<string, unknown> }, inputs: Record<string, { type: string; many?: boolean; blueprint?: string | string[] }>, blueprint?: string | string[], person?: string | null): { entity?: string; inputs: Record<string, unknown> } {
   const out: { entity?: string; inputs: Record<string, unknown> } = { inputs: {} }
   // A bare key names an entity only where one blueprint is meant.
   const one = (b: string | string[] | undefined) => (typeof b === 'string' ? b : b?.length === 1 ? b[0] : undefined)
-  const entity = q.get('entity')
+  const entity = given.entity
   const target = one(blueprint)
   if (entity) out.entity = (target && entityIdFor(entity, target)) || entity
   for (const [name, def] of Object.entries(inputs)) {
-    const given = q.getAll(`input.${name}`).filter((v) => v !== '')
-    if (!given.length) continue
+    const held = given.inputs[name]
+    const values = (Array.isArray(held) ? held : [held]).filter((v) => v !== undefined && v !== null && v !== '')
+    if (!values.length) continue
     const kind = kindOf(def.type)
     // The one blueprint a bare key is of: the one the input names, or for a person, the one the estate says a person is.
     const of = kind.picks === 'entity' ? (kind.person ? (person ?? undefined) : one(def.blueprint)) : undefined
-    const typed = given
-      .map((v) => (kind.defaultAs === 'number' ? Number(v) : kind.defaultAs === 'toggle' ? v === 'true' : of ? (entityIdFor(v, of) ?? v) : v))
+    const typed = values
+      .map((v) => (typeof v !== 'string' ? v : kind.defaultAs === 'number' ? Number(v) : kind.defaultAs === 'toggle' ? v === 'true' : of ? (entityIdFor(v, of) ?? v) : v))
       .filter((v) => typeof v !== 'number' || Number.isFinite(v))
     if (typed.length) out.inputs[name] = def.many ? typed : typed[0]
   }
